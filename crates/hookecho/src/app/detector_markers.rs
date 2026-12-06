@@ -786,50 +786,9 @@ impl HookEchoApp {
                                 );
                             });
                             // Where it has been: the history explorer on it, and the log.
-                            ui.horizontal_wrapped(|ui| {
-                                let min = egui::vec2(0.0, if touch { 36.0 } else { 0.0 });
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            egui::RichText::new(format!(
-                                                "{} History & stats",
-                                                egui_phosphor::regular::CHART_LINE
-                                            ))
-                                            .size(body),
-                                        )
-                                        .min_size(min),
-                                    )
-                                    .on_hover_text(
-                                        "Follow this tornado through the loop's scans: its \
-                                         stats, events, charts and projected path",
-                                    )
-                                    .clicked()
-                                {
-                                    request = Some(TornadoCardRequest::History {
-                                        lon: t.lon,
-                                        lat: t.lat,
-                                    });
-                                }
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            egui::RichText::new(format!(
-                                                "{} Log",
-                                                egui_phosphor::regular::LIST_BULLETS
-                                            ))
-                                            .size(body),
-                                        )
-                                        .min_size(min),
-                                    )
-                                    .on_hover_text(
-                                        "Every Tornado ID verdict logged at this radar, kept \
-                                         across sessions",
-                                    )
-                                    .clicked()
-                                {
-                                    request = Some(TornadoCardRequest::Log);
-                                }
-                            });
+                            if let Some(r) = card_links(ui, touch, body, (t.lon, t.lat)) {
+                                request = Some(r);
+                            }
                             // Tall with a factor breakdown open: it scrolls inside the map.
                             egui::ScrollArea::vertical()
                                 .max_height(place.max_height)
@@ -972,6 +931,40 @@ impl HookEchoApp {
             ctx.data_mut(|d| d.insert_temp(egui::Id::new(("circulation_hits", idx)), hits));
         }
     }
+}
+
+/// The card's way to where the tornado has been: its history in the explorer, and the log.
+fn card_links(
+    ui: &mut egui::Ui,
+    touch: bool,
+    body: f32,
+    (lon, lat): (f64, f64),
+) -> Option<TornadoCardRequest> {
+    use egui_phosphor::regular as ph;
+    let mut out = None;
+    ui.horizontal_wrapped(|ui| {
+        let min = egui::vec2(0.0, if touch { 36.0 } else { 0.0 });
+        let button =
+            |text: String| egui::Button::new(egui::RichText::new(text).size(body)).min_size(min);
+        if ui
+            .add(button(format!("{} History & stats", ph::CHART_LINE)))
+            .on_hover_text(
+                "Follow this tornado through the loop's scans: its stats, events, charts and \
+                 projected path",
+            )
+            .clicked()
+        {
+            out = Some(TornadoCardRequest::History { lon, lat });
+        }
+        if ui
+            .add(button(format!("{} Log", ph::LIST_BULLETS)))
+            .on_hover_text("Every Tornado ID verdict logged at this radar, kept across sessions")
+            .clicked()
+        {
+            out = Some(TornadoCardRequest::Log);
+        }
+    });
+    out
 }
 
 /// What a Tornado ID marker's card asked for, taken by the app on the next frame
@@ -1229,6 +1222,37 @@ mod llsd_preview_snapshots {
 
     /// A Tornado ID hover on the same volume, with where the verdict came from under its reasons:
     /// the fused pipeline's version, the volume, and when its four input tilts were scanned.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "gpu: writes a Tornado ID card's links for review"]
+    fn gpu_tornado_id_card_links() {
+        let gpu = crate::headless::ui::Snapshot::new().expect("GPU adapter for UI review");
+        let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-review");
+        std::fs::create_dir_all(&out).unwrap();
+        for (touch, name) in [
+            (false, "tornado-card-links.png"),
+            (true, "tornado-card-links-touch.png"),
+        ] {
+            let body = if touch { 13.5 } else { 12.0 };
+            gpu.save(&out.join(name), 340, 120, |ui| {
+                crate::ui::style::glass(ui, 240).show(ui, |ui| {
+                    ui.set_width(300.0);
+                    ui.label(
+                        egui::RichText::new("Tornado debris \u{b7} 96")
+                            .strong()
+                            .size(body + 1.5)
+                            .color(super::tier_colour(wxdata::tornado_id::Tier::Debris)),
+                    );
+                    let _ = super::card_links(ui, touch, body, (-97.5, 35.3));
+                    ui.label(
+                        egui::RichText::new("Debris signature beside rotation\u{2026}").size(body),
+                    );
+                });
+            })
+            .unwrap();
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     #[ignore = "gpu + cached corpus volume: writes a Tornado ID hover with its lineage"]

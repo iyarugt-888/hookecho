@@ -1844,89 +1844,95 @@ fn scan_table(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &m
         }
     });
     ui.weak("Click a heading to sort by it; click a time to go to that scan.");
-    egui::Grid::new(("tornado_scan_table", track.id))
-        .striped(true)
-        .num_columns(9)
-        .spacing([12.0, 4.0])
+    // At a dock's width the table scrolls sideways rather than running past the column.
+    egui::ScrollArea::horizontal()
+        .id_salt(("tornado_scan_table_scroll", track.id))
         .show(ui, |ui| {
-            let vrot = format!("Vrot {speed_unit}");
-            for (h, c) in [
-                ("Scan", Column::Time),
-                ("Verdict", Column::Verdict),
-                ("Score", Column::Score),
-                ("Shear ×10⁻³", Column::Shear),
-                (vrot.as_str(), Column::Vrot),
-                ("Depth km", Column::Depth),
-                ("Tilts", Column::Tilts),
-                ("Debris CC", Column::Cc),
-            ] {
-                let arrow = if state.sort.0 == c {
-                    if state.sort.1 {
-                        " \u{25bc}"
-                    } else {
-                        " \u{25b2}"
+            egui::Grid::new(("tornado_scan_table", track.id))
+                .striped(true)
+                .num_columns(9)
+                .spacing([12.0, 4.0])
+                .show(ui, |ui| {
+                    let vrot = format!("Vrot {speed_unit}");
+                    for (h, c) in [
+                        ("Scan", Column::Time),
+                        ("Verdict", Column::Verdict),
+                        ("Score", Column::Score),
+                        ("Shear ×10⁻³", Column::Shear),
+                        (vrot.as_str(), Column::Vrot),
+                        ("Depth km", Column::Depth),
+                        ("Tilts", Column::Tilts),
+                        ("Debris CC", Column::Cc),
+                    ] {
+                        let arrow = if state.sort.0 == c {
+                            if state.sort.1 {
+                                " \u{25bc}"
+                            } else {
+                                " \u{25b2}"
+                            }
+                        } else {
+                            ""
+                        };
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new(format!("{h}{arrow}")).small().strong(),
+                                )
+                                .frame(false),
+                            )
+                            .clicked()
+                        {
+                            state.sort = if state.sort.0 == c {
+                                (c, !state.sort.1)
+                            } else {
+                                // Biggest first for the measures, earliest first for time.
+                                (c, c != Column::Time)
+                            };
+                        }
                     }
-                } else {
-                    ""
-                };
-                if ui
-                    .add(
-                        egui::Button::new(
-                            egui::RichText::new(format!("{h}{arrow}")).small().strong(),
-                        )
-                        .frame(false),
-                    )
-                    .clicked()
-                {
-                    state.sort = if state.sort.0 == c {
-                        (c, !state.sort.1)
-                    } else {
-                        // Biggest first for the measures, earliest first for time.
-                        (c, c != Column::Time)
-                    };
-                }
-            }
-            ui.label("");
-            ui.end_row();
-            for p in order {
-                let here = view.playhead == Some(p.time);
-                let time = egui::RichText::new(crate::timefmt::fmt_clock(p.time, view.tz, true))
-                    .monospace();
-                let r = ui.add(
-                    egui::Button::new(if here { time.strong() } else { time })
-                        .frame(hover == Some(p.time) || here)
-                        .small(),
-                );
-                if r.hovered() {
-                    picks.hovered = Some(p.time);
-                }
-                if r.clicked() {
-                    picks.clicked = Some(p.time);
-                }
-                ui.colored_label(ink(p.tier), tier_short(p.tier));
-                ui.monospace(format!("{:.2}", p.score));
-                ui.monospace(format!("{:.1}", p.max_shear * 1000.0));
-                ui.monospace(p.vrot_ms.map_or("\u{2014}".into(), |v| {
-                    format!("{:.0}", if view.metric_units { v } else { v * KT })
-                }));
-                ui.monospace(format!("{:.1}", p.depth_km));
-                ui.monospace(format!(
-                    "{}{}",
-                    p.tilts,
-                    if p.rooted { "" } else { " (aloft)" }
-                ));
-                ui.monospace(p.mean_cc.map_or("\u{2014}".into(), |c| format!("{c:.2}")));
-                if ui
-                    .small_button("\u{2316}")
-                    .on_hover_text("Go to this scan and centre the map on it")
-                    .clicked()
-                {
-                    picks.clicked = None;
-                    picks.hovered = Some(p.time);
-                    state.pending_center = Some((p.time, p.lon, p.lat));
-                }
-                ui.end_row();
-            }
+                    ui.label("");
+                    ui.end_row();
+                    for p in order {
+                        let here = view.playhead == Some(p.time);
+                        let time =
+                            egui::RichText::new(crate::timefmt::fmt_clock(p.time, view.tz, true))
+                                .monospace();
+                        let r = ui.add(
+                            egui::Button::new(if here { time.strong() } else { time })
+                                .frame(hover == Some(p.time) || here)
+                                .small(),
+                        );
+                        if r.hovered() {
+                            picks.hovered = Some(p.time);
+                        }
+                        if r.clicked() {
+                            picks.clicked = Some(p.time);
+                        }
+                        ui.colored_label(ink(p.tier), tier_short(p.tier));
+                        ui.monospace(format!("{:.2}", p.score));
+                        ui.monospace(format!("{:.1}", p.max_shear * 1000.0));
+                        ui.monospace(p.vrot_ms.map_or("\u{2014}".into(), |v| {
+                            format!("{:.0}", if view.metric_units { v } else { v * KT })
+                        }));
+                        ui.monospace(format!("{:.1}", p.depth_km));
+                        ui.monospace(format!(
+                            "{}{}",
+                            p.tilts,
+                            if p.rooted { "" } else { " (aloft)" }
+                        ));
+                        ui.monospace(p.mean_cc.map_or("\u{2014}".into(), |c| format!("{c:.2}")));
+                        if ui
+                            .small_button("\u{2316}")
+                            .on_hover_text("Go to this scan and centre the map on it")
+                            .clicked()
+                        {
+                            picks.clicked = None;
+                            picks.hovered = Some(p.time);
+                            state.pending_center = Some((p.time, p.lon, p.lat));
+                        }
+                        ui.end_row();
+                    }
+                });
         });
 }
 
@@ -2084,6 +2090,26 @@ mod review {
                 let mut actions = Vec::new();
                 egui::Frame::window(ui.style()).show(ui, |ui| {
                     ui.set_width(760.0);
+                    detail(ui, &view, &mut state, track, hover, &mut actions);
+                });
+            })
+            .unwrap();
+        }
+        // At a dock's width.
+        for (tab, h) in [
+            (DetailTab::Path, 1300),
+            (DetailTab::Charts, 2300),
+            (DetailTab::Scans, 900),
+        ] {
+            state.tab = tab;
+            let name = format!(
+                "tornado-history-narrow-{}.png",
+                format!("{tab:?}").to_lowercase()
+            );
+            gpu.save(&root.join(name), 540, h, |ui| {
+                let mut actions = Vec::new();
+                egui::Frame::window(ui.style()).show(ui, |ui| {
+                    ui.set_width(520.0);
                     detail(ui, &view, &mut state, track, hover, &mut actions);
                 });
             })

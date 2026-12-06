@@ -315,7 +315,8 @@ fn path_plot(
             ..Default::default()
         };
     }
-    ui.horizontal(|ui| {
+    // Wrapped: at a dock's width the hint goes under the buttons.
+    ui.horizontal_wrapped(|ui| {
         if ui.small_button("\u{2212}").on_hover_text("Zoom out").clicked() {
             pv.zoom = (pv.zoom / 1.5).max(0.2);
         }
@@ -687,8 +688,7 @@ fn check(
     let headline = proj::skill(&checks, 10.0..20.0).or_else(|| proj::skill(&checks, 0.0..10.0));
     let title = match headline {
         Some((n, mean, hit)) => format!(
-            "Projection check: off by {} on average 10\u{2013}20 min ahead, {:.0}% inside the \
-             cone ({n} checks)",
+            "Projection check: {} off at 10\u{2013}20 min, {:.0}% in the cone ({n})",
             dist(mean),
             hit * 100.0
         ),

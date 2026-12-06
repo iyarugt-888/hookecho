@@ -13,6 +13,8 @@ use wxdata::tornado_id::Tier;
 
 /// A changed log is saved at most this often (and at exit).
 const SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
+/// How recent a live Likely-or-stronger verdict marks the log's dock tab (minutes).
+const ATTENTION_MIN: i64 = 30;
 /// Verdicts listed at once in the "Every verdict" tab, newest first.
 const LIST_MAX: usize = 1000;
 
@@ -161,6 +163,16 @@ fn sorted(tornadoes: &[Tornado], (col, desc): (Col, bool)) -> Vec<&Tornado> {
 
 /// A verdict as the map last logged it: tier, and the bits of its score, longitude and latitude.
 type Signature = (Tier, u32, u64, u64);
+
+/// Whether `log` holds a Likely-or-stronger verdict made live in the last [`ATTENTION_MIN`].
+fn attention(log: &Log, now: DateTime<Utc>) -> bool {
+    let since = now - chrono::Duration::minutes(ATTENTION_MIN);
+    log.entries
+        .iter()
+        .rev()
+        .take_while(|e| e.time >= since)
+        .any(|e| e.tier >= Tier::Likely && e.live())
+}
 
 /// What the app keeps for the log.
 #[derive(Default)]
@@ -389,6 +401,15 @@ impl HookEchoApp {
         let ui = &mut self.tornado_log.ui;
         ui.site = site;
         ui.tab = Tab::Tornadoes;
+    }
+
+    /// Whether the log holds a Likely-or-stronger verdict made live in the last half hour: its
+    /// dock tab is marked, so it is seen with the log docked behind another window.
+    pub(crate) fn tornado_log_attention(&self, now: DateTime<Utc>) -> bool {
+        self.tornado_log
+            .log
+            .as_ref()
+            .is_some_and(|log| attention(log, now))
     }
 
     pub(crate) fn open_tornado_log(&mut self) {
@@ -1675,6 +1696,22 @@ mod tests {
         // Missing Min CC sorts last both ways.
         assert!(sorted(&t, (Col::MinCc, false))[0].min_cc.is_some());
         assert!(sorted(&t, (Col::MinCc, true))[0].min_cc.is_some());
+    }
+
+    #[test]
+    fn a_recent_live_strong_verdict_marks_the_tab() {
+        let log = sample();
+        // The sample's newest verdict is KTLX's Possible at 20:24Z, after a Likely at 20:20Z,
+        // each logged two minutes after its scan.
+        let at = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
+        assert!(attention(&log, at("2013-05-20T20:30:00Z")));
+        assert!(!attention(&log, at("2013-05-20T21:30:00Z")), "too long ago");
+        // Read back from an archive, not live: no mark.
+        let mut archive = sample();
+        for e in &mut archive.entries {
+            e.logged_at = e.time + chrono::Duration::days(1);
+        }
+        assert!(!attention(&archive, at("2013-05-20T20:30:00Z")));
     }
 
     #[test]
