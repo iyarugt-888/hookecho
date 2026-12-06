@@ -15,6 +15,36 @@ use wxdata::tornado_id::Tier;
 const SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
 /// How recent a live Likely-or-stronger verdict marks the log's dock tab (minutes).
 const ATTENTION_MIN: i64 = 30;
+/// Narrower than this (a phone's sheet), the tables keep their telling columns only.
+const NARROW_W: f32 = 480.0;
+
+/// A tier in one word, for tight columns.
+fn tier_word(t: Tier) -> &'static str {
+    match t {
+        Tier::Possible => "Possible",
+        Tier::Likely => "Likely",
+        Tier::Debris => "Debris",
+        Tier::Confirmed => "Confirmed",
+    }
+}
+
+/// A time in a tight column: the date only when it is not today's.
+fn short_when(t: DateTime<Utc>, tz: Option<wxdata::tz::Tz>) -> String {
+    let today = match tz {
+        Some(tz) => Utc::now().with_timezone(&tz).date_naive() == t.with_timezone(&tz).date_naive(),
+        None => Utc::now().date_naive() == t.date_naive(),
+    };
+    if today {
+        crate::timefmt::fmt_clock(t, tz, false)
+    } else {
+        let day = match tz {
+            Some(tz) => t.with_timezone(&tz).format("%b %-d").to_string(),
+            None => t.format("%b %-d").to_string(),
+        };
+        format!("{day}, {}", crate::timefmt::fmt_clock(t, tz, false))
+    }
+}
+
 /// Verdicts listed at once in the "Every verdict" tab, newest first.
 const LIST_MAX: usize = 1000;
 
@@ -800,6 +830,20 @@ fn tornado_tab(
     let mut pick = None;
     // Filtered to one radar, its column would say the same on every row.
     let one_radar = state.site.is_some();
+    let narrow = ui.available_width() < NARROW_W;
+    // On a phone's sheet the table keeps the columns that tell tornadoes apart; the picked
+    // one's detail below, and Copy CSV, have the rest.
+    let cols: Vec<(Col, &str)> = Col::ALL
+        .into_iter()
+        .filter(|(c, _)| !(one_radar && *c == Col::Radar))
+        .filter(|(c, _)| {
+            !narrow
+                || matches!(
+                    c,
+                    Col::Started | Col::Radar | Col::Peak | Col::Lasted | Col::Score
+                )
+        })
+        .collect();
     egui::ScrollArea::both()
         .id_salt("tlog_tornadoes")
         .max_height(list_h)
@@ -807,13 +851,10 @@ fn tornado_tab(
         .show(ui, |ui| {
             egui::Grid::new("tlog_tornado_grid")
                 .striped(true)
-                .num_columns(if one_radar { 8 } else { 9 })
-                .spacing([12.0, 4.0])
+                .num_columns(cols.len())
+                .spacing([if narrow { 8.0 } else { 12.0 }, 4.0])
                 .show(ui, |ui| {
-                    for (col, h) in Col::ALL {
-                        if one_radar && col == Col::Radar {
-                            continue;
-                        }
+                    for &(col, h) in &cols {
                         let on = state.sort.0 == col;
                         let arrow = match (on, state.sort.1) {
                             (false, _) => "",
@@ -835,31 +876,62 @@ fn tornado_tab(
                     ui.end_row();
                     for t in sorted(tornadoes, state.sort) {
                         let on = picked.is_some_and(|p| p == t);
-                        let when = crate::timefmt::fmt_date_clock(t.first, view.tz);
-                        if ui.selectable_label(on, when).clicked() {
-                            pick = Some(if on {
-                                None
-                            } else {
-                                Some((t.site.clone(), t.first))
-                            });
+                        for &(col, _) in &cols {
+                            match col {
+                                Col::Started => {
+                                    let when = if narrow {
+                                        short_when(t.first, view.tz)
+                                    } else {
+                                        crate::timefmt::fmt_date_clock(t.first, view.tz)
+                                    };
+                                    if ui.selectable_label(on, when).clicked() {
+                                        pick = Some(if on {
+                                            None
+                                        } else {
+                                            Some((t.site.clone(), t.first))
+                                        });
+                                    }
+                                }
+                                Col::Radar => {
+                                    ui.label(&t.site);
+                                }
+                                Col::Lasted => {
+                                    ui.label(if t.first == t.last {
+                                        "one scan".to_owned()
+                                    } else {
+                                        super::tornado_history_window::duration(t.first, t.last)
+                                    });
+                                }
+                                Col::Peak => {
+                                    let name = if narrow {
+                                        tier_word(t.peak)
+                                    } else {
+                                        t.peak.label()
+                                    };
+                                    ui.label(RichText::new(name).color(tier_ink(t.peak)));
+                                }
+                                Col::Score => {
+                                    ui.label(format!("{:.2}", t.peak_score));
+                                }
+                                Col::Vrot => {
+                                    ui.label(
+                                        t.peak_vrot_ms
+                                            .map_or("\u{2014}".into(), |v| speed(v, view.metric)),
+                                    );
+                                }
+                                Col::MinCc => {
+                                    ui.label(
+                                        t.min_cc.map_or("\u{2014}".into(), |v| format!("{v:.2}")),
+                                    );
+                                }
+                                Col::Path => {
+                                    ui.label(dist(t.path_km, view.metric));
+                                }
+                                Col::Scans => {
+                                    ui.label(t.verdicts.len().to_string());
+                                }
+                            }
                         }
-                        if !one_radar {
-                            ui.label(&t.site);
-                        }
-                        ui.label(if t.first == t.last {
-                            "one scan".to_owned()
-                        } else {
-                            super::tornado_history_window::duration(t.first, t.last)
-                        });
-                        ui.label(RichText::new(t.peak.label()).color(tier_ink(t.peak)));
-                        ui.label(format!("{:.2}", t.peak_score));
-                        ui.label(
-                            t.peak_vrot_ms
-                                .map_or("\u{2014}".into(), |v| speed(v, view.metric)),
-                        );
-                        ui.label(t.min_cc.map_or("\u{2014}".into(), |v| format!("{v:.2}")));
-                        ui.label(dist(t.path_km, view.metric));
-                        ui.label(t.verdicts.len().to_string());
                         ui.end_row();
                     }
                 });
@@ -1315,22 +1387,41 @@ fn verdict_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], actions: 
             kept.len()
         ));
     }
+    // On a phone's sheet: when, where, what and Go; the rest is in Copy CSV.
+    let narrow = ui.available_width() < NARROW_W;
     egui::ScrollArea::both()
         .id_salt("tlog_verdicts")
         .auto_shrink([false, false])
         .show(ui, |ui| {
             egui::Grid::new("tlog_verdict_grid")
                 .striped(true)
-                .num_columns(9)
-                .spacing([12.0, 3.0])
+                .num_columns(if narrow { 5 } else { 9 })
+                .spacing([if narrow { 8.0 } else { 12.0 }, 3.0])
                 .show(ui, |ui| {
-                    for h in [
-                        "Scan", "Radar", "Tier", "Score", "Vrot", "Min CC", "Where", "Source", "",
-                    ] {
-                        ui.strong(h);
+                    let heads: &[&str] = if narrow {
+                        &["Scan", "Radar", "Tier", "Score", ""]
+                    } else {
+                        &[
+                            "Scan", "Radar", "Tier", "Score", "Vrot", "Min CC", "Where", "Source",
+                            "",
+                        ]
+                    };
+                    for h in heads {
+                        ui.strong(*h);
                     }
                     ui.end_row();
                     for e in kept.iter().rev().take(LIST_MAX) {
+                        if narrow {
+                            ui.label(short_when(e.time, view.tz));
+                            ui.label(&e.site);
+                            ui.label(RichText::new(tier_word(e.tier)).color(tier_ink(e.tier)));
+                            ui.label(format!("{:.2}", e.score));
+                            if ui.small_button("Go").clicked() {
+                                actions.push(show_action(e, false));
+                            }
+                            ui.end_row();
+                            continue;
+                        }
                         ui.label(crate::timefmt::fmt_date_clock(e.time, view.tz));
                         ui.label(&e.site);
                         ui.label(RichText::new(e.tier.label()).color(tier_ink(e.tier)));
@@ -1477,12 +1568,16 @@ fn activity_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], tornadoe
     let mut sites: Vec<&str> = kept.iter().map(|e| e.site.as_str()).collect();
     sites.sort_unstable();
     sites.dedup();
+    let narrow = ui.available_width() < NARROW_W;
     egui::Grid::new("tlog_radar_grid")
         .striped(true)
-        .num_columns(5)
-        .spacing([14.0, 3.0])
+        .num_columns(if narrow { 4 } else { 5 })
+        .spacing([if narrow { 8.0 } else { 14.0 }, 3.0])
         .show(ui, |ui| {
             for h in ["Radar", "Tornadoes", "Verdicts", "Strongest", "Last"] {
+                if narrow && h == "Verdicts" {
+                    continue;
+                }
                 ui.strong(h);
             }
             ui.end_row();
@@ -1493,13 +1588,22 @@ fn activity_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], tornadoe
                 let last = ts.iter().map(|t| t.last).max();
                 ui.label(s);
                 ui.label(ts.len().to_string());
-                ui.label(v.to_string());
+                if !narrow {
+                    ui.label(v.to_string());
+                }
                 match peak {
-                    Some(p) => ui.label(RichText::new(p.label()).color(tier_ink(p))),
+                    Some(p) => ui.label(
+                        RichText::new(if narrow { tier_word(p) } else { p.label() })
+                            .color(tier_ink(p)),
+                    ),
                     None => ui.label("\u{2014}"),
                 };
                 ui.label(last.map_or("\u{2014}".into(), |t| {
-                    crate::timefmt::fmt_date_clock(t, view.tz)
+                    if narrow {
+                        short_when(t, view.tz)
+                    } else {
+                        crate::timefmt::fmt_date_clock(t, view.tz)
+                    }
                 }));
                 ui.end_row();
             }
@@ -1745,20 +1849,24 @@ mod tests {
             .into_iter()
             .find(|t| t.verdicts.len() == 8)
             .unwrap();
-        for (tab, name, h) in [
-            (Tab::Tornadoes, "tornado-log-tornadoes.png", 820),
-            (Tab::Verdicts, "tornado-log-verdicts.png", 520),
-            (Tab::Activity, "tornado-log-activity.png", 700),
+        // A desktop window, then a phone's sheet.
+        for (tab, name, w, h) in [
+            (Tab::Tornadoes, "tornado-log-tornadoes.png", 760, 820),
+            (Tab::Verdicts, "tornado-log-verdicts.png", 760, 520),
+            (Tab::Activity, "tornado-log-activity.png", 760, 700),
+            (Tab::Tornadoes, "tornado-log-phone-tornadoes.png", 380, 1100),
+            (Tab::Verdicts, "tornado-log-phone-verdicts.png", 380, 700),
+            (Tab::Activity, "tornado-log-phone-activity.png", 380, 900),
         ] {
             let mut state = LogUi {
                 tab,
                 picked: Some((long.site.clone(), long.first)),
                 ..Default::default()
             };
-            gpu.save(&root.join(name), 760, h, |ui| {
+            gpu.save(&root.join(name), w, h, |ui| {
                 let mut actions = Vec::new();
                 egui::Frame::window(ui.style()).show(ui, |ui| {
-                    ui.set_width(740.0);
+                    ui.set_width(w as f32 - 20.0);
                     ui.set_height(h as f32 - 30.0);
                     show(ui, &view, &mut state, &mut actions);
                 });

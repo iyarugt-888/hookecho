@@ -239,12 +239,17 @@ fn arrivals(
         });
         return;
     }
+    // On a phone's sheet the earliest-to-latest window goes into the arrival's hover.
+    let narrow = ui.available_width() < 460.0;
     egui::Grid::new("tornado_ahead")
         .striped(true)
-        .num_columns(5)
-        .spacing([14.0, 4.0])
+        .num_columns(if narrow { 4 } else { 5 })
+        .spacing([if narrow { 8.0 } else { 14.0 }, 4.0])
         .show(ui, |ui| {
             for h in ["Place", "Reaches it", "Window", "Passes", ""] {
+                if narrow && h == "Window" {
+                    continue;
+                }
                 ui.label(egui::RichText::new(h).small().strong());
             }
             ui.end_row();
@@ -259,17 +264,25 @@ fn arrivals(
                     egui::RichText::new(name)
                 });
                 let when = r.hovered();
+                let window = format!(
+                    "{} \u{2013} {}",
+                    clock(p.time_at(a.arrival.early)),
+                    clock(p.time_at(a.arrival.late.min(p.minutes * 1.5)))
+                );
                 let r2 = ui.label(format!(
                     "~{}  (+{:.0} min)",
                     clock(p.time_at(a.arrival.minutes)),
                     a.arrival.minutes
                 ));
-                ui.weak(format!(
-                    "{} \u{2013} {}",
-                    clock(p.time_at(a.arrival.early)),
-                    clock(p.time_at(a.arrival.late.min(p.minutes * 1.5)))
-                ))
-                .on_hover_text("Earliest and latest, from how much its speed has varied");
+                let r2 = if narrow {
+                    r2.on_hover_text(format!(
+                        "Between {window}, from how much its speed has varied"
+                    ))
+                } else {
+                    ui.weak(window)
+                        .on_hover_text("Earliest and latest, from how much its speed has varied");
+                    r2
+                };
                 if a.arrival.in_cone {
                     ui.colored_label(IN_PATH_INK, passes(&a.arrival, p, view.metric_units));
                 } else {
@@ -686,7 +699,13 @@ fn check(
     let checks = proj::hindcast(track, horizon);
     let dist = |km: f64| crate::geo::fmt_distance(km, view.metric_units, 1);
     let headline = proj::skill(&checks, 10.0..20.0).or_else(|| proj::skill(&checks, 0.0..10.0));
+    let narrow = ui.available_width() < 460.0;
     let title = match headline {
+        Some((_, mean, hit)) if narrow => format!(
+            "Projection check: {} off, {:.0}% in the cone",
+            dist(mean),
+            hit * 100.0
+        ),
         Some((n, mean, hit)) => format!(
             "Projection check: {} off at 10\u{2013}20 min, {:.0}% in the cone ({n})",
             dist(mean),

@@ -420,13 +420,13 @@ fn header(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState, actions: &mut
     } else {
         view.loaded as f32 / view.wanted as f32
     };
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if view.busy {
             ui.spinner();
         }
         ui.add(
             egui::ProgressBar::new(frac)
-                .desired_width(260.0)
+                .desired_width(ui.available_width().min(260.0))
                 .text(format!("{} of {} scans read", view.loaded, view.wanted)),
         );
         let n = view.tracks.len();
@@ -552,7 +552,8 @@ fn detail(
         }
     };
     let mut picks = Picks::default();
-    ui.horizontal(|ui| {
+    // Wrapped throughout: on a phone's sheet the rows break rather than widen the window.
+    ui.horizontal_wrapped(|ui| {
         ui.heading(
             egui::RichText::new(format!("Tornado #{}", track.id))
                 .color(ink(s.peak_tier))
@@ -562,28 +563,26 @@ fn detail(
         if track.sense == wxdata::rotation::Sense::Anticyclonic {
             ui.weak("(anticyclonic)");
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if let Some(p) = track.points.last() {
             if ui
-                .button("Copy CSV")
-                .on_hover_text("Every scan of it, for a spreadsheet")
+                .button("Latest on map")
+                .on_hover_text("Go to its newest scan and centre the map on it")
                 .clicked()
             {
-                actions.push(Action::Copy(track.csv()));
+                actions.push(Action::Center(p.time, p.lon, p.lat));
             }
-            if let Some(p) = track.points.last() {
-                if ui
-                    .button("Latest on map")
-                    .on_hover_text("Go to its newest scan and centre the map on it")
-                    .clicked()
-                {
-                    actions.push(Action::Center(p.time, p.lon, p.lat));
-                }
-            }
-        });
+        }
+        if ui
+            .button("Copy CSV")
+            .on_hover_text("Every scan of it, for a spreadsheet")
+            .clicked()
+        {
+            actions.push(Action::Copy(track.csv()));
+        }
     });
 
     // Playback: step through its scans, or play them on the map.
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let (before, after) = neighbours(track, view.playhead);
         let playing = state.play.is_some_and(|(id, _, _)| id == track.id);
         if ui
@@ -707,7 +706,7 @@ fn detail(
 
     let events = crate::tornado_events::events(track);
     ui.add_space(4.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         for tab in DetailTab::ALL {
             let label = match tab {
                 DetailTab::Events => format!("{} ({})", tab.label(), events.len()),
@@ -829,6 +828,9 @@ fn event_list(
             format!("{:.0} kt", ms * KT)
         }
     };
+    // Narrow, the Centre button shrinks to a mark and the text wraps within what is left.
+    let narrow = ui.available_width() < 460.0;
+    let text_w = (ui.available_width() - if narrow { 120.0 } else { 170.0 }).max(120.0);
     egui::Grid::new(("tornado_events", events.len(), events[0].time))
         .striped(true)
         .num_columns(4)
@@ -853,12 +855,17 @@ fn event_list(
                         .map_or(ui.visuals().weak_text_color(), |t| ink(Some(t))),
                 };
                 ui.colored_label(colour, mark);
-                let text = ui.label(e.kind.text(speed));
+                let text = ui
+                    .scope(|ui| {
+                        ui.set_max_width(text_w);
+                        ui.add(egui::Label::new(e.kind.text(speed)).wrap())
+                    })
+                    .inner;
                 if r.hovered() || text.hovered() {
                     picks.hovered = Some(e.time);
                 }
                 if ui
-                    .small_button("Centre")
+                    .small_button(if narrow { "\u{2316}" } else { "Centre" })
                     .on_hover_text("Go to this scan and centre the map where it was")
                     .clicked()
                 {
@@ -1393,7 +1400,9 @@ fn chart(
         None
     };
     ui.add_space(4.0);
-    ui.horizontal(|ui| {
+    // Wrapped, so a long trend reading never widens the column the charts fill.
+    let narrow = ui.available_width() < 460.0;
+    ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new(metric.label()).strong());
         if !unit.is_empty() {
             ui.weak(unit);
@@ -1425,7 +1434,12 @@ fn chart(
             ui.colored_label(
                 ink,
                 format!(
-                    "{arrow} {slope:+.d$} {unit} per 10 min lately",
+                    "{arrow} {slope:+.d$} {unit} {}",
+                    if narrow {
+                        "/10 min"
+                    } else {
+                        "per 10 min lately"
+                    },
                     d = metric.decimals() + 1
                 ),
             )
@@ -1843,7 +1857,13 @@ fn scan_table(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &m
             o
         }
     });
-    ui.weak("Click a heading to sort by it; click a time to go to that scan.");
+    let narrow = ui.available_width() < 460.0;
+    ui.horizontal_wrapped(|ui| {
+        ui.weak("Click a heading to sort by it; click a time to go to that scan.");
+        if narrow {
+            ui.weak("Scroll sideways for more columns \u{2192}");
+        }
+    });
     // At a dock's width the table scrolls sideways rather than running past the column.
     egui::ScrollArea::horizontal()
         .id_salt(("tornado_scan_table_scroll", track.id))
@@ -1851,7 +1871,7 @@ fn scan_table(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &m
             egui::Grid::new(("tornado_scan_table", track.id))
                 .striped(true)
                 .num_columns(9)
-                .spacing([12.0, 4.0])
+                .spacing([if narrow { 8.0 } else { 12.0 }, 4.0])
                 .show(ui, |ui| {
                     let vrot = format!("Vrot {speed_unit}");
                     for (h, c) in [
@@ -1894,9 +1914,10 @@ fn scan_table(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &m
                     ui.end_row();
                     for p in order {
                         let here = view.playhead == Some(p.time);
-                        let time =
-                            egui::RichText::new(crate::timefmt::fmt_clock(p.time, view.tz, true))
-                                .monospace();
+                        let time = egui::RichText::new(crate::timefmt::fmt_clock(
+                            p.time, view.tz, !narrow,
+                        ))
+                        .monospace();
                         let r = ui.add(
                             egui::Button::new(if here { time.strong() } else { time })
                                 .frame(hover == Some(p.time) || here)
@@ -2095,25 +2116,30 @@ mod review {
             })
             .unwrap();
         }
-        // At a dock's width.
-        for (tab, h) in [
-            (DetailTab::Path, 1300),
-            (DetailTab::Charts, 2300),
-            (DetailTab::Scans, 900),
-        ] {
-            state.tab = tab;
-            let name = format!(
-                "tornado-history-narrow-{}.png",
-                format!("{tab:?}").to_lowercase()
-            );
-            gpu.save(&root.join(name), 540, h, |ui| {
-                let mut actions = Vec::new();
-                egui::Frame::window(ui.style()).show(ui, |ui| {
-                    ui.set_width(520.0);
-                    detail(ui, &view, &mut state, track, hover, &mut actions);
-                });
-            })
-            .unwrap();
+        // At a dock's width, and a phone's sheet: the whole body, header and chips too.
+        for (w, kind) in [(540, "narrow"), (380, "phone")] {
+            for (tab, h) in [
+                (DetailTab::Overview, 1500),
+                (DetailTab::Events, 1000),
+                (DetailTab::Path, 1500),
+                (DetailTab::Charts, 2500),
+                (DetailTab::Scans, 900),
+            ] {
+                state.tab = tab;
+                let name = format!(
+                    "tornado-history-{kind}-{}.png",
+                    format!("{tab:?}").to_lowercase()
+                );
+                gpu.save(&root.join(name), w, h, |ui| {
+                    let mut actions = Vec::new();
+                    egui::Frame::window(ui.style()).show(ui, |ui| {
+                        ui.set_width(w as f32 - 20.0);
+                        ui.set_height(h as f32 - 30.0);
+                        body(ui, &view, &mut state, &mut actions);
+                    });
+                })
+                .unwrap();
+            }
         }
     }
 }
