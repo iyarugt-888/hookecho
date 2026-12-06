@@ -392,52 +392,76 @@ impl HookEchoApp {
     }
 
     pub(crate) fn open_tornado_log(&mut self) {
+        // In the workstation layouts it is a dock window: brought to the front of its dock.
+        if self.workstation_chrome() {
+            self.dock.bring_forward(chrome::DockWin::TornadoLog);
+        }
         self.tornado_log.open = true;
         self.tornado_log.ui.clear_armed = false;
     }
 
+    /// Once a frame: save a changed log now and then, and while the window is open keep its
+    /// grouping current. In the workstation layouts it is a dock window, open while that is;
+    /// in the classic layouts it is a floating window drawn here.
     pub(crate) fn tornado_log_window(&mut self, ctx: &egui::Context) {
         self.save_tornado_log(false);
+        let docked = self.workstation_chrome();
+        if docked {
+            self.tornado_log.open = self.dock.tornado_log.open;
+        }
         if !self.tornado_log.open {
             return;
         }
-        let tz = self.active_tz();
-        let metric = self.metric();
-        let current = self.views[self.active].site.clone();
-        let mut actions = Vec::new();
-        let now = Utc::now();
-        let tl = &mut self.tornado_log;
-        tl.log();
-        let filter = tl.ui.filter(now);
-        let (Some(log), ui_state) = (tl.log.as_ref(), &mut tl.ui) else {
+        self.refresh_tornado_log_groups();
+        if docked {
             return;
-        };
-        let key = (log.revision, filter);
-        if tl.grouped.as_ref().is_none_or(|g| g.key != key) {
-            tl.grouped = Some(Grouped::new(log, key.1));
         }
-        let Some(grouped) = tl.grouped.as_ref() else {
-            return;
-        };
         let mut open = true;
         egui::Window::new("Tornado ID log")
             .id(egui::Id::new("tornado_id_log"))
             .open(&mut open)
             .default_size([720.0, 560.0])
             .resizable(true)
-            .show(ctx, |ui| {
-                let view = LogView {
-                    log,
-                    grouped,
-                    tz,
-                    metric,
-                    current: current.as_deref(),
-                };
-                show(ui, &view, ui_state, &mut actions);
-            });
+            .show(ctx, |ui| self.tornado_log_contents(ui, ctx));
         if !open {
             self.tornado_log.open = false;
         }
+    }
+
+    /// Regroup the log's verdicts when the log or the filter changed.
+    fn refresh_tornado_log_groups(&mut self) {
+        let now = Utc::now();
+        let tl = &mut self.tornado_log;
+        let filter = tl.ui.filter(now);
+        let log = tl.log.get_or_insert_with(load);
+        let key = (log.revision, filter);
+        if tl.grouped.as_ref().is_none_or(|g| g.key != key) {
+            tl.grouped = Some(Grouped::new(log, key.1));
+        }
+    }
+
+    /// The log's contents, in a floating window or a dock (`chrome::dock::tornado`), and what
+    /// was asked of it done.
+    pub(crate) fn tornado_log_contents(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        self.refresh_tornado_log_groups();
+        let tz = self.active_tz();
+        let metric = self.metric();
+        let current = self.views[self.active].site.clone();
+        let mut actions = Vec::new();
+        let tl = &mut self.tornado_log;
+        let (Some(log), Some(grouped), ui_state) =
+            (tl.log.as_ref(), tl.grouped.as_ref(), &mut tl.ui)
+        else {
+            return;
+        };
+        let view = LogView {
+            log,
+            grouped,
+            tz,
+            metric,
+            current: current.as_deref(),
+        };
+        show(ui, &view, ui_state, &mut actions);
         for a in actions {
             self.tornado_log_action(a, ctx);
         }
@@ -753,17 +777,22 @@ fn tornado_tab(
         ui.available_height()
     };
     let mut pick = None;
-    egui::ScrollArea::vertical()
+    // Filtered to one radar, its column would say the same on every row.
+    let one_radar = state.site.is_some();
+    egui::ScrollArea::both()
         .id_salt("tlog_tornadoes")
         .max_height(list_h)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             egui::Grid::new("tlog_tornado_grid")
                 .striped(true)
-                .num_columns(9)
+                .num_columns(if one_radar { 8 } else { 9 })
                 .spacing([12.0, 4.0])
                 .show(ui, |ui| {
                     for (col, h) in Col::ALL {
+                        if one_radar && col == Col::Radar {
+                            continue;
+                        }
                         let on = state.sort.0 == col;
                         let arrow = match (on, state.sort.1) {
                             (false, _) => "",
@@ -793,7 +822,9 @@ fn tornado_tab(
                                 Some((t.site.clone(), t.first))
                             });
                         }
-                        ui.label(&t.site);
+                        if !one_radar {
+                            ui.label(&t.site);
+                        }
                         ui.label(if t.first == t.last {
                             "one scan".to_owned()
                         } else {
@@ -868,7 +899,8 @@ fn tornado_tab(
             actions.push(Action::Copy(tlog::csv(&pts)));
         }
     });
-    let w = ui.available_width();
+    // What can be seen of the column: a dock clips what runs past it.
+    let w = ui.available_width().min(ui.clip_rect().width() - 8.0);
     if w >= 560.0 {
         ui.horizontal_top(|ui| {
             ui.allocate_ui(egui::vec2(w * 0.62, 150.0), |ui| {
@@ -1262,7 +1294,7 @@ fn verdict_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], actions: 
             kept.len()
         ));
     }
-    egui::ScrollArea::vertical()
+    egui::ScrollArea::both()
         .id_salt("tlog_verdicts")
         .auto_shrink([false, false])
         .show(ui, |ui| {

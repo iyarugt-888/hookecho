@@ -37,7 +37,7 @@ impl HookEchoApp {
             if self.correct_feature_fix(idx, [lon, lat]) {
                 return false;
             }
-            // A Tornado ID marker opens its history across the loop's scans.
+            // With the Tornado ID history explorer open, a marker picks that tornado in it.
             if tool == MapTool::Interrogate && self.tornado_history_click(idx, pos, cam, prect, vp) {
                 return false;
             }

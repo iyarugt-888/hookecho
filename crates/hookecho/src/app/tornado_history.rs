@@ -105,6 +105,10 @@ impl TornadoHistory {
 impl HookEchoApp {
     /// Open the explorer, picking the tornado at `(lon, lat)` in the scan at `time` once it is read.
     pub(crate) fn open_tornado_history(&mut self, focus: Option<(DateTime<Utc>, f64, f64)>) {
+        // In the workstation layouts it is a dock window: brought to the front of its dock.
+        if self.workstation_chrome() {
+            self.dock.bring_forward(chrome::DockWin::TornadoHistory);
+        }
         let th = &mut self.tornado_history;
         th.open = true;
         th.focus = focus;
@@ -276,11 +280,56 @@ impl HookEchoApp {
         }
     }
 
+    /// Once a frame: in the workstation layouts the explorer is a dock window, open while it is;
+    /// open, it reads the loop's scans, and in the classic layouts it is a floating window here.
     pub(crate) fn tornado_history_window(&mut self, ctx: &egui::Context) {
+        self.take_tornado_card_request(ctx);
+        let docked = self.workstation_chrome();
+        if docked {
+            self.tornado_history.open = self.dock.tornado_history.open;
+        }
         if !self.tornado_history.open {
             return;
         }
         self.tornado_history_step(ctx);
+        // The picked tornado's towns, once asked for: looked up for each new cone, whether or
+        // not the window is in front.
+        let playhead = self.views[self.active]
+            .timeline
+            .current()
+            .and_then(|id| id.date_time());
+        if let Some((key, ring)) = self.tornado_history_towns(playhead) {
+            self.request_towns_in(key, vec![ring], ctx);
+        }
+        if docked {
+            return;
+        }
+        let mut open = true;
+        self.tornado_history_ui(ctx, |view, state, actions| {
+            open = window::show(ctx, view, state, actions);
+        });
+        if !open {
+            self.tornado_history.open = false;
+        }
+    }
+
+    /// The picked tornado's towns lookup, when asked for: its key and the cone it searches.
+    fn tornado_history_towns(
+        &self,
+        playhead: Option<DateTime<Utc>>,
+    ) -> Option<(String, Vec<[f64; 2]>)> {
+        let th = &self.tornado_history;
+        th.projection(playhead)
+            .filter(|(t, _)| th.towns_for.contains(&t.id))
+            .map(|(t, p)| (th.towns_key(t.id, &p), p.cone()))
+    }
+
+    /// Gather what the explorer shows, let `draw` draw it, and do what it asked.
+    pub(crate) fn tornado_history_ui(
+        &mut self,
+        ctx: &egui::Context,
+        draw: impl FnOnce(&window::View<'_>, &mut UiState, &mut Vec<Action>),
+    ) {
         let idx = self.active;
         let wanted = self.tornado_history_wanted();
         let playhead = self.views[idx]
@@ -296,18 +345,7 @@ impl HookEchoApp {
             .iter()
             .map(|m| (m.name.clone(), [m.lon, m.lat]))
             .collect();
-        // The picked tornado's towns, once asked for: looked up for each new cone.
-        let towns_key = self
-            .tornado_history
-            .projection(playhead)
-            .filter(|(t, _)| self.tornado_history.towns_for.contains(&t.id))
-            .map(|(t, p)| {
-                let ring = p.cone();
-                (self.tornado_history.towns_key(t.id, &p), ring)
-            });
-        if let Some((key, ring)) = &towns_key {
-            self.request_towns_in(key.clone(), vec![ring.clone()], ctx);
-        }
+        let towns_key = self.tornado_history_towns(playhead);
         use super::community_targets::TownsState;
         let towns = match towns_key.as_ref().map(|(k, _)| self.towns.state(k)) {
             None => window::Towns::Off,
@@ -345,10 +383,7 @@ impl HookEchoApp {
             markers: &markers,
             towns,
         };
-        let open = window::show(ctx, &view, &mut th.ui, &mut actions);
-        if !open {
-            th.open = false;
-        }
+        draw(&view, &mut th.ui, &mut actions);
         for action in actions {
             self.tornado_history_action(action, ctx);
         }
@@ -394,8 +429,9 @@ impl HookEchoApp {
         ctx.request_repaint();
     }
 
-    /// A click on a Tornado ID marker (or, while the explorer is open, on a drawn tornado) opens
-    /// the explorer on it. True when the click was taken.
+    /// While the explorer is open, a click on a Tornado ID marker or a drawn tornado picks that
+    /// tornado in it. True when the click was taken. (With it closed, a marker's card opens it:
+    /// `detector_markers`' "History & stats".)
     pub(crate) fn tornado_history_click(
         &mut self,
         idx: usize,
@@ -404,6 +440,9 @@ impl HookEchoApp {
         prect: egui::Rect,
         vp: (f32, f32),
     ) -> bool {
+        if !self.tornado_history.open || idx != self.active {
+            return false;
+        }
         let Some(time) = self.views[idx]
             .timeline
             .current()
@@ -423,19 +462,23 @@ impl HookEchoApp {
             .show_tornado_id
             .then_some(self.tornado_shown.as_ref())
             .flatten()
-            .filter(|(name, _, _)| Some(name.as_str()) == volume)
+            // This volume's own verdicts, or ones held over from an earlier volume of this radar
+            // standing in for it (they are what the marker shows).
+            .filter(|(name, _, lineage)| {
+                Some(name.as_str()) == volume
+                    || (lineage.stand_in.is_some()
+                        && lineage.site.is_some()
+                        && lineage.site == self.views[idx].site)
+            })
             .and_then(|(_, ids, _)| ids.iter().find(|t| near(t.lon, t.lat)))
             .map(|t| (t.lon, t.lat));
-        let drawn = (self.tornado_history.open && idx == self.active)
-            .then(|| {
-                self.tornado_history
-                    .tracks
-                    .iter()
-                    .filter_map(|t| t.at(time))
-                    .find(|p| near(p.lon, p.lat))
-                    .map(|p| (p.lon, p.lat))
-            })
-            .flatten();
+        let drawn = self
+            .tornado_history
+            .tracks
+            .iter()
+            .filter_map(|t| t.at(time))
+            .find(|p| near(p.lon, p.lat))
+            .map(|p| (p.lon, p.lat));
         match marker.or(drawn) {
             Some((lon, lat)) => {
                 self.open_tornado_history(Some((time, lon, lat)));
@@ -790,6 +833,53 @@ mod tests {
         // Somewhere empty is not taken.
         assert!(!app.tornado_history_click(0, egui::pos2(5.0, 5.0), cam, prect, vp));
 
+        // In the workstation layouts the explorer is a dock window, open while it is.
+        let docked = app.workstation_chrome();
+        if docked {
+            assert!(app.dock.shown(chrome::DockWin::TornadoHistory));
+        }
+        // Closed, a click on the marker leaves it to the marker's card, whose History & stats
+        // button opens the explorer on that tornado.
+        if docked {
+            app.dock.tornado_history.open = false;
+        }
+        app.tornado_history.open = false;
+        frame(&mut app);
+        assert!(!app.tornado_history.open);
+        assert!(!app.tornado_history_click(0, egui::pos2(sx + 3.0, sy - 2.0), cam, prect, vp));
+        app.tornado_history.ui.selected = None;
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                super::detector_markers::tornado_card_request_id(),
+                Some((
+                    0usize,
+                    super::detector_markers::TornadoCardRequest::History {
+                        lon: p.lon,
+                        lat: p.lat,
+                    },
+                )),
+            )
+        });
+        frame(&mut app);
+        frame(&mut app);
+        assert!(app.tornado_history.open);
+        if docked {
+            assert!(app.dock.shown(chrome::DockWin::TornadoHistory));
+        }
+        assert_eq!(app.tornado_history.selected().map(|t| t.id), Some(id));
+        // Its Log button opens the log at this radar.
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                super::detector_markers::tornado_card_request_id(),
+                Some((0usize, super::detector_markers::TornadoCardRequest::Log)),
+            )
+        });
+        frame(&mut app);
+        assert!(app.tornado_log.open);
+        if docked {
+            assert!(app.dock.tornado_log.open);
+        }
+
         // Back at 20:16: Moore's projection reaches a saved marker ahead of it, and the window
         // lists it.
         app.tornado_history_action(Action::Seek(t2016), &ctx);
@@ -880,5 +970,29 @@ mod tests {
             app.paint_tornado_log(ui.painter(), prect, cam, vp, 0);
         })
         .unwrap();
+
+        // Both windows as a right-hand dock draws them, at their natural width.
+        app.dock.tornado_history.open = true;
+        app.dock.tornado_log.open = true;
+        app.tornado_history.open = true;
+        for (w, name, width) in [
+            (
+                chrome::DockWin::TornadoHistory,
+                "tornado-history-docked.png",
+                560,
+            ),
+            (chrome::DockWin::TornadoLog, "tornado-log-docked.png", 540),
+        ] {
+            gpu.save(&out.join(name), width, 900, |ui| {
+                let ctx = ui.ctx().clone();
+                egui::Frame::NONE
+                    .fill(egui::Color32::from_rgb(24, 27, 32))
+                    .show(ui, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        app.dock_window_for_review(w, ui, &ctx);
+                    });
+            })
+            .unwrap();
+        }
     }
 }

@@ -330,46 +330,55 @@ pub(crate) fn show(
     actions: &mut Vec<Action>,
 ) -> bool {
     let mut open = true;
-    // Last frame's hover is what this frame draws; this frame's is gathered fresh.
-    let hover = state.hover.take();
     egui::Window::new(format!("Tornado ID history \u{b7} {}", view.site))
         .id(egui::Id::new("tornado_history"))
         .open(&mut open)
         .default_size([760.0, 720.0])
         .resizable(true)
-        .show(ctx, |ui| {
-            header(ui, view, state, actions);
-            ui.separator();
-            if view.tracks.is_empty() {
-                ui.add_space(8.0);
-                if view.busy || view.loaded < view.wanted {
-                    ui.weak("Looking for tornadoes in the scans as they load\u{2026}");
-                } else {
-                    ui.weak(
-                        "No Tornado ID verdict in the loaded scans. Read more of the loop, or \
-                         move to a radar near the storm.",
-                    );
-                }
-                return;
-            }
-            track_chips(ui, view, state);
-            let Some(track) = state
-                .selected
-                .and_then(|id| view.tracks.iter().find(|t| t.id == id))
-                .or(view.tracks.first())
-            else {
-                return;
-            };
-            // A pick missing for now (its scans being re-read) is kept, to come back to.
-            state.selected.get_or_insert(track.id);
-            ui.separator();
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    detail(ui, view, state, track, hover, actions);
-                });
-        });
+        .show(ctx, |ui| body(ui, view, state, actions));
     open
+}
+
+/// The explorer's contents, in a floating window ([`show`]) or a dock (`chrome::dock::tornado`).
+pub(crate) fn body(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    state: &mut UiState,
+    actions: &mut Vec<Action>,
+) {
+    // Last frame's hover is what this frame draws; this frame's is gathered fresh.
+    let hover = state.hover.take();
+    header(ui, view, state, actions);
+    ui.separator();
+    if view.tracks.is_empty() {
+        ui.add_space(8.0);
+        if view.busy || view.loaded < view.wanted {
+            ui.weak("Looking for tornadoes in the scans as they load\u{2026}");
+        } else {
+            ui.weak(
+                "No Tornado ID verdict in the loaded scans. Read more of the loop, or \
+                 move to a radar near the storm.",
+            );
+        }
+        return;
+    }
+    track_chips(ui, view, state);
+    let Some(track) = state
+        .selected
+        .and_then(|id| view.tracks.iter().find(|t| t.id == id))
+        .or(view.tracks.first())
+    else {
+        return;
+    };
+    // A pick missing for now (its scans being re-read) is kept, to come back to.
+    state.selected.get_or_insert(track.id);
+    ui.separator();
+    egui::ScrollArea::vertical()
+        .id_salt("tornado_history_detail")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            detail(ui, view, state, track, hover, actions);
+        });
 }
 
 fn header(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState, actions: &mut Vec<Action>) {

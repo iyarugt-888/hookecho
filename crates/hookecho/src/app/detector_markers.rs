@@ -400,6 +400,7 @@ impl HookEchoApp {
             let picked: Option<(f64, f64)> = ctx.data(|d| d.get_temp(pick_id)).flatten();
             let mut set_open: Option<Option<(f64, f64)>> = None;
             let mut set_pick: Option<Option<(f64, f64)>> = None;
+            let mut request: Option<TornadoCardRequest> = None;
             let mut hits = Vec::new();
             let tap = response
                 .clicked()
@@ -729,7 +730,8 @@ impl HookEchoApp {
                             ui.label(format!("Environment: STP {:.1}", s.stp));
                         }
                         ui.weak(format!(
-                            "{} detections tied together. Click or tap to open the web.",
+                            "{} detections tied together. Click or tap to open the web, its \
+                             history and the log.",
                             c.members.len()
                         ));
                         lineage_lines(ui, tornado_lineage, (t.lon, t.lat));
@@ -782,6 +784,51 @@ impl HookEchoApp {
                                         }
                                     },
                                 );
+                            });
+                            // Where it has been: the history explorer on it, and the log.
+                            ui.horizontal_wrapped(|ui| {
+                                let min = egui::vec2(0.0, if touch { 36.0 } else { 0.0 });
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            egui::RichText::new(format!(
+                                                "{} History & stats",
+                                                egui_phosphor::regular::CHART_LINE
+                                            ))
+                                            .size(body),
+                                        )
+                                        .min_size(min),
+                                    )
+                                    .on_hover_text(
+                                        "Follow this tornado through the loop's scans: its \
+                                         stats, events, charts and projected path",
+                                    )
+                                    .clicked()
+                                {
+                                    request = Some(TornadoCardRequest::History {
+                                        lon: t.lon,
+                                        lat: t.lat,
+                                    });
+                                }
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            egui::RichText::new(format!(
+                                                "{} Log",
+                                                egui_phosphor::regular::LIST_BULLETS
+                                            ))
+                                            .size(body),
+                                        )
+                                        .min_size(min),
+                                    )
+                                    .on_hover_text(
+                                        "Every Tornado ID verdict logged at this radar, kept \
+                                         across sessions",
+                                    )
+                                    .clicked()
+                                {
+                                    request = Some(TornadoCardRequest::Log);
+                                }
                             });
                             // Tall with a factor breakdown open: it scrolls inside the map.
                             egui::ScrollArea::vertical()
@@ -919,7 +966,50 @@ impl HookEchoApp {
             if let Some(v) = set_pick {
                 ctx.data_mut(|d| d.insert_temp(pick_id, v));
             }
+            if let Some(r) = request {
+                ctx.data_mut(|d| d.insert_temp(tornado_card_request_id(), Some((idx, r))));
+            }
             ctx.data_mut(|d| d.insert_temp(egui::Id::new(("circulation_hits", idx)), hits));
+        }
+    }
+}
+
+/// What a Tornado ID marker's card asked for, taken by the app on the next frame
+/// ([`HookEchoApp::take_tornado_card_request`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum TornadoCardRequest {
+    /// The history explorer, on the tornado there in the scan shown.
+    History { lon: f64, lat: f64 },
+    /// The Tornado ID log, at the pane's radar.
+    Log,
+}
+
+pub(crate) fn tornado_card_request_id() -> egui::Id {
+    egui::Id::new("tornado_card_request")
+}
+
+impl HookEchoApp {
+    /// Do what a Tornado ID marker's card asked for last frame.
+    pub(crate) fn take_tornado_card_request(&mut self, ctx: &egui::Context) {
+        let Some((idx, request)) = ctx
+            .data_mut(|d| {
+                d.remove_temp::<Option<(usize, TornadoCardRequest)>>(tornado_card_request_id())
+            })
+            .flatten()
+        else {
+            return;
+        };
+        let Some(view) = self.views.get(idx) else {
+            return;
+        };
+        let site = view.site.clone();
+        let time = view.timeline.current().and_then(|f| f.date_time());
+        self.active = idx;
+        match request {
+            TornadoCardRequest::History { lon, lat } => {
+                self.open_tornado_history(time.map(|t| (t, lon, lat)));
+            }
+            TornadoCardRequest::Log => self.open_tornado_log_at(site),
         }
     }
 }
