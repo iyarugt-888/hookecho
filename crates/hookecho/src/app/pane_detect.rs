@@ -120,6 +120,7 @@ impl HookEchoApp {
             let shown = circs.iter().map(|c| c.id.clone()).collect();
             self.tornado_shown = Some((lineage.volume.clone(), shown, lineage.clone()));
             self.tornado_alert(idx, &circs, Some(&lineage));
+            self.log_tornado_verdicts(&lineage, &circs);
             (ids, circs, Some(lineage))
         } else {
             (Vec::new(), Vec::new(), None)

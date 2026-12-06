@@ -110,6 +110,7 @@ mod nearby_radars;
 mod tornado_history;
 mod tornado_history_projection;
 mod tornado_history_window;
+mod tornado_log_window;
 pub(crate) use goto::{goto_link, parse_goto, Goto};
 mod cell_markers;
 mod community_targets;
@@ -1279,6 +1280,10 @@ pub struct HookEchoApp {
     /// With the analysed columns, when the sweeps they and the volume's earlier low-level passes
     /// were measured on were scanned (`detection_lineage`).
     #[allow(clippy::type_complexity)]
+    /// Each volume's fused Tornado ID verdicts once made, by volume name, so a frame shown
+    /// again before its own fused verdict is ready (a light loop frame, a growing live volume)
+    /// shows fused verdicts instead of switching to the original pipeline's.
+    fused_held: LruCache<String, detectors::HeldFused>,
     llsd_cache: Option<(
         (usize, String, usize),
         Vec<wxdata::llsd_analyst::Analysed>,
@@ -1609,6 +1614,8 @@ pub struct HookEchoApp {
     nearby_radar_status: nearby_radars::NearbyRadarStatus,
     /// The Tornado ID history explorer (`app/tornado_history.rs`).
     tornado_history: tornado_history::TornadoHistory,
+    /// The Tornado ID log (`app/tornado_log_window.rs`).
+    tornado_log: tornado_log_window::TornadoLog,
     /// Towns in storms' projected paths, looked up on request (M2.3).
     towns: community_targets::TownsBook,
     terrain: terrain_cache::TerrainCache,
@@ -8261,6 +8268,7 @@ fn feature_in_box(f: &GeoFeature, bx: (f64, f64, f64, f64)) -> bool {
 impl eframe::App for HookEchoApp {
     /// Flush any settings change the one-second dirty-diff throttle hasn't picked up yet.
     fn on_exit(&mut self) {
+        self.save_tornado_log(true);
         // Remember where we were looking, so a relaunch picks up the map where it was left. Only
         // while no explicit startup view is saved — that one is the user's choice, not ours.
         // Written here rather than per-frame: Android's alert service reads this file concurrently.

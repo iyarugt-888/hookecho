@@ -1775,6 +1775,13 @@ impl HookEchoApp {
                 true,
             ),
             (
+                W::TornadoLog,
+                "Tornado ID log…",
+                "Every Tornado ID verdict logged, kept across sessions: tornadoes by radar, \
+                 every verdict, and activity over time",
+                true,
+            ),
+            (
                 W::StormTable,
                 "Storm attributes…",
                 "Every tracked storm in one sortable table \u{2014} hail size, tops, rotation",

@@ -238,6 +238,9 @@ impl HookEchoApp {
                 .map(|f| f.name())
                 .collect();
             th.evidence.retain(|k, _| frames.contains(k.as_str()));
+            if let Some(site) = self.views[idx].site.clone() {
+                self.log_explorer_verdicts(&site);
+            }
         }
 
         // A tornado clicked on the map: pick the track seen nearest there in that scan.

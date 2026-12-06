@@ -49,6 +49,8 @@ pub(crate) enum AppWindow {
     Tropical,
     /// Every Tornado ID through the loop's scans, each under one ID, with its stats and charts.
     TornadoHistory,
+    /// Every fused Tornado ID verdict logged, kept across sessions, grouped into tornadoes.
+    TornadoLog,
 }
 
 /// A step through the analysis: tilt, frame, an hour, product, or play/pause the loop. The keys

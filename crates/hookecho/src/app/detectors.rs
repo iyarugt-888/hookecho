@@ -4,6 +4,57 @@
 
 use super::*;
 
+/// How many volumes' fused verdicts are kept for frames shown again.
+pub(crate) const HELD_FUSED: usize = 96;
+/// How much older (s) the previous volume's fused verdict may be and still stand while a live
+/// volume's own is computed: about two volumes.
+const HOLD_PREVIOUS_S: i64 = 12 * 60;
+
+/// A volume's fused Tornado ID verdicts, kept (see `HookEchoApp::fused_held`).
+#[derive(Debug, Clone)]
+pub(crate) struct HeldFused {
+    pub circulations: Vec<wxdata::tornado_id::Circulation>,
+    pub ids: Vec<wxdata::tornado_id::TornadoId>,
+    pub lineage: wxdata::detection_lineage::DetectionLineage,
+}
+
+/// What stands for a fused volume whose own verdict is not ready: its verdict kept from when it
+/// was last made (`own`), else on a full volume the previous volume's, else nothing; never the
+/// original pipeline's. With why, for the lineage.
+fn held_fused(
+    own: Option<HeldFused>,
+    light: bool,
+    previous: impl FnOnce() -> Option<HeldFused>,
+) -> (Option<HeldFused>, &'static str) {
+    match own {
+        Some(h) if light => (
+            Some(h),
+            "a loop frame carries one tilt: this is the fused verdict made when the whole volume \
+             was read",
+        ),
+        Some(h) => (
+            Some(h),
+            "the fused verdict for this volume is being updated",
+        ),
+        None if light => (
+            None,
+            "a loop frame carries one tilt, and the fused evidence is a column through several; \
+             no fused verdict was kept for this volume",
+        ),
+        None => match previous() {
+            Some(h) => (
+                Some(h),
+                "the fused verdict for this volume is still being computed: the previous \
+                 volume's is shown",
+            ),
+            None => (
+                None,
+                "the fused verdict for this volume is still being computed",
+            ),
+        },
+    }
+}
+
 impl HookEchoApp {
     /// Run the user's scan rules over one volume's detections.
     ///
@@ -237,8 +288,9 @@ impl HookEchoApp {
         wxdata::detection_lineage::DetectionLineage,
     ) {
         use wxdata::detection_lineage::{DetectionLineage, Pipeline};
-        // The fusion's verdict once this volume's columns are ready; until then, and for a light
-        // loop frame (one tilt), the original's, so the markers never blink out.
+        // The fusion's verdict once this volume's columns are ready. Until then, and for a light
+        // loop frame (one tilt), a fused verdict kept for it (or, for a live volume, the previous
+        // one's); never the original pipeline's, which made the markers switch pipelines.
         let fused = self.settings.detectors.tornado_id_source.fused();
         let environment = if fused {
             self.near_storm_hour(idx, ctx)
@@ -266,15 +318,48 @@ impl HookEchoApp {
             stand_in: None,
         };
         match analysed {
-            None => {
-                if fused {
-                    lineage.stand_in = Some(if vol.is_some_and(|v| v.light) {
-                        "a loop frame carries one tilt, and the fused evidence is a column \
-                         through several"
-                    } else {
-                        "the fused verdict for this volume is still being computed"
-                    });
+            // Fused, and this volume's own verdict not ready: never the original pipeline's
+            // markers in its place, which made the markers switch pipelines from frame to frame.
+            None if fused => {
+                let light = vol.is_some_and(|v| v.light);
+                let (name, time) = (lineage.volume.clone(), lineage.volume_time);
+                let site = lineage.site.clone();
+                // This volume's fused verdict from when it was last computed (a loop frame shown
+                // in full earlier, or the live volume before its newest sweep).
+                let own = self.fused_held.get(&name).cloned();
+                // A live volume still arriving: the previous volume's, until its own is ready.
+                let previous = || {
+                    self.fused_held
+                        .iter()
+                        .filter(|(_, h)| h.lineage.site == site)
+                        .filter_map(|(_, h)| {
+                            let (t, now) = (h.lineage.volume_time?, time?);
+                            let age = (now - t).num_seconds();
+                            (age > 0 && age <= HOLD_PREVIOUS_S).then_some((t, h))
+                        })
+                        .max_by_key(|(t, _)| *t)
+                        .map(|(_, h)| h.clone())
+                };
+                let (held, why) = held_fused(own, light, previous);
+                match held {
+                    Some(h) => {
+                        let mut l = h.lineage.clone();
+                        l.stand_in = Some(why);
+                        if merged {
+                            (Vec::new(), h.circulations, l)
+                        } else {
+                            (h.ids, Vec::new(), l)
+                        }
+                    }
+                    None => {
+                        lineage.pipeline = Pipeline::Fused;
+                        lineage.algorithms = wxdata::detection_lineage::fused_algorithms();
+                        lineage.stand_in = Some(why);
+                        (Vec::new(), Vec::new(), lineage)
+                    }
                 }
+            }
+            None => {
                 if merged {
                     (
                         Vec::new(),
@@ -310,6 +395,14 @@ impl HookEchoApp {
                         lineage.counted_passes =
                             counted_passes(p, &analysed, c.iter().map(|c| (c.id.lon, c.id.lat)));
                     }
+                    self.fused_held.put(
+                        lineage.volume.clone(),
+                        HeldFused {
+                            circulations: c.clone(),
+                            ids: c.iter().map(|c| c.id.clone()).collect(),
+                            lineage: lineage.clone(),
+                        },
+                    );
                     (Vec::new(), c, lineage)
                 } else {
                     let mut ids = wxdata::llsd_analyst::identify_with(&analysed, confirm, options);
@@ -1373,4 +1466,54 @@ fn counted_passes(
     })
     .filter(|v| !v.passes.is_empty())
     .collect()
+}
+
+#[cfg(test)]
+mod held_fused_tests {
+    use super::{held_fused, HeldFused};
+    use wxdata::detection_lineage::{DetectionLineage, Pipeline};
+
+    fn held(volume: &str) -> HeldFused {
+        HeldFused {
+            circulations: Vec::new(),
+            ids: Vec::new(),
+            lineage: DetectionLineage {
+                pipeline: Pipeline::Fused,
+                algorithms: wxdata::detection_lineage::fused_algorithms(),
+                site: Some("KTLX".into()),
+                volume: volume.into(),
+                volume_time: None,
+                inputs: None,
+                debris_inputs: None,
+                earlier_passes: Vec::new(),
+                counted_passes: Vec::new(),
+                stand_in: None,
+            },
+        }
+    }
+
+    /// Fused never gives way to the original pipeline: a frame shows its own kept fused verdict,
+    /// a live volume the previous volume's, and a loop frame never read whole shows none.
+    #[test]
+    fn a_fused_frame_without_its_verdict_shows_a_kept_fused_one_or_none() {
+        let (h, why) = held_fused(Some(held("A")), true, || Some(held("B")));
+        assert_eq!(h.unwrap().lineage.volume, "A");
+        assert!(why.contains("loop frame"));
+        let (h, _) = held_fused(Some(held("A")), false, || None);
+        assert_eq!(h.unwrap().lineage.volume, "A");
+        let (h, why) = held_fused(None, false, || Some(held("B")));
+        assert_eq!(h.unwrap().lineage.volume, "B");
+        assert!(why.contains("previous volume"));
+        let (h, why) = held_fused(None, false, || None);
+        assert!(h.is_none() && why.contains("still being computed"));
+        // A loop frame does not borrow another volume's: its markers would be in the wrong place.
+        let (h, _) = held_fused(None, true, || Some(held("B")));
+        assert!(h.is_none());
+        // Every result is fused.
+        for (own, light) in [(Some(held("A")), true), (None, false)] {
+            if let (Some(h), _) = held_fused(own, light, || Some(held("B"))) {
+                assert_eq!(h.lineage.pipeline, Pipeline::Fused);
+            }
+        }
+    }
 }

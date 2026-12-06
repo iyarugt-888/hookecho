@@ -161,6 +161,8 @@ pub mod theme;
 pub mod tiles;
 pub mod timefmt;
 pub mod tornado_history;
+pub mod tornado_events;
+pub mod tornado_log;
 pub mod tornado_projection;
 pub mod timeline;
 pub mod tray;

@@ -56,7 +56,8 @@ pub struct DetectionLineage {
     /// low-level passes its track's count was made on, across volumes, oldest first
     /// ([`crate::llsd_analyst::PassConfirmation::counted_at`]). Empty for the original pipeline.
     pub counted_passes: Vec<VerdictPasses>,
-    /// Why the original pipeline stands in for the fused one, when it does.
+    /// Why these are not this volume's own verdicts from its selected pipeline, when they are not:
+    /// a fused verdict kept from earlier stands in, or none does.
     pub stand_in: Option<&'static str>,
 }
 

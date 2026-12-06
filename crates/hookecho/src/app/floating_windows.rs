@@ -892,6 +892,7 @@ impl HookEchoApp {
         }
         self.feature_track_window(ctx);
         self.tornado_history_window(ctx);
+        self.tornado_log_window(ctx);
         self.field_series_window(ctx);
         if let Some(popup) = &self.suitability_popup {
             let current_site = self.views[self.active].site.clone();

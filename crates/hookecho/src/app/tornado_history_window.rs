@@ -179,6 +179,39 @@ pub(crate) struct UiState {
     /// A scan picked in the table to go to and centre on.
     pending_center: Option<(DateTime<Utc>, f64, f64)>,
     pub(super) path: super::tornado_history_projection::PathView,
+    /// Which part of the picked tornado is shown.
+    tab: DetailTab,
+}
+
+/// The picked tornado's tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum DetailTab {
+    #[default]
+    Overview,
+    Events,
+    Path,
+    Charts,
+    Scans,
+}
+
+impl DetailTab {
+    const ALL: [DetailTab; 5] = [
+        DetailTab::Overview,
+        DetailTab::Events,
+        DetailTab::Path,
+        DetailTab::Charts,
+        DetailTab::Scans,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            DetailTab::Overview => "Overview",
+            DetailTab::Events => "Events",
+            DetailTab::Path => "Projected path",
+            DetailTab::Charts => "Charts",
+            DetailTab::Scans => "Every scan",
+        }
+    }
 }
 
 impl Default for UiState {
@@ -199,6 +232,7 @@ impl Default for UiState {
             sort: (Column::Time, false),
             pending_center: None,
             path: Default::default(),
+            tab: DetailTab::default(),
         }
     }
 }
@@ -621,14 +655,6 @@ fn detail(
         }
     });
 
-    stat_cards(ui, view, track, &s, &mut picks);
-    ui.add_space(6.0);
-    verdict_time(ui, track, &s, &mut picks);
-
-    // The projected path, its arrivals and how good its projections have been.
-    ui.add_space(8.0);
-    super::tornado_history_projection::section(ui, view, state, track, hover, &mut picks, actions);
-
     // Every time plot shares one axis: the zoom, else the track's scans (all the tornadoes' when
     // comparing), padded half a scan each side.
     let others: Vec<&Track> = if state.compare {
@@ -658,7 +684,72 @@ fn detail(
         hover,
     };
 
-    ui.add_space(8.0);
+    let events = crate::tornado_events::events(track);
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        for tab in DetailTab::ALL {
+            let label = match tab {
+                DetailTab::Events => format!("{} ({})", tab.label(), events.len()),
+                DetailTab::Scans => format!("{} ({})", tab.label(), track.points.len()),
+                _ => tab.label().to_owned(),
+            };
+            if ui.selectable_label(state.tab == tab, label).clicked() {
+                state.tab = tab;
+            }
+        }
+    });
+    ui.separator();
+    match state.tab {
+        DetailTab::Overview => {
+            stat_cards(ui, view, track, &s, &mut picks);
+            ui.add_space(6.0);
+            verdict_time(ui, track, &s, &mut picks);
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("LATEST EVENTS").small().strong().weak());
+                if ui.small_button("All events \u{2192}").clicked() {
+                    state.tab = DetailTab::Events;
+                }
+            });
+            let from = events.len().saturating_sub(4);
+            event_list(ui, view, &events[from..], &mut picks, actions);
+        }
+        DetailTab::Events => {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("What changed, scan by scan. Click one to go to that scan; Centre also moves the map.");
+                if ui.small_button("Copy").on_hover_text("The events as text").clicked() {
+                    let tz = view.tz;
+                    let text = crate::tornado_events::text(
+                        track,
+                        &events,
+                        |t| crate::timefmt::fmt_date_clock(t, tz),
+                        speed,
+                    );
+                    actions.push(Action::Copy(text));
+                }
+            });
+            event_list(ui, view, &events, &mut picks, actions);
+        }
+        DetailTab::Path => {
+            // The projected path, its arrivals and how good its projections have been.
+            super::tornado_history_projection::section(
+                ui, view, state, track, hover, &mut picks, actions,
+            );
+        }
+        DetailTab::Charts => charts_tab(ui, &plot, state, &mut picks),
+        DetailTab::Scans => scan_table(ui, &plot, state, &mut picks),
+    }
+
+    state.hover = picks.hovered;
+    if let Some((t, lon, lat)) = state.pending_center.take() {
+        actions.push(Action::Center(t, lon, lat));
+    } else if let Some(t) = picks.clicked {
+        actions.push(Action::Seek(t));
+    }
+}
+
+/// The time charts, the tier strip and the relationship plot.
+fn charts_tab(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &mut Picks) {
     ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new("OVER TIME").small().strong().weak());
         ui.checkbox(&mut state.compare, "Compare all tornadoes")
@@ -673,7 +764,7 @@ fn detail(
             ui.weak("drag across a chart to zoom in; double-click to zoom out");
         }
     });
-    tier_strip(ui, &plot, state, &mut picks);
+    tier_strip(ui, plot, state, picks);
     ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new("CHARTS").small().strong().weak());
         for m in Metric::ALL {
@@ -691,24 +782,70 @@ fn detail(
         }
     });
     for m in state.shown.clone() {
-        chart(ui, &plot, m, state, &mut picks);
+        chart(ui, plot, m, state, picks);
     }
 
     ui.add_space(8.0);
-    scatter(ui, &plot, state, &mut picks);
+    scatter(ui, plot, state, picks);
+}
 
-    ui.add_space(8.0);
-    egui::CollapsingHeader::new(format!("Every scan ({})", track.points.len()))
-        .id_salt(("tornado_scans", track.id))
-        .default_open(false)
-        .show(ui, |ui| scan_table(ui, &plot, state, &mut picks));
-
-    state.hover = picks.hovered;
-    if let Some((t, lon, lat)) = state.pending_center.take() {
-        actions.push(Action::Center(t, lon, lat));
-    } else if let Some(t) = picks.clicked {
-        actions.push(Action::Seek(t));
+/// Events, one row each: a click goes to that scan, hovering marks it on every chart.
+fn event_list(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    events: &[crate::tornado_events::Event],
+    picks: &mut Picks,
+    actions: &mut Vec<Action>,
+) {
+    if events.is_empty() {
+        ui.weak("Nothing yet.");
+        return;
     }
+    let speed = |ms: f32| {
+        if view.metric_units {
+            format!("{:.0} km/h", ms * 3.6)
+        } else {
+            format!("{:.0} kt", ms * KT)
+        }
+    };
+    egui::Grid::new(("tornado_events", events.len(), events[0].time))
+        .striped(true)
+        .num_columns(4)
+        .spacing([10.0, 3.0])
+        .show(ui, |ui| {
+            for e in events {
+                let on_map = view.playhead == Some(e.time);
+                let when = crate::timefmt::fmt_clock(e.time, view.tz, false);
+                let r = ui.selectable_label(on_map, when);
+                if r.clicked() {
+                    picks.clicked = Some(e.time);
+                }
+                let mark = match e.kind.direction() {
+                    1 => "\u{25b2}",
+                    -1 => "\u{25bc}",
+                    _ => "\u{25cf}",
+                };
+                let colour = match e.kind {
+                    crate::tornado_events::Kind::Gap(_) => Color32::from_rgb(230, 170, 80),
+                    k => k
+                        .tier()
+                        .map_or(ui.visuals().weak_text_color(), |t| ink(Some(t))),
+                };
+                ui.colored_label(colour, mark);
+                let text = ui.label(e.kind.text(speed));
+                if r.hovered() || text.hovered() {
+                    picks.hovered = Some(e.time);
+                }
+                if ui
+                    .small_button("Centre")
+                    .on_hover_text("Go to this scan and centre the map where it was")
+                    .clicked()
+                {
+                    actions.push(Action::Center(e.time, e.lon, e.lat));
+                }
+                ui.end_row();
+            }
+        });
 }
 
 /// The numbers, as cards. A card about a moment takes the map to that scan when clicked.
@@ -1913,13 +2050,23 @@ mod review {
         let track = tracks.first().unwrap();
         state.selected = Some(track.id);
         let hover = "2013-05-20T20:08:11Z".parse().ok();
-        gpu.save(&root.join("tornado-history-detail.png"), 780, 3300, |ui| {
-            let mut actions = Vec::new();
-            egui::Frame::window(ui.style()).show(ui, |ui| {
-                ui.set_width(760.0);
-                detail(ui, &view, &mut state, track, hover, &mut actions);
-            });
-        })
-        .unwrap();
+        for (tab, h) in [
+            (DetailTab::Overview, 1100),
+            (DetailTab::Events, 900),
+            (DetailTab::Path, 1300),
+            (DetailTab::Charts, 2300),
+            (DetailTab::Scans, 900),
+        ] {
+            state.tab = tab;
+            let name = format!("tornado-history-{}.png", format!("{tab:?}").to_lowercase());
+            gpu.save(&root.join(name), 780, h, |ui| {
+                let mut actions = Vec::new();
+                egui::Frame::window(ui.style()).show(ui, |ui| {
+                    ui.set_width(760.0);
+                    detail(ui, &view, &mut state, track, hover, &mut actions);
+                });
+            })
+            .unwrap();
+        }
     }
 }
