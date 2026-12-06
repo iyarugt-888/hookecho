@@ -1268,11 +1268,11 @@ fn verdict_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], actions: 
         .show(ui, |ui| {
             egui::Grid::new("tlog_verdict_grid")
                 .striped(true)
-                .num_columns(8)
+                .num_columns(9)
                 .spacing([12.0, 3.0])
                 .show(ui, |ui| {
                     for h in [
-                        "Scan", "Radar", "Tier", "Score", "Vrot", "Min CC", "Where", "",
+                        "Scan", "Radar", "Tier", "Score", "Vrot", "Min CC", "Where", "Source", "",
                     ] {
                         ui.strong(h);
                     }
@@ -1287,12 +1287,15 @@ fn verdict_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], actions: 
                                 .map_or("\u{2014}".into(), |v| speed(v, view.metric)),
                         );
                         ui.label(e.min_cc.map_or("\u{2014}".into(), |v| format!("{v:.2}")));
-                        ui.label(format!("{:.3}, {:.3}", e.lat, e.lon))
-                            .on_hover_text(if e.live() {
-                                "Logged live"
-                            } else {
-                                "Read back from the archive"
-                            });
+                        ui.label(format!("{:.3}, {:.3}", e.lat, e.lon));
+                        if e.live() {
+                            ui.label("live")
+                                .on_hover_text("Logged while the scan was current");
+                        } else {
+                            ui.weak("archive").on_hover_text(
+                                "Read back later, by the history explorer or from an older scan",
+                            );
+                        }
                         if ui
                             .small_button("Go")
                             .on_hover_text(
