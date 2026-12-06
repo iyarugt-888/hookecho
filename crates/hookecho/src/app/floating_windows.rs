@@ -958,11 +958,14 @@ impl HookEchoApp {
         }
         // The workstation reads the bulletin in its Alerts window (`chrome/dock/alerts.rs`).
         let workstation = self.workstation_chrome();
+        self.annotate_nearby_radars(ctx);
         if let Some(popup) = self.warning_popup.as_mut().filter(|_| !workstation) {
             if !ui::warning_window::show(ctx, popup, &mut self.popovers, &self.impacts.by_id) {
                 self.warning_popup = None;
             }
         }
+        // A radar picked in either the floating bulletin or the dock's (drawn earlier).
+        self.apply_nearby_radar_pick();
         let tz = self.active_tz();
         if self.show_sensors
             && !ui::sensor_window::show(ctx, self.sensor_data.as_ref(), tz, &mut self.drawer)

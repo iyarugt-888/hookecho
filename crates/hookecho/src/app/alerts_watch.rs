@@ -456,20 +456,13 @@ impl HookEchoApp {
         let cards: Vec<ui::warning_window::WarnCard> = self
             .active_alert_features()
             .iter()
-            .filter_map(|f| f.alert.as_ref().map(|a| (a, f.stroke)))
+            .filter_map(|f| f.alert.as_ref().map(|a| (a, f)))
             .filter(|(a, _)| a.id == id && seen.insert(a.id.clone()))
-            .map(|(a, color)| ui::warning_window::WarnCard {
-                info: a.clone(),
-                color,
-            })
+            .map(|(a, f)| ui::warning_window::WarnCard::new(a.clone(), f.stroke, f))
             .collect();
         if !cards.is_empty() {
             self.detail = None;
-            self.warning_popup = Some(ui::warning_window::WarningPopup {
-                cards,
-                selected: Some(0),
-                at: self.alerts_at(),
-            });
+            self.warning_popup = Some(ui::warning_window::WarningPopup::new(cards, self.alerts_at()));
         }
     }
 

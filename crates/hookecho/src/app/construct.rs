@@ -463,6 +463,7 @@ impl HookEchoApp {
             maps_rect: egui::Rect::NOTHING,
             warning_popup: None,
             impacts: Default::default(),
+            nearby_radar_status: Default::default(),
             towns: Default::default(),
             terrain: Default::default(),
             detail_impact: None,

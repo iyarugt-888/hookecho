@@ -106,6 +106,7 @@ mod xsection_fuse;
 mod field_series;
 mod self_update_ui;
 mod spatial_groups;
+mod nearby_radars;
 pub(crate) use goto::{goto_link, parse_goto, Goto};
 mod cell_markers;
 mod community_targets;
@@ -1601,6 +1602,8 @@ pub struct HookEchoApp {
     warning_popup: Option<ui::warning_window::WarningPopup>,
     /// People, homes and towns inside open alerts (Census), by alert id.
     impacts: impact::ImpactBook,
+    /// NWS station status for the radars nearest an open warning (`app/nearby_radars.rs`).
+    nearby_radar_status: nearby_radars::NearbyRadarStatus,
     /// Towns in storms' projected paths, looked up on request (M2.3).
     towns: community_targets::TownsBook,
     terrain: terrain_cache::TerrainCache,

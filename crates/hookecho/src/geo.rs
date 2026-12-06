@@ -144,6 +144,35 @@ pub fn nearest_site_id(lon: f64, lat: f64) -> Option<String> {
     wxdata::sites::nearest_site(lat as f32, lon as f32).map(|s| s.id.to_string())
 }
 
+/// Up to `n` radars of any network that can see `[lon, lat]`, nearest first, as
+/// `(site, km, bearing from the point to the site)`. A site counts when the point lies inside its
+/// nominal range, which bounds the list, not beam coverage or whether the feed is up.
+pub fn nearest_sites(
+    lon: f64,
+    lat: f64,
+    n: usize,
+) -> Vec<(&'static wxdata::sites::SiteEntry, f64, f64)> {
+    use wxdata::sites::Network;
+    if !lon.is_finite() || !lat.is_finite() {
+        return Vec::new();
+    }
+    let mut near: Vec<_> = wxdata::sites::all()
+        .filter_map(|site| {
+            let (km, bearing) =
+                great_circle([lon, lat], [site.longitude as f64, site.latitude as f64]);
+            let range = match wxdata::sites::network(site.id) {
+                Network::Nexrad => 460.0,
+                Network::Tdwr => 90.0,
+                Network::Dwd | Network::Opera => 250.0,
+            };
+            (km <= range).then_some((site, km, bearing))
+        })
+        .collect();
+    near.sort_by(|a, b| a.1.total_cmp(&b.1));
+    near.truncate(n);
+    near
+}
+
 /// 16-point compass label for a bearing in degrees. Lives here rather than beside any one caller
 /// because the widget caption, the status report and the spoken scripts all want the same words.
 pub fn compass(deg: f32) -> &'static str {
@@ -156,6 +185,22 @@ pub fn compass(deg: f32) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nearest_sites_lists_the_closest_radars_first_and_none_at_sea() {
+        // Moore, OK: KTLX is ~15 km away; Twin Lakes and Norman's TDWR are the obvious others.
+        let near = super::nearest_sites(-97.49, 35.34, 3);
+        assert_eq!(near.len(), 3);
+        assert!(near.windows(2).all(|w| w[0].1 <= w[1].1));
+        assert!(
+            near.iter().any(|(s, _, _)| s.id == "KTLX"),
+            "{:?}",
+            near.iter().map(|(s, _, _)| s.id).collect::<Vec<_>>()
+        );
+        // Mid-Pacific: nothing in range.
+        assert!(super::nearest_sites(-150.0, 10.0, 3).is_empty());
+        assert!(super::nearest_sites(f64::NAN, 35.0, 3).is_empty());
+    }
+
     #[test]
     fn a_bearing_points_back_to_where_destination_point_went() {
         let start = [-97.28, 35.33];

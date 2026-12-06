@@ -448,6 +448,39 @@ fn bulletin(
             },
         );
     }
+    {
+        let ink = crate::ui::warning_window::RadarInk {
+            text: t.text,
+            dim: t.text_faint,
+            hover: t.field_hi,
+            accent: t.accent,
+            recent: t.live,
+            delayed: t.warn,
+            down: t.danger,
+        };
+        let n = card.radars.len().to_string();
+        let picked = ws::fold_section(
+            ui,
+            t,
+            "bulletin_radars",
+            "Nearest radars",
+            Some(&n),
+            true,
+            |ui| {
+                crate::ui::warning_window::nearby_radars(
+                    ui,
+                    &card.radars,
+                    p.active_site.as_deref(),
+                    p.metric,
+                    &ink,
+                )
+            },
+        )
+        .flatten();
+        if let Some(id) = picked {
+            p.pick_site = Some(id.to_string());
+        }
+    }
     ws::fold_section(ui, t, "bulletin_text", "Bulletin", None, true, |ui| {
         ui.add(egui::Label::new(ws::mono(a.description.trim(), 11.0, t.text_dim)).wrap());
         if !a.instruction.trim().is_empty() {

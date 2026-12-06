@@ -97,6 +97,7 @@ pub mod placefile;
 pub mod probsevere;
 pub mod projection;
 pub mod provider_topology;
+pub mod radar_status;
 pub mod raob;
 pub mod recon;
 pub mod regionstats;

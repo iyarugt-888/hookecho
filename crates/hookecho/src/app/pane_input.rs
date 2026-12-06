@@ -81,6 +81,18 @@ impl HookEchoApp {
             .last_gesture_end
             .is_some_and(|t| t.elapsed().as_millis() < 150);
         let quiet = gesture.is_none() && !gesture_tail;
+        // Double-click zooms one level in on the clicked point, as every web map does (from
+        // upstream HookEcho). Only with the default tool: the others spend clicks on their own work.
+        if quiet
+            && self.tool == MapTool::Interrogate
+            && response.double_clicked_by(egui::PointerButton::Primary)
+        {
+            if let Some(pos) = response.interact_pointer_pos() {
+                self.active = idx;
+                let cursor = (pos.x - prect.left(), pos.y - prect.top());
+                self.views[idx].camera.zoom_at(1.0, cursor, vp);
+            }
+        }
         // Watch-zone tool: a double-click (or Enter) closes the ring being clicked out.
         if self.tool == MapTool::AlertZone
             && self.zone_pts.len() >= 3

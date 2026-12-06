@@ -548,11 +548,10 @@ impl HookEchoApp {
                                 let mut seen = std::collections::HashSet::new();
                                 let mut cards: Vec<ui::warning_window::WarnCard> = hits
                                     .iter()
-                                    .filter_map(|f| f.alert.as_ref().map(|a| (a, f.stroke)))
+                                    .filter_map(|f| f.alert.as_ref().map(|a| (a, *f)))
                                     .filter(|(a, _)| seen.insert(a.id.clone()))
-                                    .map(|(a, color)| ui::warning_window::WarnCard {
-                                        info: a.clone(),
-                                        color,
+                                    .map(|(a, f)| {
+                                        ui::warning_window::WarnCard::new(a.clone(), f.stroke, f)
                                     })
                                     .collect();
                                 // The bulletin that opens is the one that matters most where
@@ -597,11 +596,10 @@ impl HookEchoApp {
                                     self.gate_popup = None;
                                     // Open straight to the full bulletin of the top alert; the
                                     // Back button reveals the stack when polygons overlap.
-                                    self.warning_popup = Some(ui::warning_window::WarningPopup {
+                                    self.warning_popup = Some(ui::warning_window::WarningPopup::new(
                                         cards,
-                                        selected: Some(0),
-                                        at: self.alerts_at(),
-                                    });
+                                        self.alerts_at(),
+                                    ));
                                 } else if let Some(f) = hits.first().map(|f| (*f).clone()) {
                                     let zoom = self.views[self.active].camera.zoom;
                                     if let Some((layer, src)) =
