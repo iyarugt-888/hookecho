@@ -7520,6 +7520,7 @@ dependencies = [
  "log",
  "lru",
  "nexrad-data",
+ "nexrad-decode",
  "nexrad-level3",
  "nexrad-model",
  "percent-encoding",

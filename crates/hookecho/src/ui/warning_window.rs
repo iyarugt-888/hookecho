@@ -15,7 +15,7 @@ pub struct WarnCard {
 }
 
 /// How many nearby radars a bulletin offers.
-const NEARBY_RADARS: usize = 3;
+const NEARBY_RADARS: usize = 4;
 
 impl WarnCard {
     /// A card for `feature`'s alert, with the radars nearest the middle of its polygon.
@@ -43,6 +43,11 @@ pub struct NearbyRadar {
     /// NWS station status, filled in by the app while the bulletin is open; `None` until a
     /// report arrives, and for networks the NWS does not report.
     pub status: Option<wxdata::radar_status::Availability>,
+    /// When it last swept its lowest tilt, filled in by the app for a live warning; `None` until
+    /// known, and for radars that publish no real-time Level II.
+    pub low_scan: Option<wxdata::low_scan::LowScan>,
+    /// Whether that sweep is the newest among the warning's radars, by a minute or more.
+    pub newest_low: bool,
 }
 
 impl NearbyRadar {
@@ -59,6 +64,8 @@ impl NearbyRadar {
                 km,
                 bearing,
                 status: None,
+                low_scan: None,
+                newest_low: false,
             })
             .collect()
     }
@@ -90,13 +97,52 @@ impl RadarInk {
     }
 }
 
-/// The nearby radars as clickable rows: a status dot, the id and place, and how far and which way
-/// it sits from the warning. Returns the id of a radar that was clicked.
+/// Mark the radar whose low tilt is the freshest, when it is a minute or more ahead of the next:
+/// the one to switch to for the newest look near the ground, however far it is.
+pub(crate) fn mark_newest_low(radars: &mut [NearbyRadar]) {
+    let mut times: Vec<(chrono::DateTime<chrono::Utc>, usize)> = radars
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| r.low_scan.map(|l| (l.time, i)))
+        .collect();
+    times.sort_by_key(|t| std::cmp::Reverse(t.0));
+    let newest = match times.as_slice() {
+        [a, b, ..] if a.0 - b.0 >= chrono::Duration::seconds(60) => Some(a.1),
+        _ => None,
+    };
+    for (i, r) in radars.iter_mut().enumerate() {
+        r.newest_low = Some(i) == newest;
+    }
+}
+
+/// "0.5° 17:48Z · 3 min ago", with "newest ·" first when it is the freshest low look and
+/// "scanning" while the sweep is still coming in.
+fn low_scan_text(r: &NearbyRadar, tz: Option<wxdata::tz::Tz>) -> Option<String> {
+    let l = r.low_scan?;
+    let mins = (chrono::Utc::now() - l.time).num_minutes().max(0);
+    let age = if mins == 0 {
+        "just now".to_string()
+    } else {
+        format!("{mins} min ago")
+    };
+    Some(format!(
+        "{}{:.1}\u{b0} {} \u{b7} {age}{}",
+        if r.newest_low { "newest \u{b7} " } else { "" },
+        l.elevation_deg,
+        crate::timefmt::fmt_clock(l.time, tz, true),
+        if l.complete { "" } else { " \u{b7} scanning" }
+    ))
+}
+
+/// The nearby radars as clickable rows: a status dot, the id and place, how far and which way it
+/// sits from the warning, and when it last swept its lowest tilt (the station status where that is
+/// not known). Returns the id of a radar that was clicked.
 pub(crate) fn nearby_radars(
     ui: &mut egui::Ui,
     radars: &[NearbyRadar],
     active: Option<&str>,
     metric: bool,
+    tz: Option<wxdata::tz::Tz>,
     ink: &RadarInk,
 ) -> Option<&'static str> {
     use wxdata::radar_status::Availability;
@@ -116,7 +162,27 @@ pub(crate) fn nearby_radars(
         };
         let (rect, resp) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::click());
-        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let low = low_scan_text(r, tz);
+        let mut hover = state.to_string();
+        if let Some(l) = r.low_scan {
+            hover.push_str(&format!(
+                ". Lowest tilt ({:.1}\u{b0}) last swept starting {}{}{}.",
+                l.elevation_deg,
+                crate::timefmt::fmt_clock(l.time, tz, true),
+                if l.supplemental {
+                    ", a mid-volume SAILS sweep"
+                } else {
+                    ""
+                },
+                if l.complete { "" } else { ", still coming in" }
+            ));
+            if r.newest_low {
+                hover.push_str(" The newest low-level look at this warning of the radars here.");
+            }
+        }
+        let resp = resp
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(hover);
         let where_ = format!(
             "{} {}",
             crate::geo::fmt_distance(r.km, metric, 0),
@@ -126,7 +192,14 @@ pub(crate) fn nearby_radars(
             egui::WidgetInfo::labeled(
                 egui::WidgetType::Button,
                 true,
-                format!("{} {}, {where_}, {state}", r.id, r.name),
+                format!(
+                    "{} {}, {where_}, {state}{}",
+                    r.id,
+                    r.name,
+                    low.as_deref()
+                        .map(|l| format!(", lowest tilt {l}"))
+                        .unwrap_or_default()
+                ),
             )
         });
         let p = ui.painter();
@@ -169,12 +242,17 @@ pub(crate) fn nearby_radars(
             egui::FontId::monospace(11.5),
             ink.text,
         );
+        let (bottom, colour) = match &low {
+            Some(l) if r.newest_low => (l.clone(), ink.recent),
+            Some(l) => (l.clone(), ink.dim),
+            None => (state.to_string(), dot),
+        };
         p.text(
             egui::pos2(rect.right() - 6.0, rect.bottom() - 3.0),
             egui::Align2::RIGHT_BOTTOM,
-            state,
+            bottom,
             egui::FontId::proportional(10.5),
-            dot,
+            colour,
         );
         if resp.clicked() && !viewing {
             picked = Some(r.id);
@@ -196,6 +274,8 @@ pub struct WarningPopup {
     pub metric: bool,
     /// A nearby radar the user clicked, for the app to switch the active pane to.
     pub pick_site: Option<String>,
+    /// The time zone clock times are written in, set by the app each frame.
+    pub tz: Option<wxdata::tz::Tz>,
 }
 
 impl WarningPopup {
@@ -207,6 +287,7 @@ impl WarningPopup {
             active_site: None,
             metric: false,
             pick_site: None,
+            tz: None,
         }
     }
 }
@@ -235,6 +316,7 @@ pub(crate) fn show(
                     (
                         popup.active_site.as_deref(),
                         popup.metric,
+                        popup.tz,
                         &mut popup.pick_site,
                     ),
                 )
@@ -302,7 +384,12 @@ fn detail_view(
     selected: &mut Option<usize>,
     at: Option<chrono::DateTime<chrono::Utc>>,
     impact_state: Option<&ImpactState>,
-    (active_site, metric, pick_site): (Option<&str>, bool, &mut Option<String>),
+    (active_site, metric, tz, pick_site): (
+        Option<&str>,
+        bool,
+        Option<wxdata::tz::Tz>,
+        &mut Option<String>,
+    ),
 ) {
     let a = &card.info;
     ui.horizontal(|ui| {
@@ -367,7 +454,7 @@ fn detail_view(
 
     theme::section(ui, "Nearest Radars", |ui| {
         let ink = RadarInk::from_visuals(ui.visuals());
-        if let Some(id) = nearby_radars(ui, &card.radars, active_site, metric, &ink) {
+        if let Some(id) = nearby_radars(ui, &card.radars, active_site, metric, tz, &ink) {
             *pick_site = Some(id.to_string());
         }
     });
@@ -431,7 +518,7 @@ mod tests {
                     .show(&ctx, |ui| {
                         ui.set_width(380.0);
                         let ink = RadarInk::from_visuals(ui.visuals());
-                        picked = nearby_radars(ui, radars, Some("KTLX"), false, &ink);
+                        picked = nearby_radars(ui, radars, Some("KTLX"), false, None, &ink);
                     });
             },
         );
@@ -482,7 +569,10 @@ mod tests {
         assert!(text.contains("Status unknown"), "{text}");
 
         // Click the second row (rows are 34 px tall, stacked from the top with egui's spacing).
-        let at = egui::pos2(100.0, 34.0 + ctx.global_style().spacing.item_spacing.y + 17.0);
+        let at = egui::pos2(
+            100.0,
+            34.0 + ctx.global_style().spacing.item_spacing.y + 17.0,
+        );
         let press = |pressed| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
@@ -494,5 +584,64 @@ mod tests {
         let (picked, _) = run(&ctx, vec![press(false)], &radars);
         assert_eq!(picked, Some(radars[1].id));
         assert_ne!(picked, Some("KTLX"));
+    }
+
+    #[test]
+    fn each_radar_shows_its_newest_low_tilt_and_the_freshest_is_marked() {
+        let mut radars = NearbyRadar::around(-97.5, 35.35);
+        radars.sort_by_key(|r| r.id != "KTLX");
+        let now = chrono::Utc::now();
+        let low = |mins: i64, complete: bool| wxdata::low_scan::LowScan {
+            time: now - chrono::Duration::minutes(mins),
+            elevation_deg: 0.48,
+            complete,
+            supplemental: true,
+        };
+        // KTLX (nearest) last swept low 6 minutes ago; the second radar 1 minute ago, still
+        // scanning; the third is unknown.
+        radars[0].low_scan = Some(low(6, true));
+        radars[1].low_scan = Some(low(1, false));
+        mark_newest_low(&mut radars);
+        assert!(!radars[0].newest_low && radars[1].newest_low);
+        let ctx = egui::Context::default();
+        run(&ctx, Vec::new(), &radars);
+        let (_, text) = run(&ctx, Vec::new(), &radars);
+        assert!(text.contains("0.5\u{b0}"), "{text}");
+        assert!(text.contains("6 min ago"), "{text}");
+        assert!(text.contains("newest \u{b7} 0.5\u{b0}"), "{text}");
+        assert!(text.contains("scanning"), "{text}");
+        assert!(text.contains("Status unknown"), "{text}");
+        // Within a minute of each other, neither is singled out.
+        radars[0].low_scan = Some(low(1, true));
+        mark_newest_low(&mut radars);
+        assert!(radars.iter().all(|r| !r.newest_low));
+    }
+
+    /// The rows with each radar's real newest low tilt, live from the chunk bucket, rendered into
+    /// `target/ui-review/nearby-radars-low-scans.png`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "network + GPU: the live NEXRAD chunk bucket"]
+    fn gpu_nearby_radars_live_low_scans() {
+        let mut radars = NearbyRadar::around(-97.5, 35.35);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for r in &mut radars {
+            if wxdata::sites::is_nexrad(r.id) {
+                r.low_scan = rt.block_on(wxdata::low_scan::latest(r.id)).ok();
+            }
+            eprintln!("{} {:?}", r.id, r.low_scan);
+        }
+        mark_newest_low(&mut radars);
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-review");
+        std::fs::create_dir_all(&root).unwrap();
+        let gpu = crate::headless::ui::Snapshot::new().expect("GPU adapter");
+        gpu.save(&root.join("nearby-radars-low-scans.png"), 420, 200, |ui| {
+            egui::Frame::window(ui.style()).show(ui, |ui| {
+                ui.set_width(390.0);
+                let ink = RadarInk::from_visuals(ui.visuals());
+                nearby_radars(ui, &radars, Some("KTLX"), false, None, &ink);
+            });
+        })
+        .unwrap();
     }
 }

@@ -62,6 +62,7 @@ pub mod kml;
 pub mod level2;
 pub mod level3;
 pub mod live;
+pub mod low_scan;
 pub mod live_beam;
 pub mod live_block;
 pub mod live_pass;

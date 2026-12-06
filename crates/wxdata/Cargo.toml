@@ -15,6 +15,9 @@ hdf5lite = { path = "../hdf5lite" }
 # for it unconditionally linked rayon-core into a wasm bundle that has no threads to give it.
 nexrad-data = { version = "1.0.0-rc.7" }
 nexrad-model = { version = "1.0.0-rc.2", features = ["chrono"] }
+# Already in the lockfile under nexrad-data; read directly for the VCP in a live volume's Start
+# chunk (`low_scan`).
+nexrad-decode = "1.0.0-rc.3"
 anyhow.workspace = true
 thiserror.workspace = true
 reqwest.workspace = true

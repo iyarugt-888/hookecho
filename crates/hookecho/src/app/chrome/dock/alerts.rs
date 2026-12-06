@@ -472,6 +472,7 @@ fn bulletin(
                     &card.radars,
                     p.active_site.as_deref(),
                     p.metric,
+                    p.tz,
                     &ink,
                 )
             },
