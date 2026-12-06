@@ -108,6 +108,7 @@ mod self_update_ui;
 mod spatial_groups;
 mod nearby_radars;
 mod tornado_history;
+mod tornado_history_projection;
 mod tornado_history_window;
 pub(crate) use goto::{goto_link, parse_goto, Goto};
 mod cell_markers;

@@ -37,6 +37,8 @@ pub(crate) struct TornadoHistory {
     ui: UiState,
     /// A tornado to pick once the scans are read: the scan it was clicked in, and where.
     focus: Option<(DateTime<Utc>, f64, f64)>,
+    /// Tornadoes whose projected path's towns were asked for: looked up again as it moves.
+    towns_for: HashSet<u32>,
 }
 
 impl Default for TornadoHistory {
@@ -57,6 +59,7 @@ impl Default for TornadoHistory {
             ids: StableIds::default(),
             ui: UiState::default(),
             focus: None,
+            towns_for: HashSet::new(),
         }
     }
 }
@@ -70,6 +73,26 @@ impl TornadoHistory {
         self.requested.clear();
         self.failed.clear();
         self.built_from.clear();
+    }
+
+    /// The picked tornado's projected path from the scan at `playhead`.
+    fn projection(
+        &self,
+        playhead: Option<DateTime<Utc>>,
+    ) -> Option<(&Track, crate::tornado_projection::Projection)> {
+        let t = self.selected()?;
+        let p = super::tornado_history_projection::projection(t, playhead, self.ui.horizon)?;
+        Some((t, p))
+    }
+
+    /// The towns lookup's key for a projection: the cone moves with every scan and lead time.
+    fn towns_key(&self, id: u32, p: &crate::tornado_projection::Projection) -> String {
+        format!(
+            "tornado:{}:{id}:{}:{}",
+            self.site.as_deref().unwrap_or(""),
+            p.from.timestamp(),
+            p.minutes
+        )
     }
 
     /// The picked tornado, while the window is open.
@@ -264,8 +287,38 @@ impl HookEchoApp {
         let site = self.views[idx].site.clone().unwrap_or_default();
         let tz = self.active_tz();
         let metric_units = self.metric();
+        let markers: Vec<(String, [f64; 2])> = self
+            .settings
+            .markers
+            .iter()
+            .map(|m| (m.name.clone(), [m.lon, m.lat]))
+            .collect();
+        // The picked tornado's towns, once asked for: looked up for each new cone.
+        let towns_key = self
+            .tornado_history
+            .projection(playhead)
+            .filter(|(t, _)| self.tornado_history.towns_for.contains(&t.id))
+            .map(|(t, p)| {
+                let ring = p.cone();
+                (self.tornado_history.towns_key(t.id, &p), ring)
+            });
+        if let Some((key, ring)) = &towns_key {
+            self.request_towns_in(key.clone(), vec![ring.clone()], ctx);
+        }
+        use super::community_targets::TownsState;
+        let towns = match towns_key.as_ref().map(|(k, _)| self.towns.state(k)) {
+            None => window::Towns::Off,
+            Some(None | Some(TownsState::Pending)) => window::Towns::Pending,
+            Some(Some(TownsState::Ready(t))) => window::Towns::Ready(t),
+            Some(Some(TownsState::Failed(e))) => window::Towns::Failed(e),
+        };
         let mut actions = Vec::new();
         let th = &mut self.tornado_history;
+        let newest = wanted
+            .iter()
+            .filter(|id| th.evidence.contains_key(id.name()))
+            .filter_map(|id| id.date_time())
+            .max();
         let loaded = wanted
             .iter()
             .filter(|id| th.evidence.contains_key(id.name()))
@@ -283,8 +336,11 @@ impl HookEchoApp {
             failed,
             busy,
             playhead,
+            newest,
             tz,
             metric_units,
+            markers: &markers,
+            towns,
         };
         let open = window::show(ctx, &view, &mut th.ui, &mut actions);
         if !open {
@@ -304,6 +360,25 @@ impl HookEchoApp {
                 let cam = &mut self.views[self.active].camera;
                 cam.center = crate::render::mercator::lonlat_to_world(lon, lat);
                 cam.zoom = cam.zoom.max(9.0);
+            }
+            Action::Pan(lon, lat) => {
+                self.views[self.active].camera.center =
+                    crate::render::mercator::lonlat_to_world(lon, lat);
+            }
+            Action::FindTowns => {
+                if let Some(id) = self.tornado_history.ui.selected {
+                    let th = &mut self.tornado_history;
+                    th.towns_for.insert(id);
+                    // A failed lookup is asked again.
+                    let playhead = self.views[self.active]
+                        .timeline
+                        .current()
+                        .and_then(|f| f.date_time());
+                    if let Some(key) = th.projection(playhead).map(|(t, p)| th.towns_key(t.id, &p))
+                    {
+                        self.towns.forget_failed(&key);
+                    }
+                }
             }
             Action::SetSpan => {}
             Action::Reload => self.tornado_history.forget_scans(),
@@ -422,6 +497,9 @@ impl HookEchoApp {
             painter.circle_filled(*at, 4.5, halo);
             painter.circle_filled(*at, 3.0, colour(p.tier));
         }
+        if th.ui.project_on_map {
+            self.paint_tornado_projection(painter, now, &screen);
+        }
         // Where it is in the scan on screen, or where it was last seen before it.
         let here = now.and_then(|n| t.points.iter().zip(&pts).rev().find(|(p, _)| p.time <= n));
         if let Some((p, at)) = here {
@@ -439,6 +517,107 @@ impl HookEchoApp {
             );
             painter.rect_filled(r, 3.0, halo);
             painter.galley(r.min + egui::vec2(4.0, 2.0), g, egui::Color32::WHITE);
+        }
+    }
+}
+
+impl HookEchoApp {
+    /// The picked tornado's projected path on the map: its cone, its centreline with times along
+    /// it, and the saved markers and towns it reaches, with when.
+    fn paint_tornado_projection(
+        &self,
+        painter: &egui::Painter,
+        now: Option<DateTime<Utc>>,
+        screen: &dyn Fn(f64, f64) -> egui::Pos2,
+    ) {
+        let th = &self.tornado_history;
+        let Some((t, p)) = th.projection(now) else {
+            return;
+        };
+        let tz = self.active_tz();
+        let clock = |t: DateTime<Utc>| crate::timefmt::fmt_clock(t, tz, false);
+        // An old projection (not detected for a while) is drawn fainter.
+        let stale = now.is_some_and(|n| (n - p.from).num_minutes() >= 10);
+        let ink =
+            egui::Color32::from_rgb(255, 196, 64).gamma_multiply(if stale { 0.5 } else { 1.0 });
+        let halo = egui::Color32::from_black_alpha(190);
+        let ring: Vec<egui::Pos2> = p.cone().into_iter().map(|q| screen(q[0], q[1])).collect();
+        painter.add(egui::Shape::convex_polygon(
+            ring.clone(),
+            ink.gamma_multiply(0.16),
+            egui::Stroke::NONE,
+        ));
+        painter.add(egui::Shape::closed_line(ring, egui::Stroke::new(1.5, ink)));
+        let font = egui::FontId::proportional(11.5);
+        let label = |at: egui::Pos2, text: String, col: egui::Color32| {
+            let g = painter.layout_no_wrap(text, font.clone(), col);
+            let r = egui::Rect::from_min_size(at, g.size() + egui::vec2(6.0, 2.0));
+            painter.rect_filled(r, 3.0, halo);
+            painter.galley(r.min + egui::vec2(3.0, 1.0), g, col);
+        };
+        if !p.stationary() {
+            let a = screen(p.origin[0], p.origin[1]);
+            let end = p.at(p.minutes);
+            let b = screen(end[0], end[1]);
+            painter.add(egui::Shape::dashed_line(
+                &[a, b],
+                egui::Stroke::new(4.0, halo),
+                8.0,
+                5.0,
+            ));
+            painter.add(egui::Shape::dashed_line(
+                &[a, b],
+                egui::Stroke::new(2.0, ink),
+                8.0,
+                5.0,
+            ));
+            // A dot every 5 minutes; a time on those far enough apart on screen to read.
+            let mut m = 5.0;
+            let mut last_label: Option<egui::Pos2> = None;
+            while m <= p.minutes + 0.01 {
+                let q = p.at(m);
+                let at = screen(q[0], q[1]);
+                painter.circle_filled(at, 4.0, halo);
+                painter.circle_filled(at, 2.5, ink);
+                let room = last_label.is_none_or(|l| l.distance(at) >= 90.0);
+                if room && ((m as u32).is_multiple_of(15) || p.minutes <= 30.0) {
+                    label(at + egui::vec2(6.0, 2.0), clock(p.time_at(m)), ink);
+                    last_label = Some(at);
+                }
+                m += 5.0;
+            }
+        }
+        // The places in the cone, with when it reaches them.
+        let playhead_key = th.towns_key(t.id, &p);
+        let towns: &[wxdata::census::Place] = match th
+            .towns_for
+            .contains(&t.id)
+            .then(|| self.towns.state(&playhead_key))
+            .flatten()
+        {
+            Some(super::community_targets::TownsState::Ready(t)) => t,
+            _ => &[],
+        };
+        let markers: Vec<(String, [f64; 2])> = self
+            .settings
+            .markers
+            .iter()
+            .map(|m| (m.name.clone(), [m.lon, m.lat]))
+            .collect();
+        let red = egui::Color32::from_rgb(255, 120, 100);
+        for a in crate::tornado_projection::ahead(&p, &markers, towns)
+            .iter()
+            .filter(|a| a.arrival.in_cone)
+            .take(12)
+        {
+            let at = screen(a.at[0], a.at[1]);
+            painter.circle_filled(at, 5.0, halo);
+            painter.circle_filled(at, 3.5, red);
+            label(
+                at + egui::vec2(-10.0, -24.0),
+                format!("{} ~{}", a.name, clock(p.time_at(a.arrival.minutes))),
+                red,
+            );
         }
     }
 }
@@ -603,5 +782,68 @@ mod tests {
         assert_eq!(app.tornado_history.selected().map(|t| t.id), Some(id));
         // Somewhere empty is not taken.
         assert!(!app.tornado_history_click(0, egui::pos2(5.0, 5.0), cam, prect, vp));
+
+        // Back at 20:16: Moore's projection reaches a saved marker ahead of it, and the window
+        // lists it.
+        app.tornado_history_action(Action::Seek(t2016), &ctx);
+        let (_, proj) = app.tornado_history.projection(Some(t2016)).unwrap();
+        assert!((40.0..110.0).contains(&proj.heading_deg), "{proj:?}");
+        let home = crate::geo::destination_point(proj.origin, proj.heading_deg, 5.0);
+        app.settings.markers.push(crate::settings::Marker {
+            id: "home".into(),
+            name: "Home".into(),
+            lon: home[0],
+            lat: home[1],
+            icon: None,
+            alert_radius_mi: crate::settings::default_alert_radius_mi(),
+            video_url: String::new(),
+            home: true,
+        });
+        frame(&mut app);
+        // Pan centres the map without changing the scan.
+        app.tornado_history_action(Action::Pan(home[0], home[1]), &ctx);
+        assert_eq!(app.views[0].timeline.playhead, at("2016"));
+        let c = app.views[0].camera.center;
+        let (lon, _) = crate::render::mercator::world_to_lonlat(c.0, c.1);
+        assert!((lon - home[0]).abs() < 1e-6);
+        // Towns asked for with the network denied: the lookup fails and says so.
+        app.tornado_history_action(Action::FindTowns, &ctx);
+        let key = app.tornado_history.towns_key(id, &proj);
+        let started = std::time::Instant::now();
+        loop {
+            // The app takes finished lookups once a frame.
+            app.sync_towns();
+            frame(&mut app);
+            if matches!(
+                app.towns.state(&key),
+                Some(super::super::community_targets::TownsState::Failed(_))
+            ) {
+                break;
+            }
+            assert!(
+                started.elapsed().as_secs() < 60,
+                "{:?}",
+                app.towns.state(&key)
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+
+        // The projection on the map, over a plain background, for review.
+        let gpu = crate::headless::ui::Snapshot::new().expect("GPU adapter");
+        let out = repo.join("target/ui-review");
+        std::fs::create_dir_all(&out).unwrap();
+        let cam = crate::render::mercator::Camera::at_lonlat(
+            proj.origin[0] + 0.12,
+            proj.origin[1] + 0.02,
+            11.0,
+        );
+        gpu.save(&out.join("tornado-projection-map.png"), 900, 600, |ui| {
+            let prect = ui.max_rect();
+            ui.painter()
+                .rect_filled(prect, 0.0, egui::Color32::from_rgb(28, 32, 38));
+            let vp = (prect.width(), prect.height());
+            app.paint_tornado_history(ui.painter(), prect, cam, vp, 0);
+        })
+        .unwrap();
     }
 }

@@ -158,6 +158,69 @@ pub struct Stats {
     /// Mean motion over the whole track: heading (degrees toward) and speed (m/s), from its first
     /// and last position; `None` for a single scan.
     pub mean_motion: Option<(f32, f32)>,
+    pub mean_score: f32,
+    pub peak_vrot_at: Option<DateTime<Utc>>,
+    /// How the score and Vrot (m/s) have been changing lately, per 10 minutes: the slope over the
+    /// last few scans. `None` without enough of them.
+    pub score_trend: Option<f32>,
+    pub vrot_trend: Option<f32>,
+    /// The most scans in a row with a verdict.
+    pub longest_streak: usize,
+    /// Scans whose rotation reached the lowest tilt, and the most tilts it spanned.
+    pub rooted_scans: usize,
+    pub max_tilts: usize,
+    /// Minutes spent at each verdict (`None`: followed without one), each scan counting from
+    /// halfway to the one before to halfway to the one after. Strongest first; only those seen.
+    pub tier_minutes: Vec<(Option<Tier>, f64)>,
+}
+
+/// See [`Stats::tier_minutes`]. A lone scan counts as one typical volume (5 minutes).
+fn tier_minutes(p: &[Point]) -> Vec<(Option<Tier>, f64)> {
+    let gap = |i: usize, j: usize| (p[j].time - p[i].time).num_seconds() as f64 / 60.0;
+    let mut out: Vec<(Option<Tier>, f64)> = Vec::new();
+    for i in 0..p.len() {
+        // Halfway to each neighbour; an end mirrors its one neighbour's half.
+        let before = (i > 0).then(|| gap(i - 1, i) / 2.0);
+        let after = (i + 1 < p.len()).then(|| gap(i, i + 1) / 2.0);
+        let m = match (before, after) {
+            (Some(b), Some(a)) => b + a,
+            (Some(h), None) | (None, Some(h)) => 2.0 * h,
+            (None, None) => 5.0,
+        };
+        match out.iter_mut().find(|(t, _)| *t == p[i].tier) {
+            Some((_, total)) => *total += m,
+            None => out.push((p[i].tier, m)),
+        }
+    }
+    out.sort_by_key(|b| std::cmp::Reverse(b.0));
+    out
+}
+
+/// Scans a trend is fitted over.
+const TREND_SCANS: usize = 4;
+
+/// Least-squares slope of `(time, value)`, per 10 minutes; `None` with fewer than three or over
+/// less than four minutes.
+fn trend(points: &[(DateTime<Utc>, f32)]) -> Option<f32> {
+    let pts = &points[points.len().saturating_sub(TREND_SCANS)..];
+    if pts.len() < 3 || (pts[pts.len() - 1].0 - pts[0].0).num_seconds() < 240 {
+        return None;
+    }
+    let t0 = pts[0].0;
+    let xs: Vec<f64> = pts
+        .iter()
+        .map(|(t, _)| (*t - t0).num_seconds() as f64 / 600.0)
+        .collect();
+    let n = pts.len() as f64;
+    let xbar = xs.iter().sum::<f64>() / n;
+    let ybar = pts.iter().map(|p| p.1 as f64).sum::<f64>() / n;
+    let sxx: f64 = xs.iter().map(|x| (x - xbar).powi(2)).sum();
+    let sxy: f64 = xs
+        .iter()
+        .zip(pts)
+        .map(|(x, p)| (x - xbar) * (p.1 as f64 - ybar))
+        .sum();
+    (sxx > 0.0).then(|| (sxy / sxx) as f32)
 }
 
 impl Track {
@@ -199,6 +262,28 @@ impl Track {
             min_cc: p.iter().filter_map(|p| p.min_cc).reduce(f32::min),
             path_km,
             mean_motion,
+            mean_score: p.iter().map(|p| p.score).sum::<f32>() / p.len() as f32,
+            peak_vrot_at: p
+                .iter()
+                .filter(|p| p.vrot_ms.is_some())
+                .max_by(|a, b| a.vrot_ms.unwrap().total_cmp(&b.vrot_ms.unwrap()))
+                .map(|p| p.time),
+            score_trend: trend(&p.iter().map(|p| (p.time, p.score)).collect::<Vec<_>>()),
+            vrot_trend: trend(
+                &p.iter()
+                    .filter_map(|p| p.vrot_ms.map(|v| (p.time, v)))
+                    .collect::<Vec<_>>(),
+            ),
+            longest_streak: p
+                .iter()
+                .fold((0, 0), |(best, run), p| {
+                    let run = if p.tier.is_some() { run + 1 } else { 0 };
+                    (best.max(run), run)
+                })
+                .0,
+            rooted_scans: p.iter().filter(|p| p.rooted).count(),
+            max_tilts: p.iter().map(|p| p.tilts).max().unwrap_or(0),
+            tier_minutes: tier_minutes(p),
         }
     }
 
@@ -693,6 +778,19 @@ mod tests {
             (heading - 90.0).abs() < 1.0 && (speed - 15.2).abs() < 0.5,
             "{heading} {speed}"
         );
+        assert_eq!(s.longest_streak, 3);
+        assert_eq!(
+            s.tier_minutes,
+            vec![
+                (Some(Tier::Debris), 5.0),
+                (Some(Tier::Likely), 5.0),
+                (Some(Tier::Possible), 5.0),
+                (None, 5.0)
+            ]
+        );
+        assert!((s.mean_score - 0.6).abs() < 1e-6);
+        // 0.3, 0.7, 0.9, 0.5 over the last four scans: up, then down; still up overall.
+        assert!(s.score_trend.unwrap() > 0.0);
         let csv = t.csv();
         assert_eq!(csv.lines().count(), 5);
         assert!(csv.lines().nth(3).unwrap().contains("Tornado debris"));

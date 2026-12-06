@@ -34,6 +34,13 @@ impl TownsBook {
         self.by_key.get(key)
     }
 
+    /// Forget a failed lookup, so it is asked again.
+    pub(crate) fn forget_failed(&mut self, key: &str) {
+        if matches!(self.by_key.get(key), Some(TownsState::Failed(_))) {
+            self.by_key.remove(key);
+        }
+    }
+
     fn take_arrivals(&mut self) {
         if let Some(rx) = &self.rx {
             while let Ok((key, got)) = rx.try_recv() {
@@ -80,7 +87,17 @@ impl HookEchoApp {
         track: &crate::app::storm_track::ManualTrack,
         ctx: &egui::Context,
     ) {
-        let key = track.impact_id();
+        self.request_towns_in(track.impact_id(), vec![track.swath()], ctx);
+    }
+
+    /// Start looking up the towns touching `rings`, filed under `key`, unless that key has been
+    /// looked up.
+    pub(crate) fn request_towns_in(
+        &mut self,
+        key: String,
+        rings: Vec<Vec<[f64; 2]>>,
+        ctx: &egui::Context,
+    ) {
         let book = &mut self.towns;
         if book.by_key.contains_key(&key) {
             return;
@@ -92,7 +109,6 @@ impl HookEchoApp {
         }
         let tx = book.tx.clone().expect("set above");
         book.by_key.insert(key.clone(), TownsState::Pending);
-        let rings = vec![track.swath()];
         let http = self.http.clone();
         let ctx = ctx.clone();
         self.spawner.spawn(async move {

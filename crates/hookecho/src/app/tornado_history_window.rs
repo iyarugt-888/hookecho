@@ -6,7 +6,7 @@
 //! are drawn on the painter, like the app's other sparklines, to keep the web bundle free of a
 //! plotting library.
 
-use super::detector_markers::tier_colour;
+pub(super) use super::detector_markers::tier_colour;
 use crate::tornado_history::{Point, Track};
 use chrono::{DateTime, Utc};
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
@@ -132,6 +132,15 @@ impl Metric {
             _ => None,
         }
     }
+    /// Whether a rise means the tornado is getting stronger (`Some(true)`), weaker
+    /// (`Some(false)`: CC falls as debris is lofted), or neither (its speed).
+    fn rising_is_stronger(self) -> Option<bool> {
+        match self {
+            Metric::Score | Metric::Shear | Metric::Vrot | Metric::Depth => Some(true),
+            Metric::Debris => Some(false),
+            Metric::Speed => None,
+        }
+    }
     /// Reference lines drawn across the chart.
     fn guides(self) -> &'static [(f32, &'static str)] {
         match self {
@@ -142,7 +151,7 @@ impl Metric {
     }
 }
 
-const KT: f32 = 1.943_844;
+pub(super) const KT: f32 = 1.943_844;
 const NONE_INK: Color32 = Color32::from_rgb(120, 130, 140);
 
 /// What the window keeps between frames.
@@ -152,6 +161,24 @@ pub(crate) struct UiState {
     /// The scan hovered anywhere in the window this frame, shared by every chart.
     pub hover: Option<DateTime<Utc>>,
     shown: Vec<Metric>,
+    /// The projected path's lead time (minutes), and whether the map shows it.
+    pub horizon: u32,
+    pub project_on_map: bool,
+    /// The time span the charts are zoomed to, and where a drag to zoom started.
+    pub(super) zoom: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    pub(super) drag_from: Option<DateTime<Utc>>,
+    /// Draw the other tornadoes on the charts too, and each series' recent trend.
+    compare: bool,
+    trends: bool,
+    /// The relationship plot's axes.
+    scatter: (Metric, Metric),
+    /// Playing the tornado's scans on the map: which tornado, the next scan, and when the last
+    /// step was (seconds of egui time).
+    play: Option<(u32, usize, f64)>,
+    sort: (Column, bool),
+    /// A scan picked in the table to go to and centre on.
+    pending_center: Option<(DateTime<Utc>, f64, f64)>,
+    pub(super) path: super::tornado_history_projection::PathView,
 }
 
 impl Default for UiState {
@@ -161,8 +188,32 @@ impl Default for UiState {
             span: Span::default(),
             hover: None,
             shown: vec![Metric::Score, Metric::Shear, Metric::Vrot, Metric::Depth],
+            horizon: 30,
+            project_on_map: true,
+            zoom: None,
+            drag_from: None,
+            compare: false,
+            trends: true,
+            scatter: (Metric::Shear, Metric::Vrot),
+            play: None,
+            sort: (Column::Time, false),
+            pending_center: None,
+            path: Default::default(),
         }
     }
+}
+
+/// A column the scan table can be sorted by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Column {
+    Time,
+    Verdict,
+    Score,
+    Shear,
+    Vrot,
+    Depth,
+    Tilts,
+    Cc,
 }
 
 /// What the window hands back for the app to do.
@@ -171,9 +222,22 @@ pub(crate) enum Action {
     Seek(DateTime<Utc>),
     /// Take the pane to this scan and centre the map here.
     Center(DateTime<Utc>, f64, f64),
+    /// Centre the map here, leaving the scan as it is.
+    Pan(f64, f64),
     SetSpan,
     Reload,
     Copy(String),
+    /// Look up the towns in the picked tornado's projected path (leaves the machine).
+    FindTowns,
+}
+
+/// The towns lookup for the picked tornado's current projection.
+pub(crate) enum Towns<'a> {
+    /// Not asked for this tornado.
+    Off,
+    Pending,
+    Ready(&'a [wxdata::census::Place]),
+    Failed(&'a str),
 }
 
 /// What the window shows.
@@ -185,11 +249,16 @@ pub(crate) struct View<'a> {
     pub failed: usize,
     pub busy: bool,
     pub playhead: Option<DateTime<Utc>>,
+    /// The newest scan read: how current a tornado's last detection is.
+    pub newest: Option<DateTime<Utc>>,
     pub tz: Option<wxdata::tz::Tz>,
     pub metric_units: bool,
+    /// The saved markers, for arrival times.
+    pub markers: &'a [(String, [f64; 2])],
+    pub towns: Towns<'a>,
 }
 
-fn ink(tier: Option<Tier>) -> Color32 {
+pub(super) fn ink(tier: Option<Tier>) -> Color32 {
     tier.map_or(NONE_INK, tier_colour)
 }
 
@@ -204,11 +273,11 @@ fn tier_short(tier: Option<Tier>) -> &'static str {
     }
 }
 
-fn tier_text(tier: Option<Tier>) -> &'static str {
+pub(super) fn tier_text(tier: Option<Tier>) -> &'static str {
     tier.map_or("No verdict", |t| t.label())
 }
 
-fn duration(a: DateTime<Utc>, b: DateTime<Utc>) -> String {
+pub(super) fn duration(a: DateTime<Utc>, b: DateTime<Utc>) -> String {
     let m = (b - a).num_minutes();
     if m >= 60 {
         format!("{} h {} min", m / 60, m % 60)
@@ -280,7 +349,9 @@ fn header(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState, actions: &mut
                 actions.push(Action::SetSpan);
             }
         }
-        ui.label("ending at the playhead");
+        if state.span != Span::Loop {
+            ui.label("ending at the playhead");
+        }
         if ui
             .small_button("\u{27f3} Re-read")
             .on_hover_text("Forget the read scans and read them again")
@@ -366,6 +437,47 @@ fn track_chips(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState) {
     });
 }
 
+/// How long each play step shows a scan, seconds.
+const PLAY_STEP_S: f64 = 1.2;
+
+/// The shared time axis, the tracks drawn on it, and what is hovered: what every time plot needs.
+pub(super) struct Plot<'a> {
+    pub view: &'a View<'a>,
+    pub track: &'a Track,
+    /// The other tornadoes, drawn faintly, when comparing.
+    pub others: Vec<&'a Track>,
+    pub axis: (DateTime<Utc>, DateTime<Utc>),
+    pub hover: Option<DateTime<Utc>>,
+}
+
+/// What the plots gather this frame: the scan hovered and the scan clicked.
+#[derive(Default)]
+pub(super) struct Picks {
+    pub hovered: Option<DateTime<Utc>>,
+    pub clicked: Option<DateTime<Utc>>,
+}
+
+/// "↗ strengthening" and its colour, from a score trend per 10 minutes.
+fn trend_words(trend: Option<f32>, strong: f32) -> (&'static str, Color32) {
+    match trend {
+        Some(t) if t >= strong => ("\u{2197} strengthening", Color32::from_rgb(235, 120, 90)),
+        Some(t) if t <= -strong => ("\u{2198} weakening", Color32::from_rgb(110, 170, 235)),
+        Some(_) => ("\u{2192} steady", Color32::from_rgb(180, 185, 190)),
+        None => ("\u{2014}", NONE_INK),
+    }
+}
+
+/// The scans before and after the playhead among the track's.
+fn neighbours(track: &Track, playhead: Option<DateTime<Utc>>) -> (Option<&Point>, Option<&Point>) {
+    let Some(now) = playhead else {
+        return (track.points.last(), None);
+    };
+    (
+        track.points.iter().rev().find(|p| p.time < now),
+        track.points.iter().find(|p| p.time > now),
+    )
+}
+
 fn detail(
     ui: &mut egui::Ui,
     view: &View<'_>,
@@ -376,6 +488,15 @@ fn detail(
 ) {
     let s = track.stats();
     let tz = view.tz;
+    let clock = |t: DateTime<Utc>| crate::timefmt::fmt_clock(t, tz, false);
+    let speed = |ms: f32| {
+        if view.metric_units {
+            format!("{:.0} km/h", ms * 3.6)
+        } else {
+            format!("{:.0} kt", ms * KT)
+        }
+    };
+    let mut picks = Picks::default();
     ui.horizontal(|ui| {
         ui.heading(
             egui::RichText::new(format!("Tornado #{}", track.id))
@@ -387,7 +508,11 @@ fn detail(
             ui.weak("(anticyclonic)");
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Copy CSV").clicked() {
+            if ui
+                .button("Copy CSV")
+                .on_hover_text("Every scan of it, for a spreadsheet")
+                .clicked()
+            {
                 actions.push(Action::Copy(track.csv()));
             }
             if let Some(p) = track.points.last() {
@@ -399,129 +524,156 @@ fn detail(
                     actions.push(Action::Center(p.time, p.lon, p.lat));
                 }
             }
-            if let Some(p) = track.at(s.peak_score_at) {
-                if ui.button("Go to peak").clicked() {
-                    actions.push(Action::Center(p.time, p.lon, p.lat));
-                }
-            }
         });
     });
 
-    // The numbers.
-    let clock = |t: DateTime<Utc>| crate::timefmt::fmt_clock(t, tz, false);
-    let speed = |ms: f32| {
-        if view.metric_units {
-            format!("{:.0} km/h", ms * 3.6)
-        } else {
-            format!("{:.0} kt", ms * KT)
+    // Playback: step through its scans, or play them on the map.
+    ui.horizontal(|ui| {
+        let (before, after) = neighbours(track, view.playhead);
+        let playing = state.play.is_some_and(|(id, _, _)| id == track.id);
+        if ui
+            .add_enabled(!track.points.is_empty(), egui::Button::new("\u{23ee}"))
+            .on_hover_text("Its first scan")
+            .clicked()
+        {
+            picks.clicked = track.points.first().map(|p| p.time);
         }
-    };
-    let mut cards: Vec<(&str, String)> = vec![
-        ("First seen", clock(s.first)),
-        ("Last seen", clock(s.last)),
-        ("Followed for", duration(s.first, s.last)),
-        (
-            "Scans with a verdict",
-            format!("{} of {}", s.verdict_scans, s.scans),
-        ),
-        ("Peak verdict", tier_text(s.peak_tier).into()),
-        (
-            "Peak score",
-            format!("{:.2} at {}", s.peak_score, clock(s.peak_score_at)),
-        ),
-        (
-            "Peak rotation",
-            format!(
-                "{:.1} \u{d7}10\u{207b}\u{b3} s\u{207b}\u{b9}",
-                s.peak_shear * 1000.0
-            ),
-        ),
-        ("Peak Vrot", s.peak_vrot_ms.map_or("\u{2014}".into(), speed)),
-        ("Deepest rotation", format!("{:.1} km", s.max_depth_km)),
-        (
-            "Path length",
-            crate::geo::fmt_distance(s.path_km, view.metric_units, 1),
-        ),
-        (
-            "Mean motion",
-            s.mean_motion.map_or("\u{2014}".into(), |(h, v)| {
-                format!("toward {} at {}", crate::geo::compass(h), speed(v))
-            }),
-        ),
-        (
-            "Debris",
-            if s.debris_scans == 0 {
-                "none found".into()
+        if ui
+            .add_enabled(before.is_some(), egui::Button::new("\u{25c0} Previous"))
+            .on_hover_text("Its scan before the one on the map")
+            .clicked()
+        {
+            picks.clicked = before.map(|p| p.time);
+        }
+        let label = if playing {
+            "\u{23f8} Pause"
+        } else {
+            "\u{25b6} Play its scans"
+        };
+        if ui
+            .button(label)
+            .on_hover_text("Step the map through every scan it was seen in")
+            .clicked()
+        {
+            state.play = if playing {
+                None
             } else {
-                format!(
-                    "{} scans, lowest CC {:.2}",
-                    s.debris_scans,
-                    s.min_cc.unwrap_or(1.0)
-                )
-            },
-        ),
-    ];
-    if let (Some(a), Some(b)) = (s.first_verdict, s.last_verdict) {
-        cards.insert(
-            3,
-            ("Verdicts", format!("{} \u{2013} {}", clock(a), clock(b))),
-        );
-    }
-    egui::Grid::new(("tornado_stats", track.id))
-        .num_columns(4)
-        .spacing([10.0, 6.0])
-        .show(ui, |ui| {
-            for (i, (label, value)) in cards.iter().enumerate() {
-                egui::Frame::new()
-                    .fill(ui.visuals().faint_bg_color)
-                    .corner_radius(4)
-                    .inner_margin(egui::Margin::symmetric(8, 5))
-                    .show(ui, |ui| {
-                        ui.set_min_width(150.0);
-                        ui.vertical(|ui| {
-                            ui.label(egui::RichText::new(*label).small().weak());
-                            ui.label(egui::RichText::new(value).strong());
-                        });
-                    });
-                if i % 4 == 3 {
-                    ui.end_row();
-                }
+                Some((track.id, 0, f64::NEG_INFINITY))
+            };
+        }
+        if ui
+            .add_enabled(after.is_some(), egui::Button::new("Next \u{25b6}"))
+            .on_hover_text("Its scan after the one on the map")
+            .clicked()
+        {
+            picks.clicked = after.map(|p| p.time);
+        }
+        if ui
+            .add_enabled(track.points.last().is_some(), egui::Button::new("\u{23ed}"))
+            .on_hover_text("Its newest scan")
+            .clicked()
+        {
+            picks.clicked = track.points.last().map(|p| p.time);
+        }
+        if let Some(i) = view
+            .playhead
+            .and_then(|t| track.points.iter().position(|p| p.time == t))
+        {
+            ui.weak(format!("scan {} of {}", i + 1, track.points.len()));
+        } else if view.playhead.is_some() {
+            ui.weak("not seen in the scan on the map");
+        }
+    });
+    if let Some((id, next, at)) = state.play {
+        if id != track.id || next >= track.points.len() {
+            state.play = None;
+        } else {
+            let now = ui.input(|i| i.time);
+            if now - at >= PLAY_STEP_S {
+                actions.push(Action::Seek(track.points[next].time));
+                state.play = Some((id, next + 1, now));
             }
-        });
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
 
-    // Every chart shares this time axis: the track's scans, padded half a scan each side.
-    let t0 = track
-        .points
-        .first()
-        .map(|p| p.time)
-        .unwrap_or_else(Utc::now);
-    let t1 = track.points.last().map(|p| p.time).unwrap_or(t0);
-    let pad = ((t1 - t0).num_seconds() / (2 * track.points.len().max(2) as i64)).max(60);
-    let axis = (
-        t0 - chrono::Duration::seconds(pad),
-        t1 + chrono::Duration::seconds(pad),
-    );
-    let mut hovered = None;
-    let mut clicked = None;
+    // What it is doing, in a sentence.
+    let (trend, trend_ink) = trend_words(s.score_trend, 0.05);
+    let current = view.newest.is_none_or(|n| (n - s.last).num_minutes() < 10);
+    ui.horizontal_wrapped(|ui| {
+        ui.colored_label(trend_ink, egui::RichText::new(trend).strong());
+        ui.label(format!("\u{b7} followed for {}", duration(s.first, s.last)));
+        if let Some(p) = track.points.last().and_then(|p| p.heading_speed()) {
+            ui.label(format!(
+                "\u{b7} moving toward {} at {}",
+                crate::geo::compass(p.0),
+                speed(p.1)
+            ));
+        }
+        if current {
+            ui.label(format!("\u{b7} in the newest scan ({})", clock(s.last)));
+        } else {
+            ui.colored_label(
+                Color32::from_rgb(230, 170, 80),
+                format!("\u{b7} not detected since {}", clock(s.last)),
+            );
+        }
+    });
 
+    stat_cards(ui, view, track, &s, &mut picks);
+    ui.add_space(6.0);
+    verdict_time(ui, track, &s, &mut picks);
+
+    // The projected path, its arrivals and how good its projections have been.
     ui.add_space(8.0);
-    ui.label(
-        egui::RichText::new("VERDICT IN EACH SCAN")
-            .small()
-            .strong()
-            .weak(),
-    );
-    tier_strip(
-        ui,
+    super::tornado_history_projection::section(ui, view, state, track, hover, &mut picks, actions);
+
+    // Every time plot shares one axis: the zoom, else the track's scans (all the tornadoes' when
+    // comparing), padded half a scan each side.
+    let others: Vec<&Track> = if state.compare {
+        view.tracks.iter().filter(|t| t.id != track.id).collect()
+    } else {
+        Vec::new()
+    };
+    let axis = state.zoom.unwrap_or_else(|| {
+        let times = track
+            .points
+            .iter()
+            .chain(others.iter().flat_map(|t| t.points.iter()))
+            .map(|p| p.time);
+        let t0 = times.clone().min().unwrap_or_else(Utc::now);
+        let t1 = times.max().unwrap_or(t0);
+        let pad = ((t1 - t0).num_seconds() / (2 * track.points.len().max(2) as i64)).max(60);
+        (
+            t0 - chrono::Duration::seconds(pad),
+            t1 + chrono::Duration::seconds(pad),
+        )
+    });
+    let plot = Plot {
+        view,
         track,
+        others,
         axis,
         hover,
-        view.playhead,
-        &mut hovered,
-        &mut clicked,
-    );
+    };
 
-    ui.add_space(6.0);
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new("OVER TIME").small().strong().weak());
+        ui.checkbox(&mut state.compare, "Compare all tornadoes")
+            .on_hover_text("Draw the other tornadoes found on the charts too");
+        ui.checkbox(&mut state.trends, "Recent trend")
+            .on_hover_text("Fit a line through each series' last four scans");
+        if state.zoom.is_some() {
+            if ui.small_button("Zoom out").clicked() {
+                state.zoom = None;
+            }
+        } else {
+            ui.weak("drag across a chart to zoom in; double-click to zoom out");
+        }
+    });
+    tier_strip(ui, &plot, state, &mut picks);
     ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new("CHARTS").small().strong().weak());
         for m in Metric::ALL {
@@ -539,31 +691,336 @@ fn detail(
         }
     });
     for m in state.shown.clone() {
-        chart(ui, track, m, view, axis, hover, &mut hovered, &mut clicked);
+        chart(ui, &plot, m, state, &mut picks);
     }
 
     ui.add_space(8.0);
-    ui.label(egui::RichText::new("PATH").small().strong().weak());
-    path_plot(ui, track, view, hover, &mut hovered, &mut clicked);
+    scatter(ui, &plot, state, &mut picks);
 
     ui.add_space(8.0);
     egui::CollapsingHeader::new(format!("Every scan ({})", track.points.len()))
         .id_salt(("tornado_scans", track.id))
         .default_open(false)
-        .show(ui, |ui| {
-            scan_table(ui, track, view, hover, &mut hovered, &mut clicked)
-        });
+        .show(ui, |ui| scan_table(ui, &plot, state, &mut picks));
 
-    state.hover = hovered;
-    if let Some(t) = clicked {
+    state.hover = picks.hovered;
+    if let Some((t, lon, lat)) = state.pending_center.take() {
+        actions.push(Action::Center(t, lon, lat));
+    } else if let Some(t) = picks.clicked {
         actions.push(Action::Seek(t));
     }
 }
 
-/// The x position of `t` on `axis` across `rect`.
-fn x_of(t: DateTime<Utc>, axis: (DateTime<Utc>, DateTime<Utc>), rect: Rect) -> f32 {
+/// The numbers, as cards. A card about a moment takes the map to that scan when clicked.
+fn stat_cards(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    track: &Track,
+    s: &crate::tornado_history::Stats,
+    picks: &mut Picks,
+) {
+    let clock = |t: DateTime<Utc>| crate::timefmt::fmt_clock(t, view.tz, false);
+    let speed = |ms: f32| {
+        if view.metric_units {
+            format!("{:.0} km/h", ms * 3.6)
+        } else {
+            format!("{:.0} kt", ms * KT)
+        }
+    };
+    let vrot_rate = |ms: f32| {
+        if view.metric_units {
+            format!("{ms:+.1} m/s")
+        } else {
+            format!("{:+.0} kt", ms * KT)
+        }
+    };
+    struct Card {
+        label: &'static str,
+        value: String,
+        help: &'static str,
+        jump: Option<DateTime<Utc>>,
+        ink: Option<Color32>,
+    }
+    let card = |label, value: String, help| Card {
+        label,
+        value,
+        help,
+        jump: None,
+        ink: None,
+    };
+    let (trend, trend_ink) = trend_words(s.score_trend, 0.05);
+    let mut cards = vec![
+        Card {
+            jump: Some(s.first),
+            ..card(
+                "First seen",
+                clock(s.first),
+                "Its first scan, with or without a verdict. Click to go there.",
+            )
+        },
+        Card {
+            jump: Some(s.last),
+            ..card(
+                "Last seen",
+                clock(s.last),
+                "Its newest scan. Click to go there.",
+            )
+        },
+        card(
+            "Followed for",
+            duration(s.first, s.last),
+            "From its first scan to its last",
+        ),
+        Card {
+            jump: s.first_verdict,
+            ..card(
+                "Verdicts",
+                match (s.first_verdict, s.last_verdict) {
+                    (Some(a), Some(b)) => format!("{} \u{2013} {}", clock(a), clock(b)),
+                    _ => "none".into(),
+                },
+                "Its first and last scan with a Tornado ID verdict. Click for the first.",
+            )
+        },
+        card(
+            "Scans with a verdict",
+            format!("{} of {}", s.verdict_scans, s.scans),
+            "Scans it made a verdict in, of the scans it was followed through",
+        ),
+        card(
+            "Longest run",
+            format!(
+                "{} scan{} in a row",
+                s.longest_streak,
+                if s.longest_streak == 1 { "" } else { "s" }
+            ),
+            "The most scans in a row with a verdict: how steadily it held together",
+        ),
+        Card {
+            jump: track
+                .points
+                .iter()
+                .find(|p| p.tier == s.peak_tier)
+                .map(|p| p.time),
+            ink: Some(ink(s.peak_tier)),
+            ..card(
+                "Peak verdict",
+                tier_text(s.peak_tier).into(),
+                "Its strongest verdict. Click for the first scan with it.",
+            )
+        },
+        Card {
+            jump: Some(s.peak_score_at),
+            ..card(
+                "Peak score",
+                format!("{:.2} at {}", s.peak_score, clock(s.peak_score_at)),
+                "The strongest fused evidence. Click to go there.",
+            )
+        },
+        card(
+            "Mean score",
+            format!("{:.2}", s.mean_score),
+            "The fused evidence score averaged over its scans",
+        ),
+        Card {
+            ink: Some(trend_ink),
+            ..card(
+                "Trend",
+                match s.score_trend {
+                    Some(t) => format!("{trend} ({t:+.2}/10 min)"),
+                    None => trend.into(),
+                },
+                "The score's slope over its last four scans, per 10 minutes",
+            )
+        },
+        card(
+            "Peak rotation",
+            format!(
+                "{:.1} \u{d7}10\u{207b}\u{b3} s\u{207b}\u{b9}",
+                s.peak_shear * 1000.0
+            ),
+            "The strongest azimuthal shear in its column",
+        ),
+        Card {
+            jump: s.peak_vrot_at,
+            ..card(
+                "Peak Vrot",
+                match (s.peak_vrot_ms, s.peak_vrot_at) {
+                    (Some(v), Some(t)) => format!("{} at {}", speed(v), clock(t)),
+                    _ => "\u{2014}".into(),
+                },
+                "The strongest rotational velocity in a verdict. Click to go there.",
+            )
+        },
+        card(
+            "Vrot trend",
+            s.vrot_trend
+                .map_or("\u{2014}".into(), |t| format!("{}/10 min", vrot_rate(t))),
+            "Rotational velocity's slope over its last four scans with one",
+        ),
+        card(
+            "Deepest rotation",
+            format!("{:.1} km over {} tilts", s.max_depth_km, s.max_tilts),
+            "The deepest its rotation column reached, and the most tilts it spanned",
+        ),
+        card(
+            "Near the ground",
+            format!("{} of {} scans", s.rooted_scans, s.scans),
+            "Scans whose rotation reached the radar's lowest tilt",
+        ),
+        card(
+            "Path length",
+            crate::geo::fmt_distance(s.path_km, view.metric_units, 1),
+            "Along its detections, scan to scan",
+        ),
+        card(
+            "Mean motion",
+            s.mean_motion.map_or("\u{2014}".into(), |(h, v)| {
+                format!("toward {} at {}", crate::geo::compass(h), speed(v))
+            }),
+            "From its first position to its last",
+        ),
+        card(
+            "Debris",
+            if s.debris_scans == 0 {
+                "none found".into()
+            } else {
+                format!(
+                    "{} scans, lowest CC {:.2}",
+                    s.debris_scans,
+                    s.min_cc.unwrap_or(1.0)
+                )
+            },
+            "Scans with a debris signature beside it, and the lowest correlation coefficient in one",
+        ),
+    ];
+    if s.debris_scans > 0 {
+        cards.last_mut().unwrap().jump = track.points.iter().find(|p| p.debris > 0).map(|p| p.time);
+    }
+    let cols = ((ui.available_width() + 10.0) / 172.0)
+        .floor()
+        .clamp(2.0, 6.0) as usize;
+    egui::Grid::new(("tornado_stats", track.id))
+        .num_columns(cols)
+        .spacing([10.0, 6.0])
+        .show(ui, |ui| {
+            for (i, c) in cards.iter().enumerate() {
+                let r = egui::Frame::new()
+                    .fill(ui.visuals().faint_bg_color)
+                    .corner_radius(4)
+                    .inner_margin(egui::Margin::symmetric(8, 5))
+                    .show(ui, |ui| {
+                        ui.set_min_width(146.0);
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new(c.label).small().weak());
+                            let mut value = egui::RichText::new(&c.value).strong();
+                            if let Some(ink) = c.ink {
+                                value = value.color(ink);
+                            }
+                            ui.label(value);
+                        });
+                    })
+                    .response;
+                let sense = if c.jump.is_some() {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                };
+                let r = ui
+                    .interact(r.rect, egui::Id::new(("tornado_card", i)), sense)
+                    .on_hover_text(c.help);
+                if let Some(t) = c.jump {
+                    if r.hovered() {
+                        ui.painter().rect_stroke(
+                            r.rect,
+                            4.0,
+                            ui.visuals().widgets.hovered.bg_stroke,
+                            egui::StrokeKind::Inside,
+                        );
+                        picks.hovered = Some(t);
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if r.clicked() {
+                        picks.clicked = Some(t);
+                    }
+                }
+                if i % cols == cols - 1 {
+                    ui.end_row();
+                }
+            }
+        });
+}
+
+/// Time spent at each verdict, as one bar. A click goes to the first scan at that verdict.
+fn verdict_time(
+    ui: &mut egui::Ui,
+    track: &Track,
+    s: &crate::tornado_history::Stats,
+    picks: &mut Picks,
+) {
+    let total: f64 = s.tier_minutes.iter().map(|(_, m)| m).sum();
+    if total <= 0.0 {
+        return;
+    }
+    ui.label(
+        egui::RichText::new("TIME AT EACH VERDICT")
+            .small()
+            .strong()
+            .weak(),
+    );
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::click());
+    let painter = ui.painter_at(rect);
+    let mut x = rect.left();
+    let hover = resp.hover_pos();
+    let mut tip = None;
+    for (tier, m) in &s.tier_minutes {
+        let w = rect.width() * (*m / total) as f32;
+        let seg = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(w, rect.height()));
+        painter.rect_filled(seg.shrink2(Vec2::new(0.5, 0.0)), 2.0, ink(*tier));
+        let text = format!("{} {:.0} min", tier_short(*tier), m);
+        let g = painter.layout_no_wrap(
+            text.clone(),
+            egui::FontId::proportional(11.0),
+            Color32::BLACK,
+        );
+        if g.size().x + 6.0 < w {
+            painter.galley(seg.center() - g.size() / 2.0, g, Color32::BLACK);
+        }
+        if hover.is_some_and(|p| seg.contains(p)) {
+            painter.rect_stroke(
+                seg,
+                2.0,
+                Stroke::new(2.0, Color32::WHITE),
+                egui::StrokeKind::Inside,
+            );
+            let first = track.points.iter().find(|p| p.tier == *tier);
+            picks.hovered = first.map(|p| p.time).or(picks.hovered);
+            tip = Some(format!(
+                "{}: {:.0} min, {:.0}% of the time it was followed\nclick to go to its first scan at this verdict",
+                tier_text(*tier),
+                m,
+                100.0 * m / total
+            ));
+            if resp.clicked() {
+                picks.clicked = first.map(|p| p.time);
+            }
+        }
+        x += w;
+    }
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "Time at each verdict")
+    });
+    if let Some(tip) = tip {
+        resp.on_hover_text_at_pointer(tip);
+    }
+}
+
+/// The time under `x` on `axis` across `rect`.
+pub(super) fn t_of(x: f32, axis: (DateTime<Utc>, DateTime<Utc>), rect: Rect) -> DateTime<Utc> {
     let span = (axis.1 - axis.0).num_seconds().max(1) as f32;
-    rect.left() + rect.width() * (t - axis.0).num_seconds() as f32 / span
+    let f = ((x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
+    axis.0 + chrono::Duration::seconds((span * f).round() as i64)
 }
 
 /// The point whose time is nearest the pointer's x, within `reach` px.
@@ -581,6 +1038,45 @@ fn nearest_in_x(
         .filter(|(_, d)| *d <= reach)
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(p, _)| p)
+}
+
+/// Drag across a time plot to zoom the shared axis to that stretch; double-click to zoom out.
+/// Draws the stretch being picked.
+fn drag_zoom(
+    resp: &egui::Response,
+    painter: &egui::Painter,
+    rect: Rect,
+    axis: (DateTime<Utc>, DateTime<Utc>),
+    state: &mut UiState,
+) {
+    if resp.double_clicked() {
+        state.zoom = None;
+        state.drag_from = None;
+        return;
+    }
+    if resp.drag_started() {
+        state.drag_from = resp.interact_pointer_pos().map(|p| t_of(p.x, axis, rect));
+    }
+    let Some(from) = state.drag_from else { return };
+    if resp.dragged() {
+        if let Some(p) = resp.interact_pointer_pos() {
+            let (a, b) = (x_of(from, axis, rect), p.x.clamp(rect.left(), rect.right()));
+            let sel = Rect::from_x_y_ranges(a.min(b)..=a.max(b), rect.y_range());
+            painter.rect_filled(sel, 0.0, Color32::from_white_alpha(28));
+        }
+    }
+    if resp.drag_stopped() {
+        state.drag_from = None;
+        if let Some(p) = resp.interact_pointer_pos() {
+            if (x_of(from, axis, rect) - p.x).abs() > 8.0 {
+                let to = t_of(p.x, axis, rect);
+                let (a, b) = (from.min(to), from.max(to));
+                // At least four minutes, so one scan does not fill the width.
+                let short = (chrono::Duration::minutes(4) - (b - a)).max(chrono::Duration::zero());
+                state.zoom = Some((a - short / 2, b + short / 2));
+            }
+        }
+    }
 }
 
 /// Mark the hovered scan and the playhead on a time-axis plot.
@@ -608,84 +1104,18 @@ fn cursors(
     }
 }
 
-/// A box of text beside `at`, kept inside `bounds`.
-fn tooltip(
-    painter: &egui::Painter,
-    bounds: Rect,
-    at: Pos2,
-    lines: &[String],
-    visuals: &egui::Visuals,
-) {
-    let font = egui::FontId::proportional(11.5);
-    let galleys: Vec<_> = lines
-        .iter()
-        .map(|l| painter.layout_no_wrap(l.clone(), font.clone(), visuals.strong_text_color()))
-        .collect();
-    let w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max) + 12.0;
-    let h = galleys.iter().map(|g| g.size().y).sum::<f32>() + 8.0;
-    let mut min = at + Vec2::new(12.0, -h - 6.0);
-    if min.x + w > bounds.right() {
-        min.x = at.x - w - 12.0;
-    }
-    min.y = min.y.clamp(bounds.top() - h, bounds.bottom());
-    let r = Rect::from_min_size(min, Vec2::new(w, h));
-    let painter = painter.clone().with_layer_id(egui::LayerId::new(
-        egui::Order::Tooltip,
-        egui::Id::new("tornado_history_tip"),
-    ));
-    painter.rect_filled(r, 4.0, visuals.extreme_bg_color);
-    painter.rect_stroke(r, 4.0, visuals.window_stroke, egui::StrokeKind::Inside);
-    let mut y = r.top() + 4.0;
-    for g in galleys {
-        let gh = g.size().y;
-        painter.galley(Pos2::new(r.left() + 6.0, y), g, visuals.strong_text_color());
-        y += gh;
-    }
-}
-
-fn point_lines(p: &Point, view: &View<'_>) -> Vec<String> {
-    let mut lines = vec![
-        format!(
-            "{}  \u{b7}  {}",
-            crate::timefmt::fmt_clock(p.time, view.tz, true),
-            tier_text(p.tier)
-        ),
-        format!(
-            "score {:.2}  \u{b7}  shear {:.1}\u{d7}10\u{207b}\u{b3}  \u{b7}  depth {:.1} km",
-            p.score,
-            p.max_shear * 1000.0,
-            p.depth_km
-        ),
-    ];
-    if let Some(v) = p.vrot_ms {
-        lines.push(if view.metric_units {
-            format!("Vrot {v:.0} m/s")
-        } else {
-            format!("Vrot {:.0} kt", v * KT)
-        });
-    }
-    if let (Some(mean), Some(min)) = (p.mean_cc, p.min_cc) {
-        lines.push(format!(
-            "debris: {} signature(s), CC mean {mean:.2}, lowest {min:.2}",
-            p.debris
-        ));
-    }
-    lines.push("click to go to this scan".into());
-    lines
-}
-
-#[allow(clippy::too_many_arguments)]
-fn tier_strip(
-    ui: &mut egui::Ui,
-    track: &Track,
-    axis: (DateTime<Utc>, DateTime<Utc>),
-    hover: Option<DateTime<Utc>>,
-    playhead: Option<DateTime<Utc>>,
-    hovered: &mut Option<DateTime<Utc>>,
-    clicked: &mut Option<DateTime<Utc>>,
-) {
-    let (rect, resp) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::click());
+fn tier_strip(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &mut Picks) {
+    let (track, axis) = (plot.track, plot.axis);
+    ui.label(
+        egui::RichText::new("VERDICT IN EACH SCAN")
+            .small()
+            .strong()
+            .weak(),
+    );
+    let (rect, resp) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), 22.0),
+        Sense::click_and_drag(),
+    );
     let painter = ui.painter_at(rect.expand(2.0));
     let v = ui.visuals().clone();
     painter.rect_filled(rect, 3.0, v.extreme_bg_color);
@@ -703,6 +1133,9 @@ fn tier_strip(
         } else {
             (x + x_of(pts[i + 1].time, axis, rect)) / 2.0
         };
+        if right < rect.left() || left > rect.right() {
+            continue;
+        }
         let block = Rect::from_x_y_ranges(left + 0.5..=right - 0.5, rect.y_range());
         painter.rect_filled(
             block,
@@ -710,22 +1143,26 @@ fn tier_strip(
             ink(p.tier).gamma_multiply(if p.tier.is_some() { 1.0 } else { 0.4 }),
         );
         if let Some(t) = p.tier {
-            painter.text(
-                block.center(),
-                egui::Align2::CENTER_CENTER,
-                t.glyph(),
-                egui::FontId::monospace(11.0),
-                Color32::BLACK,
-            );
+            if block.width() > 10.0 {
+                painter.text(
+                    block.center(),
+                    egui::Align2::CENTER_CENTER,
+                    t.glyph(),
+                    egui::FontId::monospace(11.0),
+                    Color32::BLACK,
+                );
+            }
         }
     }
-    cursors(&painter, rect, axis, hover, playhead, &v);
+    cursors(&painter, rect, axis, plot.hover, plot.view.playhead, &v);
+    drag_zoom(&resp, &painter, rect, axis, state);
     if let Some(pos) = resp.hover_pos() {
         if let Some(p) = nearest_in_x(track, axis, rect, pos.x, 40.0) {
-            *hovered = Some(p.time);
+            picks.hovered = Some(p.time);
             if resp.clicked() {
-                *clicked = Some(p.time);
+                picks.clicked = Some(p.time);
             }
+            tooltip(&painter, rect, pos, &point_lines(p, plot.view), &v);
         }
     }
     resp.widget_info(|| {
@@ -733,25 +1170,70 @@ fn tier_strip(
     });
 }
 
-#[allow(clippy::too_many_arguments)]
+/// A value at a scan.
+type Sample = (DateTime<Utc>, f32);
+
+/// Least-squares line through the last four `(time, value)` points: its ends, and its slope per
+/// 10 minutes.
+fn recent_fit(pts: &[(DateTime<Utc>, f32)]) -> Option<(Sample, Sample, f32)> {
+    let pts = &pts[pts.len().saturating_sub(4)..];
+    if pts.len() < 3 {
+        return None;
+    }
+    let t0 = pts[0].0;
+    let xs: Vec<f64> = pts
+        .iter()
+        .map(|(t, _)| (*t - t0).num_seconds() as f64 / 600.0)
+        .collect();
+    let n = xs.len() as f64;
+    let xbar = xs.iter().sum::<f64>() / n;
+    let ybar = pts.iter().map(|p| p.1 as f64).sum::<f64>() / n;
+    let sxx: f64 = xs.iter().map(|x| (x - xbar).powi(2)).sum();
+    if sxx <= 0.0 {
+        return None;
+    }
+    let slope = xs
+        .iter()
+        .zip(pts)
+        .map(|(x, p)| (x - xbar) * (p.1 as f64 - ybar))
+        .sum::<f64>()
+        / sxx;
+    let y = |x: f64| (ybar + slope * (x - xbar)) as f32;
+    Some((
+        (pts[0].0, y(xs[0])),
+        (pts[pts.len() - 1].0, y(xs[xs.len() - 1])),
+        slope as f32,
+    ))
+}
+
 fn chart(
     ui: &mut egui::Ui,
-    track: &Track,
+    plot: &Plot<'_>,
     metric: Metric,
-    view: &View<'_>,
-    axis: (DateTime<Utc>, DateTime<Utc>),
-    hover: Option<DateTime<Utc>>,
-    hovered: &mut Option<DateTime<Utc>>,
-    clicked: &mut Option<DateTime<Utc>>,
+    state: &mut UiState,
+    picks: &mut Picks,
 ) {
+    let (track, view, axis, hover) = (plot.track, plot.view, plot.axis, plot.hover);
     let v = ui.visuals().clone();
     let unit = metric.unit(view.metric_units);
+    let series = |t: &Track| -> Vec<(DateTime<Utc>, f32)> {
+        t.points
+            .iter()
+            .filter_map(|p| metric.value(p, view.metric_units).map(|v| (p.time, v)))
+            .collect()
+    };
     let values: Vec<(&Point, Option<f32>)> = track
         .points
         .iter()
         .map(|p| (p, metric.value(p, view.metric_units)))
         .collect();
-    let known: Vec<f32> = values.iter().filter_map(|(_, v)| *v).collect();
+    let mine = series(track);
+    let others: Vec<(&Track, Vec<Sample>)> = plot.others.iter().map(|t| (*t, series(t))).collect();
+    let fit = if state.trends {
+        recent_fit(&mine)
+    } else {
+        None
+    };
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(metric.label()).strong());
@@ -759,20 +1241,46 @@ fn chart(
             ui.weak(unit);
         }
         if let (Some(lo), Some(hi)) = (
-            known.iter().copied().reduce(f32::min),
-            known.iter().copied().reduce(f32::max),
+            mine.iter().map(|x| x.1).reduce(f32::min),
+            mine.iter().map(|x| x.1).reduce(f32::max),
         ) {
             ui.weak(format!(
                 "range {lo:.d$} \u{2013} {hi:.d$}",
                 d = metric.decimals()
             ));
         }
+        if let Some((_, _, slope)) = fit {
+            let arrow = if slope.abs() < 1e-6 {
+                "\u{2192}"
+            } else if slope > 0.0 {
+                "\u{2197}"
+            } else {
+                "\u{2198}"
+            };
+            // Warm when it means stronger, cool when weaker.
+            let ink = match metric.rising_is_stronger() {
+                _ if slope.abs() < 1e-6 => NONE_INK,
+                Some(up) if up == (slope > 0.0) => Color32::from_rgb(235, 120, 90),
+                Some(_) => Color32::from_rgb(110, 170, 235),
+                None => ui.visuals().text_color(),
+            };
+            ui.colored_label(
+                ink,
+                format!(
+                    "{arrow} {slope:+.d$} {unit} per 10 min lately",
+                    d = metric.decimals() + 1
+                ),
+            )
+            .on_hover_text("Least-squares slope over its last four scans with a value");
+        }
     });
-    let (outer, resp) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), 110.0), Sense::click());
+    let (outer, resp) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), 120.0),
+        Sense::click_and_drag(),
+    );
     let painter = ui.painter_at(outer);
     painter.rect_filled(outer, 4.0, v.extreme_bg_color);
-    if known.is_empty() {
+    if mine.is_empty() && others.iter().all(|(_, s)| s.is_empty()) {
         painter.text(
             outer.center(),
             egui::Align2::CENTER_CENTER,
@@ -791,6 +1299,19 @@ fn chart(
         outer.left_top() + Vec2::new(42.0, 8.0),
         outer.right_bottom() - Vec2::new(10.0, 18.0),
     );
+    // Only what is on the time axis sets the y range.
+    let shown = |t: &DateTime<Utc>| *t >= axis.0 && *t <= axis.1;
+    let known: Vec<f32> = mine
+        .iter()
+        .chain(others.iter().flat_map(|(_, s)| s.iter()))
+        .filter(|(t, _)| shown(t))
+        .map(|x| x.1)
+        .collect();
+    let known = if known.is_empty() {
+        mine.iter().map(|x| x.1).collect()
+    } else {
+        known
+    };
     let (mut lo, mut hi) = metric.range().unwrap_or_else(|| {
         let lo = known.iter().copied().fold(f32::INFINITY, f32::min);
         let hi = known.iter().copied().fold(f32::NEG_INFINITY, f32::max);
@@ -839,22 +1360,40 @@ fn chart(
             );
         }
     }
-    // Time ticks: the first, last and a couple between.
-    let n = track.points.len();
-    let ticks: Vec<usize> = if n <= 4 {
-        (0..n).collect()
-    } else {
-        vec![0, n / 3, 2 * n / 3, n - 1]
-    };
-    for i in ticks {
-        let p = &track.points[i];
+    // Time ticks: four across the axis.
+    for k in 0..4 {
+        let x = rect.left() + rect.width() * (k as f32 + 0.5) / 4.0;
         painter.text(
-            Pos2::new(x_of(p.time, axis, rect), outer.bottom() - 2.0),
+            Pos2::new(x, outer.bottom() - 2.0),
             egui::Align2::CENTER_BOTTOM,
-            crate::timefmt::fmt_clock(p.time, view.tz, false),
+            crate::timefmt::fmt_clock(t_of(x, axis, rect), view.tz, false),
             small.clone(),
             v.weak_text_color(),
         );
+    }
+    let inner = ui.painter_at(rect.expand(7.0));
+    // The other tornadoes, faint, each labelled at its end.
+    for (t, s) in &others {
+        let col = ink(t.stats().peak_tier).gamma_multiply(0.55);
+        let pts: Vec<Pos2> = s
+            .iter()
+            .map(|(time, val)| Pos2::new(x_of(*time, axis, rect), y_of(*val)))
+            .collect();
+        if pts.len() > 1 {
+            inner.add(egui::Shape::line(pts.clone(), Stroke::new(1.2, col)));
+        }
+        for p in &pts {
+            inner.circle_filled(*p, 2.0, col);
+        }
+        if let Some(end) = pts.last() {
+            inner.text(
+                *end + Vec2::new(4.0, -2.0),
+                egui::Align2::LEFT_BOTTOM,
+                format!("#{}", t.id),
+                small.clone(),
+                col,
+            );
+        }
     }
     // The line, broken where a scan has no value, and a dot per scan in its verdict's colour.
     let line = Stroke::new(2.0, v.strong_text_color().gamma_multiply(0.55));
@@ -864,31 +1403,43 @@ fn chart(
             Some(val) => run.push(Pos2::new(x_of(p.time, axis, rect), y_of(*val))),
             None => {
                 if run.len() > 1 {
-                    painter.add(egui::Shape::line(std::mem::take(&mut run), line));
+                    inner.add(egui::Shape::line(std::mem::take(&mut run), line));
                 }
                 run.clear();
             }
         }
     }
     if run.len() > 1 {
-        painter.add(egui::Shape::line(run, line));
+        inner.add(egui::Shape::line(run, line));
     }
-    cursors(&painter, rect, axis, hover, view.playhead, &v);
+    if let Some(((t0, y0), (t1, y1), _)) = fit {
+        inner.add(egui::Shape::dashed_line(
+            &[
+                Pos2::new(x_of(t0, axis, rect), y_of(y0)),
+                Pos2::new(x_of(t1, axis, rect), y_of(y1)),
+            ],
+            Stroke::new(1.5, Color32::from_rgb(240, 200, 90)),
+            4.0,
+            3.0,
+        ));
+    }
+    cursors(&inner, rect, axis, hover, view.playhead, &v);
     for (p, val) in &values {
         if let Some(val) = val {
             let at = Pos2::new(x_of(p.time, axis, rect), y_of(*val));
             let r = if hover == Some(p.time) { 5.5 } else { 3.5 };
-            painter.circle_filled(at, r, ink(p.tier));
+            inner.circle_filled(at, r, ink(p.tier));
             if view.playhead == Some(p.time) {
-                painter.circle_stroke(at, r + 2.5, Stroke::new(1.5, v.selection.stroke.color));
+                inner.circle_stroke(at, r + 2.5, Stroke::new(1.5, v.selection.stroke.color));
             }
         }
     }
-    if let Some(pos) = resp.hover_pos() {
+    drag_zoom(&resp, &painter, rect, axis, state);
+    if let Some(pos) = resp.hover_pos().filter(|_| state.drag_from.is_none()) {
         if let Some(p) = nearest_in_x(track, axis, rect, pos.x, 40.0) {
-            *hovered = Some(p.time);
+            picks.hovered = Some(p.time);
             if resp.clicked() {
-                *clicked = Some(p.time);
+                picks.clicked = Some(p.time);
             }
             let val = metric.value(p, view.metric_units);
             let at = Pos2::new(x_of(p.time, axis, rect), val.map_or(rect.center().y, y_of));
@@ -900,6 +1451,15 @@ fn chart(
                     None => format!("{}: \u{2014}", metric.short()),
                 },
             );
+            // The others at that scan, when comparing.
+            for (t, s) in &others {
+                if let Some((_, x)) = s.iter().find(|(time, _)| *time == p.time) {
+                    lines.insert(
+                        2,
+                        format!("  #{}: {x:.d$} {unit}", t.id, d = metric.decimals()),
+                    );
+                }
+            }
             tooltip(&painter, outer, at, &lines, &v);
         }
     }
@@ -907,175 +1467,270 @@ fn chart(
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &label));
 }
 
-/// The track drawn in kilometres east and north of its first position, north up, equal scale.
-fn path_plot(
-    ui: &mut egui::Ui,
-    track: &Track,
-    view: &View<'_>,
-    hover: Option<DateTime<Utc>>,
-    hovered: &mut Option<DateTime<Utc>>,
-    clicked: &mut Option<DateTime<Utc>>,
-) {
+/// Pearson's correlation of two series.
+fn correlation(xy: &[(f32, f32)]) -> Option<f32> {
+    if xy.len() < 3 {
+        return None;
+    }
+    let n = xy.len() as f32;
+    let (mx, my) = (
+        xy.iter().map(|p| p.0).sum::<f32>() / n,
+        xy.iter().map(|p| p.1).sum::<f32>() / n,
+    );
+    let (mut sxy, mut sxx, mut syy) = (0.0, 0.0, 0.0);
+    for (x, y) in xy {
+        sxy += (x - mx) * (y - my);
+        sxx += (x - mx).powi(2);
+        syy += (y - my).powi(2);
+    }
+    (sxx > 0.0 && syy > 0.0).then(|| sxy / (sxx * syy).sqrt())
+}
+
+/// One measure against another, scan by scan, joined in time order: how they move together.
+fn scatter(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &mut Picks) {
+    let (track, view) = (plot.track, plot.view);
     let v = ui.visuals().clone();
+    let (mx, my) = state.scatter;
+    let pts: Vec<(&Point, f32, f32)> = track
+        .points
+        .iter()
+        .filter_map(|p| {
+            Some((
+                p,
+                mx.value(p, view.metric_units)?,
+                my.value(p, view.metric_units)?,
+            ))
+        })
+        .collect();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new("RELATIONSHIP").small().strong().weak());
+        for (axis_name, m) in [("x", &mut state.scatter.0), ("y", &mut state.scatter.1)] {
+            egui::ComboBox::from_id_salt(("tornado_scatter", axis_name))
+                .selected_text(format!("{axis_name}: {}", m.short()))
+                .show_ui(ui, |ui| {
+                    for choice in Metric::ALL {
+                        ui.selectable_value(m, choice, choice.label());
+                    }
+                });
+        }
+        if let Some(r) = correlation(&pts.iter().map(|p| (p.1, p.2)).collect::<Vec<_>>()) {
+            ui.weak(format!("r = {r:+.2}"))
+                .on_hover_text("Pearson correlation over its scans with both");
+        }
+    });
     let (outer, resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 200.0), Sense::click());
     let painter = ui.painter_at(outer);
     painter.rect_filled(outer, 4.0, v.extreme_bg_color);
-    let Some(first) = track.points.first() else {
+    if pts.len() < 2 {
+        painter.text(
+            outer.center(),
+            egui::Align2::CENTER_CENTER,
+            "Fewer than two scans have both values",
+            egui::FontId::proportional(12.0),
+            v.weak_text_color(),
+        );
         return;
-    };
-    let kx = 111.32 * first.lat.to_radians().cos();
-    let km: Vec<(f64, f64)> = track
-        .points
-        .iter()
-        .map(|p| ((p.lon - first.lon) * kx, (p.lat - first.lat) * 111.32))
-        .collect();
-    let (mut x0, mut x1, mut y0, mut y1) = km.iter().fold(
-        (
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-        ),
-        |(a, b, c, d), (x, y)| (a.min(*x), b.max(*x), c.min(*y), d.max(*y)),
+    }
+    let rect = Rect::from_min_max(
+        outer.left_top() + Vec2::new(46.0, 10.0),
+        outer.right_bottom() - Vec2::new(12.0, 26.0),
     );
-    // Equal scale both ways, fitted to whichever extent fills the box first, and at least 4 km
-    // across, so a near-stationary tornado is not blown up into noise.
-    let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-    let rect = outer.shrink(16.0);
-    let aspect = (rect.width() / rect.height()) as f64;
-    let hx = ((x1 - x0) / 2.0).max((y1 - y0) / 2.0 * aspect).max(2.0) * 1.15;
-    let hy = hx / aspect;
-    (x0, x1, y0, y1) = (cx - hx, cx + hx, cy - hy, cy + hy);
-    let to_screen = |(x, y): (f64, f64)| {
+    let range = |m: Metric, vals: Vec<f32>| {
+        let lo = vals.iter().copied().fold(f32::INFINITY, f32::min);
+        let hi = vals.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let (flo, fhi) = m.range().unwrap_or((lo, hi));
+        let (lo, hi) = (lo.min(flo), hi.max(fhi));
+        let pad = ((hi - lo) * 0.08).max(0.01);
+        (lo - pad, hi + pad)
+    };
+    let (x0, x1) = range(mx, pts.iter().map(|p| p.1).collect());
+    let (y0, y1) = range(my, pts.iter().map(|p| p.2).collect());
+    let at = |x: f32, y: f32| {
         Pos2::new(
-            rect.left() + rect.width() * ((x - x0) / (x1 - x0)) as f32,
-            rect.bottom() - rect.height() * ((y - y0) / (y1 - y0)) as f32,
+            rect.left() + rect.width() * (x - x0) / (x1 - x0),
+            rect.bottom() - rect.height() * (y - y0) / (y1 - y0),
         )
     };
-    // A scale bar, a round length in the units distances are read in, and a north arrow.
-    let unit_km = if view.metric_units {
-        1.0
-    } else {
-        crate::geo::KM_PER_MILE
-    };
-    let bar = [0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0]
-        .into_iter()
-        .find(|b| b * unit_km >= (x1 - x0) / 8.0)
-        .unwrap_or(50.0);
-    let bar_px = rect.width() * (bar * unit_km / (x1 - x0)) as f32;
-    let base = Pos2::new(outer.left() + 10.0, outer.bottom() - 10.0);
-    painter.line_segment(
-        [base, base + Vec2::new(bar_px, 0.0)],
-        Stroke::new(2.0, v.weak_text_color()),
+    let small = egui::FontId::proportional(10.0);
+    let grid = Stroke::new(
+        1.0,
+        v.widgets.noninteractive.bg_stroke.color.gamma_multiply(0.6),
     );
-    painter.text(
-        base + Vec2::new(bar_px + 4.0, 0.0),
-        egui::Align2::LEFT_CENTER,
-        format!("{bar} {}", if view.metric_units { "km" } else { "mi" }),
-        egui::FontId::proportional(10.0),
-        v.weak_text_color(),
-    );
-    painter.text(
-        Pos2::new(outer.right() - 10.0, outer.top() + 6.0),
-        egui::Align2::RIGHT_TOP,
-        "N \u{2191}",
-        egui::FontId::proportional(11.0),
-        v.weak_text_color(),
-    );
-    let pts: Vec<Pos2> = km.iter().copied().map(to_screen).collect();
-    for (i, w) in pts.windows(2).enumerate() {
-        let tier = track.points[i + 1].tier;
+    for k in 0..=3 {
+        let f = k as f32 / 3.0;
+        let (x, y) = (x0 + (x1 - x0) * f, y0 + (y1 - y0) * f);
+        let px = rect.left() + rect.width() * f;
+        let py = rect.bottom() - rect.height() * f;
         painter.line_segment(
-            [w[0], w[1]],
-            Stroke::new(if tier.is_some() { 3.0 } else { 1.5 }, ink(tier)),
+            [Pos2::new(px, rect.top()), Pos2::new(px, rect.bottom())],
+            grid,
+        );
+        painter.line_segment(
+            [Pos2::new(rect.left(), py), Pos2::new(rect.right(), py)],
+            grid,
+        );
+        painter.text(
+            Pos2::new(px, rect.bottom() + 3.0),
+            egui::Align2::CENTER_TOP,
+            format!("{x:.d$}", d = mx.decimals()),
+            small.clone(),
+            v.weak_text_color(),
+        );
+        painter.text(
+            Pos2::new(rect.left() - 4.0, py),
+            egui::Align2::RIGHT_CENTER,
+            format!("{y:.d$}", d = my.decimals()),
+            small.clone(),
+            v.weak_text_color(),
         );
     }
-    // Which way it went: an arrowhead on the last leg.
-    if let [.., a, b] = pts.as_slice() {
+    painter.text(
+        Pos2::new(rect.right(), outer.bottom() - 2.0),
+        egui::Align2::RIGHT_BOTTOM,
+        format!("{} {}", mx.short(), mx.unit(view.metric_units)),
+        small.clone(),
+        v.text_color(),
+    );
+    painter.text(
+        Pos2::new(rect.left() + 4.0, rect.top()),
+        egui::Align2::LEFT_TOP,
+        format!("{} {}", my.short(), my.unit(view.metric_units)),
+        small.clone(),
+        v.text_color(),
+    );
+    let screen: Vec<Pos2> = pts.iter().map(|p| at(p.1, p.2)).collect();
+    // Joined in time order, fading in toward the newest.
+    for (i, w) in screen.windows(2).enumerate() {
+        let f = (i + 1) as f32 / screen.len() as f32;
+        painter.line_segment(
+            [w[0], w[1]],
+            Stroke::new(1.5, v.strong_text_color().gamma_multiply(0.15 + 0.5 * f)),
+        );
+    }
+    if let [.., a, b] = screen.as_slice() {
         let d = (*b - *a).normalized();
         if d.is_finite() && d != Vec2::ZERO {
             let n = Vec2::new(-d.y, d.x);
-            let tip = *b + d * 9.0;
+            let mid = *a + (*b - *a) * 0.6;
             painter.add(egui::Shape::convex_polygon(
-                vec![tip, *b + n * 5.0, *b - n * 5.0],
-                v.strong_text_color(),
+                vec![mid + d * 6.0, mid + n * 4.0, mid - n * 4.0],
+                v.strong_text_color().gamma_multiply(0.7),
                 Stroke::NONE,
             ));
         }
     }
-    for (p, at) in track.points.iter().zip(&pts) {
-        let r = if hover == Some(p.time) { 6.0 } else { 4.0 };
-        painter.circle_filled(*at, r, ink(p.tier));
+    for ((p, _, _), s) in pts.iter().zip(&screen) {
+        let r = if plot.hover == Some(p.time) { 6.0 } else { 4.0 };
+        painter.circle_filled(*s, r, ink(p.tier));
         if view.playhead == Some(p.time) {
-            painter.circle_stroke(*at, r + 3.0, Stroke::new(1.5, v.selection.stroke.color));
-        }
-    }
-    if let (Some(a), Some(b)) = (track.points.first(), track.points.last()) {
-        for (p, at, align) in [
-            (a, pts[0], egui::Align2::RIGHT_BOTTOM),
-            (b, pts[pts.len() - 1], egui::Align2::LEFT_TOP),
-        ] {
-            painter.text(
-                at + if align == egui::Align2::LEFT_TOP {
-                    Vec2::new(8.0, 6.0)
-                } else {
-                    Vec2::new(-8.0, -6.0)
-                },
-                align,
-                crate::timefmt::fmt_clock(p.time, view.tz, false),
-                egui::FontId::proportional(10.5),
-                v.text_color(),
-            );
+            painter.circle_stroke(*s, r + 3.0, Stroke::new(1.5, v.selection.stroke.color));
         }
     }
     if let Some(pos) = resp.hover_pos() {
-        let near = track
-            .points
+        let near = pts
             .iter()
-            .zip(&pts)
-            .map(|(p, at)| (p, *at, at.distance(pos)))
-            .filter(|(_, _, d)| *d <= 18.0)
+            .zip(&screen)
+            .map(|(p, s)| (p, *s, s.distance(pos)))
+            .filter(|x| x.2 <= 16.0)
             .min_by(|a, b| a.2.total_cmp(&b.2));
-        if let Some((p, at, _)) = near {
-            *hovered = Some(p.time);
+        if let Some(((p, x, y), s, _)) = near {
+            picks.hovered = Some(p.time);
             if resp.clicked() {
-                *clicked = Some(p.time);
+                picks.clicked = Some(p.time);
             }
-            tooltip(&painter, outer, at, &point_lines(p, view), &v);
+            let mut lines = point_lines(p, view);
+            lines.insert(
+                1,
+                format!(
+                    "{} {x:.dx$} {}  \u{b7}  {} {y:.dy$} {}",
+                    mx.short(),
+                    mx.unit(view.metric_units),
+                    my.short(),
+                    my.unit(view.metric_units),
+                    dx = mx.decimals(),
+                    dy = my.decimals()
+                ),
+            );
+            tooltip(&painter, outer, s, &lines, &v);
         }
     }
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "Tornado path"));
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "Relationship plot")
+    });
 }
 
-fn scan_table(
-    ui: &mut egui::Ui,
-    track: &Track,
-    view: &View<'_>,
-    hover: Option<DateTime<Utc>>,
-    hovered: &mut Option<DateTime<Utc>>,
-    clicked: &mut Option<DateTime<Utc>>,
-) {
+fn scan_table(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &mut Picks) {
+    let (track, view, hover) = (plot.track, plot.view, plot.hover);
     let speed_unit = if view.metric_units { "m/s" } else { "kt" };
+    let mut order: Vec<&Point> = track.points.iter().collect();
+    let key = |p: &Point, c: Column| -> f32 {
+        match c {
+            Column::Time => p.time.timestamp() as f32,
+            Column::Verdict => p.tier.map_or(-1.0, |t| t as u8 as f32),
+            Column::Score => p.score,
+            Column::Shear => p.max_shear,
+            Column::Vrot => p.vrot_ms.unwrap_or(-1.0),
+            Column::Depth => p.depth_km,
+            Column::Tilts => p.tilts as f32,
+            Column::Cc => p.mean_cc.unwrap_or(2.0),
+        }
+    };
+    let (col, desc) = state.sort;
+    order.sort_by(|a, b| {
+        let o = key(a, col).total_cmp(&key(b, col));
+        if desc {
+            o.reverse()
+        } else {
+            o
+        }
+    });
+    ui.weak("Click a heading to sort by it; click a time to go to that scan.");
     egui::Grid::new(("tornado_scan_table", track.id))
         .striped(true)
-        .num_columns(8)
+        .num_columns(9)
         .spacing([12.0, 4.0])
         .show(ui, |ui| {
-            for h in [
-                "Scan",
-                "Verdict",
-                "Score",
-                "Shear ×10⁻³",
-                &format!("Vrot {speed_unit}"),
-                "Depth km",
-                "Tilts",
-                "Debris CC",
+            let vrot = format!("Vrot {speed_unit}");
+            for (h, c) in [
+                ("Scan", Column::Time),
+                ("Verdict", Column::Verdict),
+                ("Score", Column::Score),
+                ("Shear ×10⁻³", Column::Shear),
+                (vrot.as_str(), Column::Vrot),
+                ("Depth km", Column::Depth),
+                ("Tilts", Column::Tilts),
+                ("Debris CC", Column::Cc),
             ] {
-                ui.label(egui::RichText::new(h).small().strong());
+                let arrow = if state.sort.0 == c {
+                    if state.sort.1 {
+                        " \u{25bc}"
+                    } else {
+                        " \u{25b2}"
+                    }
+                } else {
+                    ""
+                };
+                if ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new(format!("{h}{arrow}")).small().strong(),
+                        )
+                        .frame(false),
+                    )
+                    .clicked()
+                {
+                    state.sort = if state.sort.0 == c {
+                        (c, !state.sort.1)
+                    } else {
+                        // Biggest first for the measures, earliest first for time.
+                        (c, c != Column::Time)
+                    };
+                }
             }
+            ui.label("");
             ui.end_row();
-            for p in &track.points {
+            for p in order {
                 let here = view.playhead == Some(p.time);
                 let time = egui::RichText::new(crate::timefmt::fmt_clock(p.time, view.tz, true))
                     .monospace();
@@ -1085,10 +1740,10 @@ fn scan_table(
                         .small(),
                 );
                 if r.hovered() {
-                    *hovered = Some(p.time);
+                    picks.hovered = Some(p.time);
                 }
                 if r.clicked() {
-                    *clicked = Some(p.time);
+                    picks.clicked = Some(p.time);
                 }
                 ui.colored_label(ink(p.tier), tier_short(p.tier));
                 ui.monospace(format!("{:.2}", p.score));
@@ -1103,9 +1758,90 @@ fn scan_table(
                     if p.rooted { "" } else { " (aloft)" }
                 ));
                 ui.monospace(p.mean_cc.map_or("\u{2014}".into(), |c| format!("{c:.2}")));
+                if ui
+                    .small_button("\u{2316}")
+                    .on_hover_text("Go to this scan and centre the map on it")
+                    .clicked()
+                {
+                    picks.clicked = None;
+                    picks.hovered = Some(p.time);
+                    state.pending_center = Some((p.time, p.lon, p.lat));
+                }
                 ui.end_row();
             }
         });
+}
+
+/// The x position of `t` on `axis` across `rect`.
+pub(super) fn x_of(t: DateTime<Utc>, axis: (DateTime<Utc>, DateTime<Utc>), rect: Rect) -> f32 {
+    let span = (axis.1 - axis.0).num_seconds().max(1) as f32;
+    rect.left() + rect.width() * (t - axis.0).num_seconds() as f32 / span
+}
+
+/// A box of text beside `at`, kept inside `bounds`.
+pub(super) fn tooltip(
+    painter: &egui::Painter,
+    bounds: Rect,
+    at: Pos2,
+    lines: &[String],
+    visuals: &egui::Visuals,
+) {
+    let font = egui::FontId::proportional(11.5);
+    let galleys: Vec<_> = lines
+        .iter()
+        .map(|l| painter.layout_no_wrap(l.clone(), font.clone(), visuals.strong_text_color()))
+        .collect();
+    let w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max) + 12.0;
+    let h = galleys.iter().map(|g| g.size().y).sum::<f32>() + 8.0;
+    let mut min = at + Vec2::new(12.0, -h - 6.0);
+    if min.x + w > bounds.right() {
+        min.x = at.x - w - 12.0;
+    }
+    min.y = min.y.clamp(bounds.top() - h, bounds.bottom());
+    let r = Rect::from_min_size(min, Vec2::new(w, h));
+    let painter = painter.clone().with_layer_id(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::new("tornado_history_tip"),
+    ));
+    painter.rect_filled(r, 4.0, visuals.extreme_bg_color);
+    painter.rect_stroke(r, 4.0, visuals.window_stroke, egui::StrokeKind::Inside);
+    let mut y = r.top() + 4.0;
+    for g in galleys {
+        let gh = g.size().y;
+        painter.galley(Pos2::new(r.left() + 6.0, y), g, visuals.strong_text_color());
+        y += gh;
+    }
+}
+
+pub(super) fn point_lines(p: &Point, view: &View<'_>) -> Vec<String> {
+    let mut lines = vec![
+        format!(
+            "{}  \u{b7}  {}",
+            crate::timefmt::fmt_clock(p.time, view.tz, true),
+            tier_text(p.tier)
+        ),
+        format!(
+            "score {:.2}  \u{b7}  shear {:.1}\u{d7}10\u{207b}\u{b3}  \u{b7}  depth {:.1} km",
+            p.score,
+            p.max_shear * 1000.0,
+            p.depth_km
+        ),
+    ];
+    if let Some(v) = p.vrot_ms {
+        lines.push(if view.metric_units {
+            format!("Vrot {v:.0} m/s")
+        } else {
+            format!("Vrot {:.0} kt", v * KT)
+        });
+    }
+    if let (Some(mean), Some(min)) = (p.mean_cc, p.min_cc) {
+        lines.push(format!(
+            "debris: {} signature(s), CC mean {mean:.2}, lowest {min:.2}",
+            p.debris
+        ));
+    }
+    lines.push("click to go to this scan".into());
+    lines
 }
 
 #[cfg(test)]
@@ -1127,6 +1863,26 @@ mod review {
             None,
         ));
         let playhead = "2013-05-20T20:16:43Z".parse().ok();
+        // A saved marker and a town ahead of Moore's projection from that scan, one beside it.
+        let p =
+            super::super::tornado_history_projection::projection(&tracks[0], playhead, 30).unwrap();
+        let ahead = |km: f64, side: f64| {
+            let q = crate::geo::destination_point(p.at(0.0), p.heading_deg, km);
+            crate::geo::destination_point(q, p.heading_deg + 90.0, side)
+        };
+        let markers = vec![
+            ("Home".to_string(), ahead(6.0, 0.5)),
+            ("Shelter".to_string(), ahead(12.0, -9.0)),
+        ];
+        let c = ahead(10.0, 1.5);
+        let towns = vec![wxdata::census::Place {
+            geoid: "0".into(),
+            name: "Exampleton city".into(),
+            population: 12_345,
+            lon: c[0],
+            lat: c[1],
+            boundary: Vec::new(),
+        }];
         let view = View {
             site: "KTLX",
             tracks: &tracks,
@@ -1135,8 +1891,11 @@ mod review {
             failed: 0,
             busy: false,
             playhead,
+            newest: tracks[0].points.last().map(|p| p.time),
             tz: None,
             metric_units: false,
+            markers: &markers,
+            towns: Towns::Ready(&towns),
         };
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-review");
         std::fs::create_dir_all(&root).unwrap();
@@ -1154,7 +1913,7 @@ mod review {
         let track = tracks.first().unwrap();
         state.selected = Some(track.id);
         let hover = "2013-05-20T20:08:11Z".parse().ok();
-        gpu.save(&root.join("tornado-history-detail.png"), 780, 1900, |ui| {
+        gpu.save(&root.join("tornado-history-detail.png"), 780, 3300, |ui| {
             let mut actions = Vec::new();
             egui::Frame::window(ui.style()).show(ui, |ui| {
                 ui.set_width(760.0);
