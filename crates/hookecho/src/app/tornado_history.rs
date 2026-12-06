@@ -41,6 +41,14 @@ pub(crate) struct TornadoHistory {
     towns_for: HashSet<u32>,
 }
 
+impl TornadoHistory {
+    /// Whether its dock tab is marked: open, and a tornado it follows has a Likely-or-stronger
+    /// verdict in the newest scan read.
+    pub(crate) fn attention(&self) -> bool {
+        self.open && history::current_strong(&self.tracks)
+    }
+}
+
 impl Default for TornadoHistory {
     fn default() -> Self {
         let (tx, rx) = std::sync::mpsc::channel();

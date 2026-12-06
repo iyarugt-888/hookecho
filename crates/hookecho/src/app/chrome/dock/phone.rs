@@ -883,6 +883,7 @@ impl HookEchoApp {
                 DockWin::Alerts if self.alert_badge().0 > 0 => Some(t.warn),
                 DockWin::Sources if self.sources_attention() > 0 => Some(t.danger),
                 DockWin::Gauges if self.gauges_in_flood() > 0 => Some(t.warn),
+                DockWin::TornadoHistory if self.tornado_history.attention() => Some(t.danger),
                 DockWin::TornadoLog if self.tornado_log_attention(chrono::Utc::now()) => {
                     Some(t.danger)
                 }

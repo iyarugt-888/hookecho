@@ -135,6 +135,20 @@ pub struct Track {
     pub points: Vec<Point>,
 }
 
+/// Whether any of `tracks` has a Likely-or-stronger verdict in the newest scan any of them was
+/// read in: a tornado going on now.
+pub fn current_strong(tracks: &[Track]) -> bool {
+    let newest = tracks
+        .iter()
+        .filter_map(|t| t.points.last())
+        .map(|p| p.time)
+        .max();
+    tracks
+        .iter()
+        .filter_map(|t| t.points.last())
+        .any(|p| Some(p.time) == newest && p.tier.is_some_and(|t| t >= Tier::Likely))
+}
+
 /// A track's summary numbers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stats {
@@ -690,6 +704,21 @@ mod tests {
             sense: Sense::Cyclonic,
             points,
         }
+    }
+
+    #[test]
+    fn a_strong_verdict_in_the_newest_scan_is_current() {
+        let track = |id, pts| Track {
+            id,
+            sense: Sense::Cyclonic,
+            points: pts,
+        };
+        let ended = track(1, vec![point(0, -97.5, Some(Tier::Debris), 0.9)]);
+        let weak = track(2, vec![point(300, -97.0, Some(Tier::Possible), 0.4)]);
+        assert!(!current_strong(&[ended.clone(), weak.clone()]));
+        let strong = track(3, vec![point(300, -96.0, Some(Tier::Likely), 0.7)]);
+        assert!(current_strong(&[ended, weak, strong]));
+        assert!(!current_strong(&[]));
     }
 
     #[test]
