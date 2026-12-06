@@ -160,15 +160,21 @@ pub fn events(track: &Track) -> Vec<Event> {
             rooted = b.rooted;
         }
     }
+    // The first scan to reach each peak (`max_by` keeps the last of equals; reversed, the first).
     if pts.len() > 2 {
-        if let Some(p) = pts.iter().max_by(|a, b| a.score.total_cmp(&b.score)) {
+        if let Some(p) = pts.iter().rev().max_by(|a, b| a.score.total_cmp(&b.score)) {
             out.push(at(p, Kind::PeakScore(p.score)));
         }
-        if let Some(p) = pts.iter().filter(|p| p.vrot_ms.is_some()).max_by(|a, b| {
-            a.vrot_ms
-                .unwrap_or(0.0)
-                .total_cmp(&b.vrot_ms.unwrap_or(0.0))
-        }) {
+        if let Some(p) = pts
+            .iter()
+            .rev()
+            .filter(|p| p.vrot_ms.is_some())
+            .max_by(|a, b| {
+                a.vrot_ms
+                    .unwrap_or(0.0)
+                    .total_cmp(&b.vrot_ms.unwrap_or(0.0))
+            })
+        {
             out.push(at(p, Kind::PeakVrot(p.vrot_ms.unwrap_or(0.0))));
         }
     }
@@ -266,6 +272,14 @@ mod tests {
             ]
         );
         assert!(ev.windows(2).all(|w| w[0].time <= w[1].time));
+        // A peak held over several scans is marked where it was first reached.
+        let mut flat = track.clone();
+        flat.points[4].score = 0.9;
+        let peak = events(&flat)
+            .into_iter()
+            .find(|e| matches!(e.kind, PeakScore(_)))
+            .unwrap();
+        assert_eq!(peak.time, track.points[4].time);
         let t = text(
             &track,
             &ev,

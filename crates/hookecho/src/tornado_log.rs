@@ -158,6 +158,8 @@ pub struct Filter {
     pub min_tier: Tier,
     /// Only those since this time.
     pub since: Option<DateTime<Utc>>,
+    /// Only those made while the scan was current, not read back from an archive.
+    pub live_only: bool,
 }
 
 impl Default for Filter {
@@ -166,6 +168,7 @@ impl Default for Filter {
             site: None,
             min_tier: Tier::Possible,
             since: None,
+            live_only: false,
         }
     }
 }
@@ -175,6 +178,7 @@ impl Filter {
         self.site.as_deref().is_none_or(|s| s == e.site)
             && e.tier >= self.min_tier
             && self.since.is_none_or(|t| e.time >= t)
+            && (!self.live_only || e.live())
     }
 }
 
@@ -255,6 +259,27 @@ pub fn tornadoes(entries: &[&Entry]) -> Vec<Tornado> {
     done.append(&mut open);
     done.sort_by_key(|t| std::cmp::Reverse(t.last));
     done
+}
+
+/// Tornadoes by the local hour of day they began, at their radar's time zone (UTC where it is
+/// unknown), counted by peak tier in [`Tier`] order: when in the day they happen.
+pub fn by_start_hour(tornadoes: &[Tornado]) -> [[usize; 4]; 24] {
+    use chrono::Timelike;
+    let mut out = [[0usize; 4]; 24];
+    for t in tornadoes {
+        let hour = match wxdata::tz::site_tz(&t.site) {
+            Some(tz) => t.first.with_timezone(&tz).hour(),
+            None => t.first.hour(),
+        };
+        let k = match t.peak {
+            Tier::Possible => 0,
+            Tier::Likely => 1,
+            Tier::Debris => 2,
+            Tier::Confirmed => 3,
+        };
+        out[hour as usize][k] += 1;
+    }
+    out
 }
 
 /// The verdicts as CSV.
@@ -393,5 +418,19 @@ mod tests {
         };
         assert_eq!(e.iter().filter(|x| f.keeps(x)).count(), 3);
         assert_eq!(csv(&refs).lines().count(), 7);
+        // KTLX is on Central time: 1_368_000_000 is 08:00Z, 3 AM CDT.
+        let hours = by_start_hour(&t);
+        assert_eq!(hours[3].iter().sum::<usize>(), 3, "{hours:?}");
+        assert_eq!(hours[4][0], 1);
+        // Read back from an archive long after: not live.
+        let late = Entry {
+            logged_at: e[0].time + chrono::Duration::days(3),
+            ..e[0].clone()
+        };
+        let live = Filter {
+            live_only: true,
+            ..Default::default()
+        };
+        assert!(live.keeps(&e[0]) && !live.keeps(&late));
     }
 }

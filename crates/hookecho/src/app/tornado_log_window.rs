@@ -62,6 +62,7 @@ struct LogUi {
     site: Option<String>,
     min_tier: Option<Tier>,
     since: Since,
+    live_only: bool,
     /// The picked tornado: its radar and first verdict.
     picked: Option<(String, DateTime<Utc>)>,
     /// "Clear" was pressed once; a second press clears.
@@ -79,6 +80,7 @@ impl Default for LogUi {
             site: None,
             min_tier: None,
             since: Since::default(),
+            live_only: false,
             picked: None,
             clear_armed: false,
             on_map: true,
@@ -211,6 +213,7 @@ impl LogUi {
             site: self.site.clone(),
             min_tier: self.min_tier.unwrap_or(Tier::Possible),
             since: self.since.start(minute),
+            live_only: self.live_only,
         }
     }
 }
@@ -639,6 +642,8 @@ fn show(ui: &mut egui::Ui, view: &LogView<'_>, state: &mut LogUi, actions: &mut 
                     ui.selectable_value(&mut state.since, s, s.label());
                 }
             });
+        ui.checkbox(&mut state.live_only, "Live only")
+            .on_hover_text("Only verdicts made while the scan was current, not read back later");
         ui.checkbox(&mut state.on_map, "Draw on map")
             .on_hover_text("The tornadoes listed, as paths on the map while this window is open");
         if let Some(cur) = view.current {
@@ -877,6 +882,87 @@ fn tornado_tab(
         score_strip(ui, view, &pts, actions);
         path_map(ui, view, &pts, actions);
     }
+    log_events(ui, view, &pts, actions);
+}
+
+/// Its logged verdicts as a track for [`crate::tornado_events`]: what the log keeps (tier, score,
+/// rotation, debris) and nothing it does not (each verdict counts as reaching the ground).
+fn track_of(pts: &[&Entry]) -> crate::tornado_history::Track {
+    crate::tornado_history::Track {
+        id: 0,
+        sense: wxdata::rotation::Sense::Cyclonic,
+        points: pts
+            .iter()
+            .map(|e| crate::tornado_history::Point {
+                time: e.time,
+                volume: e.volume.clone(),
+                lon: e.lon,
+                lat: e.lat,
+                tier: Some(e.tier),
+                score: e.score,
+                max_shear: 0.0,
+                low_shear: None,
+                vrot_ms: e.vrot_ms,
+                depth_km: 0.0,
+                tilts: 0,
+                rooted: true,
+                debris: usize::from(e.min_cc.is_some()),
+                min_cc: e.min_cc,
+                mean_cc: None,
+                motion_ms: None,
+            })
+            .collect(),
+    }
+}
+
+/// What changed through its verdicts; a click goes there.
+fn log_events(ui: &mut egui::Ui, view: &LogView<'_>, pts: &[&Entry], actions: &mut Vec<Action>) {
+    let track = track_of(pts);
+    // Every logged scan has a verdict: its first is where it was first seen.
+    let mut events = crate::tornado_events::events(&track);
+    events.retain(|e| e.kind != crate::tornado_events::Kind::FirstSeen);
+    let metric = view.metric;
+    egui::CollapsingHeader::new(format!("Events ({})", events.len()))
+        .id_salt("tlog_events")
+        .default_open(true)
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("tlog_events_scroll")
+                .max_height(ui.available_height().max(120.0))
+                .show(ui, |ui| {
+                    egui::Grid::new("tlog_events_grid")
+                        .striped(true)
+                        .num_columns(3)
+                        .spacing([10.0, 3.0])
+                        .show(ui, |ui| {
+                            for e in &events {
+                                let when = crate::timefmt::fmt_clock(e.time, view.tz, false);
+                                let go = ui
+                                    .selectable_label(false, when)
+                                    .on_hover_text("Show this scan on the map");
+                                let mark = match e.kind.direction() {
+                                    1 => "\u{25b2}",
+                                    -1 => "\u{25bc}",
+                                    _ => "\u{25cf}",
+                                };
+                                let ink = match e.kind {
+                                    crate::tornado_events::Kind::Gap(_) => {
+                                        Color32::from_rgb(230, 170, 80)
+                                    }
+                                    k => k.tier().map_or(ui.visuals().weak_text_color(), tier_ink),
+                                };
+                                ui.colored_label(ink, mark);
+                                ui.label(e.kind.text(|v| speed(v, metric)));
+                                ui.end_row();
+                                if go.clicked() {
+                                    if let Some(p) = pts.iter().find(|p| p.time == e.time) {
+                                        actions.push(show_action(p, false));
+                                    }
+                                }
+                            }
+                        });
+                });
+        });
 }
 
 fn show_action(e: &Entry, explore: bool) -> Action {
@@ -1093,6 +1179,82 @@ fn path_map(ui: &mut egui::Ui, view: &LogView<'_>, pts: &[&Entry], actions: &mut
     }
 }
 
+/// Tornadoes by the local hour they began, stacked by peak tier.
+fn hour_of_day(ui: &mut egui::Ui, tornadoes: &[Tornado]) {
+    let hours = tlog::by_start_hour(tornadoes);
+    let order = [Tier::Possible, Tier::Likely, Tier::Debris, Tier::Confirmed];
+    let top = hours
+        .iter()
+        .map(|h| h.iter().sum::<usize>())
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    ui.label("Tornadoes by the local hour they began, at each radar");
+    let w = ui.available_width().max(240.0);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 110.0), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    let vis = ui.visuals();
+    painter.rect_filled(rect, 4.0, vis.extreme_bg_color);
+    let inner = rect.shrink2(egui::vec2(12.0, 16.0));
+    let bw = inner.width() / 24.0;
+    let hover = resp
+        .hover_pos()
+        .filter(|p| inner.x_range().contains(p.x))
+        .map(|p| (((p.x - inner.left()) / bw) as usize).min(23));
+    let small = egui::FontId::proportional(10.0);
+    for (h, c) in hours.iter().enumerate() {
+        let x0 = inner.left() + h as f32 * bw;
+        let mut y = inner.bottom();
+        for (k, &n) in c.iter().enumerate() {
+            if n == 0 {
+                continue;
+            }
+            let hgt = inner.height() * n as f32 / top as f32;
+            let mut ink = tier_ink(order[k]);
+            if hover.is_some_and(|x| x != h) {
+                ink = ink.gamma_multiply(0.6);
+            }
+            painter.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(x0 + bw * 0.12, y - hgt),
+                    egui::pos2(x0 + bw * 0.88, y),
+                ),
+                1.0,
+                ink,
+            );
+            y -= hgt;
+        }
+        if h % 3 == 0 {
+            let label = match h {
+                0 => "12a".to_owned(),
+                12 => "12p".to_owned(),
+                h if h < 12 => format!("{h}a"),
+                h => format!("{}p", h - 12),
+            };
+            painter.text(
+                egui::pos2(x0 + bw / 2.0, rect.bottom() - 1.0),
+                egui::Align2::CENTER_BOTTOM,
+                label,
+                small.clone(),
+                vis.weak_text_color(),
+            );
+        }
+    }
+    if let Some(h) = hover {
+        let c = hours[h];
+        let mut text = format!("{h:02}:00\u{2013}{:02}:00 local", (h + 1) % 24);
+        for (k, t) in order.iter().enumerate().rev() {
+            if c[k] > 0 {
+                text.push_str(&format!("\n{} peaking {}", c[k], t.label()));
+            }
+        }
+        if c.iter().sum::<usize>() == 0 {
+            text.push_str("\nnone");
+        }
+        resp.on_hover_text_at_pointer(text);
+    }
+}
+
 fn verdict_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], actions: &mut Vec<Action>) {
     if kept.len() > LIST_MAX {
         ui.weak(format!(
@@ -1248,6 +1410,10 @@ fn activity_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], tornadoe
         }
         resp.on_hover_text_at_pointer(text);
     }
+
+    // When in the day.
+    ui.add_space(8.0);
+    hour_of_day(ui, tornadoes);
 
     // By radar.
     ui.add_space(8.0);
@@ -1508,9 +1674,9 @@ mod tests {
             .find(|t| t.verdicts.len() == 8)
             .unwrap();
         for (tab, name, h) in [
-            (Tab::Tornadoes, "tornado-log-tornadoes.png", 620),
+            (Tab::Tornadoes, "tornado-log-tornadoes.png", 820),
             (Tab::Verdicts, "tornado-log-verdicts.png", 520),
-            (Tab::Activity, "tornado-log-activity.png", 560),
+            (Tab::Activity, "tornado-log-activity.png", 700),
         ] {
             let mut state = LogUi {
                 tab,
