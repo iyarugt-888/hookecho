@@ -496,6 +496,7 @@ impl HookEchoApp {
                     self.fetch_afd();
                 }
                 W::Tropical => self.tropical_window.open = true,
+                W::TornadoHistory => self.open_tornado_history(None),
                 W::Cappi => {
                     self.show_cappi = true;
                     self.cappi_key = None; // force a re-slice on open

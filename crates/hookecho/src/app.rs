@@ -107,6 +107,8 @@ mod field_series;
 mod self_update_ui;
 mod spatial_groups;
 mod nearby_radars;
+mod tornado_history;
+mod tornado_history_window;
 pub(crate) use goto::{goto_link, parse_goto, Goto};
 mod cell_markers;
 mod community_targets;
@@ -1604,6 +1606,8 @@ pub struct HookEchoApp {
     impacts: impact::ImpactBook,
     /// NWS station status for the radars nearest an open warning (`app/nearby_radars.rs`).
     nearby_radar_status: nearby_radars::NearbyRadarStatus,
+    /// The Tornado ID history explorer (`app/tornado_history.rs`).
+    tornado_history: tornado_history::TornadoHistory,
     /// Towns in storms' projected paths, looked up on request (M2.3).
     towns: community_targets::TownsBook,
     terrain: terrain_cache::TerrainCache,
@@ -6711,6 +6715,8 @@ impl HookEchoApp {
         self.paint_measure(&painter, prect, cam, vp, idx, &readings);
         // A feature followed through the loop (ROADMAP_NEW R4).
         self.paint_feature_track(&painter, prect, cam, vp, idx);
+        // The Tornado ID history explorer's picked tornado.
+        self.paint_tornado_history(&painter, prect, cam, vp, idx);
 
         // A hovered chart's gates sit on their own tilts in 3D (`highlight_screen`).
         self.region.paint(

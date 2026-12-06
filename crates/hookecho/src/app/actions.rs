@@ -47,6 +47,8 @@ pub(crate) enum AppWindow {
     DataHealth,
     /// Tropical model guidance (spaghetti), intensity guidance, and NHC advisories.
     Tropical,
+    /// Every Tornado ID through the loop's scans, each under one ID, with its stats and charts.
+    TornadoHistory,
 }
 
 /// A step through the analysis: tilt, frame, an hour, product, or play/pause the loop. The keys

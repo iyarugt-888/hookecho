@@ -160,6 +160,7 @@ pub mod tgftp_provider;
 pub mod theme;
 pub mod tiles;
 pub mod timefmt;
+pub mod tornado_history;
 pub mod timeline;
 pub mod tray;
 pub mod tropical_draw;

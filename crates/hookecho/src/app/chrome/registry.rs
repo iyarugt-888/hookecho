@@ -1768,6 +1768,13 @@ impl HookEchoApp {
                 false,
             ),
             (
+                W::TornadoHistory,
+                "Tornado ID history…",
+                "Every tornado Tornado ID finds through the loop, each under one ID: its verdict, \
+                 rotation, debris and path scan by scan, in interactive charts",
+                true,
+            ),
+            (
                 W::StormTable,
                 "Storm attributes…",
                 "Every tracked storm in one sortable table \u{2014} hail size, tops, rotation",

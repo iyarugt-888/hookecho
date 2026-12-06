@@ -37,6 +37,10 @@ impl HookEchoApp {
             if self.correct_feature_fix(idx, [lon, lat]) {
                 return false;
             }
+            // A Tornado ID marker opens its history across the loop's scans.
+            if tool == MapTool::Interrogate && self.tornado_history_click(idx, pos, cam, prect, vp) {
+                return false;
+            }
             // Your own markers win over everything else on the map: you put them at a place you
             // chose, so a tap there means that pin, not whatever the radar drew underneath.
             // Nearest wins, so clustered markers stay individually reachable.

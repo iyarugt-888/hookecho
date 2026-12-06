@@ -929,7 +929,7 @@ impl HookEchoApp {
 const SUMMARY_REASONS: usize = 3;
 
 /// A Tornado ID tier's marker colour.
-fn tier_colour(tier: wxdata::tornado_id::Tier) -> egui::Color32 {
+pub(crate) fn tier_colour(tier: wxdata::tornado_id::Tier) -> egui::Color32 {
     use wxdata::tornado_id::Tier;
     match tier {
         Tier::Possible => egui::Color32::from_rgb(245, 210, 60),
