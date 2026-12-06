@@ -263,6 +263,8 @@ pub(crate) enum Action {
     Copy(String),
     /// Look up the towns in the picked tornado's projected path (leaves the machine).
     FindTowns,
+    /// Open the Tornado ID log at this radar.
+    OpenLog,
 }
 
 /// The towns lookup for the picked tornado's current projection.
@@ -392,6 +394,16 @@ fn header(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState, actions: &mut
             .clicked()
         {
             actions.push(Action::Reload);
+        }
+        if ui
+            .small_button("Log\u{2026}")
+            .on_hover_text(
+                "Every Tornado ID verdict logged at this radar, kept across sessions: \
+                 earlier tornadoes, every verdict and activity over time",
+            )
+            .clicked()
+        {
+            actions.push(Action::OpenLog);
         }
     });
     let frac = if view.wanted == 0 {

@@ -81,6 +81,8 @@ pub struct Log {
     pub entries: Vec<Entry>,
     /// Changed since it was last saved.
     pub dirty: bool,
+    /// Bumped on every change, for views computed from it.
+    pub revision: u64,
 }
 
 impl Log {
@@ -94,6 +96,7 @@ impl Log {
         Log {
             entries,
             dirty: false,
+            revision: 0,
         }
     }
 
@@ -135,12 +138,14 @@ impl Log {
             self.entries.drain(..extra);
         }
         self.dirty = true;
+        self.revision += 1;
         true
     }
 
     pub fn clear(&mut self) {
         self.entries.clear();
         self.dirty = true;
+        self.revision += 1;
     }
 }
 
@@ -192,7 +197,17 @@ pub struct Tornado {
 /// Group `entries` (time-ordered) into tornadoes, per radar. Newest-ending first.
 pub fn tornadoes(entries: &[&Entry]) -> Vec<Tornado> {
     let mut open: Vec<Tornado> = Vec::new();
+    let mut done: Vec<Tornado> = Vec::new();
     for (i, e) in entries.iter().enumerate() {
+        // Those too long without a verdict to continue are finished: a long log stays quick.
+        let mut k = 0;
+        while k < open.len() {
+            if (e.time - open[k].last).num_seconds() > MAX_GAP_S {
+                done.push(open.swap_remove(k));
+            } else {
+                k += 1;
+            }
+        }
         let best = open
             .iter_mut()
             .filter(|t| t.site == e.site)
@@ -237,8 +252,9 @@ pub fn tornadoes(entries: &[&Entry]) -> Vec<Tornado> {
             }),
         }
     }
-    open.sort_by_key(|t| std::cmp::Reverse(t.last));
-    open
+    done.append(&mut open);
+    done.sort_by_key(|t| std::cmp::Reverse(t.last));
+    done
 }
 
 /// The verdicts as CSV.
@@ -319,6 +335,30 @@ mod tests {
         let back = Log::parse(&log.to_text());
         assert_eq!(back.entries, log.entries);
         assert!(back.to_text().contains("\"tier\":\"likely\""));
+    }
+
+    #[test]
+    fn a_full_log_groups_quickly() {
+        // A full log: 2,000 tornadoes of 10 verdicts at 5 radars across a season.
+        let mut e = Vec::new();
+        for n in 0..2000_i64 {
+            for k in 0..10 {
+                let site = ["KTLX", "KINX", "KFDR", "KVNX", "KSRX"][(n % 5) as usize];
+                e.push(entry(
+                    site,
+                    &format!("{n}-{k}"),
+                    n * 90 + k * 4,
+                    -97.5 + k as f64 * 0.02,
+                    Tier::Possible,
+                ));
+            }
+        }
+        e.sort_by_key(|x| x.time);
+        let refs: Vec<&Entry> = e.iter().collect();
+        let t0 = std::time::Instant::now();
+        let t = tornadoes(&refs);
+        assert_eq!(t.len(), 2000);
+        assert!(t0.elapsed().as_millis() < 500, "{:?}", t0.elapsed());
     }
 
     #[test]

@@ -6723,6 +6723,8 @@ impl HookEchoApp {
         self.paint_measure(&painter, prect, cam, vp, idx, &readings);
         // A feature followed through the loop (ROADMAP_NEW R4).
         self.paint_feature_track(&painter, prect, cam, vp, idx);
+        // The Tornado ID log's tornadoes, beneath the explorer's pick.
+        self.paint_tornado_log(&painter, prect, cam, vp, idx);
         // The Tornado ID history explorer's picked tornado.
         self.paint_tornado_history(&painter, prect, cam, vp, idx);
 

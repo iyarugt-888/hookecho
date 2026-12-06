@@ -56,7 +56,7 @@ impl Since {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct LogUi {
     tab: Tab,
     site: Option<String>,
@@ -66,6 +66,95 @@ struct LogUi {
     picked: Option<(String, DateTime<Utc>)>,
     /// "Clear" was pressed once; a second press clears.
     clear_armed: bool,
+    /// Draw the tornadoes shown on the map.
+    on_map: bool,
+    /// The tornado table's sort column, and whether descending.
+    sort: (Col, bool),
+}
+
+impl Default for LogUi {
+    fn default() -> Self {
+        LogUi {
+            tab: Tab::default(),
+            site: None,
+            min_tier: None,
+            since: Since::default(),
+            picked: None,
+            clear_armed: false,
+            on_map: true,
+            // Newest first.
+            sort: (Col::Started, true),
+        }
+    }
+}
+
+/// A column of the tornado table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Col {
+    #[default]
+    Started,
+    Radar,
+    Lasted,
+    Peak,
+    Score,
+    Vrot,
+    MinCc,
+    Path,
+    Scans,
+}
+
+impl Col {
+    const ALL: [(Col, &'static str); 9] = [
+        (Col::Started, "Started"),
+        (Col::Radar, "Radar"),
+        (Col::Lasted, "Lasted"),
+        (Col::Peak, "Peak"),
+        (Col::Score, "Score"),
+        (Col::Vrot, "Vrot"),
+        (Col::MinCc, "Min CC"),
+        (Col::Path, "Path"),
+        (Col::Scans, "Scans"),
+    ];
+
+    /// The order a first click sorts in: strongest, longest and newest first; radars A to Z and
+    /// lowest CC (most debris-like) first.
+    fn descending_first(self) -> bool {
+        !matches!(self, Col::Radar | Col::MinCc)
+    }
+}
+
+/// The tornadoes in table order.
+fn sorted(tornadoes: &[Tornado], (col, desc): (Col, bool)) -> Vec<&Tornado> {
+    let mut v: Vec<&Tornado> = tornadoes.iter().collect();
+    v.sort_by(|a, b| {
+        let o = match col {
+            Col::Started => a.first.cmp(&b.first),
+            Col::Radar => a.site.cmp(&b.site).then(a.first.cmp(&b.first)),
+            Col::Lasted => (a.last - a.first).cmp(&(b.last - b.first)),
+            Col::Peak => a
+                .peak
+                .cmp(&b.peak)
+                .then(a.peak_score.total_cmp(&b.peak_score)),
+            Col::Score => a.peak_score.total_cmp(&b.peak_score),
+            // Missing values last either way.
+            Col::Vrot => match (a.peak_vrot_ms, b.peak_vrot_ms) {
+                (Some(x), Some(y)) => x.total_cmp(&y),
+                (x, y) => return x.is_none().cmp(&y.is_none()),
+            },
+            Col::MinCc => match (a.min_cc, b.min_cc) {
+                (Some(x), Some(y)) => x.total_cmp(&y),
+                (x, y) => return x.is_none().cmp(&y.is_none()),
+            },
+            Col::Path => a.path_km.total_cmp(&b.path_km),
+            Col::Scans => a.verdicts.len().cmp(&b.verdicts.len()),
+        };
+        if desc {
+            o.reverse()
+        } else {
+            o
+        }
+    });
+    v
 }
 
 /// A verdict as the map last logged it: tier, and the bits of its score, longitude and latitude.
@@ -81,6 +170,49 @@ pub(crate) struct TornadoLog {
     /// The map's last logged volume and its verdicts, so an unchanged frame costs nothing.
     last_seen: Option<(String, Vec<Signature>)>,
     ui: LogUi,
+    /// The filtered verdicts grouped into tornadoes, kept until the log or the filter changes.
+    grouped: Option<Grouped>,
+}
+
+/// The verdicts a filter keeps, grouped into tornadoes.
+struct Grouped {
+    key: (u64, Filter),
+    /// Indexes into the log's entries.
+    kept: Vec<usize>,
+    /// Their `verdicts` index into `kept`.
+    tornadoes: Vec<Tornado>,
+}
+
+impl Grouped {
+    fn new(log: &Log, filter: Filter) -> Self {
+        let kept: Vec<usize> = (0..log.entries.len())
+            .filter(|&i| filter.keeps(&log.entries[i]))
+            .collect();
+        let refs: Vec<&Entry> = kept.iter().map(|&i| &log.entries[i]).collect();
+        let tornadoes = tlog::tornadoes(&refs);
+        Grouped {
+            key: (log.revision, filter),
+            kept,
+            tornadoes,
+        }
+    }
+
+    fn entries<'a>(&self, log: &'a Log) -> Vec<&'a Entry> {
+        self.kept.iter().map(|&i| &log.entries[i]).collect()
+    }
+}
+
+impl LogUi {
+    /// The filter its controls set; the age limit moves on by the minute.
+    fn filter(&self, now: DateTime<Utc>) -> Filter {
+        let minute = DateTime::from_timestamp(now.timestamp() - now.timestamp().rem_euclid(60), 0)
+            .unwrap_or(now);
+        Filter {
+            site: self.site.clone(),
+            min_tier: self.min_tier.unwrap_or(Tier::Possible),
+            since: self.since.start(minute),
+        }
+    }
 }
 
 enum Action {
@@ -248,6 +380,14 @@ impl HookEchoApp {
         self.tornado_log.save(now);
     }
 
+    /// Open the log filtered to one radar.
+    pub(crate) fn open_tornado_log_at(&mut self, site: Option<String>) {
+        self.open_tornado_log();
+        let ui = &mut self.tornado_log.ui;
+        ui.site = site;
+        ui.tab = Tab::Tornadoes;
+    }
+
     pub(crate) fn open_tornado_log(&mut self) {
         self.tornado_log.open = true;
         self.tornado_log.ui.clear_armed = false;
@@ -262,9 +402,18 @@ impl HookEchoApp {
         let metric = self.metric();
         let current = self.views[self.active].site.clone();
         let mut actions = Vec::new();
+        let now = Utc::now();
         let tl = &mut self.tornado_log;
         tl.log();
+        let filter = tl.ui.filter(now);
         let (Some(log), ui_state) = (tl.log.as_ref(), &mut tl.ui) else {
+            return;
+        };
+        let key = (log.revision, filter);
+        if tl.grouped.as_ref().is_none_or(|g| g.key != key) {
+            tl.grouped = Some(Grouped::new(log, key.1));
+        }
+        let Some(grouped) = tl.grouped.as_ref() else {
             return;
         };
         let mut open = true;
@@ -276,10 +425,10 @@ impl HookEchoApp {
             .show(ctx, |ui| {
                 let view = LogView {
                     log,
+                    grouped,
                     tz,
                     metric,
                     current: current.as_deref(),
-                    now: Utc::now(),
                 };
                 show(ui, &view, ui_state, &mut actions);
             });
@@ -288,6 +437,102 @@ impl HookEchoApp {
         }
         for a in actions {
             self.tornado_log_action(a, ctx);
+        }
+    }
+
+    /// The listed tornadoes' paths on the map, faint, with the picked one drawn strong and each
+    /// labelled with its start time.
+    pub(crate) fn paint_tornado_log(
+        &self,
+        painter: &egui::Painter,
+        prect: egui::Rect,
+        cam: crate::render::mercator::Camera,
+        vp: (f32, f32),
+        idx: usize,
+    ) {
+        let tl = &self.tornado_log;
+        if !tl.open || !tl.ui.on_map || idx != self.active {
+            return;
+        }
+        let (Some(log), Some(g)) = (tl.log.as_ref(), tl.grouped.as_ref()) else {
+            return;
+        };
+        if g.key.0 != log.revision {
+            return;
+        }
+        let kept = g.entries(log);
+        let screen = |e: &Entry| {
+            let (sx, sy) =
+                cam.world_to_screen(crate::render::mercator::lonlat_to_world(e.lon, e.lat), vp);
+            egui::pos2(prect.left() + sx, prect.top() + sy)
+        };
+        let tz = self.active_tz();
+        let halo = Color32::from_black_alpha(150);
+        let font = egui::FontId::proportional(11.0);
+        let picked = tl.ui.picked.as_ref();
+        let mut labels: Vec<egui::Rect> = Vec::new();
+        // The picked one last, on top.
+        let mut order: Vec<&Tornado> = g.tornadoes.iter().collect();
+        let is_picked = |t: &Tornado| picked.is_some_and(|(s, f)| *s == t.site && *f == t.first);
+        order.sort_by_key(|t| is_picked(t));
+        // Where a tornado's label goes: left of its start, ending just above it.
+        let label = |t: &Tornado| {
+            let at = screen(kept[*t.verdicts.first()?]);
+            let text = format!(
+                "{} \u{b7} {}",
+                crate::timefmt::fmt_date_clock(t.first, tz),
+                t.peak.label()
+            );
+            let size = painter
+                .layout_no_wrap(text.clone(), font.clone(), Color32::WHITE)
+                .size();
+            let corner = at + egui::vec2(-6.0, -6.0);
+            Some((
+                text,
+                corner,
+                egui::Rect::from_min_max(corner - size, corner),
+            ))
+        };
+        // The picked one's label has its place first; others in its way give way.
+        if let Some(t) = order.last().filter(|t| is_picked(t)) {
+            labels.extend(label(t).map(|(_, _, r)| r));
+        }
+        for t in order {
+            let strong = is_picked(t);
+            let pts: Vec<egui::Pos2> = t.verdicts.iter().map(|&i| screen(kept[i])).collect();
+            if !pts.iter().any(|p| prect.expand(40.0).contains(*p)) {
+                continue;
+            }
+            let alpha = if strong { 1.0 } else { 0.55 };
+            let width = if strong { 3.0 } else { 2.0 };
+            for (k, w) in pts.windows(2).enumerate() {
+                let ink = tier_ink(kept[t.verdicts[k + 1]].tier).gamma_multiply(alpha);
+                painter.line_segment([w[0], w[1]], egui::Stroke::new(width + 2.0, halo));
+                painter.line_segment([w[0], w[1]], egui::Stroke::new(width, ink));
+            }
+            for (k, p) in pts.iter().enumerate() {
+                let ink = tier_ink(kept[t.verdicts[k]].tier).gamma_multiply(alpha);
+                painter.circle_filled(*p, if strong { 4.0 } else { 2.5 }, ink);
+            }
+            // A label at its start, unless another is in the way.
+            let Some((text, pos, rect)) = label(t) else {
+                continue;
+            };
+            if !strong && labels.iter().any(|l| l.expand(2.0).intersects(rect)) {
+                continue;
+            }
+            labels.push(rect);
+            let ink = tier_ink(t.peak).gamma_multiply(alpha.max(0.8));
+            for d in [egui::vec2(1.0, 1.0), egui::vec2(-1.0, -1.0)] {
+                painter.text(
+                    pos + d,
+                    egui::Align2::RIGHT_BOTTOM,
+                    &text,
+                    font.clone(),
+                    halo,
+                );
+            }
+            painter.text(pos, egui::Align2::RIGHT_BOTTOM, text, font.clone(), ink);
         }
     }
 
@@ -320,6 +565,7 @@ impl HookEchoApp {
                 tl.log().clear();
                 tl.last_seen = None;
                 tl.ui.picked = None;
+                tl.grouped = None;
                 tl.save(true);
             }
         }
@@ -328,10 +574,10 @@ impl HookEchoApp {
 
 struct LogView<'a> {
     log: &'a Log,
+    grouped: &'a Grouped,
     tz: Option<wxdata::tz::Tz>,
     metric: bool,
     current: Option<&'a str>,
-    now: DateTime<Utc>,
 }
 
 fn speed(ms: f32, metric: bool) -> String {
@@ -355,18 +601,8 @@ fn tier_ink(t: Tier) -> Color32 {
 }
 
 fn show(ui: &mut egui::Ui, view: &LogView<'_>, state: &mut LogUi, actions: &mut Vec<Action>) {
-    let filter = Filter {
-        site: state.site.clone(),
-        min_tier: state.min_tier.unwrap_or(Tier::Possible),
-        since: state.since.start(view.now),
-    };
-    let kept: Vec<&Entry> = view
-        .log
-        .entries
-        .iter()
-        .filter(|e| filter.keeps(e))
-        .collect();
-    let tornadoes = tlog::tornadoes(&kept);
+    let kept = view.grouped.entries(view.log);
+    let tornadoes = &view.grouped.tornadoes;
 
     // Filters.
     let mut sites: Vec<&str> = view.log.entries.iter().map(|e| e.site.as_str()).collect();
@@ -403,6 +639,8 @@ fn show(ui: &mut egui::Ui, view: &LogView<'_>, state: &mut LogUi, actions: &mut 
                     ui.selectable_value(&mut state.since, s, s.label());
                 }
             });
+        ui.checkbox(&mut state.on_map, "Draw on map")
+            .on_hover_text("The tornadoes listed, as paths on the map while this window is open");
         if let Some(cur) = view.current {
             if state.site.as_deref() != Some(cur)
                 && ui.small_button(format!("Only {cur}")).clicked()
@@ -485,9 +723,9 @@ fn show(ui: &mut egui::Ui, view: &LogView<'_>, state: &mut LogUi, actions: &mut 
         return;
     }
     match state.tab {
-        Tab::Tornadoes => tornado_tab(ui, view, &kept, &tornadoes, state, actions),
+        Tab::Tornadoes => tornado_tab(ui, view, &kept, tornadoes, state, actions),
         Tab::Verdicts => verdict_tab(ui, view, &kept, actions),
-        Tab::Activity => activity_tab(ui, view, &kept, &tornadoes),
+        Tab::Activity => activity_tab(ui, view, &kept, tornadoes),
     }
 }
 
@@ -520,14 +758,27 @@ fn tornado_tab(
                 .num_columns(9)
                 .spacing([12.0, 4.0])
                 .show(ui, |ui| {
-                    for h in [
-                        "Started", "Radar", "Lasted", "Peak", "Score", "Vrot", "Min CC", "Path",
-                        "Scans",
-                    ] {
-                        ui.strong(h);
+                    for (col, h) in Col::ALL {
+                        let on = state.sort.0 == col;
+                        let arrow = match (on, state.sort.1) {
+                            (false, _) => "",
+                            (true, true) => " \u{25bc}",
+                            (true, false) => " \u{25b2}",
+                        };
+                        if ui
+                            .selectable_label(on, RichText::new(format!("{h}{arrow}")).strong())
+                            .on_hover_text("Sort by this; again to reverse")
+                            .clicked()
+                        {
+                            state.sort = if on {
+                                (col, !state.sort.1)
+                            } else {
+                                (col, col.descending_first())
+                            };
+                        }
                     }
                     ui.end_row();
-                    for t in tornadoes {
+                    for t in sorted(tornadoes, state.sort) {
                         let on = picked.is_some_and(|p| p == t);
                         let when = crate::timefmt::fmt_date_clock(t.first, view.tz);
                         if ui.selectable_label(on, when).clicked() {
@@ -612,7 +863,20 @@ fn tornado_tab(
             actions.push(Action::Copy(tlog::csv(&pts)));
         }
     });
-    score_strip(ui, view, &pts, actions);
+    let w = ui.available_width();
+    if w >= 560.0 {
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui(egui::vec2(w * 0.62, 150.0), |ui| {
+                score_strip(ui, view, &pts, actions)
+            });
+            ui.allocate_ui(egui::vec2(w * 0.38 - 8.0, 150.0), |ui| {
+                path_map(ui, view, &pts, actions)
+            });
+        });
+    } else {
+        score_strip(ui, view, &pts, actions);
+        path_map(ui, view, &pts, actions);
+    }
 }
 
 fn show_action(e: &Entry, explore: bool) -> Action {
@@ -631,7 +895,10 @@ fn score_strip(ui: &mut egui::Ui, view: &LogView<'_>, pts: &[&Entry], actions: &
         return;
     };
     let w = ui.available_width().max(200.0);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 90.0), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(
+        egui::vec2(w, ui.available_height().clamp(90.0, 150.0)),
+        egui::Sense::click(),
+    );
     let painter = ui.painter_at(rect);
     let vis = ui.visuals();
     painter.rect_filled(rect, 4.0, vis.extreme_bg_color);
@@ -700,6 +967,125 @@ fn score_strip(ui: &mut egui::Ui, view: &LogView<'_>, pts: &[&Entry], actions: &
             )),
             e.min_cc
                 .map_or(String::new(), |v| format!(" \u{b7} CC {v:.2}")),
+        ));
+        if resp.clicked() {
+            actions.push(show_action(e, false));
+        }
+    }
+}
+
+/// Where its verdicts were, drawn to scale and north up, joined in time order; the radar's
+/// direction is marked when it is off the edge. A click goes to that verdict.
+fn path_map(ui: &mut egui::Ui, view: &LogView<'_>, pts: &[&Entry], actions: &mut Vec<Action>) {
+    let w = ui.available_width().clamp(160.0, 320.0);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 150.0), egui::Sense::click());
+    let painter = ui.painter_at(rect);
+    let vis = ui.visuals();
+    painter.rect_filled(rect, 4.0, vis.extreme_bg_color);
+    let Some(first) = pts.first() else {
+        return;
+    };
+    // Local km east and north of its first verdict.
+    let coslat = first.lat.to_radians().cos();
+    let km = |e: &Entry| {
+        (
+            (e.lon - first.lon) * 111.32 * coslat,
+            (e.lat - first.lat) * 111.32,
+        )
+    };
+    let xy: Vec<(f64, f64)> = pts.iter().map(|e| km(e)).collect();
+    let (mut x0, mut x1, mut y0, mut y1) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+    for (x, y) in &xy {
+        x0 = x0.min(*x);
+        x1 = x1.max(*x);
+        y0 = y0.min(*y);
+        y1 = y1.max(*y);
+    }
+    let inner = rect.shrink(16.0);
+    // At least 4 km across, so one scan is not a blown-up dot.
+    let span = (x1 - x0).max(y1 - y0).max(4.0);
+    let scale = (inner.width().min(inner.height()) as f64) / span;
+    let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    let to = |(x, y): (f64, f64)| {
+        egui::pos2(
+            inner.center().x + ((x - cx) * scale) as f32,
+            inner.center().y - ((y - cy) * scale) as f32,
+        )
+    };
+    let pos: Vec<egui::Pos2> = xy.iter().map(|p| to(*p)).collect();
+    painter.add(egui::Shape::line(
+        pos.clone(),
+        egui::Stroke::new(2.0, vis.text_color().gamma_multiply(0.5)),
+    ));
+    let hover = resp.hover_pos();
+    let mut near: Option<(f32, usize)> = None;
+    for (i, (p, e)) in pos.iter().zip(pts).enumerate() {
+        painter.circle_filled(*p, 4.0, tier_ink(e.tier));
+        if let Some(h) = hover {
+            let d = h.distance(*p);
+            if d < 14.0 && near.is_none_or(|(b, _)| d < b) {
+                near = Some((d, i));
+            }
+        }
+    }
+    let small = egui::FontId::proportional(10.0);
+    if let (Some(a), Some(b)) = (pos.first(), pos.last()) {
+        painter.text(
+            *a + egui::vec2(6.0, -6.0),
+            egui::Align2::LEFT_BOTTOM,
+            "start",
+            small.clone(),
+            vis.weak_text_color(),
+        );
+        if pos.len() > 1 {
+            painter.text(
+                *b + egui::vec2(6.0, -6.0),
+                egui::Align2::LEFT_BOTTOM,
+                "end",
+                small.clone(),
+                vis.weak_text_color(),
+            );
+        }
+    }
+    // A scale bar: a round distance near a quarter of the width.
+    let metric = view.metric;
+    let unit_km = if metric { 1.0 } else { 1.609_344 };
+    let want = span / 4.0 / unit_km;
+    let bar = [0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0]
+        .into_iter()
+        .rev()
+        .find(|b| *b <= want)
+        .unwrap_or(0.5);
+    let bar_px = (bar * unit_km * scale) as f32;
+    let y = rect.bottom() - 8.0;
+    let x = rect.left() + 8.0;
+    painter.line_segment(
+        [egui::pos2(x, y), egui::pos2(x + bar_px, y)],
+        egui::Stroke::new(1.5, vis.weak_text_color()),
+    );
+    painter.text(
+        egui::pos2(x + bar_px + 4.0, y),
+        egui::Align2::LEFT_CENTER,
+        format!("{bar} {}", if metric { "km" } else { "mi" }),
+        small.clone(),
+        vis.weak_text_color(),
+    );
+    painter.text(
+        rect.right_top() + egui::vec2(-8.0, 6.0),
+        egui::Align2::RIGHT_TOP,
+        "N \u{2191}",
+        small,
+        vis.weak_text_color(),
+    );
+    if let Some((_, i)) = near {
+        let e = pts[i];
+        painter.circle_stroke(pos[i], 6.5, egui::Stroke::new(1.5, vis.strong_text_color()));
+        let resp = resp.on_hover_text_at_pointer(format!(
+            "{} \u{b7} {}\n{:.3}, {:.3}\nClick to show it on the map",
+            crate::timefmt::fmt_clock(e.time, view.tz, false),
+            e.tier.label(),
+            e.lat,
+            e.lon
         ));
         if resp.clicked() {
             actions.push(show_action(e, false));
@@ -933,6 +1319,41 @@ fn activity_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], tornadoe
     }
 }
 
+/// For the full-app test in `app/tornado_history.rs`.
+#[cfg(test)]
+impl HookEchoApp {
+    /// Open the log on everything ever logged, drawn on the map, with its newest tornado picked.
+    pub(super) fn tornado_log_review_all(&mut self) {
+        self.open_tornado_log();
+        let ui = &mut self.tornado_log.ui;
+        ui.since = Since::All;
+        ui.on_map = true;
+    }
+
+    /// The verdicts and tornadoes the window lists.
+    pub(super) fn tornado_log_review_counts(&self) -> (usize, Vec<Tornado>) {
+        let g = self
+            .tornado_log
+            .grouped
+            .as_ref()
+            .expect("grouped by the window");
+        (g.kept.len(), g.tornadoes.clone())
+    }
+
+    /// Take the map to the longest tornado's first verdict, as its row does, and pick it.
+    pub(super) fn tornado_log_review_show_first(&mut self, ctx: &egui::Context) {
+        let tl = &mut self.tornado_log;
+        let (Some(log), Some(g)) = (tl.log.as_ref(), tl.grouped.as_ref()) else {
+            panic!("no log");
+        };
+        let t = g.tornadoes.iter().max_by_key(|t| t.verdicts.len()).unwrap();
+        let e = g.entries(log)[t.verdicts[0]];
+        let action = show_action(e, false);
+        tl.ui.picked = Some((t.site.clone(), t.first));
+        self.tornado_log_action(action, ctx);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1041,6 +1462,21 @@ mod tests {
     }
 
     #[test]
+    fn the_tornado_table_sorts() {
+        let log = sample();
+        let refs: Vec<&Entry> = log.entries.iter().collect();
+        let t = tlog::tornadoes(&refs);
+        let firsts = |v: Vec<&Tornado>| v.iter().map(|t| t.verdicts.len()).collect::<Vec<_>>();
+        assert_eq!(firsts(sorted(&t, (Col::Scans, true))), vec![8, 2, 1, 1]);
+        assert_eq!(sorted(&t, (Col::Peak, true))[0].peak, Tier::Debris);
+        assert_eq!(sorted(&t, (Col::Radar, false))[0].site, "KFDR");
+        assert_eq!(sorted(&t, (Col::Started, true))[0].site, "KINX");
+        // Missing Min CC sorts last both ways.
+        assert!(sorted(&t, (Col::MinCc, false))[0].min_cc.is_some());
+        assert!(sorted(&t, (Col::MinCc, true))[0].min_cc.is_some());
+    }
+
+    #[test]
     fn sample_groups_as_expected() {
         let log = sample();
         let refs: Vec<&Entry> = log.entries.iter().collect();
@@ -1058,12 +1494,13 @@ mod tests {
         let gpu = crate::headless::ui::Snapshot::new().expect("GPU adapter for UI review");
         let log = sample();
         let now: DateTime<Utc> = "2013-05-20T22:00:00Z".parse().unwrap();
+        let grouped = Grouped::new(&log, LogUi::default().filter(now));
         let view = LogView {
             log: &log,
+            grouped: &grouped,
             tz: None,
             metric: false,
             current: Some("KTLX"),
-            now,
         };
         let refs: Vec<&Entry> = log.entries.iter().collect();
         let long = tlog::tornadoes(&refs)

@@ -385,6 +385,10 @@ impl HookEchoApp {
             }
             Action::SetSpan => {}
             Action::Reload => self.tornado_history.forget_scans(),
+            Action::OpenLog => {
+                let site = self.views[self.active].site.clone();
+                self.open_tornado_log_at(site);
+            }
             Action::Copy(text) => ctx.copy_text(text),
         }
         ctx.request_repaint();
@@ -846,6 +850,34 @@ mod tests {
                 .rect_filled(prect, 0.0, egui::Color32::from_rgb(28, 32, 38));
             let vp = (prect.width(), prect.height());
             app.paint_tornado_history(ui.painter(), prect, cam, vp, 0);
+        })
+        .unwrap();
+
+        // The loop's verdicts are in the Tornado ID log, Moore as one tornado of several scans.
+        app.tornado_log_review_all();
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            app.tornado_log_window(ui.ctx())
+        });
+        let (verdicts, tornadoes) = app.tornado_log_review_counts();
+        assert!(verdicts >= 5, "{verdicts}");
+        let moore = tornadoes.iter().max_by_key(|t| t.verdicts.len()).unwrap();
+        assert_eq!(moore.site, "KTLX");
+        assert!(moore.verdicts.len() >= 5, "{moore:?}");
+        assert!(moore.path_km > 5.0, "{moore:?}");
+        // Its row takes the map to its first verdict's scan.
+        app.tornado_log_review_show_first(&ctx);
+        assert_eq!(
+            app.views[0].timeline.current().and_then(|f| f.date_time()),
+            Some(moore.first)
+        );
+        // Its path on the map, for review.
+        let cam = crate::render::mercator::Camera::at_lonlat(-97.47, 35.33, 10.5);
+        gpu.save(&out.join("tornado-log-map.png"), 900, 600, |ui| {
+            let prect = ui.max_rect();
+            ui.painter()
+                .rect_filled(prect, 0.0, egui::Color32::from_rgb(28, 32, 38));
+            let vp = (prect.width(), prect.height());
+            app.paint_tornado_log(ui.painter(), prect, cam, vp, 0);
         })
         .unwrap();
     }
