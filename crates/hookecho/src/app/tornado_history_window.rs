@@ -905,16 +905,24 @@ fn charts_tab(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &m
             .on_hover_text("Draw the other tornadoes found on the charts too");
         ui.checkbox(&mut state.trends, "Recent trend")
             .on_hover_text("Fit a line through each series' last four scans");
+        // A finger's drag scrolls (`plot_sense`), so on a touch screen zooming is a button.
+        let touch = touch(ui);
+        if touch
+            && ui
+                .small_button("Zoom in")
+                .on_hover_text("Half the span, around the scan on the map")
+                .clicked()
+        {
+            state.zoom = Some(zoom_in(plot.axis, plot.view.playhead));
+        }
         if state.zoom.is_some() {
             if ui.small_button("Zoom out").clicked() {
                 state.zoom = None;
             }
+        } else if touch {
+            ui.weak("tap a chart to go to that scan");
         } else {
-            if touch(ui) {
-                ui.weak("tap a chart to go to that scan");
-            } else {
-                ui.weak("drag across a chart to zoom in; double-click to zoom out");
-            }
+            ui.weak("drag across a chart to zoom in; double-click to zoom out");
         }
     });
     tier_strip(ui, plot, state, picks);
@@ -1336,6 +1344,23 @@ fn nearest_in_x(
         .filter(|(_, d)| *d <= reach)
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(p, _)| p)
+}
+
+/// `axis` at half its span, around `at` where it is within it (else the middle), kept inside
+/// `axis` and at least four minutes long.
+fn zoom_in(
+    axis: (DateTime<Utc>, DateTime<Utc>),
+    at: Option<DateTime<Utc>>,
+) -> (DateTime<Utc>, DateTime<Utc>) {
+    let (a, b) = axis;
+    let half = ((b - a) / 4).max(chrono::Duration::minutes(2));
+    if b - a <= half * 2 {
+        return axis;
+    }
+    let mid = a + (b - a) / 2;
+    let c = at.filter(|t| (a..=b).contains(t)).unwrap_or(mid);
+    let c = c.clamp(a + half, b - half);
+    (c - half, c + half)
 }
 
 /// Drag across a time plot to zoom the shared axis to that stretch; double-click to zoom out.
@@ -2221,6 +2246,21 @@ pub(super) fn point_lines(p: &Point, view: &View<'_>) -> Vec<String> {
 #[cfg(test)]
 mod review {
     use super::*;
+
+    #[test]
+    fn zoom_in_halves_the_span_around_the_scan_on_the_map() {
+        let t = |m: i64| DateTime::from_timestamp(1_369_000_000 + m * 60, 0).unwrap();
+        // Around the playhead.
+        assert_eq!(zoom_in((t(0), t(40)), Some(t(20))), (t(10), t(30)));
+        // Kept inside the axis near an end.
+        assert_eq!(zoom_in((t(0), t(40)), Some(t(2))), (t(0), t(20)));
+        // No playhead, or one outside: the middle.
+        assert_eq!(zoom_in((t(0), t(40)), None), (t(10), t(30)));
+        assert_eq!(zoom_in((t(0), t(40)), Some(t(90))), (t(10), t(30)));
+        // Never under four minutes.
+        assert_eq!(zoom_in((t(0), t(6)), Some(t(3))), (t(1), t(5)));
+        assert_eq!(zoom_in((t(0), t(4)), Some(t(1))), (t(0), t(4)));
+    }
 
     #[test]
     fn plots_leave_a_fingers_drag_to_the_scroll() {
