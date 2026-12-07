@@ -2573,4 +2573,139 @@ mod review {
         )
         .unwrap();
     }
+
+    /// Random taps, drags and scrolls through every tab at phone sizes: nothing may panic.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "archived KTLX volumes: a monkey test of the explorer on a phone"]
+    fn monkey_on_a_phone() {
+        use crate::tornado_history::{build, moore_evidence, StableIds};
+        let read = moore_evidence();
+        let refs: Vec<_> = read.iter().collect();
+        let tracks = StableIds::default().assign(build(
+            &refs,
+            |_, _, _| wxdata::confirm::Confirmation::default(),
+            None,
+        ));
+        let times: Vec<_> = tracks
+            .iter()
+            .flat_map(|t| t.points.iter().map(|p| p.time))
+            .collect();
+        let markers = vec![("Home".to_string(), [-97.5, 35.3])];
+        let mut seed = 0x9e3779b97f4a7c15u64;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for (w, h) in [
+            (360.0, 640.0),
+            (380.0, 440.0),
+            (320.0, 260.0),
+            (412.0, 180.0),
+            (280.0, 120.0),
+            (240.0, 400.0),
+        ] {
+            for tab in DetailTab::ALL {
+                for k in 0..3 {
+                    let ctx = egui::Context::default();
+                    let mut state = UiState {
+                        tab,
+                        ..Default::default()
+                    };
+                    let mut down: Option<egui::Pos2> = None;
+                    for frame in 0..120 {
+                        let r = rnd();
+                        let pos = egui::pos2((r % w as u64) as f32, ((r >> 16) % h as u64) as f32);
+                        let mut events = Vec::new();
+                        let touch = |phase, p| egui::Event::Touch {
+                            device_id: egui::TouchDeviceId(1),
+                            id: egui::TouchId(1),
+                            phase,
+                            pos: p,
+                            force: None,
+                        };
+                        match (r >> 40) % 5 {
+                            0 | 1 => {
+                                events.push(touch(egui::TouchPhase::Start, pos));
+                                events.push(egui::Event::PointerMoved(pos));
+                                events.push(egui::Event::PointerButton {
+                                    pos,
+                                    button: egui::PointerButton::Primary,
+                                    pressed: true,
+                                    modifiers: Default::default(),
+                                });
+                                down = Some(pos);
+                            }
+                            2 => {
+                                if down.take().is_some() {
+                                    events.push(touch(egui::TouchPhase::End, pos));
+                                    events.push(egui::Event::PointerMoved(pos));
+                                    events.push(egui::Event::PointerButton {
+                                        pos,
+                                        button: egui::PointerButton::Primary,
+                                        pressed: false,
+                                        modifiers: Default::default(),
+                                    });
+                                    events.push(egui::Event::PointerGone);
+                                }
+                            }
+                            3 => {
+                                events.push(touch(egui::TouchPhase::Move, pos));
+                                events.push(egui::Event::PointerMoved(pos));
+                            }
+                            _ => {
+                                events.push(egui::Event::MouseWheel {
+                                    unit: egui::MouseWheelUnit::Point,
+                                    delta: egui::vec2(0.0, if r & 1 == 0 { 80.0 } else { -80.0 }),
+                                    modifiers: Default::default(),
+                                    phase: egui::TouchPhase::Move,
+                                });
+                            }
+                        }
+                        let view = View {
+                            site: "KTLX",
+                            tracks: if k == 2 && frame % 30 < 10 {
+                                &[]
+                            } else {
+                                &tracks
+                            },
+                            loaded: read.len(),
+                            wanted: read.len() + k,
+                            loop_len: 248,
+                            failed: k,
+                            busy: k == 1,
+                            playhead: times.get((r as usize >> 3) % times.len().max(1)).copied(),
+                            newest: times.last().copied(),
+                            tz: if k == 1 {
+                                Some(wxdata::tz::Tz::America__Chicago)
+                            } else {
+                                None
+                            },
+                            metric_units: k == 1,
+                            markers: &markers,
+                            towns: Towns::Ready(&[]),
+                        };
+                        let input = egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(w, h),
+                            )),
+                            events,
+                            time: Some(frame as f64 / 30.0),
+                            ..Default::default()
+                        };
+                        let _ = ctx.run_ui(input, |ui| {
+                            let mut actions = Vec::new();
+                            body(ui, &view, &mut state, &mut actions);
+                        });
+                        if (r >> 50) % 40 == 0 {
+                            state.tab = DetailTab::ALL[(r as usize >> 20) % DetailTab::ALL.len()];
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

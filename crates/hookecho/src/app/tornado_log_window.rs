@@ -242,6 +242,14 @@ pub(crate) struct TornadoLog {
     grouped: Option<Grouped>,
 }
 
+#[cfg(test)]
+impl TornadoLog {
+    /// Hold `log` as if read from the data folder.
+    pub(crate) fn hold_for_test(&mut self, log: Log) {
+        self.log = Some(log);
+    }
+}
+
 /// The verdicts a filter keeps, grouped into tornadoes.
 struct Grouped {
     key: (u64, Filter),
@@ -1985,7 +1993,7 @@ impl HookEchoApp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -2092,7 +2100,7 @@ mod tests {
 
     /// Verdicts like a spring evening's at two radars: one long tornado that strengthens to debris,
     /// a brief one, and one a day earlier.
-    fn sample() -> Log {
+    pub(crate) fn sample() -> Log {
         let mut log = Log::default();
         let t0: DateTime<Utc> = "2013-05-20T19:56:00Z".parse().unwrap();
         let mut add = |site: &str, min: i64, lon: f64, lat: f64, tier: Tier, score: f32| {
@@ -2270,6 +2278,100 @@ mod tests {
         );
         assert!(moved > 0.0, "a pick scrolls its detail into view");
         assert!(!pending, "and only once");
+    }
+
+    /// Random taps, drags and scrolls through every tab at phone sizes: nothing may panic.
+    #[test]
+    fn monkey_on_a_phone() {
+        let full = sample();
+        let empty = Log::default();
+        let now: DateTime<Utc> = "2013-05-20T22:00:00Z".parse().unwrap();
+        let mut seed = 0x2545f4914f6cdd1du64;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let touch = |phase, p| egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(1),
+            phase,
+            pos: p,
+            force: None,
+        };
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        for (w, h) in [
+            (360.0, 640.0),
+            (380.0, 440.0),
+            (320.0, 260.0),
+            (412.0, 180.0),
+            (280.0, 120.0),
+            (240.0, 400.0),
+        ] {
+            for (k, tab) in [Tab::Tornadoes, Tab::Verdicts, Tab::Activity]
+                .into_iter()
+                .enumerate()
+            {
+                for log in [&full, &empty] {
+                    let ctx = egui::Context::default();
+                    let mut state = LogUi {
+                        tab,
+                        ..Default::default()
+                    };
+                    for frame in 0..150 {
+                        let r = rnd();
+                        let pos = Pos2::new((r % w as u64) as f32, ((r >> 16) % h as u64) as f32);
+                        let events = match (r >> 40) % 5 {
+                            0 | 1 => vec![
+                                touch(egui::TouchPhase::Start, pos),
+                                egui::Event::PointerMoved(pos),
+                                button(pos, true),
+                            ],
+                            2 => vec![
+                                touch(egui::TouchPhase::End, pos),
+                                egui::Event::PointerMoved(pos),
+                                button(pos, false),
+                                egui::Event::PointerGone,
+                            ],
+                            3 => vec![
+                                touch(egui::TouchPhase::Move, pos),
+                                egui::Event::PointerMoved(pos),
+                            ],
+                            _ => vec![egui::Event::MouseWheel {
+                                unit: egui::MouseWheelUnit::Point,
+                                delta: egui::vec2(0.0, if r & 1 == 0 { 80.0 } else { -80.0 }),
+                                modifiers: Default::default(),
+                                phase: egui::TouchPhase::Move,
+                            }],
+                        };
+                        let grouped = Grouped::new(log, state.filter(now));
+                        let view = LogView {
+                            log,
+                            grouped: &grouped,
+                            tz: (k == 1).then_some(wxdata::tz::Tz::America__Chicago),
+                            metric: k == 2,
+                            current: Some("KTLX"),
+                        };
+                        let input = egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(w, h))),
+                            events,
+                            time: Some(frame as f64 / 30.0),
+                            ..Default::default()
+                        };
+                        let _ = ctx.run_ui(input, |ui| {
+                            let mut actions = Vec::new();
+                            show(ui, &view, &mut state, &mut actions);
+                        });
+                    }
+                }
+            }
+        }
     }
 
     #[test]

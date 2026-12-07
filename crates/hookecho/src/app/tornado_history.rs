@@ -10,7 +10,14 @@ use crate::tornado_history::{self as history, ScanEvidence, StableIds, Track};
 use std::collections::{HashMap, HashSet};
 
 /// Scans read at once. Each bins eight sweeps, so two keeps a laptop responsive while loading.
-const MAX_READING: usize = 2;
+/// A phone or a browser reads one: binning a volume briefly holds some 70 MB more (measured on a
+/// 2013 KTLX volume; a newer one holds more), on top of a decode cache sized to what they can
+/// afford, and a phone out of memory is closed by the system without a word.
+const MAX_READING: usize = if cfg!(target_os = "android") || cfg!(target_arch = "wasm32") {
+    1
+} else {
+    2
+};
 /// A requested scan not in the decode cache after this long is asked for again, three times.
 const REFETCH: std::time::Duration = std::time::Duration::from_secs(115);
 const MAX_ATTEMPTS: u8 = 3;
@@ -686,6 +693,168 @@ impl HookEchoApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The whole app in its phone layout, with the explorer and the log in its sheet, under
+    /// random taps, drags and scrolls everywhere: nothing may panic. (Offline, the app re-lists
+    /// the day and empties the loop, so the explorer here is the empty one; the window tests
+    /// drive it with tracks.)
+    #[test]
+    #[ignore = "gpu + archived KTLX volumes: a monkey test of the phone app"]
+    fn monkey_on_the_phone_app() {
+        std::env::set_var("HOOKECHO_PHONE", "1");
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let storage = repo.join(format!("target/tornado-monkey/{}", std::process::id()));
+        std::fs::create_dir_all(&storage).unwrap();
+        crate::paths::set_base(storage.clone());
+        let config = crate::paths::config_dir().unwrap();
+        std::fs::create_dir_all(&config).unwrap();
+        let settings = crate::settings::Settings {
+            default_site: "KTLX".into(),
+            setup_done: true,
+            scan_chime: false,
+            overlays_on: Some(Vec::new()),
+            ..Default::default()
+        };
+        std::fs::write(
+            config.join("settings.json"),
+            serde_json::to_vec(&settings).unwrap(),
+        )
+        .unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (device, queue, adapter) = crate::headless::init_gpu(&rt).unwrap();
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let renderer = eframe::egui_wgpu::Renderer::new(
+            &device,
+            format,
+            eframe::egui_wgpu::RendererOptions::PREDICTABLE,
+        );
+        let state = eframe::egui_wgpu::RenderState {
+            available_adapters: vec![adapter.clone()],
+            adapter,
+            device,
+            queue,
+            target_format: format,
+            renderer: std::sync::Arc::new(egui::mutex::RwLock::new(renderer)),
+            surface_config: eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY,
+        };
+        let ctx = egui::Context::default();
+        let mut cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        cc.wgpu_render_state = Some(state);
+        let mut app = HookEchoApp::new(&cc);
+        let mut frame = eframe::Frame::_new_kittest();
+
+        let dir = std::env::var("HOOKECHO_MOORE_DIR").expect("HOOKECHO_MOORE_DIR");
+        let mut files: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.to_string_lossy().ends_with("_V06.gz"))
+            .collect();
+        files.sort();
+        let ids: Vec<Identifier> = files
+            .iter()
+            .map(|f| Identifier::new(f.file_name().unwrap().to_string_lossy().into_owned()))
+            .collect();
+        for (f, id) in files.iter().zip(&ids) {
+            let scan = wxdata::level2::decode_volume(std::fs::read(f).unwrap()).unwrap();
+            app.scan_cache.put(id.name().to_string(), Arc::new(scan));
+        }
+        app.active = 0;
+        let v = &mut app.views[0];
+        v.site = Some("KTLX".into());
+        v.timeline.frames = ids.clone();
+        let day = ids[0].date_time().unwrap().date_naive();
+        v.timeline.date = day;
+        v.timeline.frames_key = Some(("KTLX".into(), day));
+        v.timeline.following = false;
+        v.timeline.playing = false;
+        v.timeline.playhead = 7;
+        app.tornado_log
+            .hold_for_test(super::tornado_log_window::tests::sample());
+
+        let (w, h) = (390.0, 844.0);
+        let mut seed = 0x51_7cc1_b727_220au64;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let touch = |phase, p| egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(1),
+            phase,
+            pos: p,
+            force: None,
+        };
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let frames: usize = std::env::var("MONKEY_FRAMES")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1500);
+        let started = std::time::Instant::now();
+        for n in 0..frames {
+            // Every so often, one of the two windows to the front of the sheet, and a sheet size.
+            if n % 100 == 0 {
+                if (n / 100) % 2 == 0 {
+                    app.open_tornado_history(None);
+                } else {
+                    app.open_tornado_log_at(None);
+                }
+                app.dock.sheet = [
+                    chrome::Sheet::Half,
+                    chrome::Sheet::Full,
+                    chrome::Sheet::Half,
+                ][(n / 200) % 3];
+            }
+            let r = rnd();
+            // Mostly in the sheet's part of the screen, sometimes the map.
+            let y = if r % 4 == 0 {
+                ((r >> 16) % h as u64) as f32
+            } else {
+                h * 0.45 + ((r >> 16) % (h as u64 / 2)) as f32
+            };
+            let pos = egui::pos2(((r >> 8) % w as u64) as f32, y);
+            let events = match (r >> 40) % 5 {
+                0 | 1 => vec![
+                    touch(egui::TouchPhase::Start, pos),
+                    egui::Event::PointerMoved(pos),
+                    button(pos, true),
+                ],
+                2 => vec![
+                    touch(egui::TouchPhase::End, pos),
+                    egui::Event::PointerMoved(pos),
+                    button(pos, false),
+                    egui::Event::PointerGone,
+                ],
+                3 => vec![
+                    touch(egui::TouchPhase::Move, pos),
+                    egui::Event::PointerMoved(pos),
+                ],
+                _ => vec![egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, if r & 1 == 0 { 80.0 } else { -80.0 }),
+                    modifiers: Default::default(),
+                    phase: egui::TouchPhase::Move,
+                }],
+            };
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(w, h),
+                )),
+                events,
+                time: Some(started.elapsed().as_secs_f64()),
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(input, |ui| eframe::App::ui(&mut app, ui, &mut frame));
+        }
+        assert!(app.dock.phone, "drawn in the phone layout");
+    }
 
     /// The explorer in a real app (isolated storage, network denied: run with HTTP(S)_PROXY at a
     /// closed port), on the Moore scans (`HOOKECHO_MOORE_DIR`) placed in the decode cache as a
