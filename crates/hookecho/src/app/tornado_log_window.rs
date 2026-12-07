@@ -628,11 +628,16 @@ impl HookEchoApp {
             .collect();
         let label = |t: &Tornado| {
             let at = screen(kept[*t.verdicts.first()?]);
-            let text = format!(
-                "{} \u{b7} {}",
-                crate::timefmt::fmt_date_clock(t.first, tz),
-                t.peak.label()
-            );
+            // Compact, as the narrow tables give a time, with its zone: a phone's map is narrow.
+            let when = match tz {
+                Some(z) => format!(
+                    "{} {}",
+                    short_when(t.first, tz),
+                    t.first.with_timezone(&z).format("%Z")
+                ),
+                None => short_when(t.first, None),
+            };
+            let text = format!("{when} \u{b7} {}", t.peak.label());
             let size = painter
                 .layout_no_wrap(text.clone(), font.clone(), Color32::WHITE)
                 .size();
