@@ -52,7 +52,7 @@ struct Frame {
 fn fade(edge: wxdata::live_beam::Edge, elapsed: f32) -> Option<Frame> {
     const HOLD: f32 = 1.0;
     const FADE: f32 = 0.35;
-    if !elapsed.is_finite() || elapsed < 0.0 || elapsed >= HOLD + FADE {
+    if !elapsed.is_finite() || !(0.0..HOLD + FADE).contains(&elapsed) {
         return None;
     }
     Some(Frame {

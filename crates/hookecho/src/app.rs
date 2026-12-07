@@ -1281,11 +1281,11 @@ pub struct HookEchoApp {
     /// site. See `compute_llsd`.
     /// With the analysed columns, when the sweeps they and the volume's earlier low-level passes
     /// were measured on were scanned (`detection_lineage`).
-    #[allow(clippy::type_complexity)]
     /// Each volume's fused Tornado ID verdicts once made, by volume name, so a frame shown
     /// again before its own fused verdict is ready (a light loop frame, a growing live volume)
     /// shows fused verdicts instead of switching to the original pipeline's.
     fused_held: LruCache<String, detectors::HeldFused>,
+    #[allow(clippy::type_complexity)]
     llsd_cache: Option<(
         (usize, String, usize),
         Vec<wxdata::llsd_analyst::Analysed>,
