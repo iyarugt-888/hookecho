@@ -954,6 +954,17 @@ mod tests {
                     }],
                 }
             };
+            // Now and then Android's Back, which closes what is on top.
+            let mut events = events;
+            if (r >> 52) % 40 == 0 {
+                events.push(egui::Event::Key {
+                    key: egui::Key::BrowserBack,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                });
+            }
             let input = screen(events, started.elapsed().as_secs_f64(), (w, h));
             let _ = ctx.run_ui(input, |ui| eframe::App::ui(&mut app, ui, &mut frame));
         }
