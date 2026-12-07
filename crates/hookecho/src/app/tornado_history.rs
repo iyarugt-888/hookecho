@@ -880,6 +880,15 @@ mod tests {
                     chrome::Sheet::Half,
                 ][(n / 200) % 3];
             }
+            // Android's memory warnings, which trim the caches under whatever is going on.
+            if n % 250 == 125 {
+                let trim = if n % 750 == 125 {
+                    super::memory_trim::Trim::Background
+                } else {
+                    super::memory_trim::Trim::Visible
+                };
+                app.trim_memory(trim);
+            }
             let r = rnd();
             // Mostly in the sheet's part of the screen, sometimes the map.
             let y = if r % 4 == 0 {
