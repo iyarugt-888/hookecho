@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::tornado_log::{self as tlog, Entry, Filter, Log, Tornado};
-use egui::{Color32, RichText};
+use egui::{Color32, Pos2, Rect, RichText};
 use wxdata::tornado_id::Tier;
 
 /// A changed log is saved at most this often (and at exit).
@@ -118,6 +118,8 @@ struct LogUi {
     live_only: bool,
     /// The picked tornado: its radar and first verdict.
     picked: Option<(String, DateTime<Utc>)>,
+    /// A tornado was just picked: on a short sheet, bring the top of its detail into view.
+    reveal: bool,
     /// "Clear" was pressed once; a second press clears.
     clear_armed: bool,
     /// Draw the tornadoes shown on the map.
@@ -135,6 +137,7 @@ impl Default for LogUi {
             since: Since::default(),
             live_only: false,
             picked: None,
+            reveal: false,
             clear_armed: false,
             on_map: true,
             // Newest first.
@@ -1074,16 +1077,31 @@ fn tornado_tab(
                     }
                 });
         });
+    // The detail below is still the earlier pick's this frame; it is revealed from the next.
+    let just_picked = pick.is_some();
     if let Some(p) = pick {
+        state.reveal = p.is_some();
         state.picked = p;
+        ui.ctx().request_repaint();
     }
     let Some(t) = picked else {
         return;
     };
     ui.separator();
     if short {
+        // On a phone's half sheet the detail starts below the list, out of sight: scroll just
+        // far enough to show its heading, so a tap visibly opens something.
+        let top = ui.cursor().min;
         tornado_detail(ui, view, kept, t, actions);
+        if !just_picked && std::mem::take(&mut state.reveal) {
+            let bottom = (top.y + 90.0).min(ui.min_rect().bottom());
+            ui.scroll_to_rect(
+                Rect::from_min_max(top, Pos2::new(top.x + 1.0, bottom)),
+                None,
+            );
+        }
     } else {
+        state.reveal = false;
         // Its detail scrolls under the list, which stays put.
         egui::ScrollArea::vertical()
             .id_salt("tlog_detail")
@@ -2204,6 +2222,54 @@ mod tests {
             e.logged_at = e.time + chrono::Duration::days(1);
         }
         assert!(!attention(&archive, at("2013-05-20T20:30:00Z")));
+    }
+
+    #[test]
+    fn a_pick_on_a_short_sheet_scrolls_its_detail_into_view() {
+        let log = sample();
+        let now: DateTime<Utc> = "2013-05-20T22:00:00Z".parse().unwrap();
+        let grouped = Grouped::new(&log, LogUi::default().filter(now));
+        let view = LogView {
+            log: &log,
+            grouped: &grouped,
+            tz: None,
+            metric: false,
+            current: Some("KTLX"),
+        };
+        let t = &grouped.tornadoes[0];
+        // How far the sheet's body has scrolled after a few frames, with or without a pick.
+        let scrolled = |reveal: bool| {
+            let ctx = egui::Context::default();
+            ctx.all_styles_mut(|s| s.scroll_animation = egui::style::ScrollAnimation::none());
+            let mut state = LogUi {
+                picked: Some((t.site.clone(), t.first)),
+                reveal,
+                ..Default::default()
+            };
+            let mut offset = 0.0;
+            for _ in 0..4 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(380.0, 300.0))),
+                    ..Default::default()
+                };
+                let _ = ctx.run_ui(input, |ui| {
+                    let mut actions = Vec::new();
+                    let id = ui.make_persistent_id(egui::IdSalt::new("tlog_body"));
+                    show(ui, &view, &mut state, &mut actions);
+                    offset =
+                        egui::scroll_area::State::load(ui.ctx(), id).map_or(0.0, |s| s.offset.y);
+                });
+            }
+            (offset, state.reveal)
+        };
+        let (still, _) = scrolled(false);
+        let (moved, pending) = scrolled(true);
+        assert_eq!(
+            still, 0.0,
+            "nothing picked just now: the sheet stays at its top"
+        );
+        assert!(moved > 0.0, "a pick scrolls its detail into view");
+        assert!(!pending, "and only once");
     }
 
     #[test]
