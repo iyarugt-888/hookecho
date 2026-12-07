@@ -1886,8 +1886,17 @@ fn activity_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], tornadoe
             }
         });
 
-    // Longest-lived and farthest-travelled.
+    // Longest-lived and farthest-travelled. Their times read as the radar table's above, with the
+    // zone said, there being no heading here to say it.
     ui.add_space(8.0);
+    let when = |t: DateTime<Utc>| match view.tz {
+        Some(tz) => format!(
+            "{} {}",
+            short_when(t, view.tz),
+            t.with_timezone(&tz).format("%Z")
+        ),
+        None => short_when(t, None),
+    };
     let longest = tornadoes.iter().max_by_key(|t| t.last - t.first);
     let farthest = tornadoes
         .iter()
@@ -1900,7 +1909,7 @@ fn activity_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], tornadoe
         ui.label(format!(
             "Longest-lived: {} from {}, {}",
             t.site,
-            crate::timefmt::fmt_date_clock(t.first, view.tz),
+            when(t.first),
             super::tornado_history_window::duration(t.first, t.last)
         ));
     }
@@ -1908,7 +1917,7 @@ fn activity_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], tornadoe
         ui.label(format!(
             "Longest path: {} from {}, {}",
             t.site,
-            crate::timefmt::fmt_date_clock(t.first, view.tz),
+            when(t.first),
             dist(t.path_km, view.metric)
         ));
     }
@@ -1916,7 +1925,7 @@ fn activity_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], tornadoe
         ui.label(format!(
             "Strongest rotation: {} from {}, {}",
             t.site,
-            crate::timefmt::fmt_date_clock(t.first, view.tz),
+            when(t.first),
             speed(t.peak_vrot_ms.unwrap_or(0.0), view.metric)
         ));
     }
