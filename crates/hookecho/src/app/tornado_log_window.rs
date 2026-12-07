@@ -816,8 +816,10 @@ fn show_body(
             s.dedup();
             s.len()
         };
+        // Non-breaking spaces keep each count with its word when a narrow window wraps the line
+        // ("4" at one line's end and "Tornado possible" at the next's read as two things).
         ui.label(format!(
-            "{} tornado{} \u{b7} {} verdict{} \u{b7} {} radar{}",
+            "{}\u{a0}tornado{} \u{b7} {}\u{a0}verdict{} \u{b7} {}\u{a0}radar{}",
             tornadoes.len(),
             if tornadoes.len() == 1 { "" } else { "es" },
             kept.len(),
@@ -828,7 +830,10 @@ fn show_body(
         for t in [Tier::Confirmed, Tier::Debris, Tier::Likely, Tier::Possible] {
             let n = tornadoes.iter().filter(|x| x.peak == t).count();
             if n > 0 {
-                ui.label(RichText::new(format!("{n} {}", t.label())).color(tier_ink(t)));
+                ui.label(
+                    RichText::new(format!("{n}\u{a0}{}", t.label().replace(' ', "\u{a0}")))
+                        .color(tier_ink(t)),
+                );
             }
         }
     });
