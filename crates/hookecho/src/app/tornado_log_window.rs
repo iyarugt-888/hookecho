@@ -1334,16 +1334,18 @@ fn hour_of_day(ui: &mut egui::Ui, tornadoes: &[Tornado]) {
         .max(1);
     ui.label("Tornadoes by the local hour they began, at each radar");
     let w = ui.available_width().max(240.0);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 110.0), egui::Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 110.0), egui::Sense::click());
     let painter = ui.painter_at(rect);
     let vis = ui.visuals();
     painter.rect_filled(rect, 4.0, vis.extreme_bg_color);
     let inner = rect.shrink2(egui::vec2(12.0, 16.0));
     let bw = inner.width() / 24.0;
-    let hover = resp
+    let pointed = resp
         .hover_pos()
         .filter(|p| inner.x_range().contains(p.x))
         .map(|p| (((p.x - inner.left()) / bw) as usize).min(23));
+    let pinned = pinned_bar(ui, &resp, egui::Id::new("tlog_hour_pin"), pointed, 24);
+    let hover = pointed.or(pinned);
     let small = egui::FontId::proportional(10.0);
     for (h, c) in hours.iter().enumerate() {
         let x0 = inner.left() + h as f32 * bw;
@@ -1394,7 +1396,33 @@ fn hour_of_day(ui: &mut egui::Ui, tornadoes: &[Tornado]) {
         if c.iter().sum::<usize>() == 0 {
             text.push_str("\nnone");
         }
+        bar_text(ui, resp, pointed.is_some(), text);
+    }
+}
+
+/// A bar a tap picked: it stays picked, as a phone has no hover to show it by; a tap on it again,
+/// or on nothing, lets it go. Of `n` bars.
+fn pinned_bar(
+    ui: &egui::Ui,
+    resp: &egui::Response,
+    id: egui::Id,
+    at: Option<usize>,
+    n: usize,
+) -> Option<usize> {
+    let mut pinned: Option<usize> = ui.data(|d| d.get_temp(id)).flatten();
+    if resp.clicked() {
+        pinned = if pinned == at { None } else { at };
+        ui.data_mut(|d| d.insert_temp(id, pinned));
+    }
+    pinned.filter(|&b| b < n)
+}
+
+/// A bar's counts: at the pointer while it is over the bar, else on a line under the chart.
+fn bar_text(ui: &mut egui::Ui, resp: egui::Response, pointed: bool, text: String) {
+    if pointed {
         resp.on_hover_text_at_pointer(text);
+    } else {
+        ui.weak(text.replace('\n', " \u{b7} "));
     }
 }
 
@@ -1503,16 +1531,24 @@ fn activity_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], tornadoe
         if bucket_s == 3600 { "hour" } else { "day" }
     ));
     let w = ui.available_width().max(240.0);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 170.0), egui::Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 170.0), egui::Sense::click());
     let painter = ui.painter_at(rect);
     let vis = ui.visuals();
     painter.rect_filled(rect, 4.0, vis.extreme_bg_color);
     let inner = rect.shrink2(egui::vec2(28.0, 16.0));
     let bw = inner.width() / n as f32;
-    let hover_b = resp
+    let pointed = resp
         .hover_pos()
         .filter(|p| inner.x_range().contains(p.x))
         .map(|p| (((p.x - inner.left()) / bw) as usize).min(n - 1));
+    let pinned = pinned_bar(
+        ui,
+        &resp,
+        egui::Id::new(("tlog_activity_pin", start)),
+        pointed,
+        n,
+    );
+    let hover_b = pointed.or(pinned);
     for (i, c) in counts.iter().enumerate() {
         let x0 = inner.left() + i as f32 * bw;
         let mut y = inner.bottom();
@@ -1573,7 +1609,7 @@ fn activity_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], tornadoe
         if c.iter().sum::<usize>() == 0 {
             text.push_str("\nnone");
         }
-        resp.on_hover_text_at_pointer(text);
+        bar_text(ui, resp, pointed.is_some(), text);
     }
 
     // When in the day.
@@ -1701,6 +1737,51 @@ impl HookEchoApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tap_pins_a_bar_and_a_second_lets_it_go() {
+        let ctx = egui::Context::default();
+        let at = egui::pos2(30.0, 20.0);
+        let mut frame = |events: Vec<egui::Event>| {
+            let mut got = None;
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let (rect, resp) =
+                        ui.allocate_exact_size(egui::vec2(100.0, 40.0), egui::Sense::click());
+                    let pointed = resp
+                        .hover_pos()
+                        .map(|p| ((p.x - rect.left()) / 10.0) as usize);
+                    got = pinned_bar(ui, &resp, egui::Id::new("pin"), pointed, 10);
+                },
+            );
+            got
+        };
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let tap = |frame: &mut dyn FnMut(Vec<egui::Event>) -> Option<usize>| {
+            frame(vec![egui::Event::PointerMoved(at)]);
+            frame(vec![button(true)]);
+            let after = frame(vec![button(false)]);
+            // The finger lifts: no pointer, as on a touch screen.
+            frame(vec![egui::Event::PointerGone]);
+            after
+        };
+        assert_eq!(frame(Vec::new()), None);
+        let bar = ((at.x - ctx.content_rect().left() - 8.0) / 10.0) as usize;
+        assert!(tap(&mut frame).is_some());
+        // Kept with nothing over it.
+        assert!(frame(Vec::new()).is_some_and(|b| b.abs_diff(bar) <= 1));
+        assert_eq!(tap(&mut frame), None);
+        assert_eq!(frame(Vec::new()), None);
+    }
 
     /// Verdicts like a spring evening's at two radars: one long tornado that strengthens to debris,
     /// a brief one, and one a day earlier.

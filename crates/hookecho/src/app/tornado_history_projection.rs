@@ -345,7 +345,8 @@ fn path_plot(
             pv.pan = (0.0, 0.0);
         }
         if super::tornado_history_window::touch(ui) {
-            ui.weak("pinch or \u{2212} + to zoom");
+            // A tap goes to that scan, which projects from it: what a hover shows with a mouse.
+            ui.weak("tap a scan to project from it \u{b7} pinch or \u{2212} + to zoom");
         } else {
             ui.weak("drag to pan \u{b7} ctrl+scroll to zoom \u{b7} hover a past scan to see what it projected");
         }
