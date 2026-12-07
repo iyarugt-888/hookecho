@@ -859,6 +859,7 @@ mod tests {
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(1500);
+        let mut pinch: Option<(egui::Pos2, f32)> = None;
         for n in 0..frames {
             // Every so often, one of the two windows to the front of the sheet, and a sheet size.
             if n % 100 == 0 {
@@ -881,28 +882,62 @@ mod tests {
                 h * 0.45 + ((r >> 16) % (h as u64 / 2)) as f32
             };
             let pos = egui::pos2(((r >> 8) % w as u64) as f32, y);
-            let events = match (r >> 40) % 5 {
-                0 | 1 => vec![
-                    touch(egui::TouchPhase::Start, pos),
-                    egui::Event::PointerMoved(pos),
-                    button(pos, true),
-                ],
-                2 => vec![
-                    touch(egui::TouchPhase::End, pos),
-                    egui::Event::PointerMoved(pos),
-                    button(pos, false),
-                    egui::Event::PointerGone,
-                ],
-                3 => vec![
-                    touch(egui::TouchPhase::Move, pos),
-                    egui::Event::PointerMoved(pos),
-                ],
-                _ => vec![egui::Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    delta: egui::vec2(0.0, if r & 1 == 0 { 80.0 } else { -80.0 }),
-                    modifiers: Default::default(),
-                    phase: egui::TouchPhase::Move,
-                }],
+            // Now and then two fingers, pinching the map or a chart.
+            let finger = |id: u64, phase, p| egui::Event::Touch {
+                device_id: egui::TouchDeviceId(1),
+                id: egui::TouchId(id),
+                phase,
+                pos: p,
+                force: None,
+            };
+            let events = if let Some((c, d)) = pinch {
+                let d2: f32 = if r & 2 == 0 {
+                    (d * 1.25).min(300.0)
+                } else {
+                    (d * 0.8).max(2.0)
+                };
+                let phase = if (r >> 30) % 6 == 0 {
+                    pinch = None;
+                    egui::TouchPhase::End
+                } else {
+                    pinch = Some((c, d2));
+                    egui::TouchPhase::Move
+                };
+                vec![
+                    finger(1, phase, c - egui::vec2(d2, 0.0)),
+                    finger(2, phase, c + egui::vec2(d2, 0.0)),
+                    egui::Event::Zoom(d2 / d),
+                ]
+            } else if (r >> 44) % 6 == 0 {
+                pinch = Some((pos, 20.0));
+                vec![
+                    finger(1, egui::TouchPhase::Start, pos - egui::vec2(20.0, 0.0)),
+                    finger(2, egui::TouchPhase::Start, pos + egui::vec2(20.0, 0.0)),
+                ]
+            } else {
+                match (r >> 40) % 5 {
+                    0 | 1 => vec![
+                        touch(egui::TouchPhase::Start, pos),
+                        egui::Event::PointerMoved(pos),
+                        button(pos, true),
+                    ],
+                    2 => vec![
+                        touch(egui::TouchPhase::End, pos),
+                        egui::Event::PointerMoved(pos),
+                        button(pos, false),
+                        egui::Event::PointerGone,
+                    ],
+                    3 => vec![
+                        touch(egui::TouchPhase::Move, pos),
+                        egui::Event::PointerMoved(pos),
+                    ],
+                    _ => vec![egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, if r & 1 == 0 { 80.0 } else { -80.0 }),
+                        modifiers: Default::default(),
+                        phase: egui::TouchPhase::Move,
+                    }],
+                }
             };
             let input = screen(events, started.elapsed().as_secs_f64());
             let _ = ctx.run_ui(input, |ui| eframe::App::ui(&mut app, ui, &mut frame));

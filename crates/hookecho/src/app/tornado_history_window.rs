@@ -2615,6 +2615,7 @@ mod review {
                         ..Default::default()
                     };
                     let mut down: Option<egui::Pos2> = None;
+                    let mut pinch: Option<(egui::Pos2, f32)> = None;
                     for frame in 0..120 {
                         let r = rnd();
                         let pos = egui::pos2((r % w as u64) as f32, ((r >> 16) % h as u64) as f32);
@@ -2626,42 +2627,83 @@ mod review {
                             pos: p,
                             force: None,
                         };
-                        match (r >> 40) % 5 {
-                            0 | 1 => {
-                                events.push(touch(egui::TouchPhase::Start, pos));
-                                events.push(egui::Event::PointerMoved(pos));
-                                events.push(egui::Event::PointerButton {
-                                    pos,
-                                    button: egui::PointerButton::Primary,
-                                    pressed: true,
-                                    modifiers: Default::default(),
-                                });
-                                down = Some(pos);
-                            }
-                            2 => {
-                                if down.take().is_some() {
-                                    events.push(touch(egui::TouchPhase::End, pos));
+                        // Two fingers: a pinch under way spreads or closes, and now and then ends.
+                        let finger = |id: u64, phase, p| egui::Event::Touch {
+                            device_id: egui::TouchDeviceId(1),
+                            id: egui::TouchId(id),
+                            phase,
+                            pos: p,
+                            force: None,
+                        };
+                        if let Some((c, d)) = pinch {
+                            let d2: f32 = if r & 2 == 0 {
+                                d * 1.25
+                            } else {
+                                (d * 0.8).max(2.0)
+                            };
+                            let phase = if (r >> 30) % 6 == 0 {
+                                pinch = None;
+                                egui::TouchPhase::End
+                            } else {
+                                pinch = Some((c, d2));
+                                egui::TouchPhase::Move
+                            };
+                            events.push(finger(1, phase, c - egui::vec2(d2, 0.0)));
+                            events.push(finger(2, phase, c + egui::vec2(d2, 0.0)));
+                            events.push(egui::Event::Zoom(d2 / d));
+                        } else if (r >> 44) % 6 == 0 {
+                            pinch = Some((pos, 20.0));
+                            events.push(finger(
+                                1,
+                                egui::TouchPhase::Start,
+                                pos - egui::vec2(20.0, 0.0),
+                            ));
+                            events.push(finger(
+                                2,
+                                egui::TouchPhase::Start,
+                                pos + egui::vec2(20.0, 0.0),
+                            ));
+                        } else {
+                            match (r >> 40) % 5 {
+                                0 | 1 => {
+                                    events.push(touch(egui::TouchPhase::Start, pos));
                                     events.push(egui::Event::PointerMoved(pos));
                                     events.push(egui::Event::PointerButton {
                                         pos,
                                         button: egui::PointerButton::Primary,
-                                        pressed: false,
+                                        pressed: true,
                                         modifiers: Default::default(),
                                     });
-                                    events.push(egui::Event::PointerGone);
+                                    down = Some(pos);
                                 }
-                            }
-                            3 => {
-                                events.push(touch(egui::TouchPhase::Move, pos));
-                                events.push(egui::Event::PointerMoved(pos));
-                            }
-                            _ => {
-                                events.push(egui::Event::MouseWheel {
-                                    unit: egui::MouseWheelUnit::Point,
-                                    delta: egui::vec2(0.0, if r & 1 == 0 { 80.0 } else { -80.0 }),
-                                    modifiers: Default::default(),
-                                    phase: egui::TouchPhase::Move,
-                                });
+                                2 => {
+                                    if down.take().is_some() {
+                                        events.push(touch(egui::TouchPhase::End, pos));
+                                        events.push(egui::Event::PointerMoved(pos));
+                                        events.push(egui::Event::PointerButton {
+                                            pos,
+                                            button: egui::PointerButton::Primary,
+                                            pressed: false,
+                                            modifiers: Default::default(),
+                                        });
+                                        events.push(egui::Event::PointerGone);
+                                    }
+                                }
+                                3 => {
+                                    events.push(touch(egui::TouchPhase::Move, pos));
+                                    events.push(egui::Event::PointerMoved(pos));
+                                }
+                                _ => {
+                                    events.push(egui::Event::MouseWheel {
+                                        unit: egui::MouseWheelUnit::Point,
+                                        delta: egui::vec2(
+                                            0.0,
+                                            if r & 1 == 0 { 80.0 } else { -80.0 },
+                                        ),
+                                        modifiers: Default::default(),
+                                        phase: egui::TouchPhase::Move,
+                                    });
+                                }
                             }
                         }
                         let view = View {
