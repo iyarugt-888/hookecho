@@ -985,6 +985,23 @@ impl HookEchoApp {
 }
 
 #[cfg(test)]
+impl HookEchoApp {
+    /// The phone's bottom sheet with `front` in it at `sheet`'s height, for review images.
+    pub(crate) fn phone_sheet_for_review(
+        &mut self,
+        root: &mut egui::Ui,
+        ctx: &egui::Context,
+        front: DockWin,
+        sheet: Sheet,
+    ) {
+        self.dock.phone = true;
+        self.dock.bring_forward(front);
+        self.dock.sheet = sheet;
+        self.phone_sheet(root, ctx);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1065,22 +1082,5 @@ mod tests {
             "{w}"
         );
         assert_eq!(chip_width(200.0), 112.0);
-    }
-}
-
-#[cfg(test)]
-impl HookEchoApp {
-    /// The phone's bottom sheet with `front` in it at `sheet`'s height, for review images.
-    pub(crate) fn phone_sheet_for_review(
-        &mut self,
-        root: &mut egui::Ui,
-        ctx: &egui::Context,
-        front: DockWin,
-        sheet: Sheet,
-    ) {
-        self.dock.phone = true;
-        self.dock.bring_forward(front);
-        self.dock.sheet = sheet;
-        self.phone_sheet(root, ctx);
     }
 }
