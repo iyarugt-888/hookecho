@@ -12,6 +12,9 @@ use chrono::{DateTime, Utc};
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use wxdata::tornado_id::Tier;
 
+/// A loop longer than this many scans is a big read ("Whole loop" says so on hover).
+const BIG_LOOP: usize = 60;
+
 /// How many scans the explorer reads, ending at the playhead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Span {
@@ -297,6 +300,8 @@ pub(crate) struct View<'a> {
     pub tracks: &'a [Track],
     pub loaded: usize,
     pub wanted: usize,
+    /// Scans in the pane's whole loop, what "Whole loop" would read.
+    pub loop_len: usize,
     pub failed: usize,
     pub busy: bool,
     pub playhead: Option<DateTime<Utc>>,
@@ -432,22 +437,43 @@ fn header(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState, actions: &mut
     ui.horizontal_wrapped(|ui| {
         ui.label("Read");
         let before = state.span;
+        // The whole loop says how many scans that is: an archived day's can be a couple of
+        // hundred, each a download, which on a phone's data plan is worth knowing first.
+        let label = |span: Span| match span {
+            Span::Loop if view.loop_len > 0 => format!("Whole loop ({})", view.loop_len),
+            _ => span.label().to_owned(),
+        };
+        let loop_hover = if view.loop_len > BIG_LOOP {
+            format!(
+                "Every scan in the loop: {} volumes to download and read, which takes a while \
+                 and much data",
+                view.loop_len
+            )
+        } else {
+            "Every scan in the loop".to_owned()
+        };
         if narrow {
             egui::ComboBox::from_id_salt("tornado_history_span")
-                .selected_text(state.span.label())
+                .selected_text(label(state.span))
                 .show_ui(ui, |ui| {
                     for span in SPANS {
-                        ui.selectable_value(&mut state.span, span, span.label());
+                        let r = ui.selectable_value(&mut state.span, span, label(span));
+                        if span == Span::Loop {
+                            r.on_hover_text(&loop_hover);
+                        }
                     }
                 })
                 .response
                 .on_hover_text("Ending at the playhead, unless the whole loop");
         } else {
             for span in SPANS {
-                if ui
-                    .selectable_label(state.span == span, span.label())
-                    .clicked()
-                {
+                let r = ui.selectable_label(state.span == span, label(span));
+                let r = if span == Span::Loop {
+                    r.on_hover_text(&loop_hover)
+                } else {
+                    r
+                };
+                if r.clicked() {
                     state.span = span;
                 }
             }
@@ -2377,6 +2403,7 @@ mod review {
             tracks: &tracks,
             loaded: read.len(),
             wanted: read.len(),
+            loop_len: 248,
             failed: 0,
             busy: false,
             playhead,

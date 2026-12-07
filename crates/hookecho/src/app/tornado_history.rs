@@ -382,6 +382,7 @@ impl HookEchoApp {
             tracks: &th.tracks,
             loaded,
             wanted: wanted.len(),
+            loop_len: self.views[self.active].timeline.frames.len(),
             failed,
             busy,
             playhead,
