@@ -176,6 +176,8 @@ pub(crate) struct UiState {
     /// step was (seconds of egui time).
     play: Option<(u32, usize, f64)>,
     sort: (Column, bool),
+    /// On a phone's sheet the scan table has room for one measure beyond the score: this one.
+    measure: Column,
     /// A scan picked in the table to go to and centre on.
     pending_center: Option<(DateTime<Utc>, f64, f64)>,
     pub(super) path: super::tornado_history_projection::PathView,
@@ -230,6 +232,7 @@ impl Default for UiState {
             scatter: (Metric::Shear, Metric::Vrot),
             play: None,
             sort: (Column::Time, false),
+            measure: Column::Vrot,
             pending_center: None,
             path: Default::default(),
             tab: DetailTab::default(),
@@ -1935,32 +1938,68 @@ fn scan_table(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &m
         }
     });
     let narrow = ui.available_width() < 460.0;
-    ui.horizontal_wrapped(|ui| {
-        ui.weak("Click a heading to sort by it; click a time to go to that scan.");
-        if narrow {
-            ui.weak("Scroll sideways for more columns \u{2192}");
+    // At a dock's width every column fits with times to the minute and tighter gaps.
+    let tight = ui.available_width() < 620.0;
+    let vrot = format!("Vrot {speed_unit}");
+    let heading = |c: Column| -> &str {
+        match c {
+            Column::Time => "Scan",
+            Column::Verdict => "Verdict",
+            Column::Score => "Score",
+            Column::Shear => "Shear ×10⁻³",
+            Column::Vrot => vrot.as_str(),
+            Column::Depth => "Depth km",
+            Column::Tilts => "Tilts",
+            Column::Cc => "Debris CC",
         }
+    };
+    const MEASURES: [Column; 5] = [
+        Column::Shear,
+        Column::Vrot,
+        Column::Depth,
+        Column::Tilts,
+        Column::Cc,
+    ];
+    // Narrow, one measure beside the score, picked here, rather than a table to scroll sideways.
+    let cols: Vec<Column> = if narrow {
+        vec![Column::Time, Column::Verdict, Column::Score, state.measure]
+    } else {
+        [Column::Time, Column::Verdict, Column::Score]
+            .into_iter()
+            .chain(MEASURES)
+            .collect()
+    };
+    ui.horizontal_wrapped(|ui| {
+        if narrow {
+            ui.weak("Showing");
+            let before = state.measure;
+            egui::ComboBox::from_id_salt("tornado_scan_measure")
+                .selected_text(heading(state.measure))
+                .show_ui(ui, |ui| {
+                    for m in MEASURES {
+                        ui.selectable_value(&mut state.measure, m, heading(m));
+                    }
+                });
+            // Sorted by a measure no longer shown, it sorts by the one that is.
+            if state.measure != before && state.sort.0 == before {
+                state.sort.0 = state.measure;
+            }
+        }
+        ui.weak("Click a heading to sort by it; click a time to go to that scan.");
     });
+    if narrow && MEASURES.contains(&state.sort.0) && state.sort.0 != state.measure {
+        state.measure = state.sort.0;
+    }
     // At a dock's width the table scrolls sideways rather than running past the column.
     egui::ScrollArea::horizontal()
         .id_salt(("tornado_scan_table_scroll", track.id))
         .show(ui, |ui| {
             egui::Grid::new(("tornado_scan_table", track.id))
                 .striped(true)
-                .num_columns(9)
-                .spacing([if narrow { 8.0 } else { 12.0 }, 4.0])
+                .num_columns(cols.len() + 1)
+                .spacing([if tight { 9.0 } else { 12.0 }, 4.0])
                 .show(ui, |ui| {
-                    let vrot = format!("Vrot {speed_unit}");
-                    for (h, c) in [
-                        ("Scan", Column::Time),
-                        ("Verdict", Column::Verdict),
-                        ("Score", Column::Score),
-                        ("Shear ×10⁻³", Column::Shear),
-                        (vrot.as_str(), Column::Vrot),
-                        ("Depth km", Column::Depth),
-                        ("Tilts", Column::Tilts),
-                        ("Debris CC", Column::Cc),
-                    ] {
+                    for &c in &cols {
                         let arrow = if state.sort.0 == c {
                             if state.sort.1 {
                                 " \u{25bc}"
@@ -1973,7 +2012,9 @@ fn scan_table(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &m
                         if ui
                             .add(
                                 egui::Button::new(
-                                    egui::RichText::new(format!("{h}{arrow}")).small().strong(),
+                                    egui::RichText::new(format!("{}{arrow}", heading(c)))
+                                        .small()
+                                        .strong(),
                                 )
                                 .frame(false),
                             )
@@ -1990,35 +2031,57 @@ fn scan_table(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &m
                     ui.label("");
                     ui.end_row();
                     for p in order {
-                        let here = view.playhead == Some(p.time);
-                        let time = egui::RichText::new(crate::timefmt::fmt_clock(
-                            p.time, view.tz, !narrow,
-                        ))
-                        .monospace();
-                        let r = ui.add(
-                            egui::Button::new(if here { time.strong() } else { time })
-                                .frame(hover == Some(p.time) || here)
-                                .small(),
-                        );
-                        if r.hovered() {
-                            picks.hovered = Some(p.time);
+                        for &c in &cols {
+                            match c {
+                                Column::Time => {
+                                    let here = view.playhead == Some(p.time);
+                                    let time = egui::RichText::new(crate::timefmt::fmt_clock(
+                                        p.time, view.tz, !tight,
+                                    ))
+                                    .monospace();
+                                    let r = ui.add(
+                                        egui::Button::new(if here { time.strong() } else { time })
+                                            .frame(hover == Some(p.time) || here)
+                                            .small(),
+                                    );
+                                    if r.hovered() {
+                                        picks.hovered = Some(p.time);
+                                    }
+                                    if r.clicked() {
+                                        picks.clicked = Some(p.time);
+                                    }
+                                }
+                                Column::Verdict => {
+                                    ui.colored_label(ink(p.tier), tier_short(p.tier));
+                                }
+                                Column::Score => {
+                                    ui.monospace(format!("{:.2}", p.score));
+                                }
+                                Column::Shear => {
+                                    ui.monospace(format!("{:.1}", p.max_shear * 1000.0));
+                                }
+                                Column::Vrot => {
+                                    ui.monospace(p.vrot_ms.map_or("\u{2014}".into(), |v| {
+                                        format!("{:.0}", if view.metric_units { v } else { v * KT })
+                                    }));
+                                }
+                                Column::Depth => {
+                                    ui.monospace(format!("{:.1}", p.depth_km));
+                                }
+                                Column::Tilts => {
+                                    ui.monospace(format!(
+                                        "{}{}",
+                                        p.tilts,
+                                        if p.rooted { "" } else { " (aloft)" }
+                                    ));
+                                }
+                                Column::Cc => {
+                                    ui.monospace(
+                                        p.mean_cc.map_or("\u{2014}".into(), |c| format!("{c:.2}")),
+                                    );
+                                }
+                            }
                         }
-                        if r.clicked() {
-                            picks.clicked = Some(p.time);
-                        }
-                        ui.colored_label(ink(p.tier), tier_short(p.tier));
-                        ui.monospace(format!("{:.2}", p.score));
-                        ui.monospace(format!("{:.1}", p.max_shear * 1000.0));
-                        ui.monospace(p.vrot_ms.map_or("\u{2014}".into(), |v| {
-                            format!("{:.0}", if view.metric_units { v } else { v * KT })
-                        }));
-                        ui.monospace(format!("{:.1}", p.depth_km));
-                        ui.monospace(format!(
-                            "{}{}",
-                            p.tilts,
-                            if p.rooted { "" } else { " (aloft)" }
-                        ));
-                        ui.monospace(p.mean_cc.map_or("\u{2014}".into(), |c| format!("{c:.2}")));
                         if ui
                             .small_button("\u{2316}")
                             .on_hover_text("Go to this scan and centre the map on it")
