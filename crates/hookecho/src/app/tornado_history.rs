@@ -695,9 +695,7 @@ mod tests {
     use super::*;
 
     /// The whole app in its phone layout, with the explorer and the log in its sheet, under
-    /// random taps, drags and scrolls everywhere: nothing may panic. (Offline, the app re-lists
-    /// the day and empties the loop, so the explorer here is the empty one; the window tests
-    /// drive it with tracks.)
+    /// random taps, drags and scrolls everywhere: nothing may panic.
     #[test]
     #[ignore = "gpu + archived KTLX volumes: a monkey test of the phone app"]
     fn monkey_on_the_phone_app() {
@@ -742,6 +740,24 @@ mod tests {
         cc.wgpu_render_state = Some(state);
         let mut app = HookEchoApp::new(&cc);
         let mut frame = eframe::Frame::_new_kittest();
+        let (w, h) = (390.0, 844.0);
+        let screen = |events: Vec<egui::Event>, t: f64| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(w, h),
+            )),
+            events,
+            time: Some(t),
+            ..Default::default()
+        };
+        // A few frames first: the pane takes up its radar (and drops any loop it had) on the first.
+        let started = std::time::Instant::now();
+        for _ in 0..3 {
+            let t = started.elapsed().as_secs_f64();
+            let _ = ctx.run_ui(screen(Vec::new(), t), |ui| {
+                eframe::App::ui(&mut app, ui, &mut frame)
+            });
+        }
 
         let dir = std::env::var("HOOKECHO_MOORE_DIR").expect("HOOKECHO_MOORE_DIR");
         let mut files: Vec<_> = std::fs::read_dir(dir)
@@ -770,9 +786,25 @@ mod tests {
         v.timeline.playhead = 7;
         app.tornado_log
             .hold_for_test(super::tornado_log_window::tests::sample());
+        // The explorer reads its scans before the taps start, as on a phone left on it.
+        app.open_tornado_history(None);
+        while app.tornado_history.evidence.len() < app.tornado_history_wanted().len() {
+            assert!(
+                started.elapsed().as_secs() < 300,
+                "the scans were not all read"
+            );
+            let t = started.elapsed().as_secs_f64();
+            let _ = ctx.run_ui(screen(Vec::new(), t), |ui| {
+                eframe::App::ui(&mut app, ui, &mut frame)
+            });
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(!app.tornado_history.tracks.is_empty(), "Moore is tracked");
 
-        let (w, h) = (390.0, 844.0);
-        let mut seed = 0x51_7cc1_b727_220au64;
+        let mut seed = std::env::var("MONKEY_SEED")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0x51_7cc1_b727_220au64);
         let mut rnd = move || {
             seed ^= seed << 13;
             seed ^= seed >> 7;
@@ -796,7 +828,6 @@ mod tests {
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(1500);
-        let started = std::time::Instant::now();
         for n in 0..frames {
             // Every so often, one of the two windows to the front of the sheet, and a sheet size.
             if n % 100 == 0 {
@@ -842,15 +873,7 @@ mod tests {
                     phase: egui::TouchPhase::Move,
                 }],
             };
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(w, h),
-                )),
-                events,
-                time: Some(started.elapsed().as_secs_f64()),
-                ..Default::default()
-            };
+            let input = screen(events, started.elapsed().as_secs_f64());
             let _ = ctx.run_ui(input, |ui| eframe::App::ui(&mut app, ui, &mut frame));
         }
         assert!(app.dock.phone, "drawn in the phone layout");
