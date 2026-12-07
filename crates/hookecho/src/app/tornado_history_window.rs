@@ -411,20 +411,37 @@ fn picked(
 }
 
 fn header(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState, actions: &mut Vec<Action>) {
+    const SPANS: [Span; 4] = [Span::Last6, Span::Last12, Span::Last24, Span::Loop];
+    // Narrow, the spans are a menu, so the row stays one line of a phone's sheet.
+    let narrow = ui.available_width() < 460.0;
     ui.horizontal_wrapped(|ui| {
         ui.label("Read");
-        for span in [Span::Last6, Span::Last12, Span::Last24, Span::Loop] {
-            if ui
-                .selectable_label(state.span == span, span.label())
-                .clicked()
-                && state.span != span
-            {
-                state.span = span;
-                actions.push(Action::SetSpan);
+        let before = state.span;
+        if narrow {
+            egui::ComboBox::from_id_salt("tornado_history_span")
+                .selected_text(state.span.label())
+                .show_ui(ui, |ui| {
+                    for span in SPANS {
+                        ui.selectable_value(&mut state.span, span, span.label());
+                    }
+                })
+                .response
+                .on_hover_text("Ending at the playhead, unless the whole loop");
+        } else {
+            for span in SPANS {
+                if ui
+                    .selectable_label(state.span == span, span.label())
+                    .clicked()
+                {
+                    state.span = span;
+                }
+            }
+            if state.span != Span::Loop {
+                ui.label("ending at the playhead");
             }
         }
-        if state.span != Span::Loop {
-            ui.label("ending at the playhead");
+        if state.span != before {
+            actions.push(Action::SetSpan);
         }
         if ui
             .small_button("\u{27f3} Re-read")
@@ -455,14 +472,18 @@ fn header(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState, actions: &mut
         }
         ui.add(
             egui::ProgressBar::new(frac)
-                .desired_width(ui.available_width().min(260.0))
+                .desired_width((ui.available_width() * 0.55).min(260.0))
                 .text(format!("{} of {} scans read", view.loaded, view.wanted)),
         );
         let n = view.tracks.len();
-        ui.label(format!(
-            "{n} tornado{} identified",
-            if n == 1 { "" } else { "es" }
-        ));
+        // Whole: beside the bar where it fits, under it where not.
+        ui.add(
+            egui::Label::new(format!(
+                "{n} tornado{} identified",
+                if n == 1 { "" } else { "es" }
+            ))
+            .extend(),
+        );
         if view.failed > 0 {
             ui.weak(format!("{} could not be loaded", view.failed));
         }
