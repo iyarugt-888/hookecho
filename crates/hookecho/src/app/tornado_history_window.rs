@@ -185,6 +185,18 @@ pub(crate) struct UiState {
     tab: DetailTab,
 }
 
+#[cfg(test)]
+impl UiState {
+    /// Show the picked tornado's projected path, or its charts, for review images.
+    pub(crate) fn review_tab(&mut self, path: bool) {
+        self.tab = if path {
+            DetailTab::Path
+        } else {
+            DetailTab::Charts
+        };
+    }
+}
+
 /// The picked tornado's tabs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum DetailTab {

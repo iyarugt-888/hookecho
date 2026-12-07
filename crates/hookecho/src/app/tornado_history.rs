@@ -1021,6 +1021,25 @@ mod tests {
                 .unwrap();
             }
         }
+        // The explorer's plots in the full sheet: its projected path, then its charts.
+        for (path, name) in [
+            (true, "tornado-history-phone-app-path.png"),
+            (false, "tornado-history-phone-app-charts.png"),
+        ] {
+            app.tornado_history.ui.review_tab(path);
+            gpu.save(&out.join(name), 390, 844, |ui| {
+                let ctx = ui.ctx().clone();
+                ui.painter()
+                    .rect_filled(ui.max_rect(), 0.0, egui::Color32::from_rgb(28, 32, 38));
+                app.phone_sheet_for_review(
+                    ui,
+                    &ctx,
+                    chrome::DockWin::TornadoHistory,
+                    chrome::Sheet::Full,
+                );
+            })
+            .unwrap();
+        }
         app.dock.phone = false;
     }
 }
