@@ -771,8 +771,9 @@ mod tests {
         cc.wgpu_render_state = Some(state);
         let mut app = HookEchoApp::new(&cc);
         let mut frame = eframe::Frame::_new_kittest();
-        let (w, h) = (390.0, 844.0);
-        let screen = |events: Vec<egui::Event>, t: f64| egui::RawInput {
+        // Upright, and turned on its side now and then.
+        let upright = (390.0f32, 844.0f32);
+        let screen = |events: Vec<egui::Event>, t: f64, (w, h): (f32, f32)| egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
                 egui::vec2(w, h),
@@ -785,7 +786,7 @@ mod tests {
         let started = std::time::Instant::now();
         for _ in 0..3 {
             let t = started.elapsed().as_secs_f64();
-            let _ = ctx.run_ui(screen(Vec::new(), t), |ui| {
+            let _ = ctx.run_ui(screen(Vec::new(), t, upright), |ui| {
                 eframe::App::ui(&mut app, ui, &mut frame)
             });
         }
@@ -825,7 +826,7 @@ mod tests {
                 "the scans were not all read"
             );
             let t = started.elapsed().as_secs_f64();
-            let _ = ctx.run_ui(screen(Vec::new(), t), |ui| {
+            let _ = ctx.run_ui(screen(Vec::new(), t, upright), |ui| {
                 eframe::App::ui(&mut app, ui, &mut frame)
             });
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -861,6 +862,11 @@ mod tests {
             .unwrap_or(1500);
         let mut pinch: Option<(egui::Pos2, f32)> = None;
         for n in 0..frames {
+            let (w, h) = if (n / 300) % 2 == 1 {
+                (upright.1, upright.0)
+            } else {
+                upright
+            };
             // Every so often, one of the two windows to the front of the sheet, and a sheet size.
             if n % 100 == 0 {
                 if (n / 100) % 2 == 0 {
@@ -939,7 +945,7 @@ mod tests {
                     }],
                 }
             };
-            let input = screen(events, started.elapsed().as_secs_f64());
+            let input = screen(events, started.elapsed().as_secs_f64(), (w, h));
             let _ = ctx.run_ui(input, |ui| eframe::App::ui(&mut app, ui, &mut frame));
         }
         assert!(app.dock.phone, "drawn in the phone layout");
@@ -1291,9 +1297,15 @@ mod tests {
             (chrome::DockWin::TornadoHistory, "tornado-history"),
             (chrome::DockWin::TornadoLog, "tornado-log"),
         ] {
-            for (sheet, kind) in [(chrome::Sheet::Half, "half"), (chrome::Sheet::Full, "full")] {
+            for (sheet, kind, (sw, sh)) in [
+                (chrome::Sheet::Half, "half", (390, 844)),
+                (chrome::Sheet::Full, "full", (390, 844)),
+                // The phone turned on its side.
+                (chrome::Sheet::Half, "landscape-half", (844, 390)),
+                (chrome::Sheet::Full, "landscape-full", (844, 390)),
+            ] {
                 let name = format!("{stem}-phone-app-{kind}.png");
-                gpu.save(&out.join(name), 390, 844, |ui| {
+                gpu.save(&out.join(name), sw, sh, |ui| {
                     let ctx = ui.ctx().clone();
                     ui.painter().rect_filled(
                         ui.max_rect(),
