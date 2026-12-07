@@ -805,7 +805,12 @@ fn show(ui: &mut egui::Ui, view: &LogView<'_>, state: &mut LogUi, actions: &mut 
     match state.tab {
         Tab::Tornadoes => tornado_tab(ui, view, &kept, tornadoes, state, actions),
         Tab::Verdicts => verdict_tab(ui, view, &kept, actions),
-        Tab::Activity => activity_tab(ui, view, &kept, tornadoes),
+        Tab::Activity => {
+            egui::ScrollArea::vertical()
+                .id_salt("tlog_activity")
+                .auto_shrink([false, false])
+                .show(ui, |ui| activity_tab(ui, view, &kept, tornadoes));
+        }
     }
 }
 
@@ -943,6 +948,21 @@ fn tornado_tab(
         return;
     };
     ui.separator();
+    // Its detail scrolls under the list: a phone's sheet has room for only part of it.
+    egui::ScrollArea::vertical()
+        .id_salt("tlog_detail")
+        .auto_shrink([false, false])
+        .show(ui, |ui| tornado_detail(ui, view, kept, t, actions));
+}
+
+/// The picked tornado: what it was, where to go, its scores, path and events.
+fn tornado_detail(
+    ui: &mut egui::Ui,
+    view: &LogView<'_>,
+    kept: &[&Entry],
+    t: &Tornado,
+    actions: &mut Vec<Action>,
+) {
     let pts: Vec<&Entry> = t.verdicts.iter().map(|&i| kept[i]).collect();
     let live = pts.iter().filter(|e| e.live()).count();
     ui.horizontal_wrapped(|ui| {
@@ -1051,41 +1071,39 @@ fn log_events(ui: &mut egui::Ui, view: &LogView<'_>, pts: &[&Entry], actions: &m
         .id_salt("tlog_events")
         .default_open(true)
         .show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("tlog_events_scroll")
-                .max_height(ui.available_height().max(120.0))
+            // In the detail's scroll; the text wraps within what the time and mark leave.
+            let text_w = (ui.available_width() - 90.0).max(120.0);
+            egui::Grid::new("tlog_events_grid")
+                .striped(true)
+                .num_columns(3)
+                .spacing([10.0, 3.0])
                 .show(ui, |ui| {
-                    egui::Grid::new("tlog_events_grid")
-                        .striped(true)
-                        .num_columns(3)
-                        .spacing([10.0, 3.0])
-                        .show(ui, |ui| {
-                            for e in &events {
-                                let when = crate::timefmt::fmt_clock(e.time, view.tz, false);
-                                let go = ui
-                                    .selectable_label(false, when)
-                                    .on_hover_text("Show this scan on the map");
-                                let mark = match e.kind.direction() {
-                                    1 => "\u{25b2}",
-                                    -1 => "\u{25bc}",
-                                    _ => "\u{25cf}",
-                                };
-                                let ink = match e.kind {
-                                    crate::tornado_events::Kind::Gap(_) => {
-                                        Color32::from_rgb(230, 170, 80)
-                                    }
-                                    k => k.tier().map_or(ui.visuals().weak_text_color(), tier_ink),
-                                };
-                                ui.colored_label(ink, mark);
-                                ui.label(e.kind.text(|v| speed(v, metric)));
-                                ui.end_row();
-                                if go.clicked() {
-                                    if let Some(p) = pts.iter().find(|p| p.time == e.time) {
-                                        actions.push(show_action(p, false));
-                                    }
-                                }
-                            }
+                    for e in &events {
+                        let when = crate::timefmt::fmt_clock(e.time, view.tz, false);
+                        let go = ui
+                            .selectable_label(false, when)
+                            .on_hover_text("Show this scan on the map");
+                        let mark = match e.kind.direction() {
+                            1 => "\u{25b2}",
+                            -1 => "\u{25bc}",
+                            _ => "\u{25cf}",
+                        };
+                        let ink = match e.kind {
+                            crate::tornado_events::Kind::Gap(_) => Color32::from_rgb(230, 170, 80),
+                            k => k.tier().map_or(ui.visuals().weak_text_color(), tier_ink),
+                        };
+                        ui.colored_label(ink, mark);
+                        ui.scope(|ui| {
+                            ui.set_max_width(text_w);
+                            ui.add(egui::Label::new(e.kind.text(|v| speed(v, metric))).wrap());
                         });
+                        ui.end_row();
+                        if go.clicked() {
+                            if let Some(p) = pts.iter().find(|p| p.time == e.time) {
+                                actions.push(show_action(p, false));
+                            }
+                        }
+                    }
                 });
         });
 }
@@ -1857,6 +1875,14 @@ mod tests {
             (Tab::Tornadoes, "tornado-log-phone-tornadoes.png", 380, 1100),
             (Tab::Verdicts, "tornado-log-phone-verdicts.png", 380, 700),
             (Tab::Activity, "tornado-log-phone-activity.png", 380, 900),
+            // A phone's half-height sheet.
+            (Tab::Tornadoes, "tornado-log-phone-sheet.png", 380, 440),
+            (
+                Tab::Activity,
+                "tornado-log-phone-sheet-activity.png",
+                380,
+                440,
+            ),
         ] {
             let mut state = LogUi {
                 tab,

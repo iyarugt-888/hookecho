@@ -362,6 +362,31 @@ pub(crate) fn body(
         }
         return;
     }
+    // Short, as on a phone's half-height sheet, the chips and detail scroll as one: a scroll
+    // of its own under them would be left a sliver.
+    if ui.available_height() < SHORT_H {
+        egui::ScrollArea::vertical()
+            .id_salt("tornado_history_body")
+            .auto_shrink([false, false])
+            .show(ui, |ui| picked(ui, view, state, hover, actions, false));
+    } else {
+        picked(ui, view, state, hover, actions, true);
+    }
+}
+
+/// Below this height the explorer's body scrolls as a whole.
+const SHORT_H: f32 = 640.0;
+
+/// The tornado chips and the picked one's detail; `scroll_detail` gives the detail a scroll of
+/// its own, under chips that stay put.
+fn picked(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    state: &mut UiState,
+    hover: Option<DateTime<Utc>>,
+    actions: &mut Vec<Action>,
+    scroll_detail: bool,
+) {
     track_chips(ui, view, state);
     let Some(track) = state
         .selected
@@ -373,12 +398,16 @@ pub(crate) fn body(
     // A pick missing for now (its scans being re-read) is kept, to come back to.
     state.selected.get_or_insert(track.id);
     ui.separator();
-    egui::ScrollArea::vertical()
-        .id_salt("tornado_history_detail")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            detail(ui, view, state, track, hover, actions);
-        });
+    if scroll_detail {
+        egui::ScrollArea::vertical()
+            .id_salt("tornado_history_detail")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                detail(ui, view, state, track, hover, actions);
+            });
+    } else {
+        detail(ui, view, state, track, hover, actions);
+    }
 }
 
 fn header(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState, actions: &mut Vec<Action>) {
@@ -441,6 +470,8 @@ fn header(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState, actions: &mut
 }
 
 fn track_chips(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState) {
+    // Narrow, the scan count goes to the hover so two chips share a row.
+    let narrow = ui.available_width() < 460.0;
     ui.horizontal_wrapped(|ui| {
         for t in view.tracks {
             let s = t.stats();
@@ -460,18 +491,23 @@ fn track_chips(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState) {
                 0.0,
                 egui::TextFormat::simple(font, ink(s.peak_tier)),
             );
-            text.append(
-                &format!(
-                    "#{}  {}  \u{b7}  {}  \u{b7}  {} scan{}",
+            let scans = format!("{} scan{}", s.scans, if s.scans == 1 { "" } else { "s" });
+            let words = if narrow {
+                format!(
+                    "#{} {} \u{b7} {}",
                     t.id,
                     tier_short(s.peak_tier),
-                    duration(s.first, s.last),
-                    s.scans,
-                    if s.scans == 1 { "" } else { "s" }
-                ),
-                0.0,
-                plain,
-            );
+                    duration(s.first, s.last)
+                )
+            } else {
+                format!(
+                    "#{}  {}  \u{b7}  {}  \u{b7}  {scans}",
+                    t.id,
+                    tier_short(s.peak_tier),
+                    duration(s.first, s.last)
+                )
+            };
+            text.append(&words, 0.0, plain);
             let r = ui
                 .add(
                     egui::Button::new(text)
@@ -479,7 +515,7 @@ fn track_chips(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState) {
                         .stroke(Stroke::new(1.5, ink(s.peak_tier))),
                 )
                 .on_hover_text(format!(
-                    "Tornado #{}: first seen {}, last seen {}, peak score {:.2}",
+                    "Tornado #{}: first seen {}, last seen {}, {scans}, peak score {:.2}",
                     t.id,
                     crate::timefmt::fmt_clock(s.first, view.tz, false),
                     crate::timefmt::fmt_clock(s.last, view.tz, false),
@@ -633,9 +669,14 @@ fn detail(
             .playhead
             .and_then(|t| track.points.iter().position(|p| p.time == t))
         {
-            ui.weak(format!("scan {} of {}", i + 1, track.points.len()));
+            // Whole, moving to the next line rather than breaking inside it.
+            let text = format!("scan {} of {}", i + 1, track.points.len());
+            ui.add(egui::Label::new(egui::RichText::new(text).weak()).extend());
         } else if view.playhead.is_some() {
-            ui.weak("not seen in the scan on the map");
+            ui.add(
+                egui::Label::new(egui::RichText::new("not seen in the scan on the map").weak())
+                    .extend(),
+            );
         }
     });
     if let Some((id, next, at)) = state.play {
@@ -2140,6 +2181,25 @@ mod review {
                 })
                 .unwrap();
             }
+        }
+        // A phone's half-height sheet: the body clipped to it, as the sheet draws it.
+        for (tab, name) in [
+            (DetailTab::Overview, "tornado-history-phone-sheet.png"),
+            (DetailTab::Charts, "tornado-history-phone-sheet-charts.png"),
+        ] {
+            state.tab = tab;
+            gpu.save(&root.join(name), 380, 440, |ui| {
+                let mut actions = Vec::new();
+                let body_rect = ui.max_rect();
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(body_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                child.set_clip_rect(body_rect);
+                body(&mut child, &view, &mut state, &mut actions);
+            })
+            .unwrap();
         }
     }
 }
