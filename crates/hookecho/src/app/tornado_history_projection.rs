@@ -504,7 +504,10 @@ fn path_plot(
                     || (p.minutes <= 15.0 && (m as u32).is_multiple_of(5));
                 painter.circle_filled(at, if labelled { 3.5 } else { 2.0 }, CONE_INK);
                 if labelled {
-                    painter.text(
+                    text_within(
+                        &painter,
+                        outer,
+                        at,
                         at + Vec2::new(5.0, -4.0),
                         egui::Align2::LEFT_BOTTOM,
                         clock(p.time_at(m)),
@@ -621,7 +624,10 @@ fn path_plot(
             (a, pts[0], egui::Align2::RIGHT_BOTTOM),
             (b, pts[pts.len() - 1], egui::Align2::LEFT_TOP),
         ] {
-            painter.text(
+            text_within(
+                &painter,
+                outer,
+                at,
                 at + if align == egui::Align2::LEFT_TOP {
                     Vec2::new(8.0, 6.0)
                 } else {
@@ -698,6 +704,31 @@ fn path_plot(
 /// How close the projections its earlier scans would have made came to where it went: a line per
 /// band of lead time, and every check plotted by lead time against the miss, with the current
 /// cone's edge for scale.
+/// A label for the point `at`, placed at `pos` by `align` but kept inside `bounds` while the
+/// point itself is in them: a narrow plot otherwise cuts the time off a scan at its edge.
+#[allow(clippy::too_many_arguments)]
+fn text_within(
+    painter: &egui::Painter,
+    bounds: Rect,
+    at: Pos2,
+    pos: Pos2,
+    align: egui::Align2,
+    text: String,
+    font: egui::FontId,
+    color: egui::Color32,
+) {
+    let galley = painter.layout_no_wrap(text, font, color);
+    let mut r = align.anchor_size(pos, galley.size());
+    if bounds.contains(at) {
+        let inner = bounds.shrink(2.0);
+        r = r.translate(Vec2::new(
+            (inner.left() - r.left()).max(0.0) + (inner.right() - r.right()).min(0.0),
+            (inner.top() - r.top()).max(0.0) + (inner.bottom() - r.bottom()).min(0.0),
+        ));
+    }
+    painter.galley(r.min, galley, color);
+}
+
 fn check(
     ui: &mut egui::Ui,
     view: &View<'_>,
