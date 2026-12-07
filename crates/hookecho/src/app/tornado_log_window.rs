@@ -678,7 +678,28 @@ fn tier_ink(t: Tier) -> Color32 {
     super::detector_markers::tier_colour(t)
 }
 
+/// Below this height (a phone's sheet) the log scrolls as a whole, its parts without scrolls of
+/// their own: under the filters they would be left a sliver.
+const SHORT_H: f32 = 520.0;
+
 fn show(ui: &mut egui::Ui, view: &LogView<'_>, state: &mut LogUi, actions: &mut Vec<Action>) {
+    if ui.available_height() < SHORT_H {
+        egui::ScrollArea::vertical()
+            .id_salt("tlog_body")
+            .auto_shrink([false, false])
+            .show(ui, |ui| show_body(ui, view, state, actions, true));
+    } else {
+        show_body(ui, view, state, actions, false);
+    }
+}
+
+fn show_body(
+    ui: &mut egui::Ui,
+    view: &LogView<'_>,
+    state: &mut LogUi,
+    actions: &mut Vec<Action>,
+    short: bool,
+) {
     let kept = view.grouped.entries(view.log);
     let tornadoes = &view.grouped.tornadoes;
 
@@ -752,7 +773,9 @@ fn show(ui: &mut egui::Ui, view: &LogView<'_>, state: &mut LogUi, actions: &mut 
             }
         }
     });
-    ui.horizontal(|ui| {
+    // Narrow, the buttons follow the tabs, wrapping, rather than sitting over them at the right.
+    let narrow = ui.available_width() < NARROW_W;
+    ui.horizontal_wrapped(|ui| {
         for (tab, label) in [
             (Tab::Tornadoes, "Tornadoes"),
             (Tab::Verdicts, "Every verdict"),
@@ -762,7 +785,20 @@ fn show(ui: &mut egui::Ui, view: &LogView<'_>, state: &mut LogUi, actions: &mut 
                 state.tab = tab;
             }
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let copy = |ui: &mut egui::Ui, actions: &mut Vec<Action>| {
+            if ui
+                .add_enabled(!kept.is_empty(), egui::Button::new("Copy CSV"))
+                .on_hover_text("The verdicts shown, one row each, for a spreadsheet")
+                .clicked()
+            {
+                actions.push(Action::Copy(tlog::csv(&kept)));
+            }
+        };
+        // Copy first, reading along the row; at the right, Clear outermost.
+        let mut buttons = |ui: &mut egui::Ui| {
+            if narrow {
+                copy(ui, actions);
+            }
             let clear = if state.clear_armed {
                 RichText::new("Click again to clear").color(Color32::from_rgb(230, 90, 80))
             } else {
@@ -780,14 +816,15 @@ fn show(ui: &mut egui::Ui, view: &LogView<'_>, state: &mut LogUi, actions: &mut 
                     state.clear_armed = true;
                 }
             }
-            if ui
-                .add_enabled(!kept.is_empty(), egui::Button::new("Copy CSV"))
-                .on_hover_text("The verdicts shown, one row each, for a spreadsheet")
-                .clicked()
-            {
-                actions.push(Action::Copy(tlog::csv(&kept)));
+            if !narrow {
+                copy(ui, actions);
             }
-        });
+        };
+        if narrow {
+            buttons(ui);
+        } else {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), buttons);
+        }
     });
     ui.separator();
     if view.log.entries.is_empty() {
@@ -803,8 +840,9 @@ fn show(ui: &mut egui::Ui, view: &LogView<'_>, state: &mut LogUi, actions: &mut 
         return;
     }
     match state.tab {
-        Tab::Tornadoes => tornado_tab(ui, view, &kept, tornadoes, state, actions),
-        Tab::Verdicts => verdict_tab(ui, view, &kept, actions),
+        Tab::Tornadoes => tornado_tab(ui, view, &kept, tornadoes, state, actions, short),
+        Tab::Verdicts => verdict_tab(ui, view, &kept, actions, short),
+        Tab::Activity if short => activity_tab(ui, view, &kept, tornadoes),
         Tab::Activity => {
             egui::ScrollArea::vertical()
                 .id_salt("tlog_activity")
@@ -821,6 +859,7 @@ fn tornado_tab(
     tornadoes: &[Tornado],
     state: &mut LogUi,
     actions: &mut Vec<Action>,
+    short: bool,
 ) {
     let picked = state.picked.as_ref().and_then(|(site, first)| {
         tornadoes
@@ -849,7 +888,8 @@ fn tornado_tab(
                 )
         })
         .collect();
-    egui::ScrollArea::both()
+    // Short, the log scrolls as a whole (`show`): the list only sideways.
+    egui::ScrollArea::new([true, !short])
         .id_salt("tlog_tornadoes")
         .max_height(list_h)
         .auto_shrink([false, true])
@@ -948,11 +988,15 @@ fn tornado_tab(
         return;
     };
     ui.separator();
-    // Its detail scrolls under the list: a phone's sheet has room for only part of it.
-    egui::ScrollArea::vertical()
-        .id_salt("tlog_detail")
-        .auto_shrink([false, false])
-        .show(ui, |ui| tornado_detail(ui, view, kept, t, actions));
+    if short {
+        tornado_detail(ui, view, kept, t, actions);
+    } else {
+        // Its detail scrolls under the list, which stays put.
+        egui::ScrollArea::vertical()
+            .id_salt("tlog_detail")
+            .auto_shrink([false, false])
+            .show(ui, |ui| tornado_detail(ui, view, kept, t, actions));
+    }
 }
 
 /// The picked tornado: what it was, where to go, its scores, path and events.
@@ -1426,7 +1470,13 @@ fn bar_text(ui: &mut egui::Ui, resp: egui::Response, pointed: bool, text: String
     }
 }
 
-fn verdict_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], actions: &mut Vec<Action>) {
+fn verdict_tab(
+    ui: &mut egui::Ui,
+    view: &LogView<'_>,
+    kept: &[&Entry],
+    actions: &mut Vec<Action>,
+    short: bool,
+) {
     if kept.len() > LIST_MAX {
         ui.weak(format!(
             "The newest {LIST_MAX} of {}; Copy CSV has them all.",
@@ -1435,9 +1485,10 @@ fn verdict_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], actions: 
     }
     // On a phone's sheet: when, where, what and Go; the rest is in Copy CSV.
     let narrow = ui.available_width() < NARROW_W;
-    egui::ScrollArea::both()
+    // Short, the log scrolls as a whole (`show`): the table only sideways.
+    egui::ScrollArea::new([true, !short])
         .id_salt("tlog_verdicts")
-        .auto_shrink([false, false])
+        .auto_shrink([false, short])
         .show(ui, |ui| {
             egui::Grid::new("tlog_verdict_grid")
                 .striped(true)

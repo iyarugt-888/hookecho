@@ -1002,5 +1002,25 @@ mod tests {
             })
             .unwrap();
         }
+        // And in a phone's bottom sheet, half and full height, as the phone layout draws it.
+        for (w, stem) in [
+            (chrome::DockWin::TornadoHistory, "tornado-history"),
+            (chrome::DockWin::TornadoLog, "tornado-log"),
+        ] {
+            for (sheet, kind) in [(chrome::Sheet::Half, "half"), (chrome::Sheet::Full, "full")] {
+                let name = format!("{stem}-phone-app-{kind}.png");
+                gpu.save(&out.join(name), 390, 844, |ui| {
+                    let ctx = ui.ctx().clone();
+                    ui.painter().rect_filled(
+                        ui.max_rect(),
+                        0.0,
+                        egui::Color32::from_rgb(28, 32, 38),
+                    );
+                    app.phone_sheet_for_review(ui, &ctx, w, sheet);
+                })
+                .unwrap();
+            }
+        }
+        app.dock.phone = false;
     }
 }
