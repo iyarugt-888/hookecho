@@ -147,7 +147,7 @@ impl HookEchoApp {
                 "; Tornado ID history open, {}, {} of {} read, {} reading, {} tornadoes",
                 th.ui.span.label(),
                 th.evidence.len(),
-                self.tornado_history_wanted().len(),
+                self.tornado_history_span().len(),
                 th.reading.len(),
                 th.tracks.len()
             ));
@@ -160,16 +160,21 @@ impl HookEchoApp {
 
     /// The active pane's frames the explorer reads: the span ending at the playhead.
     fn tornado_history_wanted(&self) -> Vec<Identifier> {
+        self.tornado_history_span().to_vec()
+    }
+
+    /// [`Self::tornado_history_wanted`], borrowed: counted every frame on a phone, for its note.
+    fn tornado_history_span(&self) -> &[Identifier] {
         let tl = &self.views[self.active].timeline;
         if tl.frames.is_empty() {
-            return Vec::new();
+            return &[];
         }
         // The whole loop whatever the playhead; a "last N" span ends at the playhead.
         let Some(n) = self.tornado_history.ui.span.scans() else {
-            return tl.frames.clone();
+            return &tl.frames;
         };
         let end = tl.playhead.min(tl.frames.len() - 1);
-        tl.frames[(end + 1).saturating_sub(n)..=end].to_vec()
+        &tl.frames[(end + 1).saturating_sub(n)..=end]
     }
 
     /// Once a frame: take finished readings, start the next ones, fetch what the cache lacks, and
