@@ -30,18 +30,31 @@ fn tier_word(t: Tier) -> &'static str {
 
 /// A time in a tight column: the date only when it is not today's.
 fn short_when(t: DateTime<Utc>, tz: Option<wxdata::tz::Tz>) -> String {
-    let today = match tz {
-        Some(tz) => Utc::now().with_timezone(&tz).date_naive() == t.with_timezone(&tz).date_naive(),
-        None => Utc::now().date_naive() == t.date_naive(),
-    };
-    if today {
-        crate::timefmt::fmt_clock(t, tz, false)
-    } else {
-        let day = match tz {
-            Some(tz) => t.with_timezone(&tz).format("%b %-d").to_string(),
-            None => t.format("%b %-d").to_string(),
-        };
-        format!("{day}, {}", crate::timefmt::fmt_clock(t, tz, false))
+    short_when_at(t, tz, Utc::now())
+}
+
+/// [`short_when`] as of `now`. In a zone the zone is left off, for the column's heading to say
+/// once ([`zone_note`]); in UTC its `Z` is short enough to keep.
+fn short_when_at(t: DateTime<Utc>, tz: Option<wxdata::tz::Tz>, now: DateTime<Utc>) -> String {
+    match tz {
+        Some(tz) => {
+            let (t, now) = (t.with_timezone(&tz), now.with_timezone(&tz));
+            if t.date_naive() == now.date_naive() {
+                t.format("%-I:%M %p").to_string()
+            } else {
+                t.format("%b %-d, %-I:%M %p").to_string()
+            }
+        }
+        None if t.date_naive() == now.date_naive() => crate::timefmt::fmt_clock(t, None, false),
+        None => format!("{}, {}", t.format("%b %-d"), t.format("%H:%MZ")),
+    }
+}
+
+/// " (CDT)": the zone of the times under a heading, at `t`, the newest of them; nothing in UTC.
+fn zone_note(tz: Option<wxdata::tz::Tz>, t: Option<DateTime<Utc>>) -> String {
+    match (tz, t) {
+        (Some(tz), Some(t)) => format!(" ({})", t.with_timezone(&tz).format("%Z")),
+        _ => String::new(),
     }
 }
 
@@ -899,8 +912,14 @@ fn tornado_tab(
                 .num_columns(cols.len())
                 .spacing([if narrow { 8.0 } else { 12.0 }, 4.0])
                 .show(ui, |ui| {
+                    let zone = zone_note(view.tz, kept.last().map(|e| e.time));
                     for &(col, h) in &cols {
                         let on = state.sort.0 == col;
+                        let h = if narrow && col == Col::Started {
+                            format!("{h}{zone}")
+                        } else {
+                            h.to_owned()
+                        };
                         let arrow = match (on, state.sort.1) {
                             (false, _) => "",
                             (true, true) => " \u{25bc}",
@@ -1503,8 +1522,13 @@ fn verdict_tab(
                             "",
                         ]
                     };
+                    let zone = zone_note(view.tz, kept.last().map(|e| e.time));
                     for h in heads {
-                        ui.strong(*h);
+                        if narrow && *h == "Scan" {
+                            ui.strong(format!("Scan{zone}"));
+                        } else {
+                            ui.strong(*h);
+                        }
                     }
                     ui.end_row();
                     for e in kept.iter().rev().take(LIST_MAX) {
@@ -1679,11 +1703,16 @@ fn activity_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], tornadoe
         .num_columns(if narrow { 4 } else { 5 })
         .spacing([if narrow { 8.0 } else { 14.0 }, 3.0])
         .show(ui, |ui| {
+            let zone = zone_note(view.tz, kept.last().map(|e| e.time));
             for h in ["Radar", "Tornadoes", "Verdicts", "Strongest", "Last"] {
                 if narrow && h == "Verdicts" {
                     continue;
                 }
-                ui.strong(h);
+                if narrow && h == "Last" {
+                    ui.strong(format!("Last{zone}"));
+                } else {
+                    ui.strong(h);
+                }
             }
             ui.end_row();
             for s in sites {
@@ -1788,6 +1817,21 @@ impl HookEchoApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_times_leave_the_zone_to_the_heading() {
+        let chicago = wxdata::tz::site_tz("KTLX");
+        let now: DateTime<Utc> = "2026-07-25T22:00:00Z".parse().unwrap();
+        let today: DateTime<Utc> = "2026-07-25T20:32:00Z".parse().unwrap();
+        let before: DateTime<Utc> = "2026-07-20T20:32:00Z".parse().unwrap();
+        assert_eq!(short_when_at(today, chicago, now), "3:32 PM");
+        assert_eq!(short_when_at(before, chicago, now), "Jul 20, 3:32 PM");
+        assert_eq!(zone_note(chicago, Some(today)), " (CDT)");
+        // In UTC the Z stays on the time and the heading says nothing.
+        assert_eq!(short_when_at(today, None, now), "20:32Z");
+        assert_eq!(short_when_at(before, None, now), "Jul 20, 20:32Z");
+        assert_eq!(zone_note(None, Some(today)), "");
+    }
 
     #[test]
     fn a_tap_pins_a_bar_and_a_second_lets_it_go() {
