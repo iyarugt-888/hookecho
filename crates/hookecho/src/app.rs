@@ -126,6 +126,7 @@ mod map_click;
 mod map_volume;
 mod measure;
 pub(crate) mod memory_trim;
+mod android_frame;
 mod pane_3d_overlays;
 mod pane_feeds;
 mod pane_layout;
@@ -8335,24 +8336,7 @@ impl eframe::App for HookEchoApp {
         // Timed from outside so every early return inside is counted too.
         let start = wxdata::clock::Instant::now();
         self.ui_frame(root, frame);
-        // On Android egui's copies stay inside egui: hand them to the system's clipboard.
-        if cfg!(target_os = "android") {
-            let copied: Vec<String> = root.ctx().output(|o| {
-                o.commands
-                    .iter()
-                    .filter_map(|c| match c {
-                        egui::OutputCommand::CopyText(t) => Some(t.clone()),
-                        _ => None,
-                    })
-                    .collect()
-            });
-            for text in copied {
-                crate::platform::set_clipboard_text(&text);
-            }
-            // What is on screen, for the report a death without a panic leaves.
-            #[cfg(not(target_arch = "wasm32"))]
-            crate::crash::note_on_screen(&self.on_screen_note());
-        }
+        self.android_frame_end(root.ctx());
         self.frame_times
             .push(start.elapsed().as_secs_f32() * 1000.0);
         self.note_alert_frame();
