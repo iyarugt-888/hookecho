@@ -78,6 +78,14 @@ enum Since {
     All,
 }
 
+/// Whether `shown` (the scan on the map) is before what `since` lists as of `now`.
+fn older_than(since: Since, shown: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+    match (since.start(now), shown) {
+        (Some(start), Some(t)) => t < start,
+        _ => false,
+    }
+}
+
 impl Since {
     const ALL: [Since; 4] = [Since::Day, Since::Week, Since::Month, Since::All];
 
@@ -459,7 +467,16 @@ impl HookEchoApp {
     /// Open the log filtered to one radar.
     pub(crate) fn open_tornado_log_at(&mut self, site: Option<String>) {
         self.open_tornado_log();
+        // Asked for from a scan older than the time filter (an archived case), the log opens on
+        // everything, so that scan's verdicts are among those listed.
+        let shown = self.views[self.active]
+            .timeline
+            .current()
+            .and_then(|f| f.date_time());
         let ui = &mut self.tornado_log.ui;
+        if older_than(ui.since, shown, Utc::now()) {
+            ui.since = Since::All;
+        }
         ui.site = site;
         ui.tab = Tab::Tornadoes;
     }
@@ -878,7 +895,26 @@ fn show_body(
         return;
     }
     if kept.is_empty() {
-        ui.weak("No verdicts match these filters.");
+        // Studying an archived case, its verdicts are older than "Last 7 days": say so, with
+        // the way to them, rather than only that nothing matches.
+        let mut wider = view.grouped.key.1.clone();
+        wider.since = None;
+        let older = view.log.entries.iter().filter(|e| wider.keeps(e)).count();
+        if older > 0 && state.since != Since::All {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak(format!(
+                    "Nothing in the {}; {older} older verdict{} match{}.",
+                    state.since.label().to_lowercase(),
+                    if older == 1 { "" } else { "s" },
+                    if older == 1 { "es" } else { "" }
+                ));
+                if ui.button("Show everything").clicked() {
+                    state.since = Since::All;
+                }
+            });
+        } else {
+            ui.weak("No verdicts match these filters.");
+        }
         return;
     }
     match state.tab {
@@ -1917,6 +1953,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_archived_case_opens_the_log_on_everything() {
+        let now: DateTime<Utc> = "2026-07-25T22:00:00Z".parse().unwrap();
+        let moore: DateTime<Utc> = "2013-05-20T20:16:00Z".parse().unwrap();
+        let today: DateTime<Utc> = "2026-07-25T21:30:00Z".parse().unwrap();
+        assert!(older_than(Since::Week, Some(moore), now));
+        assert!(!older_than(Since::Week, Some(today), now));
+        assert!(!older_than(Since::All, Some(moore), now));
+        assert!(!older_than(Since::Week, None, now));
+    }
+
+    #[test]
     fn a_map_label_stays_on_a_narrow_map() {
         let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(390.0, 520.0));
         let size = egui::vec2(150.0, 14.0);
@@ -2172,6 +2219,24 @@ mod tests {
             .into_iter()
             .find(|t| t.verdicts.len() == 8)
             .unwrap();
+        // The 2013 log seen today, at "Last 7 days": what it says of the older verdicts.
+        let today = Grouped::new(&log, LogUi::default().filter(Utc::now()));
+        let old_view = LogView {
+            log: &log,
+            grouped: &today,
+            tz: None,
+            metric: false,
+            current: Some("KTLX"),
+        };
+        gpu.save(&root.join("tornado-log-older.png"), 380, 200, |ui| {
+            let mut actions = Vec::new();
+            let mut state = LogUi::default();
+            egui::Frame::window(ui.style()).show(ui, |ui| {
+                ui.set_width(360.0);
+                show(ui, &old_view, &mut state, &mut actions);
+            });
+        })
+        .unwrap();
         // A desktop window, then a phone's sheet.
         for (tab, name, w, h) in [
             (Tab::Tornadoes, "tornado-log-tornadoes.png", 760, 820),
