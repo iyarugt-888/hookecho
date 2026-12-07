@@ -1133,11 +1133,20 @@ fn tornado_detail(
 ) {
     let pts: Vec<&Entry> = t.verdicts.iter().map(|&i| kept[i]).collect();
     let live = pts.iter().filter(|e| e.live()).count();
+    // In UTC on a phone, "May 20, 19:56Z" rather than the full date, as its table gives it.
+    let start = if view.tz.is_none() && ui.available_width() < NARROW_W {
+        format!(
+            "{}, {}",
+            t.first.format("%b %-d"),
+            crate::timefmt::fmt_clock(t.first, None, false)
+        )
+    } else {
+        crate::timefmt::fmt_date_clock(t.first, view.tz)
+    };
     ui.horizontal_wrapped(|ui| {
         ui.strong(format!(
-            "{} \u{b7} {} \u{2013} {}",
+            "{} \u{b7} {start} \u{2013} {}",
             t.site,
-            crate::timefmt::fmt_date_clock(t.first, view.tz),
             crate::timefmt::fmt_clock(t.last, view.tz, false)
         ));
         ui.label(RichText::new(t.peak.label()).color(tier_ink(t.peak)));
