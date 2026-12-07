@@ -1821,9 +1821,17 @@ fn activity_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], tornadoe
         vis.weak_text_color(),
     );
     let at = |b: i64| DateTime::from_timestamp((start + b) * bucket_s, 0).unwrap_or(first.time);
+    // An hour's time as the narrow tables give it, its zone said: there is no heading to say it.
     let label = |t: DateTime<Utc>| {
         if bucket_s == 3600 {
-            crate::timefmt::fmt_date_clock(t, view.tz)
+            match view.tz {
+                Some(tz) => format!(
+                    "{} {}",
+                    short_when(t, view.tz),
+                    t.with_timezone(&tz).format("%Z")
+                ),
+                None => short_when(t, None),
+            }
         } else {
             t.format("%b %-d").to_string()
         }
