@@ -529,6 +529,24 @@ fn header(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState, actions: &mut
             ui.weak(format!("{} could not be loaded", view.failed));
         }
     });
+    // Said here as well as in the option's hover, which a touchscreen never shows: a long loop
+    // is a long read, and a tap goes back to a short one (no more scans are fetched for it).
+    if big_read(view, state.span) {
+        ui.horizontal_wrapped(|ui| {
+            ui.weak(format!(
+                "Each scan is a full volume to download; {} to go.",
+                view.wanted - view.loaded
+            ));
+            if ui.small_button("Read 12 instead").clicked() {
+                state.span = Span::Last12;
+            }
+        });
+    }
+}
+
+/// Whether the explorer is partway through reading a loop long enough to say so.
+fn big_read(view: &View<'_>, span: Span) -> bool {
+    span == Span::Loop && view.wanted > BIG_LOOP && view.loaded < view.wanted
 }
 
 fn track_chips(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState) {
@@ -2300,6 +2318,29 @@ pub(super) fn point_lines(p: &Point, view: &View<'_>) -> Vec<String> {
 #[cfg(test)]
 mod review {
     use super::*;
+
+    #[test]
+    fn a_long_loop_says_so_while_it_reads() {
+        let view = |loaded, wanted| View {
+            site: "KTLX",
+            tracks: &[],
+            loaded,
+            wanted,
+            loop_len: wanted,
+            failed: 0,
+            busy: true,
+            playhead: None,
+            newest: None,
+            tz: None,
+            metric_units: false,
+            markers: &[],
+            towns: Towns::Ready(&[]),
+        };
+        assert!(big_read(&view(10, 248), Span::Loop));
+        assert!(!big_read(&view(248, 248), Span::Loop), "done reading");
+        assert!(!big_read(&view(10, 40), Span::Loop), "a short loop");
+        assert!(!big_read(&view(3, 12), Span::Last12));
+    }
 
     #[test]
     fn zoom_in_halves_the_span_around_the_scan_on_the_map() {
