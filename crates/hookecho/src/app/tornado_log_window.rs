@@ -864,7 +864,11 @@ fn show_body(
                 copy(ui, actions);
             }
             let clear = if state.clear_armed {
-                RichText::new("Click again to clear").color(Color32::from_rgb(230, 90, 80))
+                RichText::new(format!(
+                    "{} again to clear",
+                    super::tornado_history_window::tap(ui)
+                ))
+                .color(Color32::from_rgb(230, 90, 80))
             } else {
                 RichText::new("Clear log")
             };

@@ -655,6 +655,15 @@ pub(super) fn touch(ui: &egui::Ui) -> bool {
     ui.input(|i| i.has_touch_screen())
 }
 
+/// "Tap" on a touchscreen, "Click" elsewhere, for the instructions a phone shows.
+pub(super) fn tap(ui: &egui::Ui) -> &'static str {
+    if touch(ui) {
+        "Tap"
+    } else {
+        "Click"
+    }
+}
+
 /// What a plot senses: taps alone on a touch screen (see [`touch`]), drags too with a mouse.
 pub(super) fn plot_sense(ui: &egui::Ui) -> Sense {
     if touch(ui) {
@@ -915,8 +924,16 @@ fn detail(
         }
         DetailTab::Events => {
             ui.horizontal_wrapped(|ui| {
-                ui.weak("What changed, scan by scan. Click one to go to that scan; Centre also moves the map.");
-                if ui.small_button("Copy").on_hover_text("The events as text").clicked() {
+                ui.weak(format!(
+                    "What changed, scan by scan. {} one to go to that scan; Centre also moves \
+                     the map.",
+                    tap(ui)
+                ));
+                if ui
+                    .small_button("Copy")
+                    .on_hover_text("The events as text")
+                    .clicked()
+                {
                     let tz = view.tz;
                     let text = crate::tornado_events::text(
                         track,
@@ -2131,7 +2148,11 @@ fn scan_table(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &m
                 state.sort.0 = state.measure;
             }
         }
-        ui.weak("Click a heading to sort by it; click a time to go to that scan.");
+        let tap = tap(ui);
+        ui.weak(format!(
+            "{tap} a heading to sort by it; {} a time to go to that scan.",
+            tap.to_lowercase()
+        ));
     });
     if narrow && MEASURES.contains(&state.sort.0) && state.sort.0 != state.measure {
         state.measure = state.sort.0;
