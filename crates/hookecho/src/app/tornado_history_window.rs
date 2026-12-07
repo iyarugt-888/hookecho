@@ -2532,5 +2532,24 @@ mod review {
             })
             .unwrap();
         }
+        // Partway through a long whole-loop read, which says so where a phone sees it.
+        let reading = View {
+            loaded: 37,
+            wanted: 248,
+            busy: true,
+            ..view
+        };
+        state.tab = DetailTab::Overview;
+        state.span = Span::Loop;
+        gpu.save(
+            &root.join("tornado-history-phone-long-read.png"),
+            380,
+            440,
+            |ui| {
+                let mut actions = Vec::new();
+                body(ui, &reading, &mut state, &mut actions);
+            },
+        )
+        .unwrap();
     }
 }
