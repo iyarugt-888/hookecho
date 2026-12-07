@@ -406,10 +406,12 @@ impl HookEchoApp {
                 let cam = &mut self.views[self.active].camera;
                 cam.center = crate::render::mercator::lonlat_to_world(lon, lat);
                 cam.zoom = cam.zoom.max(9.0);
+                self.dock.reveal_map();
             }
             Action::Pan(lon, lat) => {
                 self.views[self.active].camera.center =
                     crate::render::mercator::lonlat_to_world(lon, lat);
+                self.dock.reveal_map();
             }
             Action::FindTowns => {
                 if let Some(id) = self.tornado_history.ui.selected {

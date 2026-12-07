@@ -648,6 +648,8 @@ impl HookEchoApp {
                 cam.zoom = cam.zoom.max(9.0);
                 if explore {
                     self.open_tornado_history(Some((time, lon, lat)));
+                } else {
+                    self.dock.reveal_map();
                 }
             }
             Action::Copy(text) => ctx.copy_text(text),

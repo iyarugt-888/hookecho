@@ -748,6 +748,14 @@ impl DockState {
     }
 
     /// Put a window in front of the phone's sheet, pulling a folded sheet up to show it.
+    /// A window just moved the map: on a phone, a sheet pulled up over the map comes down to half
+    /// height so the move can be seen. Nothing on a desktop, or with the map already in view.
+    pub(crate) fn reveal_map(&mut self) {
+        if self.phone && self.sheet == Sheet::Full {
+            self.sheet = Sheet::Half;
+        }
+    }
+
     fn phone_show(&mut self, w: DockWin) {
         self.phone_front = Some(w);
         if self.sheet == Sheet::Peek {
@@ -2061,6 +2069,26 @@ mod tests {
             ..w
         });
         assert_eq!(s.tab, DockTab::Radar);
+    }
+
+    #[test]
+    fn a_map_move_brings_a_full_sheet_down_to_show_it() {
+        // A desktop has no sheet to move.
+        let mut s = DockState {
+            sheet: Sheet::Full,
+            ..Default::default()
+        };
+        s.reveal_map();
+        assert_eq!(s.sheet, Sheet::Full);
+        s.phone = true;
+        s.reveal_map();
+        assert_eq!(s.sheet, Sheet::Half);
+        // A sheet that already leaves the map in view stays as it is.
+        for sheet in [Sheet::Half, Sheet::Peek] {
+            s.sheet = sheet;
+            s.reveal_map();
+            assert_eq!(s.sheet, sheet);
+        }
     }
 
     #[test]
