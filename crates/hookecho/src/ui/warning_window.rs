@@ -160,9 +160,32 @@ pub(crate) fn nearby_radars(
             Some(Availability::NotOperating) => (ink.down, "Not operating"),
             Some(Availability::Unknown) | None => (ink.dim, "Status unknown"),
         };
-        let (rect, resp) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::click());
         let low = low_scan_text(r, tz);
+        let name = if viewing {
+            format!("{} \u{b7} viewing", r.name)
+        } else {
+            r.name.clone()
+        };
+        let (bottom, colour) = match &low {
+            Some(l) if r.newest_low => (l.clone(), ink.recent),
+            Some(l) => (l.clone(), ink.dim),
+            None => (state.to_string(), dot),
+        };
+        // Side by side where they fit; on a phone's narrower sheet the scan time takes a line of
+        // its own under the name, rather than running over it.
+        let small = egui::FontId::proportional(10.5);
+        let w = ui.available_width();
+        let text_w = |t: &str| {
+            ui.painter()
+                .layout_no_wrap(t.to_owned(), small.clone(), ink.dim)
+                .size()
+                .x
+        };
+        let stacked = 20.0 + text_w(&name) + 12.0 + text_w(&bottom) + 6.0 > w;
+        let (rect, resp) = ui.allocate_exact_size(
+            egui::vec2(w, if stacked { 48.0 } else { 34.0 }),
+            egui::Sense::click(),
+        );
         let mut hover = state.to_string();
         if let Some(l) = r.low_scan {
             hover.push_str(&format!(
@@ -224,15 +247,16 @@ pub(crate) fn nearby_radars(
             id_font,
             ink.text,
         );
+        let name_y = if stacked {
+            rect.top() + 31.0
+        } else {
+            rect.bottom() - 3.0
+        };
         p.text(
-            egui::pos2(rect.left() + 20.0, rect.bottom() - 3.0),
+            egui::pos2(rect.left() + 20.0, name_y),
             egui::Align2::LEFT_BOTTOM,
-            if viewing {
-                format!("{} \u{b7} viewing", r.name)
-            } else {
-                r.name.clone()
-            },
-            egui::FontId::proportional(10.5),
+            name,
+            small.clone(),
             ink.dim,
         );
         p.text(
@@ -242,18 +266,18 @@ pub(crate) fn nearby_radars(
             egui::FontId::monospace(11.5),
             ink.text,
         );
-        let (bottom, colour) = match &low {
-            Some(l) if r.newest_low => (l.clone(), ink.recent),
-            Some(l) => (l.clone(), ink.dim),
-            None => (state.to_string(), dot),
+        let (at, align) = if stacked {
+            (
+                egui::pos2(rect.left() + 20.0, rect.bottom() - 3.0),
+                egui::Align2::LEFT_BOTTOM,
+            )
+        } else {
+            (
+                egui::pos2(rect.right() - 6.0, rect.bottom() - 3.0),
+                egui::Align2::RIGHT_BOTTOM,
+            )
         };
-        p.text(
-            egui::pos2(rect.right() - 6.0, rect.bottom() - 3.0),
-            egui::Align2::RIGHT_BOTTOM,
-            bottom,
-            egui::FontId::proportional(10.5),
-            colour,
-        );
+        p.text(at, align, bottom, small, colour);
         if resp.clicked() && !viewing {
             picked = Some(r.id);
         }
@@ -615,6 +639,44 @@ mod tests {
         radars[0].low_scan = Some(low(1, true));
         mark_newest_low(&mut radars);
         assert!(radars.iter().all(|r| !r.newest_low));
+    }
+
+    /// The rows at a phone's width, with made-up low tilts, rendered into
+    /// `target/ui-review/nearby-radars-phone.png` and `-wide.png`: on the phone the scan time
+    /// goes under the name rather than over it.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "gpu: writes the nearby radars at a phone's width for review"]
+    fn gpu_nearby_radars_at_a_phones_width() {
+        let mut radars = NearbyRadar::around(-97.5, 35.35);
+        let now = chrono::Utc::now();
+        let low = |mins: i64, complete: bool| wxdata::low_scan::LowScan {
+            time: now - chrono::Duration::minutes(mins),
+            elevation_deg: 0.48,
+            complete,
+            supplemental: false,
+        };
+        radars[1].low_scan = Some(low(6, true));
+        radars[2].low_scan = Some(low(9, true));
+        radars[3].low_scan = Some(low(0, false));
+        mark_newest_low(&mut radars);
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-review");
+        std::fs::create_dir_all(&root).unwrap();
+        let gpu = crate::headless::ui::Snapshot::new().expect("GPU adapter");
+        for (w, name) in [
+            (340, "nearby-radars-phone.png"),
+            (440, "nearby-radars-wide.png"),
+        ] {
+            gpu.save(&root.join(name), w, 260, |ui| {
+                egui::Frame::window(ui.style()).show(ui, |ui| {
+                    ui.set_width(w as f32 - 30.0);
+                    let ink = RadarInk::from_visuals(ui.visuals());
+                    let tz = wxdata::tz::site_tz("KTLX");
+                    nearby_radars(ui, &radars, Some("KTLX"), false, tz, &ink);
+                });
+            })
+            .unwrap();
+        }
     }
 
     /// The rows with each radar's real newest low tilt, live from the chunk bucket, rendered into
