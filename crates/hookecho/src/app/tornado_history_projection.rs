@@ -356,6 +356,14 @@ fn path_plot(
         Vec2::new(ui.available_width(), 280.0),
         super::tornado_history_window::plot_sense(ui),
     );
+    super::tornado_history_window::describe(
+        &resp,
+        format!(
+            "Map of Tornado #{}'s path over {} scans and its projected cone",
+            track.id,
+            track.points.len()
+        ),
+    );
     let painter = ui.painter_at(outer);
     painter.rect_filled(outer, 4.0, v.extreme_bg_color);
     let Some(first) = track.points.first() else {
@@ -755,6 +763,10 @@ fn check(
             let v = ui.visuals().clone();
             let (outer, resp) =
                 ui.allocate_exact_size(Vec2::new(ui.available_width(), 150.0), Sense::click());
+            super::tornado_history_window::describe(
+                &resp,
+                "How far its earlier projections were from where it went".to_owned(),
+            );
             let painter = ui.painter_at(outer);
             painter.rect_filled(outer, 4.0, v.extreme_bg_color);
             let rect = Rect::from_min_max(

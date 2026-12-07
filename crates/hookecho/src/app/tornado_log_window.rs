@@ -1269,6 +1269,10 @@ fn score_strip(ui: &mut egui::Ui, view: &LogView<'_>, pts: &[&Entry], actions: &
         egui::vec2(w, ui.available_height().clamp(90.0, 150.0)),
         egui::Sense::click(),
     );
+    super::tornado_history_window::describe(
+        &resp,
+        format!("Its score through {} verdicts", pts.len()),
+    );
     let painter = ui.painter_at(rect);
     let vis = ui.visuals();
     painter.rect_filled(rect, 4.0, vis.extreme_bg_color);
@@ -1349,6 +1353,10 @@ fn score_strip(ui: &mut egui::Ui, view: &LogView<'_>, pts: &[&Entry], actions: &
 fn path_map(ui: &mut egui::Ui, view: &LogView<'_>, pts: &[&Entry], actions: &mut Vec<Action>) {
     let w = ui.available_width().clamp(160.0, 320.0);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 150.0), egui::Sense::click());
+    super::tornado_history_window::describe(
+        &resp,
+        format!("Map of its path through {} verdicts", pts.len()),
+    );
     let painter = ui.painter_at(rect);
     let vis = ui.visuals();
     painter.rect_filled(rect, 4.0, vis.extreme_bg_color);
@@ -1476,6 +1484,10 @@ fn hour_of_day(ui: &mut egui::Ui, tornadoes: &[Tornado]) {
     ui.label("Tornadoes by the local hour they began, at each radar");
     let w = ui.available_width().max(240.0);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 110.0), egui::Sense::click());
+    super::tornado_history_window::describe(
+        &resp,
+        "Tornadoes by the local hour they began; tap a bar for its counts".to_owned(),
+    );
     let painter = ui.painter_at(rect);
     let vis = ui.visuals();
     painter.rect_filled(rect, 4.0, vis.extreme_bg_color);
@@ -1685,6 +1697,14 @@ fn activity_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], tornadoe
     ));
     let w = ui.available_width().max(240.0);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 170.0), egui::Sense::click());
+    super::tornado_history_window::describe(
+        &resp,
+        format!(
+            "{} verdicts per {}, by tier; tap a bar for its counts",
+            kept.len(),
+            if bucket_s == 3600 { "hour" } else { "day" }
+        ),
+    );
     let painter = ui.painter_at(rect);
     let vis = ui.visuals();
     painter.rect_filled(rect, 4.0, vis.extreme_bg_color);

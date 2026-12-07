@@ -599,6 +599,12 @@ fn chip_text(ui: &egui::Ui, t: &Track, selected: bool, short: bool) -> egui::tex
     text
 }
 
+/// A painted plot's words for a screen reader (TalkBack on Android, the desktop's own), which
+/// otherwise finds only an unlabelled shape.
+pub(super) fn describe(resp: &egui::Response, text: String) {
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &text));
+}
+
 /// On a touch screen: a finger dragging over a plot scrolls the window, as it does everywhere
 /// else on the sheet, rather than zooming or panning the plot.
 pub(super) fn touch(ui: &egui::Ui) -> bool {
@@ -1276,6 +1282,7 @@ fn verdict_time(
     );
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::click());
+    describe(&resp, "Time at each verdict, as a bar".to_owned());
     let painter = ui.painter_at(rect);
     let mut x = rect.left();
     let hover = resp.hover_pos();
@@ -1437,6 +1444,14 @@ fn tier_strip(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &m
     );
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), plot_sense(ui));
+    describe(
+        &resp,
+        format!(
+            "Verdict in each scan: {} of {} scans with a verdict",
+            track.points.iter().filter(|p| p.tier.is_some()).count(),
+            track.points.len()
+        ),
+    );
     let painter = ui.painter_at(rect.expand(2.0));
     let v = ui.visuals().clone();
     painter.rect_filled(rect, 3.0, v.extreme_bg_color);
@@ -1604,6 +1619,10 @@ fn chart(
     });
     let (outer, resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 120.0), plot_sense(ui));
+    describe(
+        &resp,
+        format!("{} chart over {} scans", metric.label(), mine.len()),
+    );
     let painter = ui.painter_at(outer);
     painter.rect_filled(outer, 4.0, v.extreme_bg_color);
     if mine.is_empty() && others.iter().all(|(_, s)| s.is_empty()) {
@@ -1846,6 +1865,15 @@ fn scatter(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &mut 
     });
     let (outer, resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 200.0), Sense::click());
+    describe(
+        &resp,
+        format!(
+            "{} against {}, over {} scans",
+            my.label(),
+            mx.label(),
+            pts.len()
+        ),
+    );
     let painter = ui.painter_at(outer);
     painter.rect_filled(outer, 4.0, v.extreme_bg_color);
     if pts.len() < 2 {
@@ -2260,6 +2288,28 @@ mod review {
         // Never under four minutes.
         assert_eq!(zoom_in((t(0), t(6)), Some(t(3))), (t(1), t(5)));
         assert_eq!(zoom_in((t(0), t(4)), Some(t(1))), (t(0), t(4)));
+    }
+
+    #[test]
+    fn a_plot_tells_a_screen_reader_what_it_is() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let (_, resp) = ui.allocate_exact_size(Vec2::new(200.0, 80.0), Sense::click());
+            describe(&resp, "Evidence score chart over 13 scans".to_owned());
+        });
+        let update = out
+            .platform_output
+            .accesskit_update
+            .expect("an accessibility tree");
+        assert!(
+            update
+                .nodes
+                .iter()
+                .any(|(_, n)| n.label() == Some("Evidence score chart over 13 scans")),
+            "{:?}",
+            update.nodes
+        );
     }
 
     #[test]
