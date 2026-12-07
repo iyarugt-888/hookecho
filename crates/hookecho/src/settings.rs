@@ -2757,7 +2757,7 @@ const WEB_KEY: &str = "hookecho-settings";
 
 /// The page's `localStorage`, or `None` where the browser denies it (private mode, no window).
 #[cfg(target_arch = "wasm32")]
-fn local_storage() -> Option<web_sys::Storage> {
+pub(crate) fn local_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
 }
 

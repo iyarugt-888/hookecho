@@ -286,9 +286,19 @@ enum Action {
     Clear,
 }
 
+/// `localStorage` key holding the web build's log, as the desktop's file holds it.
+#[cfg(all(target_arch = "wasm32", not(test)))]
+const WEB_KEY: &str = "hookecho-tornado-id-log";
+
 fn load() -> Log {
     #[cfg(not(any(target_arch = "wasm32", test)))]
     if let Some(text) = tlog::file().and_then(|f| std::fs::read_to_string(f).ok()) {
+        return Log::parse(&text);
+    }
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    if let Some(text) =
+        crate::settings::local_storage().and_then(|s| s.get_item(WEB_KEY).ok().flatten())
+    {
         return Log::parse(&text);
     }
     Log::default()
@@ -321,6 +331,14 @@ impl TornadoLog {
                 .and_then(|_| std::fs::rename(&tmp, &path));
             if let Err(e) = written {
                 log::warn!("could not save the Tornado ID log: {e}");
+            }
+        }
+        // The web has no data folder: the newest verdicts go in `localStorage`, so the log is
+        // kept across visits there too.
+        #[cfg(all(target_arch = "wasm32", not(test)))]
+        if let Some(store) = crate::settings::local_storage() {
+            if let Err(e) = store.set_item(WEB_KEY, &log.to_text_newest(tlog::WEB_MAX_ENTRIES)) {
+                log::warn!("could not save the Tornado ID log: {e:?}");
             }
         }
     }

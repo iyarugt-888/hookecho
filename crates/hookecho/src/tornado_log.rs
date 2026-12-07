@@ -17,6 +17,9 @@ use wxdata::tornado_id::Tier;
 
 /// Most verdicts kept: months of an active spring at a few radars.
 pub const MAX_ENTRIES: usize = 20_000;
+/// The newest this many are what the web build keeps across sessions, in `localStorage` (about a
+/// megabyte; its quota is a few, shared with the settings).
+pub const WEB_MAX_ENTRIES: usize = 3_000;
 /// The longest a tornado can go without a verdict and still continue (s).
 const MAX_GAP_S: i64 = 15 * 60;
 /// Reach for continuing a tornado: this much (km), plus this per minute since its last verdict.
@@ -101,8 +104,14 @@ impl Log {
     }
 
     pub fn to_text(&self) -> String {
+        self.to_text_newest(self.entries.len())
+    }
+
+    /// [`Log::to_text`] of the newest `n` entries alone: the web's `localStorage` holds a few
+    /// megabytes, not a desktop's whole log ([`WEB_MAX_ENTRIES`]).
+    pub fn to_text_newest(&self, n: usize) -> String {
         let mut out = String::new();
-        for e in &self.entries {
+        for e in &self.entries[self.entries.len().saturating_sub(n)..] {
             if let Ok(line) = serde_json::to_string(e) {
                 out.push_str(&line);
                 out.push('\n');
@@ -360,6 +369,23 @@ mod tests {
         let back = Log::parse(&log.to_text());
         assert_eq!(back.entries, log.entries);
         assert!(back.to_text().contains("\"tier\":\"likely\""));
+    }
+
+    #[test]
+    fn the_web_keeps_the_newest_within_its_storage() {
+        let mut log = Log::default();
+        for k in 0..(WEB_MAX_ENTRIES as i64 + 500) {
+            let v = format!("v{k}");
+            log.record("KTLX", &v, vec![entry("KTLX", &v, k, -97.5, Tier::Likely)]);
+        }
+        let web = Log::parse(&log.to_text_newest(WEB_MAX_ENTRIES));
+        assert_eq!(web.entries.len(), WEB_MAX_ENTRIES);
+        assert_eq!(web.entries.last(), log.entries.last());
+        assert_eq!(web.entries[0], log.entries[500]);
+        // Well inside a browser's few megabytes.
+        assert!(log.to_text_newest(WEB_MAX_ENTRIES).len() < 2_000_000);
+        // Asking for more than there are is the whole log.
+        assert_eq!(log.to_text_newest(usize::MAX), log.to_text());
     }
 
     #[test]
