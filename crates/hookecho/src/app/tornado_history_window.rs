@@ -675,6 +675,8 @@ fn detail(
     };
     let mut picks = Picks::default();
     // Wrapped throughout: on a phone's sheet the rows break rather than widen the window.
+    // Narrow, the buttons' words are short enough to stay on the title's line.
+    let narrow = ui.available_width() < 460.0;
     ui.horizontal_wrapped(|ui| {
         ui.heading(
             egui::RichText::new(format!("Tornado #{}", track.id))
@@ -687,7 +689,7 @@ fn detail(
         }
         if let Some(p) = track.points.last() {
             if ui
-                .button("Latest on map")
+                .button(if narrow { "Latest" } else { "Latest on map" })
                 .on_hover_text("Go to its newest scan and centre the map on it")
                 .clicked()
             {
@@ -695,8 +697,8 @@ fn detail(
             }
         }
         if ui
-            .button("Copy CSV")
-            .on_hover_text("Every scan of it, for a spreadsheet")
+            .button(if narrow { "CSV" } else { "Copy CSV" })
+            .on_hover_text("Copy every scan of it, for a spreadsheet")
             .clicked()
         {
             actions.push(Action::Copy(track.csv()));
