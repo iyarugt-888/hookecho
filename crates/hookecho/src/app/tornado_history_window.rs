@@ -506,47 +506,42 @@ fn header(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState, actions: &mut
 }
 
 fn track_chips(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState) {
-    // Narrow, the scan count goes to the hover so two chips share a row.
+    // Narrow, the scan count goes to the hover so two chips share a row; and past two tornadoes
+    // they are a menu, so a phone's sheet keeps its room for the one picked.
     let narrow = ui.available_width() < 460.0;
+    if narrow && view.tracks.len() > 2 {
+        let picked = state
+            .selected
+            .and_then(|id| view.tracks.iter().find(|t| t.id == id))
+            .or(view.tracks.first());
+        ui.horizontal(|ui| {
+            ui.label("Showing");
+            egui::ComboBox::from_id_salt("tornado_history_pick")
+                .selected_text(
+                    picked.map_or_else(Default::default, |t| chip_text(ui, t, true, true)),
+                )
+                .show_ui(ui, |ui| {
+                    for t in view.tracks {
+                        let on = picked.is_some_and(|p| p.id == t.id);
+                        if ui
+                            .selectable_label(on, chip_text(ui, t, on, false))
+                            .clicked()
+                        {
+                            state.selected = Some(t.id);
+                        }
+                    }
+                });
+        });
+        return;
+    }
     ui.horizontal_wrapped(|ui| {
         for t in view.tracks {
             let s = t.stats();
             let selected = state.selected == Some(t.id);
-            let mut text = egui::text::LayoutJob::default();
-            let font = egui::FontId::proportional(13.0);
-            let plain = egui::TextFormat::simple(
-                font.clone(),
-                if selected {
-                    ui.visuals().strong_text_color()
-                } else {
-                    ui.visuals().text_color()
-                },
-            );
-            text.append(
-                "\u{25cf} ",
-                0.0,
-                egui::TextFormat::simple(font, ink(s.peak_tier)),
-            );
             let scans = format!("{} scan{}", s.scans, if s.scans == 1 { "" } else { "s" });
-            let words = if narrow {
-                format!(
-                    "#{} {} \u{b7} {}",
-                    t.id,
-                    tier_short(s.peak_tier),
-                    duration(s.first, s.last)
-                )
-            } else {
-                format!(
-                    "#{}  {}  \u{b7}  {}  \u{b7}  {scans}",
-                    t.id,
-                    tier_short(s.peak_tier),
-                    duration(s.first, s.last)
-                )
-            };
-            text.append(&words, 0.0, plain);
             let r = ui
                 .add(
-                    egui::Button::new(text)
+                    egui::Button::new(chip_text(ui, t, selected, narrow))
                         .selected(selected)
                         .stroke(Stroke::new(1.5, ink(s.peak_tier))),
                 )
@@ -562,6 +557,46 @@ fn track_chips(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState) {
             }
         }
     });
+}
+
+/// "● #2  Debris · 51 min · 13 scans", the dot in its peak tier's colour; `short` without the
+/// scan count.
+fn chip_text(ui: &egui::Ui, t: &Track, selected: bool, short: bool) -> egui::text::LayoutJob {
+    let s = t.stats();
+    let mut text = egui::text::LayoutJob::default();
+    let font = egui::FontId::proportional(13.0);
+    let plain = egui::TextFormat::simple(
+        font.clone(),
+        if selected {
+            ui.visuals().strong_text_color()
+        } else {
+            ui.visuals().text_color()
+        },
+    );
+    text.append(
+        "\u{25cf} ",
+        0.0,
+        egui::TextFormat::simple(font, ink(s.peak_tier)),
+    );
+    let words = if short {
+        format!(
+            "#{} {} \u{b7} {}",
+            t.id,
+            tier_short(s.peak_tier),
+            duration(s.first, s.last)
+        )
+    } else {
+        format!(
+            "#{}  {}  \u{b7}  {}  \u{b7}  {} scan{}",
+            t.id,
+            tier_short(s.peak_tier),
+            duration(s.first, s.last),
+            s.scans,
+            if s.scans == 1 { "" } else { "s" }
+        )
+    };
+    text.append(&words, 0.0, plain);
+    text
 }
 
 /// On a touch screen: a finger dragging over a plot scrolls the window, as it does everywhere
