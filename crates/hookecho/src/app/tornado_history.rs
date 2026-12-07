@@ -953,6 +953,21 @@ mod tests {
         })
         .unwrap();
 
+        // And on a phone's map, above its sheet.
+        gpu.save(
+            &out.join("tornado-projection-map-phone.png"),
+            390,
+            520,
+            |ui| {
+                let prect = ui.max_rect();
+                ui.painter()
+                    .rect_filled(prect, 0.0, egui::Color32::from_rgb(28, 32, 38));
+                let vp = (prect.width(), prect.height());
+                app.paint_tornado_history(ui.painter(), prect, cam, vp, 0);
+            },
+        )
+        .unwrap();
+
         // The loop's verdicts are in the Tornado ID log, Moore as one tornado of several scans.
         app.tornado_log_review_all();
         let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -973,6 +988,14 @@ mod tests {
         // Its path on the map, for review.
         let cam = crate::render::mercator::Camera::at_lonlat(-97.47, 35.33, 10.5);
         gpu.save(&out.join("tornado-log-map.png"), 900, 600, |ui| {
+            let prect = ui.max_rect();
+            ui.painter()
+                .rect_filled(prect, 0.0, egui::Color32::from_rgb(28, 32, 38));
+            let vp = (prect.width(), prect.height());
+            app.paint_tornado_log(ui.painter(), prect, cam, vp, 0);
+        })
+        .unwrap();
+        gpu.save(&out.join("tornado-log-map-phone.png"), 390, 520, |ui| {
             let prect = ui.max_rect();
             ui.painter()
                 .rect_filled(prect, 0.0, egui::Color32::from_rgb(28, 32, 38));

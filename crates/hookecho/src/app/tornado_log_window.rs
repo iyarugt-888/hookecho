@@ -567,6 +567,19 @@ impl HookEchoApp {
         let is_picked = |t: &Tornado| picked.is_some_and(|(s, f)| *s == t.site && *f == t.first);
         order.sort_by_key(|t| is_picked(t));
         // Where a tornado's label goes: left of its start, ending just above it.
+        // Every path on the map, as its points and legs, for labels to keep off all of them.
+        let paths: Vec<Vec<egui::Pos2>> = g
+            .tornadoes
+            .iter()
+            .map(|t| {
+                t.verdicts
+                    .iter()
+                    .map(|&i| screen(kept[i]))
+                    .collect::<Vec<_>>()
+            })
+            // Only those on screen: a long log's others are no label's concern.
+            .filter(|pts| pts.iter().any(|p| prect.expand(40.0).contains(*p)))
+            .collect();
         let label = |t: &Tornado| {
             let at = screen(kept[*t.verdicts.first()?]);
             let text = format!(
@@ -577,12 +590,8 @@ impl HookEchoApp {
             let size = painter
                 .layout_no_wrap(text.clone(), font.clone(), Color32::WHITE)
                 .size();
-            let corner = at + egui::vec2(-6.0, -6.0);
-            Some((
-                text,
-                corner,
-                egui::Rect::from_min_max(corner - size, corner),
-            ))
+            let rect = place_label(at, size, prect, &paths);
+            Some((text, rect.right_bottom(), rect))
         };
         // The picked one's label has its place first; others in its way give way.
         if let Some(t) = order.last().filter(|t| is_picked(t)) {
@@ -1093,6 +1102,55 @@ fn tornado_detail(
         path_map(ui, view, &pts, actions);
     }
     log_events(ui, view, &pts, actions);
+}
+
+/// Where a tornado's label of `size` goes on the map, by its start `at`: up and left of it, as
+/// on a desktop, else (a phone's narrow map, an edge) below it to the left, below to the right,
+/// or above to the right, a little further off where nearer would touch the `path`. Each is kept
+/// inside `bounds`; of those the one over least of the `paths` drawn (its own and others'), the
+/// earliest of equals.
+fn place_label(
+    at: egui::Pos2,
+    size: egui::Vec2,
+    bounds: egui::Rect,
+    paths: &[Vec<egui::Pos2>],
+) -> egui::Rect {
+    let inner = bounds.shrink(4.0);
+    let (gap, far) = (6.0, 16.0);
+    let candidates = [
+        egui::vec2(-gap - size.x, -gap - size.y),
+        egui::vec2(-gap - size.x, gap),
+        egui::vec2(gap, gap),
+        egui::vec2(gap, -gap - size.y),
+        egui::vec2(-gap - size.x, far),
+        egui::vec2(gap, far),
+        egui::vec2(gap, -far - size.y),
+    ]
+    .map(|d| {
+        let r = egui::Rect::from_min_size(at + d, size);
+        let dx = (inner.left() - r.left()).max(0.0) - (r.right() - inner.right()).max(0.0);
+        let dy = (inner.top() - r.top()).max(0.0) - (r.bottom() - inner.bottom()).max(0.0);
+        r.translate(egui::vec2(dx, dy))
+    });
+    // How much of the paths a label would cover: their points, and the middles of their legs.
+    let covered = |r: &egui::Rect| {
+        let r = r.expand(2.0);
+        paths
+            .iter()
+            .map(|path| {
+                path.iter().filter(|p| r.contains(**p)).count()
+                    + path
+                        .windows(2)
+                        .filter(|w| r.contains(w[0].lerp(w[1], 0.5)))
+                        .count()
+            })
+            .sum::<usize>()
+    };
+    candidates
+        .into_iter()
+        .enumerate()
+        .min_by_key(|(i, r)| (covered(r), *i))
+        .map_or(candidates[0], |(_, r)| r)
 }
 
 /// Its logged verdicts as a track for [`crate::tornado_events`]: what the log keeps (tier, score,
@@ -1819,6 +1877,37 @@ impl HookEchoApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_map_label_stays_on_a_narrow_map() {
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(390.0, 520.0));
+        let size = egui::vec2(150.0, 14.0);
+        // A path heading east from its start, a little north.
+        let path = |at: egui::Pos2| -> Vec<egui::Pos2> {
+            (0..6)
+                .map(|k| at + egui::vec2(k as f32 * 30.0, -(k as f32) * 6.0))
+                .collect()
+        };
+        // Room to the left: up and left of the start, as on a desktop.
+        let at = egui::pos2(300.0, 200.0);
+        let r = place_label(at, size, bounds, &[path(at)]);
+        assert_eq!(r.right_bottom(), egui::pos2(294.0, 194.0));
+        // Near the left edge: below it, neither off the map nor over the path.
+        let at = egui::pos2(100.0, 200.0);
+        let r = place_label(at, size, bounds, &[path(at)]);
+        assert!(bounds.contains_rect(r), "{r:?}");
+        assert!(r.top() > at.y, "{r:?}");
+        assert!(path(at).iter().all(|p| !r.contains(*p)), "{r:?}");
+        // In a corner: inside the map all the same.
+        for at in [
+            egui::pos2(5.0, 5.0),
+            egui::pos2(385.0, 515.0),
+            egui::pos2(380.0, 3.0),
+        ] {
+            let r = place_label(at, size, bounds, &[path(at)]);
+            assert!(bounds.contains_rect(r), "{at:?} {r:?}");
+        }
+    }
 
     #[test]
     fn short_times_leave_the_zone_to_the_heading() {
