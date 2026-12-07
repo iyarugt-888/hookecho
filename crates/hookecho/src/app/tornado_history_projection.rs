@@ -344,12 +344,16 @@ fn path_plot(
             pv.zoom = 1.0;
             pv.pan = (0.0, 0.0);
         }
-        ui.weak("drag to pan \u{b7} ctrl+scroll to zoom \u{b7} hover a past scan to see what it projected");
+        if super::tornado_history_window::touch(ui) {
+            ui.weak("pinch or \u{2212} + to zoom");
+        } else {
+            ui.weak("drag to pan \u{b7} ctrl+scroll to zoom \u{b7} hover a past scan to see what it projected");
+        }
     });
     let v = ui.visuals().clone();
     let (outer, resp) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), 280.0),
-        Sense::click_and_drag(),
+        super::tornado_history_window::plot_sense(ui),
     );
     let painter = ui.painter_at(outer);
     painter.rect_filled(outer, 4.0, v.extreme_bg_color);

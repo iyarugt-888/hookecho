@@ -528,6 +528,21 @@ fn track_chips(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState) {
     });
 }
 
+/// On a touch screen: a finger dragging over a plot scrolls the window, as it does everywhere
+/// else on the sheet, rather than zooming or panning the plot.
+pub(super) fn touch(ui: &egui::Ui) -> bool {
+    ui.input(|i| i.has_touch_screen())
+}
+
+/// What a plot senses: taps alone on a touch screen (see [`touch`]), drags too with a mouse.
+pub(super) fn plot_sense(ui: &egui::Ui) -> Sense {
+    if touch(ui) {
+        Sense::click()
+    } else {
+        Sense::click_and_drag()
+    }
+}
+
 /// How long each play step shows a scan, seconds.
 const PLAY_STEP_S: f64 = 1.2;
 
@@ -822,7 +837,11 @@ fn charts_tab(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &m
                 state.zoom = None;
             }
         } else {
-            ui.weak("drag across a chart to zoom in; double-click to zoom out");
+            if touch(ui) {
+                ui.weak("tap a chart to go to that scan");
+            } else {
+                ui.weak("drag across a chart to zoom in; double-click to zoom out");
+            }
         }
     });
     tier_strip(ui, plot, state, picks);
@@ -1318,10 +1337,8 @@ fn tier_strip(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &m
             .strong()
             .weak(),
     );
-    let (rect, resp) = ui.allocate_exact_size(
-        Vec2::new(ui.available_width(), 22.0),
-        Sense::click_and_drag(),
-    );
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), plot_sense(ui));
     let painter = ui.painter_at(rect.expand(2.0));
     let v = ui.visuals().clone();
     painter.rect_filled(rect, 3.0, v.extreme_bg_color);
@@ -1487,10 +1504,8 @@ fn chart(
             .on_hover_text("Least-squares slope over its last four scans with a value");
         }
     });
-    let (outer, resp) = ui.allocate_exact_size(
-        Vec2::new(ui.available_width(), 120.0),
-        Sense::click_and_drag(),
-    );
+    let (outer, resp) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 120.0), plot_sense(ui));
     let painter = ui.painter_at(outer);
     painter.rect_filled(outer, 4.0, v.extreme_bg_color);
     if mine.is_empty() && others.iter().all(|(_, s)| s.is_empty()) {
@@ -2073,6 +2088,31 @@ pub(super) fn point_lines(p: &Point, view: &View<'_>) -> Vec<String> {
 #[cfg(test)]
 mod review {
     use super::*;
+
+    #[test]
+    fn plots_leave_a_fingers_drag_to_the_scroll() {
+        let ctx = egui::Context::default();
+        let sense = |events: Vec<egui::Event>| {
+            let mut got = None;
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| got = Some(plot_sense(ui)),
+            );
+            got.unwrap()
+        };
+        assert_eq!(sense(Vec::new()), Sense::click_and_drag());
+        let finger = egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(1),
+            phase: egui::TouchPhase::Start,
+            pos: Pos2::new(10.0, 10.0),
+            force: None,
+        };
+        assert_eq!(sense(vec![finger]), Sense::click());
+    }
 
     /// The window and its whole detail section on the real Moore scans (`HOOKECHO_MOORE_DIR`),
     /// rendered for visual review into `target/ui-review`.
