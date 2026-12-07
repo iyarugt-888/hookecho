@@ -38,7 +38,8 @@ impl HookEchoApp {
                 return false;
             }
             // With the Tornado ID history explorer open, a marker picks that tornado in it.
-            if tool == MapTool::Interrogate && self.tornado_history_click(idx, pos, cam, prect, vp) {
+            if tool == MapTool::Interrogate && self.tornado_history_click(idx, pos, cam, prect, vp)
+            {
                 return false;
             }
             // Your own markers win over everything else on the map: you put them at a place you
@@ -600,10 +601,11 @@ impl HookEchoApp {
                                     self.gate_popup = None;
                                     // Open straight to the full bulletin of the top alert; the
                                     // Back button reveals the stack when polygons overlap.
-                                    self.warning_popup = Some(ui::warning_window::WarningPopup::new(
-                                        cards,
-                                        self.alerts_at(),
-                                    ));
+                                    self.warning_popup =
+                                        Some(ui::warning_window::WarningPopup::new(
+                                            cards,
+                                            self.alerts_at(),
+                                        ));
                                 } else if let Some(f) = hits.first().map(|f| (*f).clone()) {
                                     let zoom = self.views[self.active].camera.zoom;
                                     if let Some((layer, src)) =

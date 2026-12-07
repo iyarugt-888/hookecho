@@ -462,7 +462,10 @@ impl HookEchoApp {
             .collect();
         if !cards.is_empty() {
             self.detail = None;
-            self.warning_popup = Some(ui::warning_window::WarningPopup::new(cards, self.alerts_at()));
+            self.warning_popup = Some(ui::warning_window::WarningPopup::new(
+                cards,
+                self.alerts_at(),
+            ));
         }
     }
 

@@ -89,27 +89,41 @@ impl HookEchoApp {
             let c = Some(h.confidence);
             ([h.lon, h.lat], SignatureKind::Debris, sb::debris(h), c)
         }));
-        sigs.extend(
-            tbss.iter()
-                .map(|h| ([h.lon, h.lat], SignatureKind::HailSpike, sb::hail_spike(h), None)),
-        );
-        sigs.extend(
-            zdr.iter()
-                .map(|h| ([h.lon, h.lat], SignatureKind::ZdrColumn, sb::zdr_column(h), None)),
-        );
+        sigs.extend(tbss.iter().map(|h| {
+            (
+                [h.lon, h.lat],
+                SignatureKind::HailSpike,
+                sb::hail_spike(h),
+                None,
+            )
+        }));
+        sigs.extend(zdr.iter().map(|h| {
+            (
+                [h.lon, h.lat],
+                SignatureKind::ZdrColumn,
+                sb::zdr_column(h),
+                None,
+            )
+        }));
         sigs.retain(|(p, ..)| inside(p[0], p[1]));
 
         // The storms in view, scored the way the Storms table scores them.
         let all = self.active_storm_cells().to_vec();
-        let cells: Vec<wxdata::level3::Cell> =
-            all.iter().filter(|c| inside(c.lon, c.lat)).cloned().collect();
+        let cells: Vec<wxdata::level3::Cell> = all
+            .iter()
+            .filter(|c| inside(c.lon, c.lat))
+            .cloned()
+            .collect();
         b.storms_elsewhere = all.len() - cells.len();
         let explained =
             wxdata::cellscore::score_all_explained(&cells, self.active_probsevere(), &couplets);
         let mut order: Vec<usize> = (0..cells.len()).collect();
         order.sort_by_key(|&i| std::cmp::Reverse(explained[i].score));
         order.truncate(MAX_STORMS);
-        let centres: Vec<(f64, f64)> = order.iter().map(|&i| (cells[i].lon, cells[i].lat)).collect();
+        let centres: Vec<(f64, f64)> = order
+            .iter()
+            .map(|&i| (cells[i].lon, cells[i].lat))
+            .collect();
         let cores = self.core_rows_at(idx, &centres);
         let towns = self.town_labels();
         let flashes = self.recent_flashes();
@@ -184,7 +198,8 @@ impl HookEchoApp {
                     })
                 }
                 _ => {
-                    let (km, bearing) = radar.map_or((0.0, 0.0), |r| crate::geo::great_circle(r, p));
+                    let (km, bearing) =
+                        radar.map_or((0.0, 0.0), |r| crate::geo::great_circle(r, p));
                     b.loose.push(Signature {
                         kind,
                         detail,

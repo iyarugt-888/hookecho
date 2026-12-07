@@ -112,6 +112,11 @@ pub fn clipboard_text() -> Option<String> {
     None
 }
 
+/// Put text on the system clipboard (Android JNI). Elsewhere egui's own copy reaches the
+/// system's clipboard, so there is nothing to do.
+#[cfg(not(target_os = "android"))]
+pub fn set_clipboard_text(_text: &str) {}
+
 /// Start streaming the device's location (Android only; desktop uses gpsd — see `gps.rs`).
 /// Returns `None` off-Android so the caller falls back to the gpsd path.
 #[cfg(not(target_os = "android"))]
@@ -558,6 +563,59 @@ mod android_ime {
                 None
             }
         }
+    }
+
+    /// Put text on the system clipboard: `ClipboardManager.setPrimaryClip(ClipData
+    /// .newPlainText("HookEcho", text))`. egui-winit keeps a copy to itself on Android, so
+    /// without this every Copy button in the app did nothing there.
+    pub fn set_clipboard_text(text: &str) {
+        let Some(app) = super::android::app() else {
+            return;
+        };
+        let Ok(vm) = (unsafe { jni::JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) })
+        else {
+            return;
+        };
+        let Ok(mut env) = vm.attach_current_thread() else {
+            return;
+        };
+        let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
+        if let Err(e) = write_clip(&mut env, &activity, text) {
+            log::warn!("clipboard write failed: {e:?}");
+            let _ = env.exception_clear();
+        }
+    }
+
+    fn write_clip(env: &mut JNIEnv, activity: &JObject, text: &str) -> jni::errors::Result<()> {
+        let service = env.new_string("clipboard")?;
+        let cm = env
+            .call_method(
+                activity,
+                "getSystemService",
+                "(Ljava/lang/String;)Ljava/lang/Object;",
+                &[(&service).into()],
+            )?
+            .l()?;
+        if cm.is_null() {
+            return Ok(());
+        }
+        let label = env.new_string("HookEcho")?;
+        let body = env.new_string(text)?;
+        let clip = env
+            .call_static_method(
+                "android/content/ClipData",
+                "newPlainText",
+                "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
+                &[(&label).into(), (&body).into()],
+            )?
+            .l()?;
+        env.call_method(
+            &cm,
+            "setPrimaryClip",
+            "(Landroid/content/ClipData;)V",
+            &[(&clip).into()],
+        )?;
+        Ok(())
     }
 
     fn read_clip(env: &mut JNIEnv, activity: &JObject) -> jni::errors::Result<Option<String>> {
@@ -1569,7 +1627,7 @@ pub use android::{apply_safe_area, set_app};
 #[cfg(target_os = "android")]
 pub use android_back::{set_back_consumed, take_back_pressed};
 #[cfg(target_os = "android")]
-pub use android_ime::{clipboard_text, pump_ime, show_soft_input};
+pub use android_ime::{clipboard_text, pump_ime, set_clipboard_text, show_soft_input};
 #[cfg(target_os = "android")]
 pub use android_location::start_location;
 #[cfg(target_os = "android")]

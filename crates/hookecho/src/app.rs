@@ -7,11 +7,11 @@ mod acquisition;
 mod actions;
 mod boundaries;
 mod case;
+mod cell_core;
 /// Touch-first Android chrome (top bar, bottom dock, slide-up sheets), replacing the desktop
 /// drawer / pills / alert dock. Only the chrome differs; the map,
 /// windows, and every data path are shared.
 mod chrome;
-mod cell_core;
 mod column_product;
 mod column_trail;
 mod trail;
@@ -30,6 +30,7 @@ mod goes_timeline;
 mod point_models;
 mod tornado_surveys;
 pub(crate) use goes_context::GoesRequest;
+mod beam_diagram;
 pub(crate) mod impact;
 mod impact_report;
 mod layer_probe;
@@ -38,14 +39,13 @@ pub(crate) mod live_sweep;
 #[cfg(not(target_arch = "wasm32"))]
 mod local_api;
 pub(crate) mod long_loop;
+pub(crate) mod model_field;
+mod model_particles;
 mod overlay_health;
 mod pane_time;
-mod model_particles;
 mod radar_wind;
 mod region_stats;
-pub(crate) mod model_field;
 mod report;
-mod beam_diagram;
 mod sat_loop;
 pub(crate) use actions::{decode_site_id, encode_site_id, AppWindow, NavStep, PaletteAction};
 pub(crate) use contours::{summarize_contours, ContourEntry, ContourKind};
@@ -55,8 +55,6 @@ mod overlay_fetch;
 pub(crate) use overlay_fetch::{OverlayDelivery, OverlayMsg, OverlaySource};
 mod account_sync;
 mod alert_latency;
-mod gis_bundle;
-mod wire_alerts;
 mod alerts_watch;
 mod beam_tools;
 pub(crate) mod camera_flight;
@@ -65,15 +63,22 @@ mod chase;
 mod construct;
 mod contours;
 mod ensemble_stamps;
+mod gis_bundle;
 mod radar_outlines;
+mod wire_alerts;
 /// The export's outline thresholds, for Settings.
-pub(crate) use radar_outlines::{default_thresholds as default_outline_thresholds, parse_thresholds};
+pub(crate) use radar_outlines::{
+    default_thresholds as default_outline_thresholds, parse_thresholds,
+};
 mod data_age;
 mod data_poll;
 mod detectors;
 mod digest_brief;
 mod draw_panes;
+mod feature_chooser;
+mod feature_tracking;
 mod fetch_schedule;
+mod field_series;
 mod floating_windows;
 mod frame_end;
 mod frame_intake;
@@ -82,9 +87,8 @@ mod goto;
 mod model_groups;
 mod models;
 mod near_storm;
+mod nearby_radars;
 mod output_window;
-mod presentation;
-mod feature_chooser;
 mod overlay_poll;
 mod overlay_toggle;
 mod packs_soundings;
@@ -97,20 +101,18 @@ mod pane_upload;
 mod placefiles_sync;
 mod prefs_app;
 mod prefs_map;
+mod presentation;
 mod quality;
 mod rebuild;
 mod route_frame;
-mod feature_tracking;
-mod volume3d_fuse;
-mod xsection_fuse;
-mod field_series;
 mod self_update_ui;
 mod spatial_groups;
-mod nearby_radars;
 mod tornado_history;
 mod tornado_history_projection;
 mod tornado_history_window;
 mod tornado_log_window;
+mod volume3d_fuse;
+mod xsection_fuse;
 pub(crate) use goto::{goto_link, parse_goto, Goto};
 mod cell_markers;
 mod community_targets;
@@ -122,9 +124,8 @@ mod loop_capture;
 use loop_capture::LoopExport;
 mod map_click;
 mod map_volume;
-pub(crate) mod memory_trim;
-mod radar_hint;
 mod measure;
+pub(crate) mod memory_trim;
 mod pane_3d_overlays;
 mod pane_feeds;
 mod pane_layout;
@@ -135,6 +136,7 @@ mod pane_places;
 mod pane_points;
 mod pane_stations;
 mod radar_feed;
+mod radar_hint;
 mod radar_probe;
 mod radar_products;
 mod rules;
@@ -831,7 +833,6 @@ pub(crate) enum ShotDest {
     #[cfg(not(target_arch = "wasm32"))]
     Api(std::sync::mpsc::Sender<Result<Vec<u8>, String>>),
 }
-
 
 /// A pane's smooth volume grid: `n`, `nz`, half-width km, top km, centre km east/north.
 type SmoothDims = (u32, u32, f32, f32, [f32; 2]);
@@ -1699,9 +1700,8 @@ pub struct HookEchoApp {
     previous_sounding_rx:
         Option<std::sync::mpsc::Receiver<Result<wxdata::sounding::Sounding, String>>>,
     /// The GEFS envelope at the sounding's point (ROADMAP_NEW F8).
-    envelope_rx: Option<
-        std::sync::mpsc::Receiver<Result<wxdata::ensemble_sounding::Envelope, String>>,
-    >,
+    envelope_rx:
+        Option<std::sync::mpsc::Receiver<Result<wxdata::ensemble_sounding::Envelope, String>>>,
     /// Last spoken storm-position update: when, and the distance in whole miles it reported.
     spoke_pos: Option<(Instant, i32)>,
     /// Detections seen recently, for compound rules to ask "and was there also…". Trimmed to the
@@ -4281,7 +4281,10 @@ impl HookEchoApp {
     /// cells tracked from that time's own reflectivity.
     fn active_storm_cells(&self) -> &[Cell] {
         if self.archive_bucket().is_some() {
-            return self.archive_cells.as_ref().map_or(&[], |(_, c)| c.as_slice());
+            return self
+                .archive_cells
+                .as_ref()
+                .map_or(&[], |(_, c)| c.as_slice());
         }
         // Another pane's radar was made active: the table is not its own until its own arrives.
         if self.cells_site.as_deref() != self.views[self.active].site.as_deref() {
@@ -4717,7 +4720,11 @@ impl HookEchoApp {
         let following = self.follow_cell.is_some();
         let text = if let Some((_, c, _)) = &self.follow_cell {
             // No ID while a follow carried to another radar waits for that radar's storms.
-            let id = if c.id.is_empty() { "storm" } else { c.id.as_str() };
+            let id = if c.id.is_empty() {
+                "storm"
+            } else {
+                c.id.as_str()
+            };
             format!("⌖ Following {id}  ✕")
         } else if let Some((msg, _)) = &self.follow_notice {
             msg.clone()
@@ -8326,6 +8333,21 @@ impl eframe::App for HookEchoApp {
         // Timed from outside so every early return inside is counted too.
         let start = wxdata::clock::Instant::now();
         self.ui_frame(root, frame);
+        // On Android egui's copies stay inside egui: hand them to the system's clipboard.
+        if cfg!(target_os = "android") {
+            let copied: Vec<String> = root.ctx().output(|o| {
+                o.commands
+                    .iter()
+                    .filter_map(|c| match c {
+                        egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            });
+            for text in copied {
+                crate::platform::set_clipboard_text(&text);
+            }
+        }
         self.frame_times
             .push(start.elapsed().as_secs_f32() * 1000.0);
         self.note_alert_frame();
