@@ -68,9 +68,99 @@ pub fn dismiss() {
     }
 }
 
+// An exit with no panic: Android stopping the app, nearly always for memory, leaves no report
+// above. So while the app is on screen it keeps a note of what it is showing, taken down when it
+// goes to the background or exits; a note still there at the next start is a death on screen.
+
+/// What the last written note said, so an unchanged frame writes nothing.
+static ON_SCREEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// Memory warnings since the app last came on screen.
+static WARNINGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn on_screen_file() -> Option<std::path::PathBuf> {
+    crate::paths::crash_file().map(|p| p.with_file_name("on-screen.txt"))
+}
+
+/// The note's body: when, what was on screen, and any memory warnings.
+fn on_screen_body(what: &str, warnings: &[String]) -> String {
+    let mut s = format!(
+        "on screen at {}\n{what}",
+        chrono::Utc::now().format("%Y-%m-%d %H:%M:%SZ")
+    );
+    for w in warnings {
+        s.push_str(&format!("\nmemory warning: {w}"));
+    }
+    s
+}
+
+/// Note what the app is showing (written only when it changed).
+pub fn note_on_screen(what: &str) {
+    let mut last = ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner());
+    if last.as_deref() == Some(what) {
+        return;
+    }
+    *last = Some(what.to_owned());
+    let warnings = WARNINGS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(p) = on_screen_file() {
+        let _ = std::fs::write(p, on_screen_body(what, &warnings));
+    }
+}
+
+/// A memory warning from the system, added to the note.
+pub fn note_memory_warning(level: &str) {
+    let mut warnings = WARNINGS.lock().unwrap_or_else(|e| e.into_inner());
+    warnings.push(format!(
+        "{level} at {}",
+        chrono::Utc::now().format("%H:%M:%SZ")
+    ));
+    let what = ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let (Some(what), Some(p)) = (what, on_screen_file()) {
+        let _ = std::fs::write(p, on_screen_body(&what, &warnings));
+    }
+}
+
+/// The app went to the background or is exiting: take the note down.
+pub fn note_off_screen() {
+    *ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    WARNINGS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    if let Some(p) = on_screen_file() {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// The report for a run that ended on screen without a panic, if the last one did; read once.
+pub fn take_unexplained_exit() -> Option<String> {
+    let p = on_screen_file()?;
+    let note = std::fs::read_to_string(&p).ok()?;
+    let _ = std::fs::remove_file(p);
+    Some(unexplained_report(&note))
+}
+
+fn unexplained_report(note: &str) -> String {
+    format!(
+        "HookEcho {} on {}\n\nIt closed while on screen without a Rust panic: most likely the \
+         system stopped it, which on a phone is nearly always for memory.\n\n{note}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_exit_on_screen_says_what_was_showing() {
+        let note = on_screen_body(
+            "sheet TornadoHistory (Half); history 12 scans, 5 of 12 read",
+            &["moderate at 20:16:00Z".to_owned()],
+        );
+        let r = unexplained_report(&note);
+        assert!(r.contains("without a Rust panic"));
+        assert!(r.contains("history 12 scans, 5 of 12 read"));
+        assert!(r.contains("memory warning: moderate"));
+        assert!(r.contains(env!("CARGO_PKG_VERSION")));
+    }
 
     #[test]
     fn the_report_says_what_broke_and_nothing_about_who_was_running_it() {

@@ -573,7 +573,11 @@ impl HookEchoApp {
             #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
             mini_cam: None,
             #[cfg(not(target_arch = "wasm32"))]
-            crash_report: crate::crash::take_report(),
+            // A panic's report first; else a note left by a run that ended on screen without one.
+            crash_report: {
+                let unexplained = crate::crash::take_unexplained_exit();
+                crate::crash::take_report().or(unexplained)
+            },
             #[cfg(target_arch = "wasm32")]
             crash_report: None,
             cells_site: None,

@@ -35,7 +35,7 @@ impl Span {
             Span::Loop => None,
         }
     }
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Span::Last6 => "6 scans",
             Span::Last12 => "12 scans",

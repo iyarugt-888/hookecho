@@ -132,6 +132,32 @@ impl HookEchoApp {
         }
     }
 
+    /// What is on screen, for the note an exit without a panic leaves (see `crash`): the phone
+    /// sheet's window and the Tornado ID windows' state, and how many volumes are held decoded.
+    pub(crate) fn on_screen_note(&self) -> String {
+        let th = &self.tornado_history;
+        let mut s = format!(
+            "sheet {:?} ({:?}); {} volumes decoded in memory",
+            self.dock.phone_front,
+            self.dock.sheet,
+            self.scan_cache.len()
+        );
+        if th.open {
+            s.push_str(&format!(
+                "; Tornado ID history open, {}, {} of {} read, {} reading, {} tornadoes",
+                th.ui.span.label(),
+                th.evidence.len(),
+                self.tornado_history_wanted().len(),
+                th.reading.len(),
+                th.tracks.len()
+            ));
+        }
+        if self.tornado_log.open {
+            s.push_str("; Tornado ID log open");
+        }
+        s
+    }
+
     /// The active pane's frames the explorer reads: the span ending at the playhead.
     fn tornado_history_wanted(&self) -> Vec<Identifier> {
         let tl = &self.views[self.active].timeline;

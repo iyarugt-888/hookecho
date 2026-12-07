@@ -492,6 +492,8 @@ mod android_trim {
         }
 
         fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+            // Off screen: a stop by the system from here on is an ordinary one, not a crash.
+            crate::crash::note_off_screen();
             self.inner.suspended(event_loop);
         }
 
@@ -505,6 +507,7 @@ mod android_trim {
             // app were still on screen.
             let level = crate::platform::android_memory::take_trim_level();
             let trim = level.map_or(Trim::Visible, Trim::from_level);
+            crate::crash::note_memory_warning(&format!("{trim:?}"));
             let Some(app) = self.app.borrow().clone() else {
                 return;
             };

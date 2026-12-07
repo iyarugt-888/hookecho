@@ -8277,6 +8277,8 @@ fn feature_in_box(f: &GeoFeature, bx: (f64, f64, f64, f64)) -> bool {
 impl eframe::App for HookEchoApp {
     /// Flush any settings change the one-second dirty-diff throttle hasn't picked up yet.
     fn on_exit(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::crash::note_off_screen();
         self.save_tornado_log(true);
         // Remember where we were looking, so a relaunch picks up the map where it was left. Only
         // while no explicit startup view is saved — that one is the user's choice, not ours.
@@ -8347,6 +8349,9 @@ impl eframe::App for HookEchoApp {
             for text in copied {
                 crate::platform::set_clipboard_text(&text);
             }
+            // What is on screen, for the report a death without a panic leaves.
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::crash::note_on_screen(&self.on_screen_note());
         }
         self.frame_times
             .push(start.elapsed().as_secs_f32() * 1000.0);
