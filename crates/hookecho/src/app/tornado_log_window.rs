@@ -853,7 +853,7 @@ fn show_body(
             }
         }
     });
-    // Narrow, the buttons follow the tabs, wrapping, rather than sitting over them at the right.
+    // Narrow, the buttons go under the tabs rather than sitting over them at the right.
     let narrow = ui.available_width() < NARROW_W;
     ui.horizontal_wrapped(|ui| {
         for (tab, label) in [
@@ -905,6 +905,8 @@ fn show_body(
             }
         };
         if narrow {
+            // A row of their own, together: wrapped after the tabs, Clear was left alone below.
+            ui.end_row();
             buttons(ui);
         } else {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), buttons);
