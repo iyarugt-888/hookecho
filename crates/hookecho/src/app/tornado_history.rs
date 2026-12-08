@@ -134,6 +134,7 @@ impl HookEchoApp {
 
     /// What is on screen, for the note an exit without a panic leaves (see `crash`): the phone
     /// sheet's window and the Tornado ID windows' state, and how many volumes are held decoded.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn on_screen_note(&self) -> String {
         let th = &self.tornado_history;
         let mut s = format!(

@@ -1637,17 +1637,20 @@ fn chart(
     let narrow = ui.available_width() < 460.0;
     ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new(metric.label()).strong());
+        // Each item kept whole (non-breaking spaces): a narrow window wraps between them, not
+        // inside a unit ("×10⁻³ s⁻¹ /10 min" alone on a line of its own).
+        let whole = |s: String| s.replace(' ', "\u{a0}");
         if !unit.is_empty() {
-            ui.weak(unit);
+            ui.weak(whole(unit.to_string()));
         }
         if let (Some(lo), Some(hi)) = (
             mine.iter().map(|x| x.1).reduce(f32::min),
             mine.iter().map(|x| x.1).reduce(f32::max),
         ) {
-            ui.weak(format!(
+            ui.weak(whole(format!(
                 "range {lo:.d$} \u{2013} {hi:.d$}",
                 d = metric.decimals()
-            ));
+            )));
         }
         if let Some((_, _, slope)) = fit {
             let arrow = if slope.abs() < 1e-6 {
@@ -1666,7 +1669,7 @@ fn chart(
             };
             ui.colored_label(
                 ink,
-                format!(
+                whole(format!(
                     "{arrow} {slope:+.d$} {unit} {}",
                     if narrow {
                         "/10 min"
@@ -1674,7 +1677,7 @@ fn chart(
                         "per 10 min lately"
                     },
                     d = metric.decimals() + 1
-                ),
+                )),
             )
             .on_hover_text("Least-squares slope over its last four scans with a value");
         }
