@@ -1143,13 +1143,16 @@ fn tornado_detail(
     } else {
         crate::timefmt::fmt_date_clock(t.first, view.tz)
     };
+    // A narrow sheet wraps at the dot and the dash, never inside a time or "Tornado debris".
+    let whole = |s: &str| s.replace(' ', "\u{a0}");
     ui.horizontal_wrapped(|ui| {
         ui.strong(format!(
-            "{} \u{b7} {start} \u{2013} {}",
+            "{} \u{b7} {} \u{2013} {}",
             t.site,
-            crate::timefmt::fmt_clock(t.last, view.tz, false)
+            whole(&start),
+            whole(&crate::timefmt::fmt_clock(t.last, view.tz, false))
         ));
-        ui.label(RichText::new(t.peak.label()).color(tier_ink(t.peak)));
+        ui.label(RichText::new(whole(t.peak.label())).color(tier_ink(t.peak)));
         ui.weak(if live == pts.len() {
             "logged live".to_owned()
         } else if live == 0 {
