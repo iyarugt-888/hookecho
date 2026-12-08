@@ -22,9 +22,15 @@ pub(crate) enum Span {
     #[default]
     Last12,
     Last24,
+    /// A count the user chose.
+    Custom(usize),
     /// Every frame in the pane's loop.
     Loop,
 }
+
+/// The custom span's first count, and its bounds.
+const CUSTOM_FIRST: usize = 36;
+const CUSTOM_MIN: usize = 2;
 
 impl Span {
     pub(crate) fn scans(self) -> Option<usize> {
@@ -32,16 +38,21 @@ impl Span {
             Span::Last6 => Some(6),
             Span::Last12 => Some(12),
             Span::Last24 => Some(24),
+            Span::Custom(n) => Some(n.max(CUSTOM_MIN)),
             Span::Loop => None,
         }
     }
-    pub(crate) fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> String {
         match self {
-            Span::Last6 => "6 scans",
-            Span::Last12 => "12 scans",
-            Span::Last24 => "24 scans",
-            Span::Loop => "Whole loop",
+            Span::Last6 => "6 scans".into(),
+            Span::Last12 => "12 scans".into(),
+            Span::Last24 => "24 scans".into(),
+            Span::Custom(n) => format!("{n} scans"),
+            Span::Loop => "Whole loop".into(),
         }
+    }
+    fn is_custom(self) -> bool {
+        matches!(self, Span::Custom(_))
     }
 }
 
@@ -161,6 +172,8 @@ const NONE_INK: Color32 = Color32::from_rgb(120, 130, 140);
 pub(crate) struct UiState {
     pub selected: Option<u32>,
     pub span: Span,
+    /// The custom span's count, kept while another span is picked.
+    pub custom_scans: usize,
     /// The scan hovered anywhere in the window this frame, shared by every chart.
     pub hover: Option<DateTime<Utc>>,
     shown: Vec<Metric>,
@@ -236,6 +249,7 @@ impl Default for UiState {
         UiState {
             selected: None,
             span: Span::default(),
+            custom_scans: CUSTOM_FIRST,
             hover: None,
             shown: vec![Metric::Score, Metric::Shear, Metric::Vrot, Metric::Depth],
             horizon: 30,
@@ -433,7 +447,12 @@ fn picked(
 }
 
 fn header(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState, actions: &mut Vec<Action>) {
-    const SPANS: [Span; 4] = [Span::Last6, Span::Last12, Span::Last24, Span::Loop];
+    // The custom entry keeps the count last chosen, so picking it again comes back to it.
+    let custom = match state.span {
+        Span::Custom(n) => Span::Custom(n),
+        _ => Span::Custom(state.custom_scans.max(CUSTOM_MIN)),
+    };
+    let spans = [Span::Last6, Span::Last12, Span::Last24, custom, Span::Loop];
     // Narrow, the spans are a menu, so the row stays one line of a phone's sheet.
     let narrow = ui.available_width() < 460.0;
     ui.horizontal_wrapped(|ui| {
@@ -441,9 +460,12 @@ fn header(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState, actions: &mut
         let before = state.span;
         // The whole loop says how many scans that is: an archived day's can be a couple of
         // hundred, each a download, which on a phone's data plan is worth knowing first.
+        let current = state.span;
         let label = |span: Span| match span {
             Span::Loop if view.loop_len > 0 => format!("Whole loop ({})", view.loop_len),
-            _ => span.label().to_owned(),
+            Span::Custom(_) if span != current => "Custom\u{2026}".to_owned(),
+            Span::Custom(_) => "Custom".to_owned(),
+            _ => span.label(),
         };
         let loop_hover = if view.loop_len > BIG_LOOP {
             format!(
@@ -458,7 +480,7 @@ fn header(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState, actions: &mut
             egui::ComboBox::from_id_salt("tornado_history_span")
                 .selected_text(label(state.span))
                 .show_ui(ui, |ui| {
-                    for span in SPANS {
+                    for span in spans {
                         let r = ui.selectable_value(&mut state.span, span, label(span));
                         if span == Span::Loop {
                             r.on_hover_text(&loop_hover);
@@ -468,7 +490,7 @@ fn header(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState, actions: &mut
                 .response
                 .on_hover_text("Ending at the playhead, unless the whole loop");
         } else {
-            for span in SPANS {
+            for span in spans {
                 let r = ui.selectable_label(state.span == span, label(span));
                 let r = if span == Span::Loop {
                     r.on_hover_text(&loop_hover)
@@ -479,9 +501,24 @@ fn header(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState, actions: &mut
                     state.span = span;
                 }
             }
-            if state.span != Span::Loop {
-                ui.label("ending at the playhead");
-            }
+        }
+        // The count, beside the choice: up to the loop's length (a scan before the loop's first
+        // is not on the timeline to read).
+        if let Span::Custom(n) = state.span {
+            let most = view.loop_len.max(CUSTOM_MIN);
+            let mut k = n.clamp(CUSTOM_MIN, most);
+            ui.add(
+                egui::DragValue::new(&mut k)
+                    .range(CUSTOM_MIN..=most)
+                    .speed(0.25)
+                    .suffix(" scans"),
+            )
+            .on_hover_text("How many scans to read, ending at the playhead");
+            state.span = Span::Custom(k);
+            state.custom_scans = k;
+        }
+        if !narrow && state.span != Span::Loop {
+            ui.label("ending at the playhead");
         }
         if state.span != before {
             actions.push(Action::SetSpan);
@@ -554,7 +591,7 @@ fn header(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState, actions: &mut
 
 /// Whether the explorer is partway through reading a loop long enough to say so.
 fn big_read(view: &View<'_>, span: Span) -> bool {
-    span == Span::Loop && view.wanted > BIG_LOOP && view.loaded < view.wanted
+    (span == Span::Loop || span.is_custom()) && view.wanted > BIG_LOOP && view.loaded < view.wanted
 }
 
 fn track_chips(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState) {
@@ -2602,6 +2639,23 @@ mod review {
             },
         )
         .unwrap();
+        // A custom count, on a phone and on the desktop.
+        state.span = Span::Custom(80);
+        let custom = View {
+            loaded: 20,
+            wanted: 80,
+            ..reading
+        };
+        for (name, w) in [
+            ("tornado-history-phone-custom.png", 380.0),
+            ("tornado-history-custom.png", 760.0),
+        ] {
+            gpu.save(&root.join(name), w as u32, 200, |ui| {
+                let mut actions = Vec::new();
+                header(ui, &custom, &mut state, &mut actions);
+            })
+            .unwrap();
+        }
     }
 
     /// Random taps, drags and scrolls through every tab at phone sizes: nothing may panic.

@@ -205,6 +205,22 @@ impl HookEchoApp {
         }
 
         let wanted = self.tornado_history_wanted();
+        // Fetched no faster than read. Unpaced, a long read kept downloading while one scan at a
+        // time was read: the volumes it fetched filled the decode cache (eight on a phone),
+        // pushed out the loop on screen and each other, and were downloaded again; with the
+        // decodes and a reading at once on top, a phone ran out of memory reading a whole loop.
+        // Now at most this many of its scans wait, decoded or downloading, for their reading.
+        let ahead = {
+            let th = &self.tornado_history;
+            let book = book(&self.prefetching);
+            wanted
+                .iter()
+                .map(|id| id.name())
+                .filter(|n| !th.evidence.contains_key(*n) && !th.reading.contains(*n))
+                .filter(|n| self.scan_cache.contains(*n) || book.contains_key(*n))
+                .count()
+        };
+        let mut room = (MAX_READING + 1).saturating_sub(ahead);
         let mut fetch = Vec::new();
         for id in &wanted {
             let name = id.name().to_string();
@@ -238,7 +254,11 @@ impl HookEchoApp {
                 Some((_, tries)) if *tries >= MAX_ATTEMPTS => {
                     self.tornado_history.failed.insert(name);
                 }
-                _ => fetch.push(id.clone()),
+                _ if room > 0 && !book(&self.prefetching).contains_key(&name) => {
+                    room -= 1;
+                    fetch.push(id.clone());
+                }
+                _ => {}
             }
         }
         for id in fetch {
