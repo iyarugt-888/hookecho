@@ -7,6 +7,8 @@ use super::tornado_history_window::{
     duration, ink, point_lines, tooltip, Action, Picks, Towns, UiState, View, KT,
 };
 use crate::tornado_history::Track;
+pub(crate) mod map_context;
+
 use crate::tornado_projection::{self as proj, Ahead, Projection};
 use chrono::{DateTime, Utc};
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
@@ -451,6 +453,46 @@ fn path_plot(
         egui::FontId::proportional(11.0),
         v.weak_text_color(),
     );
+
+    // Roads and towns under it all, for where it is (see `map_context`); clear of the scale bar
+    // and the north arrow.
+    if let Some(tiles) = view.tiles {
+        let ll = |x: f64, y: f64| (first.lon + x / kx, first.lat + y / 111.32);
+        let (w, s) = ll(x0, y0);
+        let (e, n) = ll(x1, y1);
+        let context = map_context::gather(tiles, [w, s, e, n]);
+        // Clear of the path and its time labels, the saved markers' names, the scale bar and the
+        // north arrow.
+        let on_screen: Vec<Pos2> = path.iter().map(|q| to_screen(*q)).collect();
+        let mut keep = map_context::along(&on_screen);
+        keep.extend(
+            on_screen
+                .iter()
+                .map(|p| Rect::from_min_size(*p + Vec2::new(-40.0, -16.0), Vec2::new(80.0, 14.0))),
+        );
+        keep.extend(view.markers.iter().map(|(_, at)| {
+            Rect::from_min_size(
+                to_screen(km(*at)) + Vec2::new(-6.0, -8.0),
+                Vec2::new(110.0, 16.0),
+            )
+        }));
+        keep.push(Rect::from_min_max(
+            Pos2::new(outer.left(), outer.bottom() - 20.0),
+            Pos2::new(outer.left() + bar_px + 50.0, outer.bottom()),
+        ));
+        keep.push(Rect::from_min_max(
+            Pos2::new(outer.right() - 30.0, outer.top()),
+            Pos2::new(outer.right(), outer.top() + 20.0),
+        ));
+        map_context::paint(
+            &painter,
+            outer,
+            &context,
+            |lon, lat| to_screen(km([lon, lat])),
+            &keep,
+            v.text_color(),
+        );
+    }
 
     // The projection made at a hovered earlier scan, faint, to compare with where it went.
     if let Some(t) = hover.filter(|t| Some(*t) != p.map(|p| p.from)) {

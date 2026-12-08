@@ -312,6 +312,8 @@ pub(crate) struct View<'a> {
     /// The saved markers, for arrival times.
     pub markers: &'a [(String, [f64; 2])],
     pub towns: Towns<'a>,
+    /// The basemap's loaded tiles, for the roads and towns under the path plot.
+    pub tiles: Option<&'a crate::vector_tiles::VectorTileManager>,
 }
 
 pub(super) fn ink(tier: Option<Tier>) -> Color32 {
@@ -2381,6 +2383,7 @@ mod review {
             metric_units: false,
             markers: &[],
             towns: Towns::Ready(&[]),
+            tiles: None,
         };
         assert!(big_read(&view(10, 248), Span::Loop));
         assert!(!big_read(&view(248, 248), Span::Loop), "done reading");
@@ -2477,6 +2480,7 @@ mod review {
             ("Shelter".to_string(), ahead(12.0, -9.0)),
         ];
         let c = ahead(10.0, 1.5);
+        let tiles = super::super::tornado_log_window::tests::moore_tiles();
         let towns = vec![wxdata::census::Place {
             geoid: "0".into(),
             name: "Exampleton city".into(),
@@ -2499,6 +2503,7 @@ mod review {
             metric_units: false,
             markers: &markers,
             towns: Towns::Ready(&towns),
+            tiles: Some(&tiles),
         };
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-review");
         std::fs::create_dir_all(&root).unwrap();
@@ -2753,6 +2758,7 @@ mod review {
                             metric_units: k == 1,
                             markers: &markers,
                             towns: Towns::Ready(&[]),
+                            tiles: None,
                         };
                         let input = egui::RawInput {
                             screen_rect: Some(egui::Rect::from_min_size(

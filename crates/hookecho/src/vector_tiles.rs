@@ -108,6 +108,70 @@ impl PlaceLabel {
     }
 }
 
+/// A major road as a line in world coordinates (0..1 Web Mercator), kept beside the labels for
+/// maps the GPU basemap does not draw under: the Tornado ID windows' small maps, where a road and
+/// a town are what put a track in perspective. Only motorways, trunks and primaries, simplified.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RoadLine {
+    /// 0 motorway (interstate), 1 trunk, 2 primary.
+    pub class: u8,
+    pub pts: Vec<[f32; 2]>,
+}
+
+/// The major roads in a tile's `transportation` layer (see [`RoadLine`]).
+pub fn extract_major_roads(bytes: &[u8], id: TileId) -> Vec<RoadLine> {
+    let (z, tx, ty) = id;
+    let n = (1u64 << z) as f64;
+    let data = maybe_gunzip(bytes);
+    let Ok(reader) = Reader::new(data) else {
+        return Vec::new();
+    };
+    let names = reader.get_layer_names().unwrap_or_default();
+    let Some(i) = names.iter().position(|nm| nm == "transportation") else {
+        return Vec::new();
+    };
+    let extent = reader
+        .get_layer_metadata()
+        .ok()
+        .and_then(|m| m.get(i).map(|l| l.extent as f64))
+        .unwrap_or(4096.0);
+    // About a pixel at the tile's own zoom: finer than that is noise on a small map.
+    let tol = 1.0 / (n * 256.0);
+    let mut out = Vec::new();
+    for f in reader.get_features(i).unwrap_or_default() {
+        let class = match prop(&f.properties, "class").as_str() {
+            "motorway" => 0,
+            "trunk" => 1,
+            "primary" => 2,
+            _ => continue,
+        };
+        let lines: Vec<&geo_types::LineString<f32>> = match &f.geometry {
+            geo_types::Geometry::LineString(l) => vec![l],
+            geo_types::Geometry::MultiLineString(m) => m.0.iter().collect(),
+            _ => continue,
+        };
+        for l in lines {
+            let mut pts: Vec<[f32; 2]> = Vec::with_capacity(l.0.len());
+            let last = l.0.len().saturating_sub(1);
+            for (k, c) in l.0.iter().enumerate() {
+                let p = tw(c.x, c.y, n, tx as f64, ty as f64, extent);
+                // Its ends always; between them, a point only once it has moved.
+                let keep = k == last
+                    || pts.last().is_none_or(|q: &[f32; 2]| {
+                        ((p.x - q[0]) as f64).abs() > tol || ((p.y - q[1]) as f64).abs() > tol
+                    });
+                if keep {
+                    pts.push([p.x, p.y]);
+                }
+            }
+            if pts.len() >= 2 {
+                out.push(RoadLine { class, pts });
+            }
+        }
+    }
+    out
+}
+
 fn srgb_to_linear(c: u8) -> f32 {
     let c = c as f32 / 255.0;
     if c <= 0.04045 {
@@ -198,7 +262,13 @@ pub fn build_tile(
     palette: basemap_style::Palette,
     tess_zoom: f64,
 ) -> (Vec<OverlayVertex>, Vec<u32>, Vec<PlaceLabel>) {
-    build_tile_with_theme(bytes, id, palette, tess_zoom, crate::settings::Theme::DearImGui)
+    build_tile_with_theme(
+        bytes,
+        id,
+        palette,
+        tess_zoom,
+        crate::settings::Theme::DearImGui,
+    )
 }
 
 /// Theme-aware variant: high-contrast scales stroke widths via `crate::theme::vector_stroke_scale`.
@@ -508,6 +578,12 @@ fn extract_airport_labels(
             })
         })
         .collect()
+}
+
+/// A city or town (or village) label, not a road's, an airport's or a POI's: those are ranked
+/// from 80 up (see `road_label`, the airport and POI extractors), places by OpenMapTiles below.
+fn is_town(l: &PlaceLabel) -> bool {
+    l.shield == RoadShield::None && (l.city || (l.rank < 80 && l.min_zoom <= 8.5))
 }
 
 fn place_visibility(cls: &str) -> Option<(bool, f32)> {
@@ -828,6 +904,7 @@ struct FetchedVector {
     vertices: Vec<OverlayVertex>,
     indices: Vec<u32>,
     labels: Vec<PlaceLabel>,
+    roads: Vec<RoadLine>,
 }
 
 // Reuse the radar worker and its transferred buffers: no additional worker or WASM heap.
@@ -844,11 +921,13 @@ type VectorJob = (
 pub(crate) fn build_worker_tile(payload: &[u8]) -> Result<Vec<u8>, postcard::Error> {
     let (bytes, id, palette, zoom, theme): VectorJob = postcard::from_bytes(payload)?;
     let (vertices, indices, labels) = build_tile_with_theme(&bytes, id, palette, zoom, theme);
+    let roads = extract_major_roads(&bytes, id);
     postcard::to_allocvec(&FetchedVector {
         id,
         vertices,
         indices,
         labels,
+        roads,
     })
 }
 
@@ -872,6 +951,8 @@ pub struct VectorTileManager {
     /// Ids the LRU pushed out, handed to the renderer to free.
     vevicted: Vec<TileId>,
     labels: HashMap<TileId, Vec<PlaceLabel>>,
+    /// Each resident tile's major roads (see [`RoadLine`]), kept and dropped with its labels.
+    roads: HashMap<TileId, Vec<RoadLine>>,
     /// Bumped on every change to `labels` (see [`Self::label_generation`]).
     label_gen: u64,
     palette: basemap_style::Palette,
@@ -909,6 +990,7 @@ impl VectorTileManager {
             uploaded: LruCache::new(NonZeroUsize::new(VECTOR_TILE_CACHE).unwrap()),
             vevicted: Vec::new(),
             labels: HashMap::new(),
+            roads: HashMap::new(),
             render_generation: 0,
             label_gen: 0,
             palette: basemap_style::Palette::Dark,
@@ -942,6 +1024,7 @@ impl VectorTileManager {
         self.failed.clear();
         self.uploaded.clear();
         self.labels.clear();
+        self.roads.clear();
         self.label_gen += 1;
         true
     }
@@ -956,6 +1039,7 @@ impl VectorTileManager {
         self.requested.clear();
         self.uploaded.clear();
         self.labels.clear();
+        self.roads.clear();
         self.label_gen += 1;
         true
     }
@@ -1091,11 +1175,13 @@ impl VectorTileManager {
                 blocking.spawn_blocking(move || {
                     let (vertices, indices, labels) =
                         build_tile_with_theme(&bytes, id, palette, tess_zoom, theme);
+                    let roads = extract_major_roads(&bytes, id);
                     finish(Ok(FetchedVector {
                         id,
                         vertices,
                         indices,
                         labels,
+                        roads,
                     }));
                 });
             });
@@ -1166,6 +1252,7 @@ impl VectorTileManager {
                 Some((id, _)) => {
                     self.requested.remove(&id);
                     self.labels.remove(&id);
+                    self.roads.remove(&id);
                     self.label_gen += 1;
                     self.vevicted.push(id);
                 }
@@ -1173,6 +1260,7 @@ impl VectorTileManager {
             }
             self.failed.remove(&f.id);
             self.labels.insert(f.id, f.labels);
+            self.roads.insert(f.id, f.roads);
             self.label_gen += 1;
             ready.push(PendingVectorTile {
                 id: f.id,
@@ -1198,6 +1286,7 @@ impl VectorTileManager {
             if let Some((id, _)) = self.uploaded.pop_lru() {
                 self.requested.remove(&id);
                 self.labels.remove(&id);
+                self.roads.remove(&id);
                 self.label_gen += 1;
                 self.vevicted.push(id);
             }
@@ -1210,6 +1299,41 @@ impl VectorTileManager {
     /// Bumped whenever the label set changes, so callers can cache derived views of it.
     pub fn label_generation(&self) -> u64 {
         self.label_gen
+    }
+
+    /// The major roads and the town and city names of every resident tile that meets `bounds`
+    /// (world coordinates, min then max), each tile at the finest zoom held for its area, for a
+    /// map the basemap does not draw under (see [`RoadLine`]).
+    pub fn context_in(&self, bounds: [[f32; 2]; 2]) -> (Vec<&RoadLine>, Vec<&PlaceLabel>) {
+        let meets = |id: &TileId| {
+            let n = (1u32 << id.0) as f32;
+            let (x0, y0) = (id.1 as f32 / n, id.2 as f32 / n);
+            let (x1, y1) = (x0 + 1.0 / n, y0 + 1.0 / n);
+            x1 >= bounds[0][0] && x0 <= bounds[1][0] && y1 >= bounds[0][1] && y0 <= bounds[1][1]
+        };
+        // A tile whose area a finer resident tile also covers would draw everything twice.
+        let finer = |id: &TileId| {
+            self.labels.keys().any(|o| {
+                o.0 > id.0 && (o.1 >> (o.0 - id.0), o.2 >> (o.0 - id.0)) == (id.1, id.2) && meets(o)
+            })
+        };
+        let ids: Vec<&TileId> = self
+            .labels
+            .keys()
+            .filter(|id| meets(id) && !finer(id))
+            .collect();
+        let roads = ids
+            .iter()
+            .filter_map(|id| self.roads.get(id))
+            .flatten()
+            .collect();
+        let places = ids
+            .iter()
+            .filter_map(|id| self.labels.get(id))
+            .flatten()
+            .filter(|l| is_town(l))
+            .collect();
+        (roads, places)
     }
 
     /// Labels for the given visible tile ids (for the egui text pass).
@@ -1243,6 +1367,52 @@ impl VectorTileManager {
     }
 }
 
+/// A manager holding one tile of the given towns (as city labels, `true`, or towns) and major
+/// roads, all in lon/lat, for the review renders of the maps that read them (see
+/// `tornado_history_projection::map_context`).
+#[cfg(test)]
+pub(crate) fn sample_context(
+    towns: &[(&str, f64, f64, bool)],
+    roads: &[(u8, &[(f64, f64)])],
+) -> VectorTileManager {
+    use crate::render::mercator::lonlat_to_world;
+    static RT: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    let rt = RT.get_or_init(|| tokio::runtime::Runtime::new().expect("runtime"));
+    let mut m = VectorTileManager::new(crate::rt::Spawner::new(rt.handle().clone()));
+    let world = |lon: f64, lat: f64| {
+        let (x, y) = lonlat_to_world(lon, lat);
+        [x as f32, y as f32]
+    };
+    let at = towns.first().map_or([0.5, 0.5], |t| world(t.1, t.2));
+    // A zoom-6 tile (about 5.6° across), so the whole sample sits in it.
+    let id: TileId = (6, (at[0] * 64.0) as u32, (at[1] * 64.0) as u32);
+    m.labels.insert(
+        id,
+        towns
+            .iter()
+            .map(|&(name, lon, lat, city)| PlaceLabel {
+                world: world(lon, lat),
+                name: name.into(),
+                rank: if city { 1 } else { 10 },
+                city,
+                shield: RoadShield::None,
+                min_zoom: if city { 0.0 } else { 6.0 },
+            })
+            .collect(),
+    );
+    m.roads.insert(
+        id,
+        roads
+            .iter()
+            .map(|(class, pts)| RoadLine {
+                class: *class,
+                pts: pts.iter().map(|&(lon, lat)| world(lon, lat)).collect(),
+            })
+            .collect(),
+    );
+    m
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -1263,6 +1433,7 @@ mod tests {
             uploaded: LruCache::new(NonZeroUsize::new(VECTOR_TILE_CACHE).unwrap()),
             vevicted: Vec::new(),
             labels: HashMap::new(),
+            roads: HashMap::new(),
             render_generation: 0,
             label_gen: 0,
             palette: basemap_style::Palette::Dark,
@@ -1357,6 +1528,7 @@ mod tests {
                         vertices: vec![],
                         indices: vec![],
                         labels: vec![],
+                        roads: vec![],
                     }),
                 ))
                 .unwrap();
@@ -1387,6 +1559,7 @@ mod tests {
                     vertices: vec![],
                     indices: vec![],
                     labels: vec![],
+                    roads: vec![],
                 }),
             ))
             .unwrap();
@@ -1402,6 +1575,7 @@ mod tests {
                     vertices: vec![],
                     indices: vec![],
                     labels: vec![],
+                    roads: vec![],
                 }),
             ))
             .unwrap();
@@ -1504,6 +1678,34 @@ mod tests {
         }
         assert_eq!(label_detail_bias(6.0), 0.0);
         assert_eq!(label_detail_bias(12.0), 0.0);
+    }
+
+    /// The Tornado ID maps' roads: a motorway in the `transportation` layer comes back as one
+    /// line inside its tile, and a tile without the layer gives none.
+    #[test]
+    fn major_roads_are_kept_as_world_lines() {
+        // The fixture below, its layer renamed from `transportation_name` (19 bytes) to
+        // `transportation` (14): the layer message shrinks by 5.
+        let fixture: &[u8] = &[
+            26, 102, 10, 19, 116, 114, 97, 110, 115, 112, 111, 114, 116, 97, 116, 105, 111, 110,
+            95, 110, 97, 109, 101, 18, 18, 18, 6, 0, 0, 1, 1, 2, 2, 24, 2, 34, 6, 9, 20, 20, 10,
+            20, 0, 26, 5, 99, 108, 97, 115, 115, 26, 7, 110, 101, 116, 119, 111, 114, 107, 26, 3,
+            114, 101, 102, 34, 10, 10, 8, 109, 111, 116, 111, 114, 119, 97, 121, 34, 15, 10, 13,
+            117, 115, 45, 105, 110, 116, 101, 114, 115, 116, 97, 116, 101, 34, 4, 10, 2, 51, 53,
+            40, 128, 32, 120, 2,
+        ];
+        let mut bytes = vec![26, 97, 10, 14];
+        bytes.extend_from_slice(b"transportation");
+        bytes.extend_from_slice(&fixture[23..]);
+        let id = (5, 7, 12);
+        let roads = extract_major_roads(&bytes, id);
+        assert_eq!(roads.len(), 1, "{roads:?}");
+        assert_eq!(roads[0].class, 0, "a motorway");
+        let n = 32.0;
+        for p in &roads[0].pts {
+            assert!((7.0..=8.0).contains(&(p[0] * n)) && (12.0..=13.0).contains(&(p[1] * n)));
+        }
+        assert!(extract_major_roads(fixture, id).is_empty());
     }
 
     #[test]

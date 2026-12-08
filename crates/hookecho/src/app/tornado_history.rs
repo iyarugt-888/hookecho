@@ -430,6 +430,7 @@ impl HookEchoApp {
             metric_units,
             markers: &markers,
             towns,
+            tiles: Some(&self.vtiles),
         };
         draw(&view, &mut th.ui, &mut actions);
         for action in actions {

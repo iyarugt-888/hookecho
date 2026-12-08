@@ -570,6 +570,7 @@ impl HookEchoApp {
             tz,
             metric,
             current: current.as_deref(),
+            tiles: Some(&self.vtiles),
         };
         show(ui, &view, ui_state, &mut actions);
         for a in actions {
@@ -731,6 +732,8 @@ struct LogView<'a> {
     tz: Option<wxdata::tz::Tz>,
     metric: bool,
     current: Option<&'a str>,
+    /// The basemap's loaded tiles, for the roads and towns under the path map.
+    tiles: Option<&'a crate::vector_tiles::VectorTileManager>,
 }
 
 fn speed(ms: f32, metric: bool) -> String {
@@ -1481,6 +1484,46 @@ fn path_map(ui: &mut egui::Ui, view: &LogView<'_>, pts: &[&Entry], actions: &mut
         )
     };
     let pos: Vec<egui::Pos2> = xy.iter().map(|p| to(*p)).collect();
+    // Roads and towns under the track (see `map_context`), clear of its start and end labels,
+    // the scale bar and the north arrow.
+    if let Some(tiles) = view.tiles {
+        use super::tornado_history_projection::map_context;
+        let unproject = |px: egui::Pos2| {
+            let x = cx + (px.x - inner.center().x) as f64 / scale;
+            let y = cy - (px.y - inner.center().y) as f64 / scale;
+            (first.lon + x / (111.32 * coslat), first.lat + y / 111.32)
+        };
+        let (w, s) = unproject(rect.left_bottom());
+        let (e, n) = unproject(rect.right_top());
+        let context = map_context::gather(tiles, [w, s, e, n]);
+        let mut keep: Vec<egui::Rect> = [pos.first(), pos.last()]
+            .into_iter()
+            .flatten()
+            .map(|p| egui::Rect::from_min_size(*p + egui::vec2(0.0, -20.0), egui::vec2(40.0, 20.0)))
+            .collect();
+        keep.extend(map_context::along(&pos));
+        keep.push(egui::Rect::from_min_max(
+            rect.left_bottom() + egui::vec2(0.0, -16.0),
+            rect.left_bottom() + egui::vec2(110.0, 0.0),
+        ));
+        keep.push(egui::Rect::from_min_max(
+            rect.right_top() + egui::vec2(-30.0, 0.0),
+            rect.right_top() + egui::vec2(0.0, 20.0),
+        ));
+        map_context::paint(
+            &painter,
+            rect,
+            &context,
+            |lon, lat| {
+                to((
+                    (lon - first.lon) * 111.32 * coslat,
+                    (lat - first.lat) * 111.32,
+                ))
+            },
+            &keep,
+            vis.text_color(),
+        );
+    }
     painter.add(egui::Shape::line(
         pos.clone(),
         egui::Stroke::new(2.0, vis.text_color().gamma_multiply(0.5)),
@@ -2127,6 +2170,27 @@ pub(crate) mod tests {
 
     /// Verdicts like a spring evening's at two radars: one long tornado that strengthens to debris,
     /// a brief one, and one a day earlier.
+    /// Roads and towns around Moore, roughly where they are, for the maps' review renders.
+    pub(crate) fn moore_tiles() -> crate::vector_tiles::VectorTileManager {
+        crate::vector_tiles::sample_context(
+            &[
+                ("Oklahoma City", -97.516, 35.467, true),
+                ("Moore", -97.487, 35.339, false),
+                ("Newcastle", -97.600, 35.247, false),
+                ("Norman", -97.439, 35.222, false),
+                ("Midwest City", -97.397, 35.450, false),
+                ("Mustang", -97.724, 35.384, false),
+            ],
+            &[
+                (0, &[(-97.47, 35.15), (-97.49, 35.30), (-97.50, 35.50)]),
+                (0, &[(-97.80, 35.18), (-97.62, 35.30), (-97.56, 35.42)]),
+                (0, &[(-97.70, 35.39), (-97.50, 35.392), (-97.35, 35.39)]),
+                (2, &[(-97.80, 35.28), (-97.60, 35.285), (-97.45, 35.29)]),
+                (1, &[(-97.62, 35.10), (-97.60, 35.30), (-97.59, 35.50)]),
+            ],
+        )
+    }
+
     pub(crate) fn sample() -> Log {
         let mut log = Log::default();
         let t0: DateTime<Utc> = "2013-05-20T19:56:00Z".parse().unwrap();
@@ -2270,6 +2334,7 @@ pub(crate) mod tests {
             tz: None,
             metric: false,
             current: Some("KTLX"),
+            tiles: None,
         };
         let t = &grouped.tornadoes[0];
         // How far the sheet's body has scrolled after a few frames, with or without a pick.
@@ -2384,6 +2449,7 @@ pub(crate) mod tests {
                             tz: (k == 1).then_some(wxdata::tz::Tz::America__Chicago),
                             metric: k == 2,
                             current: Some("KTLX"),
+                            tiles: None,
                         };
                         let input = egui::RawInput {
                             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(w, h))),
@@ -2420,12 +2486,14 @@ pub(crate) mod tests {
         let log = sample();
         let now: DateTime<Utc> = "2013-05-20T22:00:00Z".parse().unwrap();
         let grouped = Grouped::new(&log, LogUi::default().filter(now));
+        let tiles = moore_tiles();
         let view = LogView {
             log: &log,
             grouped: &grouped,
             tz: None,
             metric: false,
             current: Some("KTLX"),
+            tiles: Some(&tiles),
         };
         let refs: Vec<&Entry> = log.entries.iter().collect();
         let long = tlog::tornadoes(&refs)
@@ -2440,6 +2508,7 @@ pub(crate) mod tests {
             tz: None,
             metric: false,
             current: Some("KTLX"),
+            tiles: None,
         };
         gpu.save(&root.join("tornado-log-older.png"), 380, 200, |ui| {
             let mut actions = Vec::new();
