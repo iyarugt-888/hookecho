@@ -843,22 +843,30 @@ fn detail(
     // What it is doing, in a sentence.
     let (trend, trend_ink) = trend_words(s.score_trend, 0.05);
     let current = view.newest.is_none_or(|n| (n - s.last).num_minutes() < 10);
+    // Each phrase kept whole (non-breaking spaces), so a phone wraps between them, not inside.
+    let whole = |s: String| s.replace(' ', "\u{a0}");
     ui.horizontal_wrapped(|ui| {
         ui.colored_label(trend_ink, egui::RichText::new(trend).strong());
-        ui.label(format!("\u{b7} followed for {}", duration(s.first, s.last)));
+        ui.label(whole(format!(
+            "\u{b7} followed for {}",
+            duration(s.first, s.last)
+        )));
         if let Some(p) = track.points.last().and_then(|p| p.heading_speed()) {
-            ui.label(format!(
+            ui.label(whole(format!(
                 "\u{b7} moving toward {} at {}",
                 crate::geo::compass(p.0),
                 speed(p.1)
-            ));
+            )));
         }
         if current {
-            ui.label(format!("\u{b7} in the newest scan ({})", clock(s.last)));
+            ui.label(whole(format!(
+                "\u{b7} in the newest scan ({})",
+                clock(s.last)
+            )));
         } else {
             ui.colored_label(
                 Color32::from_rgb(230, 170, 80),
-                format!("\u{b7} not detected since {}", clock(s.last)),
+                whole(format!("\u{b7} not detected since {}", clock(s.last))),
             );
         }
     });
