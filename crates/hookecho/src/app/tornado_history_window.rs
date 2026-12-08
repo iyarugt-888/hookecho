@@ -511,11 +511,17 @@ fn header(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState, actions: &mut
         if view.busy {
             ui.spinner();
         }
-        ui.add(
-            egui::ProgressBar::new(frac)
-                .desired_width((ui.available_width() * 0.55).min(260.0))
-                .text(format!("{} of {} scans read", view.loaded, view.wanted)),
-        );
+        ui.scope(|ui| {
+            // The unread part drawn as a field is, not in the panel's own black: there it
+            // vanished, and a part-read bar read as a short pill with its words spilling off it.
+            let track = ui.visuals().widgets.inactive.bg_fill;
+            ui.visuals_mut().extreme_bg_color = track;
+            ui.add(
+                egui::ProgressBar::new(frac)
+                    .desired_width((ui.available_width() * 0.55).min(260.0))
+                    .text(format!("{} of {} scans read", view.loaded, view.wanted)),
+            );
+        });
         let n = view.tracks.len();
         // Whole: beside the bar where it fits, under it where not.
         ui.add(
