@@ -119,26 +119,31 @@ pub(super) fn section(
         path_plot(ui, view, state, track, None, &[], hover, picks, actions);
         return;
     };
+    // Phrases kept whole (non-breaking spaces): a phone wraps between them, never at "cone | ±28°".
+    let whole = |s: String| s.replace(' ', "\u{a0}");
     ui.horizontal_wrapped(|ui| {
-        ui.label(format!("From the {} scan:", clock(p.from)));
+        ui.label(whole(format!("From the {} scan:", clock(p.from))));
         if p.stationary() {
             ui.label(egui::RichText::new("nearly stationary").strong());
         } else {
             ui.label(
-                egui::RichText::new(format!(
+                egui::RichText::new(whole(format!(
                     "toward {} ({:.0}\u{b0}) at {}",
                     crate::geo::compass(p.heading_deg as f32),
                     p.heading_deg,
                     speed(p.speed_ms, view.metric_units)
-                ))
+                )))
                 .strong(),
             );
         }
         ui.weak(format!(
-            "\u{b7} cone \u{b1}{:.0}\u{b0}, {} wide at {} min",
-            p.heading_sd_deg,
-            crate::geo::fmt_distance(2.0 * p.half_width_km(p.minutes), view.metric_units, 1),
-            p.minutes
+            "{}, {}",
+            whole(format!("\u{b7} cone \u{b1}{:.0}\u{b0}", p.heading_sd_deg)),
+            whole(format!(
+                "{} wide at {} min",
+                crate::geo::fmt_distance(2.0 * p.half_width_km(p.minutes), view.metric_units, 1),
+                p.minutes
+            ))
         ))
         .on_hover_text(format!(
             "A persistence projection: its motion fitted to its last {} detections, the newest \
