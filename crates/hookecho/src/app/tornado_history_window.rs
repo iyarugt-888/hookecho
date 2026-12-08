@@ -982,16 +982,17 @@ fn charts_tab(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &m
         {
             state.zoom = Some(zoom_in(plot.axis, plot.view.playhead));
         }
-        if state.zoom.is_some() {
-            if ui.small_button("Zoom out").clicked() {
-                state.zoom = None;
-            }
-        } else if touch {
-            ui.weak("tap a chart to go to that scan");
-        } else {
-            ui.weak("drag across a chart to zoom in; double-click to zoom out");
+        if state.zoom.is_some() && ui.small_button("Zoom out").clicked() {
+            state.zoom = None;
         }
     });
+    // The hint on a line of its own, so a narrow window wraps it as a sentence rather than
+    // breaking it off after the checkboxes.
+    if touch(ui) {
+        ui.weak("Tap a chart to go to that scan.");
+    } else if state.zoom.is_none() {
+        ui.weak("Drag across a chart to zoom in; double-click to zoom out.");
+    }
     tier_strip(ui, plot, state, picks);
     ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new("CHARTS").small().strong().weak());
@@ -2000,8 +2001,9 @@ fn scatter(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &mut 
             v.weak_text_color(),
         );
     }
+    // Each axis's name inside the plot's corner, clear of the tick labels outside it.
     painter.text(
-        Pos2::new(rect.right(), outer.bottom() - 2.0),
+        Pos2::new(rect.right() - 4.0, rect.bottom() - 2.0),
         egui::Align2::RIGHT_BOTTOM,
         format!("{} {}", mx.short(), mx.unit(view.metric_units)),
         small.clone(),
