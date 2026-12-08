@@ -1209,7 +1209,7 @@ fn stat_cards(
             ..card(
                 "Trend",
                 match s.score_trend {
-                    Some(t) => format!("{trend} ({t:+.2}/10 min)"),
+                    Some(t) => format!("{trend} ({t:+.2}/10\u{a0}min)"),
                     None => trend.into(),
                 },
                 "The score's slope over its last four scans, per 10 minutes",
@@ -1282,6 +1282,9 @@ fn stat_cards(
     let cols = ((ui.available_width() + 10.0) / 172.0)
         .floor()
         .clamp(2.0, 6.0) as usize;
+    // Every card one width, what the row leaves each (less its margin): a long value ("↘
+    // weakening (-0.41/10 min)") wraps inside its card instead of widening its column alone.
+    let inner = ((ui.available_width() - 10.0 * (cols - 1) as f32) / cols as f32 - 16.0).max(146.0);
     egui::Grid::new(("tornado_stats", track.id))
         .num_columns(cols)
         .spacing([10.0, 6.0])
@@ -1292,14 +1295,15 @@ fn stat_cards(
                     .corner_radius(4)
                     .inner_margin(egui::Margin::symmetric(8, 5))
                     .show(ui, |ui| {
-                        ui.set_min_width(146.0);
+                        ui.set_min_width(inner);
+                        ui.set_max_width(inner);
                         ui.vertical(|ui| {
                             ui.label(egui::RichText::new(c.label).small().weak());
                             let mut value = egui::RichText::new(&c.value).strong();
                             if let Some(ink) = c.ink {
                                 value = value.color(ink);
                             }
-                            ui.label(value);
+                            ui.add(egui::Label::new(value).wrap());
                         });
                     })
                     .response;
