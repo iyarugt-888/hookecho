@@ -68,6 +68,45 @@ pub fn dismiss() {
     }
 }
 
+// The GPU running out of memory. wgpu's default answer to an error nothing captured is a panic,
+// and on a phone, whose GPU shares the system's memory, "Out of Memory" from an upload is the
+// memory pressure the trims answer, not a bug: so it is noted, and the next frame gives back
+// what can be rebuilt (see `take_gpu_oom`). Any other error still panics, with its report, unless
+// memory has already run out this run: a resource whose allocation failed is invalid, and each
+// use of it is an error of its own that would otherwise turn the recovery into a crash.
+
+#[cfg(not(target_arch = "wasm32"))]
+/// The GPU ran out of memory and nothing has given any back yet.
+static GPU_OOM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(not(target_arch = "wasm32"))]
+/// The GPU has run out of memory at some point in this run.
+static GPU_OOM_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(not(target_arch = "wasm32"))]
+/// The device's handler for an error nothing captured (`Device::on_uncaptured_error`).
+pub fn gpu_error(e: wgpu::Error) {
+    use std::sync::atomic::Ordering::Relaxed;
+    match e {
+        wgpu::Error::OutOfMemory { .. } => {
+            log::error!("wgpu: out of memory; trimming");
+            GPU_OOM_SEEN.store(true, Relaxed);
+            if !GPU_OOM.swap(true, Relaxed) {
+                note_memory_warning("GPU out of memory");
+            }
+        }
+        other if GPU_OOM_SEEN.load(Relaxed) => {
+            log::error!("wgpu error after running out of memory: {other}");
+        }
+        other => panic!("wgpu error: {other}"),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// Whether the GPU ran out of memory since this was last asked: the frame then trims.
+pub fn take_gpu_oom() -> bool {
+    GPU_OOM.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
 // An exit with no panic: Android stopping the app, nearly always for memory, leaves no report
 // above. So while the app is on screen it keeps a note of what it is showing, taken down when it
 // goes to the background or exits; a note still there at the next start is a death on screen.
@@ -148,6 +187,24 @@ fn unexplained_report(note: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Out of memory is noted and handed to the next frame once, not panicked on; and what
+    /// follows it (errors from the resources that failed to allocate) is only logged.
+    #[test]
+    fn the_gpu_running_out_of_memory_trims_instead_of_crashing() {
+        let oom = || wgpu::Error::OutOfMemory {
+            source: Box::new(std::io::Error::other("test")),
+        };
+        gpu_error(oom());
+        gpu_error(oom());
+        assert!(take_gpu_oom());
+        assert!(!take_gpu_oom(), "one trim per run of errors");
+        gpu_error(wgpu::Error::Validation {
+            source: Box::new(std::io::Error::other("test")),
+            description: "a buffer that failed to allocate".into(),
+        });
+        note_off_screen();
+    }
 
     #[test]
     fn an_exit_on_screen_says_what_was_showing() {

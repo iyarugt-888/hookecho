@@ -69,6 +69,11 @@ impl HookEchoApp {
                 .location()
                 .set_search(&format!("{search}{sep}relaunched"));
         });
+        // An uncaptured GPU error: out of memory trims instead of panicking (see `crash`).
+        #[cfg(not(target_arch = "wasm32"))]
+        render_state
+            .device
+            .on_uncaptured_error(std::sync::Arc::new(crate::crash::gpu_error));
         // The GPU's 2D texture-size cap: desktop/Adreno do 16384, but many mobile GPUs cap at
         // 4096. Field grids (MRMS rotation/AzShear reach 14000 px) are decimated to fit this.
         let max_texture_dim = render_state.device.limits().max_texture_dimension_2d;
