@@ -136,9 +136,14 @@ impl HookEchoApp {
         let mut tied_tds = vec![false; tds_hits.len()];
         for c in &circulations {
             for m in &c.members {
-                match m.evidence {
-                    wxdata::tornado_id::Evidence::Rotation(i) => tied_couplet[i] = true,
-                    wxdata::tornado_id::Evidence::Debris(i) => tied_tds[i] = true,
+                // Never by bare index: a held verdict's members were once into another volume's
+                // lists (see `detectors::retie`), and an index past the end panicked.
+                let slot = match m.evidence {
+                    wxdata::tornado_id::Evidence::Rotation(i) => tied_couplet.get_mut(i),
+                    wxdata::tornado_id::Evidence::Debris(i) => tied_tds.get_mut(i),
+                };
+                if let Some(t) = slot {
+                    *t = true;
                 }
             }
         }

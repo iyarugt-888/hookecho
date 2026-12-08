@@ -346,7 +346,15 @@ impl HookEchoApp {
                         let mut l = h.lineage.clone();
                         l.stand_in = Some(why);
                         if merged {
-                            (Vec::new(), h.circulations, l)
+                            (
+                                Vec::new(),
+                                retie(
+                                    h.circulations,
+                                    &couplets.iter().map(|c| (c.lon, c.lat)).collect::<Vec<_>>(),
+                                    &tds.iter().map(|d| (d.lon, d.lat)).collect::<Vec<_>>(),
+                                ),
+                                l,
+                            )
                         } else {
                             (h.ids, Vec::new(), l)
                         }
@@ -1298,6 +1306,41 @@ pub(crate) fn tornado_alert_decision(
     (fire, state)
 }
 
+/// A held verdict's circulations, their members re-pointed at this volume's own couplets and
+/// debris. A held verdict is often another volume's (the previous one, standing in while this
+/// one's is computed), and its members' indices are into that volume's lists: read against this
+/// one's they pointed at the wrong detection, or past the end, which panicked (an index out of
+/// bounds in `pane_detect`, on a phone, whose slow read makes the stand-in common). Each member
+/// keeps the detection of its kind at its own place (within about 10 m), or is dropped.
+pub(crate) fn retie(
+    mut circulations: Vec<wxdata::tornado_id::Circulation>,
+    couplets: &[(f64, f64)],
+    tds: &[(f64, f64)],
+) -> Vec<wxdata::tornado_id::Circulation> {
+    use wxdata::tornado_id::Evidence;
+    let same = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4;
+    for c in &mut circulations {
+        c.members.retain_mut(|m| {
+            let at = (m.lon, m.lat);
+            let found = match m.evidence {
+                Evidence::Rotation(_) => couplets
+                    .iter()
+                    .position(|&h| same(h, at))
+                    .map(Evidence::Rotation),
+                Evidence::Debris(_) => tds.iter().position(|&h| same(h, at)).map(Evidence::Debris),
+            };
+            match found {
+                Some(e) => {
+                    m.evidence = e;
+                    true
+                }
+                None => false,
+            }
+        });
+    }
+    circulations
+}
+
 #[cfg(test)]
 mod pass_lineage_corpus {
     /// The fused job on a real SAILS volume (Mayfield 2021, KPAH 03:23:49Z, the scientific
@@ -1515,5 +1558,51 @@ mod held_fused_tests {
                 assert_eq!(h.lineage.pipeline, Pipeline::Fused);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod retie_tests {
+    use super::retie;
+    use wxdata::tornado_id::{Circulation, Evidence, Member};
+
+    fn member(evidence: Evidence, lon: f64, lat: f64) -> Member {
+        Member {
+            evidence,
+            lon,
+            lat,
+            confidence: 0.5,
+            km: 0.0,
+        }
+    }
+
+    /// The crash report's case: a held verdict from a volume with more detections than this
+    /// one. Its members come back pointing into this volume's lists, or not at all.
+    #[test]
+    fn a_held_verdicts_members_point_into_this_volumes_lists() {
+        let couplets = [(-97.5, 35.2), (-97.4, 35.3)];
+        let tds = [(-97.4, 35.3)];
+        let held = vec![Circulation {
+            id: wxdata::tornado_id::TornadoId {
+                lon: -97.4,
+                lat: 35.3,
+                tier: wxdata::tornado_id::Tier::Possible,
+                score: 0.5,
+                terms: vec![],
+                vrot_ms: None,
+                min_cc: None,
+                reasons: vec![],
+            },
+            members: vec![
+                // Same place, another index: re-pointed.
+                member(Evidence::Rotation(7), -97.4, 35.3),
+                member(Evidence::Debris(7), -97.4, 35.3),
+                // Nothing here this volume: dropped.
+                member(Evidence::Rotation(3), -96.0, 36.0),
+            ],
+        }];
+        let got = retie(held, &couplets, &tds);
+        let e: Vec<Evidence> = got[0].members.iter().map(|m| m.evidence).collect();
+        assert_eq!(e, [Evidence::Rotation(1), Evidence::Debris(0)]);
     }
 }
