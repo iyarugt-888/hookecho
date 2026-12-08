@@ -6,6 +6,8 @@
 //! charts activity over time, filtered by radar, tier and age. A pick takes the map there and can
 //! open the history explorer on it.
 
+pub(crate) mod radar;
+
 use super::*;
 use crate::tornado_log::{self as tlog, Entry, Filter, Log, Tornado};
 use egui::{Color32, Pos2, Rect, RichText};
@@ -240,6 +242,8 @@ pub(crate) struct TornadoLog {
     ui: LogUi,
     /// The filtered verdicts grouped into tornadoes, kept until the log or the filter changes.
     grouped: Option<Grouped>,
+    /// The radar at a verdict, when asked for.
+    radar: radar::State,
 }
 
 #[cfg(test)]
@@ -303,6 +307,8 @@ enum Action {
     },
     Copy(String),
     Clear,
+    /// Show the radar at this verdict (see [`radar`]), or hide it.
+    Radar(Option<radar::Key>),
 }
 
 /// `localStorage` key holding the web build's log, as the desktop's file holds it.
@@ -470,6 +476,46 @@ impl HookEchoApp {
         }
     }
 
+    /// Take a finished radar picture, and start the one asked for (see [`radar`]): from the
+    /// decode cache, else the volume fetched (from disk, or the archive), made off the UI thread.
+    fn tornado_log_radar(&mut self, ctx: &egui::Context) {
+        self.tornado_log.radar.receive(ctx);
+        let Some(key) = self.tornado_log.radar.to_start() else {
+            if self.tornado_log.radar.pending.is_some() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            }
+            return;
+        };
+        let tables = radar::MOMENTS
+            .map(|m| crate::colormap::effective_table(&self.palettes, m, self.settings.theme));
+        let cached = self.scan_cache.peek(&key.volume).cloned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.tornado_log.radar.pending = Some((key.clone(), rx));
+        let repaint = ctx.clone();
+        self.spawner.spawn(async move {
+            let scan = match cached {
+                Some(scan) => Ok(scan),
+                None => wxdata::task::timeout(
+                    VOLUME_TIMEOUT,
+                    crate::volume::fetch(
+                        wxdata::level2::Identifier::new(key.volume.clone()),
+                        true,
+                        crate::paths::cache_dir(),
+                    ),
+                )
+                .await
+                .unwrap_or_else(Err)
+                .map(Arc::new),
+            };
+            let got = scan
+                .map(|scan| radar::render(&scan, key.lon, key.lat, &tables))
+                .map_err(|e| format!("the scan could not be loaded ({e})"));
+            let _ = tx.send(got);
+            repaint.request_repaint();
+        });
+        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+    }
+
     /// Save the log if it changed (at most every so often), and at exit with `now`.
     pub(crate) fn save_tornado_log(&mut self, now: bool) {
         self.tornado_log.save(now);
@@ -554,6 +600,7 @@ impl HookEchoApp {
     /// was asked of it done.
     pub(crate) fn tornado_log_contents(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         self.refresh_tornado_log_groups();
+        self.tornado_log_radar(ctx);
         let tz = self.active_tz();
         let metric = self.metric();
         let current = self.views[self.active].site.clone();
@@ -571,6 +618,7 @@ impl HookEchoApp {
             metric,
             current: current.as_deref(),
             tiles: Some(&self.vtiles),
+            radar: &tl.radar,
         };
         show(ui, &view, ui_state, &mut actions);
         for a in actions {
@@ -714,6 +762,10 @@ impl HookEchoApp {
                 }
             }
             Action::Copy(text) => ctx.copy_text(text),
+            Action::Radar(key) => {
+                self.tornado_log.radar.want = key;
+                self.tornado_log_radar(ctx);
+            }
             Action::Clear => {
                 let tl = &mut self.tornado_log;
                 tl.log().clear();
@@ -734,6 +786,8 @@ struct LogView<'a> {
     current: Option<&'a str>,
     /// The basemap's loaded tiles, for the roads and towns under the path map.
     tiles: Option<&'a crate::vector_tiles::VectorTileManager>,
+    /// The radar at a verdict, as far as it is made.
+    radar: &'a radar::State,
 }
 
 fn speed(ms: f32, metric: bool) -> String {
@@ -1212,6 +1266,7 @@ fn tornado_detail(
         score_strip(ui, view, &pts, actions);
         path_map(ui, view, &pts, actions);
     }
+    radar::section(ui, view.radar, &pts, view.tz, actions);
     log_events(ui, view, &pts, actions);
 }
 
@@ -2335,6 +2390,7 @@ pub(crate) mod tests {
             metric: false,
             current: Some("KTLX"),
             tiles: None,
+            radar: &radar::State::default(),
         };
         let t = &grouped.tornadoes[0];
         // How far the sheet's body has scrolled after a few frames, with or without a pick.
@@ -2450,6 +2506,7 @@ pub(crate) mod tests {
                             metric: k == 2,
                             current: Some("KTLX"),
                             tiles: None,
+                            radar: &radar::State::default(),
                         };
                         let input = egui::RawInput {
                             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(w, h))),
@@ -2494,6 +2551,7 @@ pub(crate) mod tests {
             metric: false,
             current: Some("KTLX"),
             tiles: Some(&tiles),
+            radar: &radar::State::default(),
         };
         let refs: Vec<&Entry> = log.entries.iter().collect();
         let long = tlog::tornadoes(&refs)
@@ -2509,6 +2567,7 @@ pub(crate) mod tests {
             metric: false,
             current: Some("KTLX"),
             tiles: None,
+            radar: &radar::State::default(),
         };
         gpu.save(&root.join("tornado-log-older.png"), 380, 200, |ui| {
             let mut actions = Vec::new();
@@ -2542,6 +2601,84 @@ pub(crate) mod tests {
                 ..Default::default()
             };
             gpu.save(&root.join(name), w, h, |ui| {
+                let mut actions = Vec::new();
+                egui::Frame::window(ui.style()).show(ui, |ui| {
+                    ui.set_width(w as f32 - 20.0);
+                    ui.set_height(h as f32 - 30.0);
+                    show(ui, &view, &mut state, &mut actions);
+                });
+            })
+            .unwrap();
+        }
+    }
+
+    /// The radar at a verdict, from the real Moore scan at 20:16Z, in the log's detail: on a
+    /// desktop and on a phone.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "gpu + archived KTLX volume: writes the log's radar view for review"]
+    fn gpu_tornado_log_radar() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-review");
+        std::fs::create_dir_all(&root).unwrap();
+        let gpu = crate::headless::ui::Snapshot::new().expect("GPU adapter for UI review");
+        let log = sample();
+        let now: DateTime<Utc> = "2013-05-20T22:00:00Z".parse().unwrap();
+        let grouped = Grouped::new(&log, LogUi::default().filter(now));
+        let refs: Vec<&Entry> = log.entries.iter().collect();
+        let long = tlog::tornadoes(&refs)
+            .into_iter()
+            .find(|t| t.verdicts.len() == 8)
+            .unwrap();
+        // Its fifth verdict, at 20:16Z, drawn at Moore's own place in the real scan.
+        let e = refs[long.verdicts[4]];
+        let key = radar::Key {
+            site: e.site.clone(),
+            volume: e.volume.clone(),
+            time: e.time,
+            lon: e.lon,
+            lat: e.lat,
+        };
+        let scan = crate::tornado_history::moore_scan("KTLX20130520_201643_V06");
+        let tables = radar::MOMENTS.map(|m| crate::colormap::default_table(m).clone());
+        let panels = radar::render(&scan, -97.51, 35.33, &tables);
+        for (name, w, h) in [
+            ("tornado-log-radar.png", 760, 1200),
+            ("tornado-log-phone-radar.png", 380, 1400),
+        ] {
+            let mut state = LogUi {
+                picked: Some((long.site.clone(), long.first)),
+                ..Default::default()
+            };
+            gpu.save(&root.join(name), w, h, |ui| {
+                let shown = panels
+                    .iter()
+                    .map(|p| {
+                        let image = egui::ColorImage::from_rgba_unmultiplied(
+                            [radar::PX, radar::PX],
+                            &p.rgba,
+                        );
+                        let tex = ui.ctx().load_texture(
+                            radar::title(p),
+                            image,
+                            egui::TextureOptions::NEAREST,
+                        );
+                        (p.clone(), tex)
+                    })
+                    .collect();
+                let radar_state = radar::State {
+                    want: Some(key.clone()),
+                    pending: None,
+                    shown: Some((key.clone(), Ok(shown))),
+                };
+                let view = LogView {
+                    log: &log,
+                    grouped: &grouped,
+                    tz: None,
+                    metric: false,
+                    current: Some("KTLX"),
+                    tiles: None,
+                    radar: &radar_state,
+                };
                 let mut actions = Vec::new();
                 egui::Frame::window(ui.style()).show(ui, |ui| {
                     ui.set_width(w as f32 - 20.0);

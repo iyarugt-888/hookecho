@@ -647,6 +647,14 @@ impl StableIds {
     }
 }
 
+/// One archived KTLX volume of the Moore case from `HOOKECHO_MOORE_DIR`, decoded.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn moore_scan(name: &str) -> level2::Scan {
+    let dir = std::env::var("HOOKECHO_MOORE_DIR").expect("HOOKECHO_MOORE_DIR");
+    let bytes = std::fs::read(std::path::Path::new(&dir).join(format!("{name}.gz"))).unwrap();
+    level2::decode_volume(bytes).unwrap()
+}
+
 /// The Moore tornado's tracks from the archived KTLX volumes in `HOOKECHO_MOORE_DIR`, for the
 /// tests and the window's visual review.
 #[cfg(all(test, not(target_arch = "wasm32")))]
