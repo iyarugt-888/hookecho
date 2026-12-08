@@ -1681,12 +1681,14 @@ fn chart(
             };
             ui.colored_label(
                 ink,
+                // "−22.2 kt/10 min", "−0.409/10 min" on a phone; "per 10 min lately" when wide.
                 whole(format!(
-                    "{arrow} {slope:+.d$} {unit} {}",
+                    "{arrow} {slope:+.d$}{}{unit}{}",
+                    if unit.is_empty() { "" } else { " " },
                     if narrow {
                         "/10 min"
                     } else {
-                        "per 10 min lately"
+                        " per 10 min lately"
                     },
                     d = metric.decimals() + 1
                 )),
