@@ -339,16 +339,26 @@ pub fn set_header_tabs(ctx: &egui::Context, tabs: Option<HeaderTabs>) {
     });
 }
 
+const GLYPH_ONLY: f32 = 32.0;
+
 /// A group's tab widths: every tab with its title if they all fit in `avail`; otherwise the front
-/// one keeps its title and the rest shrink to their glyph (the title moves to the hover).
+/// one keeps its title and the rest shrink to their glyph (the title moves to the hover). The
+/// front one gets no more than the glyphs leave it: a long title ("Tornado ID history · KTLX"
+/// among six tabs on a phone) ran the strip under the header's buttons.
 fn tab_widths(full: &[f32], front: usize, avail: f32) -> Vec<f32> {
-    const GLYPH_ONLY: f32 = 32.0;
     if full.iter().sum::<f32>() <= avail {
         return full.to_vec();
     }
+    let others = GLYPH_ONLY * full.len().saturating_sub(1) as f32;
     full.iter()
         .enumerate()
-        .map(|(i, w)| if i == front { *w } else { GLYPH_ONLY })
+        .map(|(i, w)| {
+            if i == front {
+                w.min(avail - others).max(GLYPH_ONLY)
+            } else {
+                GLYPH_ONLY
+            }
+        })
         .collect()
 }
 
@@ -435,7 +445,14 @@ pub fn window_header(
             let r = Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(*w, rect.height()));
             x += w;
             let front = i == group.front;
-            let name = if front && !touch { title } else { tab.title };
+            // A front tab squeezed below its full title says its short name instead (clipped to
+            // its own rect if even that is too long); only one squeezed to a glyph is compact.
+            let squeezed = front && *w < full[i];
+            let name = if front && !touch && !squeezed {
+                title
+            } else {
+                tab.title
+            };
             let resp = ui.interact(
                 r,
                 ui.id().with(("header_tab", tab.title)),
@@ -471,7 +488,12 @@ pub fn window_header(
             } else {
                 t.text_dim
             };
-            let compact = *w < full[i];
+            let compact = if front {
+                *w <= GLYPH_ONLY
+            } else {
+                *w < full[i]
+            };
+            let p = p.with_clip_rect(r.intersect(p.clip_rect()));
             if touch && !compact {
                 p.text(
                     r.center(),
@@ -1930,6 +1952,10 @@ mod tests {
             tab_widths(&[80.0, 90.0, 100.0], 1, 200.0),
             [32.0, 90.0, 32.0]
         );
+        // A front title too long for what the glyphs leave is held to that, never past `avail`.
+        let w = tab_widths(&[80.0, 80.0, 80.0, 80.0, 80.0, 220.0], 5, 330.0);
+        assert_eq!(w, [32.0, 32.0, 32.0, 32.0, 32.0, 170.0]);
+        assert!(w.iter().sum::<f32>() <= 330.0);
     }
 
     #[test]
