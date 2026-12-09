@@ -434,8 +434,9 @@ impl HookEchoApp {
             draw_radar = false;
             draw_observed = false;
         }
-        // A CAPPI pane shows its slice (painted over the map by `app/cappi_pane.rs`), not a tilt.
-        if self.views[idx].cappi.is_some() {
+        // A CAPPI or rain-rate pane shows its product (painted over the map by
+        // `app/cappi_pane.rs` / `app/rain_pane.rs`), not the tilt.
+        if self.views[idx].cappi.is_some() || self.views[idx].rain.is_some() {
             draw_radar = false;
             draw_observed = false;
         }

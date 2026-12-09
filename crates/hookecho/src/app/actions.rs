@@ -168,6 +168,8 @@ pub(crate) enum PaletteAction {
     ToggleRadarSwipe,
     /// Show a CAPPI in the active pane instead of the tilt, or go back to the tilt.
     TogglePaneCappi,
+    /// Show the shown tilt's rain rate in the active pane, or go back to the tilt.
+    TogglePaneRain,
     CycleBasemap,
     ToggleMute,
     /// Show/hide the docked timeline bar under the map (desktop).

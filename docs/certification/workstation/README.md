@@ -128,3 +128,36 @@ playback stops. At one frame per 10 s it lines up on every frame.
 | Android device | — | not run |
 
 ![linked replay](linked-replay.jpg)
+
+## Per-tilt rain rate
+
+**Workflow:** in a pane that holds a volume, command palette › *Rain rate in this pane*. The pane
+shows the rain rate of the tilt it is on, in place of the tilt. Pick the Z–R relation:
+- WSR-88D convective, Z = 300 R^1.4 (the default);
+- Marshall–Palmer, Z = 200 R^1.6;
+- Tropical, Z = 250 R^1.2.
+
+Reflectivity at or above 53 dBZ is held at 53 dBZ, the NWS precipitation default for hail.
+*R(KDP) in heavy rain* uses R = 44 |KDP|^0.822 where Z ≥ 40 dBZ and KDP ≥ 0.3 °/km. KDP comes
+from HookEcho's own ΦDP binning, and the label says so. A KDP clipped at the top of its encoding
+is not used.
+
+The label names the relation, the tilt, the volume, and the share of rain gates made by each
+rule. Under the pointer it gives the original dBZ (and KDP) beside the rate and the rule that
+made it. Dry gates are clear, range-folded gates are hatched, and the tilt's dBZ legend is
+hidden so it cannot be read against rates. The binned reflectivity is not modified.
+
+| Platform | Commit | Result |
+| --- | --- | --- |
+| Linux container, Mesa llvmpipe | this change | **passed**. In `gpu_pane_swap_moves_each_pane_with_its_content`, the Moore file pane's 0.5° tilt gives gates by rule (R(Z), capped, R(KDP), dry, folded, beyond): Z–R 6398 / 158 / 0 / 117316 / 1448 / 34680, with a maximum of 103.8 mm/h (the cap). With R(KDP): 5920 / 68 / 568, maximum 236 mm/h. At the strongest gate the pointer reads "67.4 dBZ → 103.8 mm/h by R(Z) held at the hail cap" (that gate's KDP is clipped, so R(KDP) is not used there). The reflectivity bytes are identical before and after, and the live sibling pane is unchanged |
+| Windows desktop | — | not run |
+| Browser/WASM | — | builds; not run in a browser |
+| Android device | — | not run |
+
+![rain rate pane](rain-rate-pane.jpg)
+
+Regression: `wxdata::rainrate::tests` (published values, hail cap, KDP thresholds, the clipped KDP,
+dry, folded and beyond-range kept apart, originals untouched).
+
+**Not yet validated against gauges.** The relations are the published ones. No comparison with
+rain gauges or Stage IV has been made, and the rates are for analysis, not hydrology.

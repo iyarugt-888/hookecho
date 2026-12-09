@@ -1088,6 +1088,9 @@ pub struct MapView {
     /// This pane shows a CAPPI instead of the tilt (`app/cappi_pane.rs`): its own altitude and
     /// datum, independent of every other pane and of the CAPPI window.
     pub cappi: Option<PaneCappi>,
+    /// The pane's per-tilt rain-rate product (`app::rain_pane`): the shown tilt's reflectivity
+    /// through a stated relation, painted in place of the tilt. The tilt itself is untouched.
+    pub rain: Option<wxdata::rainrate::Method>,
     pub show_legend: bool,
     pub loading: bool,
     pub last_poll: Option<Instant>,
@@ -1298,6 +1301,7 @@ impl MapView {
             basemap: crate::tiles::BasemapStyle::default(),
             show_radar: true,
             cappi: None,
+            rain: None,
             show_legend: true,
             loading: false,
             last_poll: None,

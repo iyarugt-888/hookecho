@@ -2012,6 +2012,16 @@ impl HookEchoApp {
             None,
         );
         push(
+            "Rain rate in this pane",
+            "Radar",
+            "Show the shown tilt's rain rate from a stated Z–R relation (optionally R(KDP) in heavy \
+             rain) instead of the tilt; the reflectivity is read beside it, unchanged (again: back \
+             to tilts)",
+            false,
+            PaletteAction::TogglePaneRain,
+            None,
+        );
+        push(
             "Reload",
             "Tools",
             "Fetch the latest data again",

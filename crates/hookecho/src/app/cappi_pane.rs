@@ -66,6 +66,7 @@ impl HookEchoApp {
     /// Turn the active pane's CAPPI on or off.
     pub(crate) fn toggle_pane_cappi(&mut self) {
         let v = &mut self.views[self.active];
+        v.rain = None;
         v.cappi = match v.cappi {
             Some(_) => None,
             None => Some(crate::view::PaneCappi::default()),
@@ -221,12 +222,13 @@ impl HookEchoApp {
         let before = c;
         let mut off = false;
         egui::Area::new(egui::Id::new(("pane-cappi", idx)))
+            .fade_in(false)
             .pivot(egui::Align2::LEFT_BOTTOM)
             .fixed_pos(prect.left_bottom() + egui::vec2(8.0, -28.0))
             .constrain_to(prect)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style())
-                    .fill(ui.visuals().extreme_bg_color)
+                    .fill(ui.visuals().extreme_bg_color.to_opaque())
                     .show(ui, |ui| {
                         ui.set_max_width((prect.width() - 24.0).clamp(220.0, 420.0));
                         ui.label(egui::RichText::new(label).strong());

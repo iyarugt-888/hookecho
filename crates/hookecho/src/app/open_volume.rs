@@ -1200,5 +1200,86 @@ mod acceptance {
         assert!(counts10 != counts && counts10[2] > 0, "{counts10:?}");
         app.apply_palette(PaletteAction::TogglePaneCappi, &ctx);
         assert!(app.views[1].cappi.is_none(), "back to tilts");
+
+        // Per-tilt rain rate in the file pane: a stated relation, the reflectivity untouched and
+        // read beside the rate, R(KDP) in heavy rain on request; the live pane keeps its tilt.
+        app.views[1].tilt = 0;
+        app.views[1].moment = Moment::Reflectivity;
+        let tilt = shoot("-rain-before", &mut app, false);
+        let refl = app.views[1]
+            .volume
+            .as_mut()
+            .unwrap()
+            .binned(Moment::Reflectivity, 0, false)
+            .unwrap()
+            .clone();
+        app.apply_palette(PaletteAction::TogglePaneRain, &ctx);
+        assert_eq!(app.views[1].rain, Some(wxdata::rainrate::Method::default()));
+        let rain = shoot("-rain-zr", &mut app, false);
+        let (counts, max) = app.pane_rain_built(1).expect("built");
+        let cap = wxdata::rainrate::ZR::Convective.rate(wxdata::rainrate::HAIL_CAP_DBZ);
+        assert!(
+            counts[0] > 0 && counts[1] > 0,
+            "R(Z) and capped gates: {counts:?}"
+        );
+        assert_eq!(counts[2], 0, "no R(KDP) until asked for");
+        assert!((max - cap).abs() < 0.01, "held at the cap: {max} vs {cap}");
+        assert!(
+            dist(mean(&rain, file_rect), mean(&tilt, file_rect)) > 1.0,
+            "the pane shows the rate, not the tilt"
+        );
+        assert!(app.views[0].rain.is_none() && app.pane_rain_built(0).is_none());
+        // The strongest low-level gate, read at the pointer: its original dBZ, then the rate.
+        let (mut best, mut at) = (0u8, (0usize, 0usize));
+        for az in 0..refl.az_bins {
+            for g in 0..refl.gate_count {
+                let km = refl.first_gate_km + g as f32 * refl.gate_interval_km;
+                let b = refl.data[az * refl.gate_count + g];
+                if (20.0..80.0).contains(&km) && b > best {
+                    (best, at) = (b, (az, g));
+                }
+            }
+        }
+        let az = (at.0 as f64 + 0.5) * 360.0 / refl.az_bins as f64;
+        let slant = (refl.first_gate_km + (at.1 as f32 + 0.5) * refl.gate_interval_km) as f64;
+        let ground = wxdata::xsection::ground_from_slant_km(slant, refl.elevation_deg as f64);
+        let pt = crate::geo::destination_point(
+            [refl.radar_lon as f64, refl.radar_lat as f64],
+            az,
+            ground,
+        );
+        let dbz = refl.value_min + (best - 2) as f32 / 253.0 * (refl.value_max - refl.value_min);
+        let line = app.pane_rain_at(1, pt[1], pt[0]).unwrap();
+        assert!(line.contains(&format!("{dbz:.1} dBZ")), "{line} / {dbz}");
+        assert!(dbz >= 53.0 && line.contains("hail cap"), "{line}");
+        // R(KDP) in heavy rain: the KDP derived from this tilt's ΦDP replaces the capped R(Z).
+        app.views[1].rain = Some(wxdata::rainrate::Method {
+            kdp: true,
+            ..Default::default()
+        });
+        shoot("-rain-kdp", &mut app, false);
+        let (counts_k, max_k) = app.pane_rain_built(1).unwrap();
+        assert!(counts_k[2] > 0, "R(KDP) gates: {counts_k:?}");
+        assert!(
+            counts_k[1] < counts[1],
+            "fewer capped gates: {counts_k:?} vs {counts:?}"
+        );
+        let line_k = app.pane_rain_at(1, pt[1], pt[0]).unwrap();
+        eprintln!(
+            "rain counts [R(Z), capped, R(KDP), dry, folded, beyond]: Z–R {counts:?} max {max:.1}, \
+             with KDP {counts_k:?} max {max_k:.1}; {line} | {line_k}"
+        );
+        // The original reflectivity is exactly what it was.
+        let after = app.views[1]
+            .volume
+            .as_mut()
+            .unwrap()
+            .binned(Moment::Reflectivity, 0, false)
+            .unwrap()
+            .data
+            .clone();
+        assert_eq!(after, refl.data, "the tilt is untouched");
+        app.apply_palette(PaletteAction::TogglePaneRain, &ctx);
+        assert!(app.views[1].rain.is_none(), "back to tilts");
     }
 }
