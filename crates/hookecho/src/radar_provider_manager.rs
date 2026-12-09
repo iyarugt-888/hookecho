@@ -196,10 +196,9 @@ impl SiteProviders {
         relay_url: Option<String>,
         base: Arc<Scan>,
     ) -> Self {
-        let mut providers: Vec<Arc<dyn Level2LiveProvider + Send + Sync>> =
-            vec![Arc::new(UnidataLevel2Provider)];
+        let mut providers = vec![make_provider(SelectedTier::Primary, None)];
         if let Some(url) = &relay_url {
-            providers.push(Arc::new(HookEchoRelayLevel2Provider::new(url.clone())));
+            providers.push(make_provider(SelectedTier::Backup, Some(url)));
         }
         let active_flag = Arc::new(AtomicBool::new(true));
         let active: Arc<dyn Fn() -> bool + Send + Sync> = {
@@ -369,7 +368,7 @@ impl SiteProviders {
     /// periodically (once per frame is plenty — it's a couple of `HashMap` lookups and pure
     /// arithmetic, no I/O). A no-op while a manual override is set.
     pub fn tick(&mut self) -> Option<Transition> {
-        self.tick_at(Utc::now(), self.started_at.elapsed())
+        self.tick_at(source_now(), self.started_at.elapsed())
     }
 
     /// Production decision seam with explicit source-age and monotonic startup clocks.
@@ -472,13 +471,7 @@ impl SiteProviders {
     /// thin struct/string clone), so callers ask again each time they actually need to subscribe
     /// rather than holding one across a tier change.
     pub fn provider(&self) -> Arc<dyn Level2LiveProvider + Send + Sync> {
-        match self.selected_tier() {
-            SelectedTier::Primary => Arc::new(UnidataLevel2Provider),
-            SelectedTier::Backup => Arc::new(HookEchoRelayLevel2Provider::new(
-                self.relay_url.clone().unwrap_or_default(),
-            )),
-            SelectedTier::Degraded => Arc::new(NoaaTgftpLevel2Provider::new()),
-        }
+        make_provider(self.selected_tier(), self.relay_url.as_deref())
     }
 
     pub fn snapshot(&self) -> FailoverSnapshot {
@@ -520,6 +513,46 @@ impl SiteProviders {
             last_transition: None,
         }
     }
+}
+
+/// The provider for `tier`. Tests in their own process may substitute every tier at once
+/// ([`test_seam`]); nothing else can.
+fn make_provider(
+    tier: SelectedTier,
+    relay_url: Option<&str>,
+) -> Arc<dyn Level2LiveProvider + Send + Sync> {
+    #[cfg(test)]
+    if let Some(make) = test_seam::FACTORY.lock().unwrap().clone() {
+        return make(tier);
+    }
+    match tier {
+        SelectedTier::Primary => Arc::new(UnidataLevel2Provider),
+        SelectedTier::Backup => Arc::new(HookEchoRelayLevel2Provider::new(
+            relay_url.unwrap_or_default().to_string(),
+        )),
+        SelectedTier::Degraded => Arc::new(NoaaTgftpLevel2Provider::new()),
+    }
+}
+
+/// The wall clock source freshness is judged against: now, except in a test that replays
+/// archived volumes and sets the clock they were live at.
+fn source_now() -> DateTime<Utc> {
+    #[cfg(test)]
+    if let Some(now) = *test_seam::NOW.lock().unwrap() {
+        return now;
+    }
+    Utc::now()
+}
+
+/// Process-wide substitutions for a running-app failover test (`live_failover_tests`). Only
+/// that test, run alone in its own process, sets them.
+#[cfg(test)]
+pub(crate) mod test_seam {
+    use super::*;
+    pub(crate) type Factory =
+        Arc<dyn Fn(SelectedTier) -> Arc<dyn Level2LiveProvider + Send + Sync> + Send + Sync>;
+    pub(crate) static FACTORY: std::sync::Mutex<Option<Factory>> = std::sync::Mutex::new(None);
+    pub(crate) static NOW: std::sync::Mutex<Option<DateTime<Utc>>> = std::sync::Mutex::new(None);
 }
 
 impl Drop for SiteProviders {

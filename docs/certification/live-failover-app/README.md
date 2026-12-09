@@ -1,0 +1,64 @@
+# Running-app failover, recovery and archive hold — Linux
+
+Test: `app::data_poll::live_failover_tests::app_primary_cut_mid_volume_falls_back_recovers_and_respects_archive`
+(ignored; run alone in its own process). Platform: Linux container, llvmpipe (Vulkan, CPU),
+debug build. Recorded at the commit that adds this file. Windows, browser/WASM and physical
+Android were not run.
+
+```
+HOOKECHO_APP_FAULT_CONTROL=1 HOOKECHO_MOORE_DIR=<dir with KTLX20130520_*_V06.gz> \
+HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 \
+NO_PROXY=127.0.0.1 \
+cargo test -p hookecho --lib app_primary_cut_mid_volume -- --include-ignored
+```
+
+## What is real and what is scripted
+
+| Part | Here |
+| --- | --- |
+| App constructor, frame-time `manage_stream_at` → `sync_radar_providers` → `spawn_stream`, message channel, `LiveScan`, GPU upload | real |
+| Dual-feed health monitor, failover manager, arbiter, delivery-failure accounting | real |
+| Completed-volume fallback | real `NoaaTgftpLevel2Provider`: HTTP `dir.list` and volume fetch from a loopback mirror, Archive II decode, end-of-scan admission |
+| Data | three consecutive real KTLX volumes, 20 May 2013 (20:03:56, 20:08:11, 20:12:29 UTC) |
+| Primary chunk feed | **scripted**: the `nexrad-data` S3 client cannot be pointed at a loopback server. It publishes the real volumes sweep by sweep, through the same merge the live stream uses, and fails every subscription while cut |
+| Source clock | **set** to the hour the volumes were live (`radar_provider_manager::test_seam::NOW`) |
+| Monotonic clock for retries | the test advances it 5 s per pass while cut, to skip the 60 s retry wait |
+
+The real NOAA TGFTP host was not reachable from the build container, so a live independent
+upstream was not observed. An earlier record ([live-fallback](../live-fallback/README.md)) fetched
+from it on Windows.
+
+## Sequence and result
+
+| Step | Observed |
+| --- | --- |
+| 1. Primary publishes N+1, sweeps 1–4 | pane 0 shows `…200811_V06-04`, revision 4, provider Unidata |
+| 2. Primary cut mid-volume | three lost subscriptions (`delivery_failures [3,0,0]`), reason "transport error"; 131 s on the app's clock, 1.0 s real; source mode "completed volumes only" |
+| Fallback offers only N (older) | refused; pane stays on N+1 sweep 4, revision unchanged |
+| Mirror lists N+1 complete | TGFTP delivers all 17 sweeps of N+1 |
+| 3. Primary returns with N+2 | arbiter returns to the primary after advancing observations, reason "preferred source recovered", 3.4 s real; progressive radials again |
+| 4. Analyst selects archive N on pane 0 | two more primary sweeps arrive; pane stays on N, revision unchanged, frame hash identical |
+| Sibling pane held on N throughout | frame hash identical at start and end |
+
+![Frames](failover-frames.jpg)
+
+## Latency, kept apart
+
+Per accepted progressive revision (µs from the scripted primary's receipt mark). The fallback
+revision has no transport receipt, so it has no rows; it is not given a zero.
+
+| Revision | → accept | → queue writes | → GPU completion callback |
+| --- | --- | --- | --- |
+| N+1 sweep 1 | 96 684 | 127 539 | 135 345 |
+| N+1 sweep 2 | 69 161 | 94 599 | 98 869 |
+| N+1 sweep 3 | 86 989 | 100 824 | 105 143 |
+| N+1 sweep 4 | 120 300 | 136 339 | 141 422 |
+| N+2 sweep 3 | 254 640 | 277 413 | 283 586 |
+
+- Receipt → accept includes the test's 40 ms pump cadence, not the app's frame loop.
+- The GPU callback is registered on the pane's next repaint, which the test issues straight away
+  as the app does; a later registration is recorded as "too late", never as a time.
+- **Visible presentation is not observed**: no window, compositor or display. Each row carries
+  "no compositor or external display observer attached". L4 (presentation distributions) stays open.
+
+Raw record: [`observations.json`](observations.json).

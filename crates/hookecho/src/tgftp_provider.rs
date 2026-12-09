@@ -81,6 +81,19 @@ impl NoaaTgftpLevel2Provider {
         }
     }
 
+    /// A loopback mirror polled every `poll_interval`, for the running-app failover test.
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        base_url: impl Into<String>,
+        poll_interval: std::time::Duration,
+    ) -> Self {
+        Self {
+            base_url: base_url.into(),
+            poll_interval,
+            ..Self::new()
+        }
+    }
+
     #[cfg(test)]
     fn with_base_url(base_url: impl Into<String>) -> Self {
         Self {

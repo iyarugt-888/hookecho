@@ -7,6 +7,10 @@ use super::*;
 #[path = "delivery_fault_tests.rs"]
 mod delivery_fault_tests;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "live_failover_tests.rs"]
+mod live_failover_tests;
+
 impl HookEchoApp {
     pub(crate) fn poll_messages(&mut self) {
         self.drain_feed_errors();

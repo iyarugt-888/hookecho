@@ -21,7 +21,8 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | 978cd1c9 | Per-tilt rain rate as a pane product | Item 4 below |
 | 90adedd7 | Attenuation correction as a pane product | Item 4 below |
 | ebf44014 | Dual-PRF velocity correction as a pane product; pane products share one module | Item 4 below |
-| this change | JTWC warnings in the tropical tools; MRMS precipitation type on all five domains; Nadocast audit | Item 4 below |
+| e13471b5 | JTWC warnings in the tropical tools; MRMS precipitation type on all five domains; Nadocast audit | Item 4 below |
+| this change | Running-app failover, recovery, archive hold and receipt→GPU record | Item 5 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
@@ -85,14 +86,14 @@ Status: **first import-to-export slice complete on the Linux container**; platfo
 
 ## 5. Live reliability as a release gate
 
-Carried from [live radar](live-radar/README.md) L2–L4; nothing new was implemented in this change.
+Carried from [live radar](live-radar/README.md) L2–L4. Running-app record: [live-failover-app](../docs/certification/live-failover-app/README.md).
 
 | Part | Class | Notes |
 | --- | --- | --- |
 | Configurable Level II polling | backlog | only where it fills a verified provider gap |
-| Primary-feed interruption mid-volume, independent fallback and recovery | runtime proof | L2 |
-| Late data cannot overwrite an archive selection | runtime proof | `Timeline::accepts_fetched_volume` and `LiveScan::accept_volume` guard it; a file pane never follows, so no live poll targets it |
-| Receipt→GPU and visible-presentation latency, separately | runtime proof | L3/L4; presentation is not observed anywhere yet |
+| Primary-feed interruption mid-volume, independent fallback and recovery | **proven in the running app (Linux), scripted primary** | Real app loop, monitor, arbiter and TGFTP adapter over loopback HTTP with real KTLX volumes: cut after sweep 4 → three lost subscriptions → completed-volume fallback; an older fallback volume is refused; N+1 delivered complete; primary returns with N+2 ("preferred source recovered"). The primary chunk feed and source clock are scripted, and real TGFTP was unreachable from here, so a live independent upstream is still open (L2) |
+| Late data cannot overwrite an archive selection | **proven in the running app (Linux)** | After recovery the analyst selects archive N; two more primary sweeps arrive and the pane keeps N with an identical frame hash; the sibling pane is unchanged throughout. The delivery-fault control (intake-before-retirement race) also passes on Linux |
+| Receipt→GPU and visible-presentation latency, separately | **receipt→GPU observed (Linux, CPU renderer); presentation open** | Five revisions with receipt→accept, →queue writes and →GPU completion callback (98–284 ms, debug build, llvmpipe). Presentation has no observer here and stays null with its reason (L4) |
 
 ## Platform extensions (asked for alongside the goal)
 

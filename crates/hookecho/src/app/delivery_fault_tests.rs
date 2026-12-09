@@ -3,7 +3,7 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
-const SIZE: u32 = 512;
+pub(super) const SIZE: u32 = 512;
 const SITE: &str = "KFTG";
 const NAME: &str = "KFTG20170508_203405_V06";
 
@@ -80,7 +80,7 @@ fn send(app: &HookEchoApp, view: usize, generation: u64, name: &str, scan: Arc<S
         .unwrap();
 }
 
-fn frame(
+pub(super) fn frame(
     app: &mut HookEchoApp,
     state: &eframe::egui_wgpu::RenderState,
     scan: &Scan,
