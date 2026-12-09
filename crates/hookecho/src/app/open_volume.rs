@@ -172,7 +172,7 @@ impl HookEchoApp {
         let outcomes = job.outcomes();
         let opened = outcomes
             .iter()
-            .filter(|o| matches!(o, ov::Outcome::Opened { .. }))
+            .filter(|o| matches!(o, ov::Outcome::Opened { .. } | ov::Outcome::Rhi { .. }))
             .count();
         let failed = outcomes.len() - opened;
         if let Some(site) = job.primary() {
@@ -389,7 +389,7 @@ fn job_ui(ui: &mut egui::Ui, job: &ov::Job, active: Option<&str>, show: &mut Opt
     let outcomes = job.outcomes();
     let opened = outcomes
         .iter()
-        .filter(|o| matches!(o, ov::Outcome::Opened { .. }))
+        .filter(|o| matches!(o, ov::Outcome::Opened { .. } | ov::Outcome::Rhi { .. }))
         .count();
     ui.strong(format!("{opened} of {} file(s) opened", outcomes.len()));
     for o in &outcomes {
@@ -403,6 +403,14 @@ fn job_ui(ui: &mut egui::Ui, job: &ov::Job, active: Option<&str>, show: &mut Opt
             }
             ov::Outcome::Duplicate { file, of } => {
                 ui.weak(format!("Skipped: {file} — the same volume as {of}"));
+            }
+            ov::Outcome::Rhi { file, sweeps } => {
+                ui.horizontal(|ui| {
+                    ui.label(format!("Native RHI: {file} — {sweeps} sweep(s)"));
+                    if ui.small_button("Show").clicked() {
+                        ov::request_rhi(file);
+                    }
+                });
             }
             ov::Outcome::NotRead { file } => {
                 ui.weak(format!("Not read: {file} — the import was cancelled"));
@@ -559,6 +567,122 @@ fn source_ui(ui: &mut egui::Ui, frame: &ov::LocalFrame) {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod acceptance {
     use super::*;
+
+    /// Native RHI through the whole app on a GPU: two real RHI files (Py-ART's CF/Radial and
+    /// SIGMET examples) are dropped on the window. Neither has a plan view; both open as RHI,
+    /// the first view opens by itself, and the second is opened from the import report.
+    /// Renders `target/ui-review/native-rhi-*.png`.
+    #[test]
+    #[ignore = "GPU + isolated app storage: run in its own process"]
+    fn gpu_native_rhi_drop_opens_its_view() {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
+        let out = repo.join("target/ui-review");
+        let storage = repo.join(format!("target/native-rhi/{}", std::process::id()));
+        std::fs::create_dir_all(&storage).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        crate::paths::set_base(storage.clone());
+        let config = crate::paths::config_dir().unwrap();
+        std::fs::create_dir_all(&config).unwrap();
+        let settings = crate::settings::Settings {
+            default_site: "KTLX".into(),
+            setup_done: true,
+            scan_chime: false,
+            overlays_on: Some(Vec::new()),
+            whats_new_seen: crate::ui::help_hub::newest_release()
+                .map(crate::ui::whats_new::key)
+                .unwrap_or_default(),
+            ..Default::default()
+        };
+        std::fs::write(
+            config.join("settings.json"),
+            serde_json::to_vec(&settings).unwrap(),
+        )
+        .unwrap();
+        let data = repo.join("crates/wxdata/tests/data/pyart");
+        let drops = [
+            data.join("example_cfradial_rhi.nc"),
+            data.join("example_sigmet_rhi.sigmet"),
+        ];
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (device, queue, adapter) = crate::headless::init_gpu(&rt).unwrap();
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let renderer = eframe::egui_wgpu::Renderer::new(
+            &device,
+            format,
+            eframe::egui_wgpu::RendererOptions::PREDICTABLE,
+        );
+        let state = eframe::egui_wgpu::RenderState {
+            available_adapters: vec![adapter.clone()],
+            adapter,
+            device,
+            queue,
+            target_format: format,
+            renderer: std::sync::Arc::new(egui::mutex::RwLock::new(renderer)),
+            surface_config: eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY,
+        };
+        let mut cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        cc.wgpu_render_state = Some(state.clone());
+        let mut app = HookEchoApp::new(&cc);
+        let mut frame = eframe::Frame::_new_kittest();
+        let size = (1500, 900);
+        let mut shoot = |label: &str, app: &mut HookEchoApp, drop: bool| {
+            let path = out.join(format!("native-rhi{label}.png"));
+            let mut first = drop;
+            crate::headless::ui::save_with_state(&state, &path, size, 4, |ui| {
+                if std::mem::take(&mut first) {
+                    ui.ctx().input_mut(|i| {
+                        i.raw.dropped_files = drops
+                            .iter()
+                            .map(|p| egui::DroppedFile {
+                                path: Some(p.clone()),
+                                ..Default::default()
+                            })
+                            .collect()
+                    });
+                }
+                eframe::App::ui(app, ui, &mut frame)
+            })
+            .unwrap();
+            path
+        };
+        shoot("-dropped", &mut app, true);
+        let t0 = std::time::Instant::now();
+        while app.rhi_view.is_none() {
+            assert!(t0.elapsed().as_secs() < 60, "the RHI view never opened");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            shoot("-loading", &mut app, false);
+        }
+        let outcomes = ov::job().unwrap().outcomes();
+        let rhi: Vec<_> = outcomes
+            .iter()
+            .filter_map(|o| match o {
+                ov::Outcome::Rhi { file, sweeps } => Some((file.clone(), *sweeps)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rhi.len(), 2, "{outcomes:#?}");
+        let v = app.rhi_view.as_ref().unwrap();
+        assert_eq!(v.file, "example_cfradial_rhi.nc");
+        assert_eq!(v.opened.record.format, wxdata::radar_file::Format::CfRadial);
+        // No pane was taken over: the live pane is still following.
+        assert!(app.views[app.active].timeline.following);
+        shoot("-cfradial", &mut app, false);
+        let path = shoot("-cfradial", &mut app, false);
+        assert!(app.rhi_view.as_ref().is_some_and(|v| v.has_panel()));
+        println!("{}", path.display());
+
+        // The second file, from the import report.
+        ov::request_rhi("example_sigmet_rhi.sigmet");
+        shoot("-sigmet", &mut app, false);
+        let path = shoot("-sigmet", &mut app, false);
+        let v = app.rhi_view.as_ref().unwrap();
+        assert_eq!(v.opened.record.format, wxdata::radar_file::Format::Sigmet);
+        assert!(v.has_panel());
+        println!("{}", path.display());
+    }
 
     /// Open Radar Volume, first acceptance demo, through the whole app on a GPU: two real KTLX
     /// Level II volumes of the Moore case and one corrupt file are *dropped* on the window (out

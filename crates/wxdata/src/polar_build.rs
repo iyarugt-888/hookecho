@@ -433,6 +433,10 @@ pub struct Decoded {
     pub notes: Vec<String>,
 }
 
+/// The start of [`assemble`]'s refusal for a file with no plan-position sweep, so a caller can
+/// offer the file's native RHI view instead.
+pub const NO_PLAN_POSITION: &str = "no plan-position sweep to draw";
+
 /// Pack a volume's plan-position sweeps into a [`Scan`]. A sweep that is an RHI or a stare is
 /// recorded and named in the notes but not drawn; a file with no plan-position sweep at all is
 /// refused with the reason, because nothing here can show it yet.
@@ -496,8 +500,8 @@ pub fn assemble(mut v: Volume) -> anyhow::Result<Decoded> {
     }
     if sweeps.is_empty() {
         anyhow::bail!(
-            "no plan-position sweep to draw: {}. HookEcho's views are plan-position (PPI) today; \
-             a native RHI or vertically pointing view is not built yet",
+            "{NO_PLAN_POSITION}: {}. The map, timeline and volume views are plan-position (PPI); \
+             an RHI sweep opens in the native RHI view, a vertically pointing one is not drawn yet",
             if skipped.is_empty() {
                 "the file holds no sweeps".to_string()
             } else {

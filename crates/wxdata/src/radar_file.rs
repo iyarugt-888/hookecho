@@ -174,6 +174,91 @@ pub fn open(bytes: Vec<u8>, file_name: &str) -> anyhow::Result<Opened> {
     }
 }
 
+/// A file's native RHI sweeps beside what the file said.
+#[derive(Debug, Clone)]
+pub struct OpenedRhi {
+    pub record: SourceRecord,
+    pub sweeps: Vec<crate::rhi::RhiSweep>,
+}
+
+/// The RHI sweeps of a CF/Radial, SIGMET/IRIS or UF file, as measured. Refused, with the reason,
+/// for a file that holds none or for a format whose readers here are plan-position only
+/// (Level II and ODIM).
+pub fn open_rhi(bytes: Vec<u8>, file_name: &str) -> anyhow::Result<OpenedRhi> {
+    let size = bytes.len() as u64;
+    let format = sniff(&bytes[..bytes.len().min(4096)])
+        .ok_or_else(|| anyhow::anyhow!("not a radar file this build reads"))?;
+    let (format, volume) = match format {
+        Format::CfRadial => (Format::CfRadial, cfradial_volume(bytes)?),
+        Format::OdimH5 if !is_odim(&bytes) => (Format::CfRadial, cfradial_volume(bytes)?),
+        Format::Uf => (
+            Format::Uf,
+            crate::uf::read(&bytes).map_err(|e| anyhow::anyhow!("UF: {e}"))?,
+        ),
+        Format::Sigmet => (
+            Format::Sigmet,
+            crate::sigmet::read(&bytes).map_err(|e| anyhow::anyhow!("SIGMET: {e:#}"))?,
+        ),
+        Format::NexradLevel2 | Format::OdimH5 => anyhow::bail!(
+            "{}: RHI sweeps are read from CF/Radial, SIGMET/IRIS and UF files",
+            format.label()
+        ),
+    };
+    let records: Vec<SweepRecord> = volume
+        .sweeps
+        .iter()
+        .map(crate::polar_build::record)
+        .collect();
+    let sweeps: Vec<crate::rhi::RhiSweep> = volume
+        .sweeps
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| crate::polar_build::sweep_kind(s) == crate::polar_build::Kind::Rhi)
+        .map(|(i, s)| crate::rhi::RhiSweep {
+            number: i + 1,
+            fixed_azimuth_deg: s.fixed_angle,
+            sweep: s.clone(),
+        })
+        .collect();
+    if sweeps.is_empty() {
+        anyhow::bail!("{}: the file holds no RHI sweep", format.label());
+    }
+    let code = crate::polar_build::site_code(&volume.source_id);
+    let mut notes = volume.notes;
+    notes.push(format!(
+        "{} RHI sweep(s) shown as measured: each panel cell reads the nearest ray within half          the ray spacing and the gate under it; nothing is interpolated or re-packed.",
+        sweeps.len()
+    ));
+    Ok(OpenedRhi {
+        record: SourceRecord {
+            format,
+            file_name: file_name.to_string(),
+            size_bytes: size,
+            site_code: String::from_utf8_lossy(&code).to_string(),
+            source_id: volume.source_id,
+            lat: volume.lat,
+            lon: volume.lon,
+            height_m: volume.height_m,
+            time: volume.time,
+            end: records.iter().filter_map(|r| r.end).max(),
+            object: volume.object,
+            sweeps: records,
+            attributes: volume.attributes,
+            missing: volume.missing,
+            notes,
+        },
+        sweeps,
+    })
+}
+
+fn cfradial_volume(bytes: Vec<u8>) -> anyhow::Result<crate::polar_build::Volume> {
+    let nc = crate::ncread::Nc::open(bytes).map_err(|e| anyhow::anyhow!("NetCDF: {e}"))?;
+    if !crate::cfradial_read::is_cfradial(&nc) {
+        anyhow::bail!("a NetCDF file, but not CF/Radial");
+    }
+    crate::cfradial_read::read(&nc).map_err(|e| anyhow::anyhow!("CF/Radial: {e}"))
+}
+
 /// An HDF5 file is ODIM unless its root says CF/Radial (or its layout does).
 fn is_odim(bytes: &[u8]) -> bool {
     let Ok(f) = hdf5lite::File::open(bytes.to_vec()) else {
@@ -779,6 +864,77 @@ mod tests {
         .expect("an RHI-only file has nothing to draw in plan view")
         .to_string();
         assert!(e.contains("RHI") && e.contains("plan-position"), "{e}");
+    }
+
+    #[test]
+    fn a_cfradial_rhi_opens_as_native_rhi_sweeps() {
+        let o = open_rhi(
+            read("tests/data/pyart/example_cfradial_rhi.nc"),
+            "example_cfradial_rhi.nc",
+        )
+        .unwrap();
+        assert_eq!(o.record.format, Format::CfRadial);
+        assert!(!o.sweeps.is_empty());
+        for s in &o.sweeps {
+            let (lo, hi) = s.elevation_span();
+            println!(
+                "sweep {} az {:.1} (fixed {:.1}) el {lo:.1}–{hi:.1} rays {} gates {} gate {} m fields {:?}",
+                s.number,
+                s.azimuth_deg(),
+                s.fixed_azimuth_deg,
+                s.rays().len(),
+                s.sweep.gates,
+                s.sweep.gate_m,
+                s.field_names()
+            );
+            assert!(hi - lo >= 5.0, "an RHI tilts");
+            assert!((s.max_range_km() - 39.6).abs() < 1e-6);
+            assert!((s.fixed_azimuth_deg - 37.3).abs() < 0.1);
+            assert!(s.crosses_zenith(), "this file scans horizon to horizon");
+            let cs = s.section(0, 200, 100, s.max_range_km(), 12.0).unwrap();
+            assert!(cs.dbz.iter().any(Option::is_some));
+        }
+        assert!(o.record.notes.iter().any(|n| n.contains("nearest ray")));
+        // Level II and ODIM are plan-position only here.
+        assert!(open_rhi(b"AR2V0006.".to_vec(), "x").is_err());
+    }
+
+    #[test]
+    fn a_sigmet_rhi_opens_as_native_rhi_sweeps() {
+        let o = open_rhi(
+            read("tests/data/pyart/example_sigmet_rhi.sigmet"),
+            "rhi.sigmet",
+        )
+        .unwrap();
+        assert_eq!(o.record.format, Format::Sigmet);
+        for s in &o.sweeps {
+            let (lo, hi) = s.elevation_span();
+            println!(
+                "sigmet sweep {} az {:.1} el {lo:.1}–{hi:.1} rays {} gates {} fields {:?}",
+                s.number,
+                s.azimuth_deg(),
+                s.rays().len(),
+                s.sweep.gates,
+                s.field_names()
+            );
+            assert!(hi - lo >= 5.0);
+            assert!(
+                (s.azimuth_deg() - 37.3).abs() < 0.5,
+                "same radar azimuth as the CF/Radial example"
+            );
+            // Py-ART's example carries 0 dBZ in every gate: read as values, not as missing.
+            let v = &s.sweep.fields[0].values;
+            assert_eq!(v.len(), 20 * 25);
+            assert!(v.iter().all(|x| *x == 0.0));
+        }
+        // A PPI file has no RHI sweep and says so.
+        let e = open_rhi(
+            read("tests/data/pyart/example_sigmet_ppi.sigmet"),
+            "ppi.sigmet",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("no RHI sweep"), "{e}");
     }
 
     #[test]

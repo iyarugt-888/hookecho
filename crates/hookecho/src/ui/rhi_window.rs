@@ -1,0 +1,302 @@
+//! Native RHI view: a range–height panel of one RHI sweep from a file, as measured.
+//!
+//! The plan-position views cannot show an RHI, and a section rebuilt from PPI tilts is a
+//! different thing. This panel reads the file's own rays: each cell is the nearest measured ray
+//! (within half the ray spacing) and the gate under it ([`wxdata::rhi::RhiSweep::section`]), the
+//! hover names that native gate, and the source page beside it says what the file said.
+
+use std::sync::Arc;
+use wxdata::level2::Moment;
+use wxdata::radar_file::OpenedRhi;
+
+/// One file's RHI view: which sweep and field, and the panel's height.
+pub struct RhiView {
+    pub file: String,
+    pub opened: Arc<OpenedRhi>,
+    pub sweep: usize,
+    pub field: usize,
+    pub top_km: f32,
+    /// Frames left to bring the page to the front: the import page raises itself when files
+    /// are dropped, in the same frame this view first opens, so one try is not enough.
+    pub raise: u8,
+    tex: Option<((usize, usize, u32), egui::TextureHandle)>,
+}
+
+impl RhiView {
+    pub fn new(file: String, opened: Arc<OpenedRhi>) -> Self {
+        let top_km = default_top(&opened);
+        RhiView {
+            file,
+            opened,
+            sweep: 0,
+            field: 0,
+            top_km,
+            raise: 3,
+            tex: None,
+        }
+    }
+
+    /// Whether a panel has been drawn for the current choice.
+    pub fn has_panel(&self) -> bool {
+        self.tex.is_some()
+    }
+}
+
+/// A panel top that shows the first sweep: its reach (a zenith-crossing RHI rises as far as it
+/// reaches), at most 12 km.
+fn default_top(o: &OpenedRhi) -> f32 {
+    o.sweeps
+        .first()
+        .map_or(12.0, |s| (s.max_range_km() as f32).clamp(0.5, 12.0))
+}
+
+/// The colour scale for a field the polar reader put in model slot `slot`.
+pub fn slot_moment(slot: usize) -> Moment {
+    match slot {
+        1 => Moment::Velocity,
+        2 => Moment::SpectrumWidth,
+        3 => Moment::DifferentialReflectivity,
+        4 => Moment::DifferentialPhase,
+        5 => Moment::CorrelationCoefficient,
+        _ => Moment::Reflectivity,
+    }
+}
+
+const TITLE: &str = "Native RHI";
+const COLS: usize = 480;
+const ROWS: usize = 200;
+
+/// The hover line for a point `ground_km` along (negative: far side) and `height_km` up.
+pub fn readout(s: &wxdata::rhi::RhiSweep, field: usize, ground_km: f64, height_km: f64) -> String {
+    let unit = s
+        .sweep
+        .fields
+        .get(field)
+        .map_or("", |f| slot_moment(f.slot).units());
+    match s.gate_at(field, ground_km, height_km) {
+        None => format!("{ground_km:.1} km, {height_km:.2} km up: no measured ray or gate here"),
+        Some(g) => format!(
+            "ray {} (el {:.2}°, az {:.1}°, {}) gate {}: slant {:.2} km, ground {:.2} km, \
+             {:.2} km above the antenna — {}",
+            g.ray + 1,
+            g.elevation_deg,
+            g.azimuth_deg,
+            chrono::DateTime::from_timestamp_millis(g.time_ms)
+                .map(|t| t.format("%H:%M:%S%.3f UTC").to_string())
+                .unwrap_or_default(),
+            g.gate + 1,
+            g.slant_km,
+            g.ground_km,
+            g.height_km,
+            g.value
+                .map_or("no value in the file".to_string(), |v| format!(
+                    "{v:.2} {unit}"
+                ))
+        ),
+    }
+}
+
+/// Show the window; `false` once closed.
+pub fn show(ctx: &egui::Context, v: &mut RhiView, drawer: &mut crate::ui::drawer::Drawer) -> bool {
+    let mut open = true;
+    if v.raise > 0 {
+        v.raise -= 1;
+        drawer.raise(TITLE);
+    }
+    let Some(window) = drawer.page_sized(
+        ctx,
+        TITLE,
+        &mut open,
+        false,
+        620.0,
+        egui::Window::new(TITLE),
+    ) else {
+        return open;
+    };
+    window.show(ctx, |ui| {
+        let r = &v.opened.record;
+        ui.add(
+            egui::Label::new(format!(
+                "{} · {} · {} ({:.4}, {:.4}, {:.0} m) · {}",
+                v.file,
+                r.format.label(),
+                r.source_id,
+                r.lat,
+                r.lon,
+                r.height_m,
+                r.time.format("%Y-%m-%d %H:%M:%S UTC")
+            ))
+            .wrap(),
+        );
+        let sweeps = &v.opened.sweeps;
+        v.sweep = v.sweep.min(sweeps.len().saturating_sub(1));
+        ui.horizontal_wrapped(|ui| {
+            egui::ComboBox::from_id_salt("rhi_sweep")
+                .selected_text(sweep_label(&sweeps[v.sweep]))
+                .show_ui(ui, |ui| {
+                    for (i, s) in sweeps.iter().enumerate() {
+                        ui.selectable_value(&mut v.sweep, i, sweep_label(s));
+                    }
+                });
+            let s = &sweeps[v.sweep];
+            v.field = v.field.min(s.sweep.fields.len().saturating_sub(1));
+            egui::ComboBox::from_id_salt("rhi_field")
+                .selected_text(s.field_names().get(v.field).copied().unwrap_or("—"))
+                .show_ui(ui, |ui| {
+                    for (i, name) in s.field_names().into_iter().enumerate() {
+                        ui.selectable_value(&mut v.field, i, name);
+                    }
+                });
+        });
+        ui.add(
+            egui::Slider::new(&mut v.top_km, 0.2..=20.0)
+                .logarithmic(true)
+                .text("km top"),
+        );
+        let s = &sweeps[v.sweep];
+        let max_range = s.max_range_km();
+        let start = s.panel_start_km(max_range);
+        let key = (v.sweep, v.field, v.top_km.to_bits());
+        if v.tex.as_ref().is_none_or(|(k, _)| *k != key) {
+            if let Some(cs) = s.section(v.field, COLS, ROWS, max_range, v.top_km) {
+                let slot = s.sweep.fields[v.field].slot;
+                let img = crate::ui::xsection_window::to_image(
+                    &cs,
+                    crate::colormap::default_table(slot_moment(slot)),
+                );
+                v.tex = Some((
+                    key,
+                    ui.ctx()
+                        .load_texture("rhi_panel", img, egui::TextureOptions::NEAREST),
+                ));
+            }
+        }
+        if let Some((_, tex)) = &v.tex {
+            let w = ui.available_width().max(200.0);
+            let size = egui::vec2(w, w * ROWS as f32 / COLS as f32);
+            let resp = ui.add(egui::Image::new((tex.id(), size)).sense(egui::Sense::hover()));
+            let rect = resp.rect;
+            let p = ui.painter_at(rect.expand(1.0));
+            let axis = egui::Color32::from_gray(170);
+            let font = egui::FontId::proportional(11.0);
+            // Antenna position and the ground distance ticks.
+            let x_of =
+                |km: f64| rect.left() + ((km - start) / (max_range - start)) as f32 * rect.width();
+            p.line_segment(
+                [
+                    egui::pos2(x_of(0.0), rect.top()),
+                    egui::pos2(x_of(0.0), rect.bottom()),
+                ],
+                egui::Stroke::new(1.0, egui::Color32::from_white_alpha(60)),
+            );
+            let step = if max_range > 60.0 {
+                20.0
+            } else if max_range > 20.0 {
+                10.0
+            } else {
+                5.0
+            };
+            let mut km = (start / step).ceil() * step;
+            while km <= max_range {
+                p.text(
+                    egui::pos2(x_of(km), rect.bottom() - 2.0),
+                    egui::Align2::CENTER_BOTTOM,
+                    format!("{}", (km.abs() * 10.0).round() / 10.0),
+                    font.clone(),
+                    axis,
+                );
+                km += step;
+            }
+            p.text(
+                rect.left_top() + egui::vec2(4.0, 2.0),
+                egui::Align2::LEFT_TOP,
+                format!("{:.1} km", v.top_km),
+                font.clone(),
+                axis,
+            );
+            if s.crosses_zenith() {
+                p.text(
+                    egui::pos2(rect.left() + 4.0, rect.bottom() - 16.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    format!("az {:.0}° ←", (s.azimuth_deg() + 180.0).rem_euclid(360.0)),
+                    font.clone(),
+                    axis,
+                );
+            }
+            p.text(
+                egui::pos2(rect.right() - 4.0, rect.bottom() - 16.0),
+                egui::Align2::RIGHT_BOTTOM,
+                format!("→ az {:.0}°", s.azimuth_deg()),
+                font,
+                axis,
+            );
+            if let Some(pos) = resp.hover_pos() {
+                let gx =
+                    start + f64::from((pos.x - rect.left()) / rect.width()) * (max_range - start);
+                let gy = f64::from(v.top_km) * f64::from((rect.bottom() - pos.y) / rect.height());
+                ui.label(readout(s, v.field, gx, gy));
+            } else {
+                ui.weak("Hover the panel to read the native gate under the pointer.");
+            }
+        }
+        let (lo, hi) = s.elevation_span();
+        ui.weak(format!(
+            "{} rays from {lo:.1}° to {hi:.1}°, {} gates of {:.0} m to {:.1} km. Heights are above \
+             the antenna (4/3 earth). Empty cells: no measured ray within {:.2}° or no gate.",
+            s.rays().len(),
+            s.sweep.gates,
+            s.sweep.gate_m,
+            max_range,
+            s.ray_tolerance_deg()
+        ));
+        egui::CollapsingHeader::new("What the file said")
+            .id_salt("rhi_source")
+            .show(ui, |ui| {
+                for n in &r.notes {
+                    ui.weak(n);
+                }
+                for m in &r.missing {
+                    ui.weak(m);
+                }
+                for (k, val) in r.attributes.iter().take(40) {
+                    ui.weak(format!("{k} = {val}"));
+                }
+            });
+    });
+    open
+}
+
+fn sweep_label(s: &wxdata::rhi::RhiSweep) -> String {
+    format!(
+        "Sweep {} · az {:.1}° (file {:.1}°)",
+        s.number,
+        s.azimuth_deg(),
+        s.fixed_azimuth_deg
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opened(path: &str) -> OpenedRhi {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../wxdata")
+            .join(path);
+        wxdata::radar_file::open_rhi(std::fs::read(&p).unwrap(), "f").unwrap()
+    }
+
+    #[test]
+    fn the_readout_names_the_native_gate_or_says_none() {
+        let o = opened("tests/data/pyart/example_cfradial_rhi.nc");
+        let s = &o.sweeps[0];
+        // Along the 10° ray at 9 km slant.
+        let g = wxdata::xsection::ground_from_slant_km(9.0, 10.085);
+        let h = wxdata::xsection::beam_height_km(9.0, 10.085);
+        let line = readout(s, 0, g, h);
+        assert!(line.starts_with("ray 3 (el 10.09°"), "{line}");
+        assert!(line.contains("gate 11"), "{line}");
+        assert!(readout(s, 0, 300.0, 1.0).contains("no measured ray or gate"));
+        assert_eq!(slot_moment(s.sweep.fields[0].slot), Moment::Reflectivity);
+    }
+}

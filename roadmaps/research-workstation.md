@@ -22,7 +22,8 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | 90adedd7 | Attenuation correction as a pane product | Item 4 below |
 | ebf44014 | Dual-PRF velocity correction as a pane product; pane products share one module | Item 4 below |
 | e13471b5 | JTWC warnings in the tropical tools; MRMS precipitation type on all five domains; Nadocast audit | Item 4 below |
-| this change | Running-app failover, recovery, archive hold and receipt→GPU record | Item 5 below |
+| 2131a78f | Running-app failover, recovery, archive hold and receipt→GPU record | Item 5 below |
+| this change | Native RHI data and view type | Item 2 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
@@ -57,7 +58,8 @@ Status: **first import-to-export slice complete on the Linux container**; platfo
 | Sweep grouping | done for ODIM single-sweep `SCAN` files | Level II partial/chunk files are not merged |
 | Bounded archive handling (zip of volumes) | **done (Linux)** | members read on demand with per-file caps; held bytes counted once per archive. tar is not read |
 | Support matrix of the guide's remaining formats | done | [`docs/radar-formats.md`](../docs/radar-formats.md) |
-| Native RHI, moving radars, projected grids, profilers as data/view types | implementation | the model is PPI-only (`Scan` → `Sweep` → `Radial`); RHI needs its own type, not a PPI with one azimuth |
+| Native RHI as a data and view type | **done (Linux)**: `wxdata::rhi`, `radar_file::open_rhi`, `ui::rhi_window` | An RHI-only CF/Radial, SIGMET/IRIS or UF file opens as native RHI sweeps (rays as measured, values unpacked) in its own range–height view: nearest measured ray within half the ray spacing, no interpolation, far side of a horizon-to-horizon sweep to the left, hover names the native gate, source page beside it. Two real Py-ART files; GPU app test drops both. [evidence](../docs/certification/workstation/README.md#native-rhi). Map line of the RHI azimuth and export not built |
+| Moving radars, projected grids, profilers as data/view types | implementation | a moving platform is read with per-ray positions and drawn from the first (noted on the source page); no gridded or profiler type yet, and no real fixture for either here |
 | Original metadata beside manual position override / processing | **done (Linux)** | Position on the page; the file's position stays on the page, stamp and provenance; conversion notes list every applied change |
 
 ## 3. Analyst workflow gaps

@@ -2255,6 +2255,7 @@ pub struct HookEchoApp {
     /// suggestions.md §3.2). Pure display state — the geometry is already sitting in `xsection`'s
     /// own `beam_lines` regardless, so toggling this never needs a rebuild.
     xsection_beam_rise: bool,
+    rhi_view: Option<crate::ui::rhi_window::RhiView>,
     /// A cross-section handle being dragged (`app::xsection_edit`).
     xsection_drag: Option<xsection_edit::SectionDrag>,
     /// Carry the section into the 3D view's vertical cut as it moves.

@@ -23,7 +23,7 @@ the provenance of an analysis export.
 | CF/Radial ragged (`n_gates_vary`) | reads | `cfradial_read` | none (code path only) | short rays padded with missing gates |
 | Vaisala SIGMET/IRIS RAW | **reads** | `wxdata::sigmet` | Py-ART `example_sigmet_ppi.sigmet` (ARM XSAPR) | 1-byte VEL/WIDTH scaled by the Nyquist from wavelength and PRF; ray angle = mean of start/end; whole-second ray times |
 | Universal Format (UF) | **reads** | `wxdata::uf` | Py-ART `example_uf_ppi.uf` (ARM XSAPR) | gate start → gate centre; whole-second ray times |
-| Native RHI (any of the above) | **refused with the reason** | — | Py-ART `example_cfradial_rhi.nc`, `example_sigmet_rhi.sigmet` | no RHI view type yet; mixed files keep their PPI sweeps and list the RHI ones |
+| Native RHI (CF/Radial, SIGMET/IRIS, UF) | **opens in the native RHI view (Linux)** | `wxdata::rhi`, `ui::rhi_window` | Py-ART `example_cfradial_rhi.nc`, `example_sigmet_rhi.sigmet` | rays kept as measured; each panel cell reads the nearest ray within half the ray spacing and the gate under it; horizon-to-horizon sweeps draw the far side to the left. Mixed files keep their PPI sweeps on the timeline. Level II and ODIM RHI objects are not read |
 | Vertically pointing / fixed beam | refused with the reason | — | none | no profiler view type yet |
 | Moving platform (per-ray position) | reads, drawn from the first ray's position | `cfradial_read` | none | the movement in km is stated in the notes |
 | DORADE (sweep files) | **not read** | — | none available offline; needs a real file first | — |

@@ -150,6 +150,7 @@ pub mod style;
 pub mod suitability_popup;
 /// The optional spotlight tour of the live chrome.
 pub mod tour;
+pub mod rhi_window;
 pub mod tropical_window;
 /// Phase C1's user-defined-product manager.
 pub mod udp_window;

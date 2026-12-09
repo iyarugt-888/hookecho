@@ -290,3 +290,38 @@ to requests without a User-Agent, so the app's own User-Agent is sent.
   storms still show.
 - Not done: wind radii are not drawn, and there is no GPU render of a JTWC
   track yet.
+
+## Native RHI
+
+Linux, llvmpipe, at the commit that adds this section. Windows, browser/WASM and Android
+not run.
+
+An RHI has no plan view, and a section rebuilt from PPI tilts is something else. A file
+whose sweeps are all RHI used to be refused. It now opens as native RHI sweeps
+(`radar_file::open_rhi` → `wxdata::rhi::RhiSweep`). Rays stay as measured (elevation,
+azimuth, time) and values as physical numbers with `NaN` where the file has none. The
+"Native RHI" page draws one sweep as a range–height panel:
+
+- Each cell reads the nearest measured ray within half the ray spacing (0.05–1°) and the
+  gate under it, using 4/3-earth geometry. Nothing is interpolated, so the gaps between rays
+  stay empty.
+- A sweep that tilts past the zenith (both Py-ART examples run horizon to horizon) draws its
+  far side (azimuth + 180°) to the left of the antenna.
+- Hovering names the native gate: ray, elevation, azimuth, time, gate, slant, ground and
+  height, and the value or "no value in the file".
+- The source page lists the file's notes, missing-value conventions and attributes.
+
+Workflow: drop or open the file. With no plan-position sweep, the import reports "Native RHI:
+file — N sweep(s)" and opens the view; another file's view opens from its Show button. Live
+panes are not touched.
+
+- Regression: `rhi::tests` (beam-model inversion, nearest ray and gate only, the missing gate
+  stays missing, nothing above the top ray or past the last gate, far side signed),
+  `radar_file::tests::{a_cfradial_rhi_opens_as_native_rhi_sweeps, a_sigmet_rhi_opens_as_native_rhi_sweeps}`.
+  Both files report the same radar azimuth (37.3°).
+- App: `app::open_volume::acceptance::gpu_native_rhi_drop_opens_its_view` drops both files
+  on the running app and checks that both open as RHI and that each view draws a panel.
+- Py-ART's SIGMET example carries 0 dBZ in every gate, which the reflectivity scale leaves
+  clear. The test asserts those values, so the empty panel is the file's content, not a gap.
+
+![CF/Radial and SIGMET RHI](native-rhi.jpg)

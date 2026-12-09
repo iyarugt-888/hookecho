@@ -270,6 +270,49 @@ fn guarded_open(bytes: Vec<u8>, name: &str) -> anyhow::Result<radar_file::Opened
     }
 }
 
+fn guarded_open_rhi(bytes: Vec<u8>, name: &str) -> anyhow::Result<radar_file::OpenedRhi> {
+    match wxdata::task::guarded(|| radar_file::open_rhi(bytes, name)) {
+        Ok(r) => r,
+        Err(_) => anyhow::bail!("the decoder could not make sense of this file"),
+    }
+}
+
+/// RHI files opened this session, newest last. Bounded: the oldest is dropped past
+/// [`MAX_RHI_FILES`]; each holds only its sweeps' physical values.
+static RHI: Mutex<Vec<(String, Arc<radar_file::OpenedRhi>)>> = Mutex::new(Vec::new());
+/// RHI files kept at once.
+pub const MAX_RHI_FILES: usize = 32;
+/// An RHI view the app should open on its next frame.
+static RHI_REQUEST: Mutex<Option<String>> = Mutex::new(None);
+
+fn keep_rhi(file: String, o: radar_file::OpenedRhi) {
+    let mut all = RHI.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(f, _)| *f != file);
+    all.push((file, Arc::new(o)));
+    let over = all.len().saturating_sub(MAX_RHI_FILES);
+    all.drain(..over);
+}
+
+/// The opened RHI file called `file`.
+pub fn rhi(file: &str) -> Option<Arc<radar_file::OpenedRhi>> {
+    RHI.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .rev()
+        .find(|(f, _)| f == file)
+        .map(|(_, o)| o.clone())
+}
+
+/// Ask the app to open `file`'s RHI view.
+pub fn request_rhi(file: &str) {
+    *RHI_REQUEST.lock().unwrap_or_else(|e| e.into_inner()) = Some(file.to_string());
+}
+
+/// The pending RHI view request, taken.
+pub fn take_rhi_request() -> Option<String> {
+    RHI_REQUEST.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
 /// What happened to one file.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
@@ -281,6 +324,8 @@ pub enum Outcome {
     },
     /// Not opened, and why.
     Failed { file: String, reason: String },
+    /// No plan-position sweep, but RHI sweeps: opened in the native RHI view.
+    Rhi { file: String, sweeps: usize },
     /// The same volume as a file already open.
     Duplicate { file: String, of: String },
     /// The import was cancelled before this file.
@@ -292,6 +337,7 @@ impl Outcome {
         match self {
             Outcome::Opened { file, .. }
             | Outcome::Failed { file, .. }
+            | Outcome::Rhi { file, .. }
             | Outcome::Duplicate { file, .. }
             | Outcome::NotRead { file } => file,
         }
@@ -479,6 +525,7 @@ pub fn run(job: &Job, sources: Vec<Source>, repaint: &dyn Fn()) {
 #[derive(Default)]
 struct Run {
     opened: Vec<(Source, SourceRecord)>,
+    rhi: Vec<(String, radar_file::OpenedRhi)>,
     failed: Vec<(String, String)>,
     not_read: Vec<String>,
     held: usize,
@@ -604,6 +651,16 @@ impl Run {
                     }
                     self.opened.push((s, o.record));
                 }
+                Err(e)
+                    if e.to_string()
+                        .contains(wxdata::polar_build::NO_PLAN_POSITION) =>
+                {
+                    // No plan view, but perhaps RHI sweeps: those have a view of their own.
+                    match s.read().and_then(|b| guarded_open_rhi(b, &s.name)) {
+                        Ok(o) => self.rhi.push((s.name.clone(), o)),
+                        Err(_) => self.failed.push((s.name.clone(), e.to_string())),
+                    }
+                }
                 Err(e) => self.failed.push((s.name.clone(), e.to_string())),
             }
         }
@@ -669,6 +726,20 @@ impl Run {
         }
         for (file, reason) in self.failed {
             outcomes.push(Outcome::Failed { file, reason });
+        }
+        let first_rhi = self.rhi.first().map(|(f, _)| f.clone());
+        for (file, o) in self.rhi {
+            outcomes.push(Outcome::Rhi {
+                file: file.clone(),
+                sweeps: o.sweeps.len(),
+            });
+            keep_rhi(file, o);
+        }
+        // An import of RHI files only opens the first one's view straight away.
+        if counts.is_empty() {
+            if let Some(f) = first_rhi {
+                request_rhi(&f);
+            }
         }
         for file in self.not_read {
             outcomes.push(Outcome::NotRead { file });
@@ -936,9 +1007,11 @@ mod tests {
         for o in &out {
             match o {
                 Outcome::Opened { frame, .. } => opened.push(frame.clone()),
-                Outcome::Failed { file, reason } => {
-                    assert!(file.contains("rhi"), "{file}: {reason}");
-                    assert!(reason.contains("RHI"), "{file}: {reason}");
+                Outcome::Rhi { file, sweeps } => {
+                    assert!(file.contains("rhi"), "{file}");
+                    assert!(*sweeps >= 1);
+                    let o = rhi(file).expect("kept for the view");
+                    assert_eq!(o.sweeps.len(), *sweeps);
                 }
                 // Py-ART's UF and CF/Radial examples are one XSAPR volume written twice: same
                 // radar, same start. Whichever arrives second is reported, not stacked.

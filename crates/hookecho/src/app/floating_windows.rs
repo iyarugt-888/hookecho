@@ -10,6 +10,17 @@ impl HookEchoApp {
         root: &mut egui::Ui,
         dock_layout: bool,
     ) {
+        // Native RHI: a file with RHI sweeps opens its own view (see `open_volume::Outcome::Rhi`).
+        if let Some(file) = crate::open_volume::take_rhi_request() {
+            if let Some(o) = crate::open_volume::rhi(&file) {
+                self.rhi_view = Some(ui::rhi_window::RhiView::new(file, o));
+            }
+        }
+        if let Some(v) = self.rhi_view.as_mut() {
+            if !ui::rhi_window::show(ctx, v, &mut self.drawer) {
+                self.rhi_view = None;
+            }
+        }
         // Floating windows.
         if let Some(dialog) = &mut self.site_dialog {
             let keep = ui::site_dialog::show(
