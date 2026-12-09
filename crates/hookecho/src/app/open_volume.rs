@@ -769,6 +769,89 @@ mod acceptance {
         }
         assert!(reads[0].0 != reads[1].0);
 
+        // Linked replay: the map, the section across the core and the 3D volume follow the
+        // playhead together, by hand and while playing, and the live pane stays live.
+        app.show_3d = true;
+        assert!(app.volume3d_supported, "this adapter has 3D textures");
+        let names: Vec<String> = app.views[1]
+            .timeline
+            .frames
+            .iter()
+            .map(|f| f.name().to_string())
+            .collect();
+        let linked = |app: &HookEchoApp| {
+            [
+                app.views[1].volume.as_ref().map(|v| v.name.clone()),
+                app.xsection_source.as_ref().map(|s| s.volume.clone()),
+                app.vol3d.frame.as_ref().map(|(l, _)| l.volume.clone()),
+            ]
+        };
+        for i in [0usize, 1, 0] {
+            app.views[1].timeline.playhead = i;
+            let want = Some(names[i].clone());
+            let t0 = std::time::Instant::now();
+            while linked(&app).iter().any(|n| *n != want) {
+                assert!(
+                    t0.elapsed().as_secs() < 90,
+                    "scrub to {i}: {:?}",
+                    linked(&app)
+                );
+                shoot(&format!("-linked{i}"), &mut app, false);
+            }
+            assert!(app.xsection.is_some(), "the section stays open");
+            assert!(!app.views[1].timeline.following);
+        }
+        // Playing at one frame per 10 s, which leaves the 3D build time to land on every frame.
+        // At 4 fps on this CPU renderer the 3D trails the map by one frame under its own
+        // label, and it catches up as soon as playback stops (checked below).
+        app.views[1].timeline.speed = 0.1;
+        app.views[1].timeline.playing = true;
+        let mut seen = [false, false];
+        let t0 = std::time::Instant::now();
+        while !(seen[0] && seen[1]) {
+            assert!(
+                t0.elapsed().as_secs() < 120,
+                "playback never lined up both frames"
+            );
+            shoot("-linked-play", &mut app, false);
+            let now = linked(&app);
+            if let Some(i) = names
+                .iter()
+                .position(|n| now.iter().all(|x| x.as_ref() == Some(n)))
+            {
+                seen[i] = true;
+            }
+        }
+        app.views[1].timeline.speed = 4.0;
+        for _ in 0..6 {
+            shoot("-linked-fast", &mut app, false);
+        }
+        app.views[1].timeline.playing = false;
+        let t0 = std::time::Instant::now();
+        loop {
+            let now = linked(&app);
+            if now.iter().all(|n| n.is_some() && *n == now[0]) {
+                break;
+            }
+            assert!(t0.elapsed().as_secs() < 90, "pause never lined up: {now:?}");
+            shoot("-linked-paused", &mut app, false);
+        }
+        assert!(
+            !app.views[1].timeline.following,
+            "replay never jumps to live"
+        );
+        assert_eq!(
+            (app.views[0].site.clone(), app.views[0].timeline.following),
+            live_before
+        );
+        app.show_3d = false;
+        app.views[1].timeline.playhead = 1;
+        let t0 = std::time::Instant::now();
+        while app.views[1].volume.as_ref().map(|v| &v.name) != Some(&names[1]) {
+            assert!(t0.elapsed().as_secs() < 60, "back to the second scan");
+            shoot("-linked-done", &mut app, false);
+        }
+
         // A source-stamped export of the view.
         let png = shoot("-export", &mut app, false);
         let stamp = pane_credit(&app.views[1]).expect("a stamp");

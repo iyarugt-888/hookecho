@@ -104,3 +104,27 @@ with *Back to tilts*. The 3D view's CAPPI uses the same `cappi::cell`.
 Regression: `wxdata::cappi::tests` covers the in-beam, bracketed, dry-pair, mixed-pair and gap
 cases, the MSL datum without an antenna height, and skipping folded gates. Also
 `app::cappi_pane::tests`.
+
+## Linked map, section and 3D replay
+
+**Workflow:** open a volume (or a run of them), draw a cross-section, and open the 3D volume.
+Then scrub or play the timeline. The pane, the section and the 3D grid all follow the playhead.
+The section is rebuilt when its pane moves to another volume or revision
+(`refresh_xsection`), and the 3D grid is keyed on the active pane's volume, revision, scan
+identity and policy (`VolumeKey`). Each one labels the scan it shows: the section gives its scan
+span, and the 3D gives its frame and revision. A view that is still building is therefore never
+shown under another scan's time. Replay never moves the timeline to live, and a sibling live pane
+is not touched.
+
+On a CPU renderer at 4 fps, the 3D grid takes longer to build than a frame stays up. While
+playing, it trails the map by one frame, under its own frame label, and it lines up as soon as
+playback stops. At one frame per 10 s it lines up on every frame.
+
+| Platform | Commit | Result |
+| --- | --- | --- |
+| Linux container, Mesa llvmpipe | this change | **passed**. `gpu_open_radar_volume_import_to_export` opens two Moore volumes and keeps a section across the core. With the 3D grid on, it scrubs 0 → 1 → 0, and each time the map volume, the section's source volume and the 3D frame label name the same scan. It then plays at 0.1 fps until all three have lined up on both scans, plays at 4 fps, pauses, and sees all three line up again. The file timeline never follows live, and the live sibling pane is unchanged |
+| Windows desktop | — | not run |
+| Browser/WASM | — | builds; not run in a browser (3D needs WebGPU there) |
+| Android device | — | not run |
+
+![linked replay](linked-replay.jpg)
