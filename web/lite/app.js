@@ -211,9 +211,10 @@ function showTime() {
 
 // --- Data -------------------------------------------------------------------------------------
 
-// The Level 3 site id: CONUS ICAO ids drop their leading K (KTLX -> TLX), everything else is
-// already three or four characters the bucket uses verbatim.
-const l3Site = (id) => (id.length === 4 && id.startsWith("K") ? id.slice(1) : id);
+// The Level 3 site id: every four-letter ICAO id drops its first letter (KTLX -> TLX, PHMO -> HMO,
+// TJUA -> JUA, PGUA -> GUA — checked against the bucket's listings; keeping the P or T found no
+// keys at all, so Alaska, Hawaii, Guam and Puerto Rico showed nothing).
+const l3Site = (id) => (id.length === 4 ? id.slice(1) : id);
 
 const pad = (n) => String(n).padStart(2, "0");
 const dayPrefix = (d) => `${d.getUTCFullYear()}_${pad(d.getUTCMonth() + 1)}_${pad(d.getUTCDate())}`;

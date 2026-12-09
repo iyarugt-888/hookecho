@@ -1,0 +1,70 @@
+package io.hookecho.HookEcho.wear
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.graphics.drawable.Icon
+import androidx.wear.watchface.complications.data.ComplicationData
+import androidx.wear.watchface.complications.data.ComplicationType
+import androidx.wear.watchface.complications.data.LongTextComplicationData
+import androidx.wear.watchface.complications.data.NoDataComplicationData
+import androidx.wear.watchface.complications.data.PlainComplicationText
+import androidx.wear.watchface.complications.data.ShortTextComplicationData
+import androidx.wear.watchface.complications.data.SmallImage
+import androidx.wear.watchface.complications.data.SmallImageComplicationData
+import androidx.wear.watchface.complications.data.SmallImageType
+import androidx.wear.watchface.complications.datasource.ComplicationRequest
+import androidx.wear.watchface.complications.datasource.SuspendingComplicationDataSourceService
+import java.time.Instant
+
+/**
+ * Watch-face complications from the [Snapshot]: the strongest echo near you as a short number
+ * ("38 dBZ"), a long line with the site and age, or the radar picture itself. Tapping any of them
+ * opens the map. They read the snapshot file only; the background refresh does the fetching.
+ */
+class RadarComplicationService : SuspendingComplicationDataSourceService() {
+    override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
+        val meta = Snapshot.meta(this) ?: return NoDataComplicationData()
+        return build(request.complicationType, meta, WatchSettings.load(this).speedUnit)
+    }
+
+    override fun getPreviewData(type: ComplicationType): ComplicationData? {
+        val meta = Snapshot.Meta("KTLX", false, Instant.now().minusSeconds(240), 38f, 35.33, -97.28)
+        return build(type, meta, SpeedUnit.Knots)
+    }
+
+    private fun build(type: ComplicationType, meta: Snapshot.Meta, unit: SpeedUnit): ComplicationData? {
+        val tap = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MapActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val number = strongestText(meta, unit)
+        val units = strongestUnit(meta, unit)
+        val line = "${meta.site}: $number $units within ${Snapshot.NEAR_KM.toInt()} km · " +
+            tileCaption(meta, Instant.now()).substringAfterLast("· ")
+        val description = plain(line)
+        return when (type) {
+            ComplicationType.SHORT_TEXT -> ShortTextComplicationData.Builder(plain(number), description)
+                .setTitle(plain(units))
+                .setTapAction(tap)
+                .build()
+            ComplicationType.LONG_TEXT -> LongTextComplicationData.Builder(plain(line), description)
+                .setTitle(plain("Radar near you"))
+                .setTapAction(tap)
+                .build()
+            ComplicationType.SMALL_IMAGE -> {
+                val png = Snapshot.png(this) ?: return NoDataComplicationData()
+                val bmp = BitmapFactory.decodeFile(png.absolutePath) ?: return NoDataComplicationData()
+                SmallImageComplicationData.Builder(
+                    SmallImage.Builder(Icon.createWithBitmap(bmp), SmallImageType.PHOTO).build(),
+                    description,
+                ).setTapAction(tap).build()
+            }
+            else -> null
+        }
+    }
+
+    private fun plain(s: String) = PlainComplicationText.Builder(s).build()
+}

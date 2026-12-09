@@ -2689,6 +2689,7 @@ dependencies = [
 name = "hookecho-lite"
 version = "0.12.0-beta.2"
 dependencies = [
+ "jni 0.21.1",
  "nexrad-level3",
  "wasm-bindgen",
  "web-sys",

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Canvas-2D radar loop for low-end machines (app.hookecho.io/lite/)"
+description = "CPU radar loop for low-end machines: the lite web page (app.hookecho.io/lite/) and the Wear OS map"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -13,3 +13,7 @@ crate-type = ["cdylib", "rlib"]
 nexrad-level3 = { path = "../nexrad-level3" }
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "ImageData"] }
+
+# The Wear OS map (android/wear) loads this crate as libhookecho_lite.so through JNI.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"

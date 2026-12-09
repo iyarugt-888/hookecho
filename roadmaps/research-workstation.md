@@ -14,7 +14,8 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | `8a6a5827` | Zip and URL import; position set by hand beside the file's | Item 2 below |
 | `da9d1114` | Pane move/swap | Item 3 below |
 | 0ddfb97d | Publication figure presets | Item 3 below |
-| this change | Radar swipe between panes | Item 3 below |
+| f71df254 | Radar swipe between panes | Item 3 below |
+| this change | Wear OS app (map, settings, tile, complication); lite raster made platform-neutral | Platform extensions below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
@@ -86,6 +87,13 @@ Carried from [live radar](live-radar/README.md) L2–L4; nothing new was impleme
 | Primary-feed interruption mid-volume, independent fallback and recovery | runtime proof | L2 |
 | Late data cannot overwrite an archive selection | runtime proof | `Timeline::accepts_fetched_volume` and `LiveScan::accept_volume` guard it; a file pane never follows, so no live poll targets it |
 | Receipt→GPU and visible-presentation latency, separately | runtime proof | L3/L4; presentation is not observed anywhere yet |
+
+## Platform extensions (asked for alongside the goal)
+
+| Part | Class | Notes |
+| --- | --- | --- |
+| Wear OS app for large round watches (Pixel Watch 4, 45 mm class): interactive radar map with settings, tile and complication | **implemented; runtime proof open** | `android/wear`: a pannable, crown-zoomed map with gate readings, radar settings, a site picker, a radar tile and a "Radar near you" complication, over the Rust lite raster through JNI. Unit tests, layoutlib renders and the release APK are done. Not yet run on a physical watch or an emulator (no KVM here). [evidence](../docs/certification/wearos/README.md) |
+| Android Auto | implementation | Comes after everything else, as asked: a Car App Library map/alerts template, not a phone UI projected into the car |
 
 ## Order
 

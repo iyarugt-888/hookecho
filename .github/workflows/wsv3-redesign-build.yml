@@ -78,7 +78,8 @@ jobs:
       - name: Install Rust and Android target
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          # armv7 for the Wear OS app only: some watches still run a 32-bit userspace.
+          targets: aarch64-linux-android, armv7-linux-androideabi
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
@@ -111,6 +112,14 @@ jobs:
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release --lib -p hookecho
+
+      # The Wear OS app (android/wear) draws its radar with the lite raster, not the full app.
+      - name: Build Wear OS native library
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          cargo ndk -t arm64-v8a -t armeabi-v7a -P 30 -o android/wear/src/main/jniLibs \
+            build --release --lib -p hookecho-lite
 
       # 16 KB pages (expansion.md §6.1): every LOAD segment of the native library must be aligned
       # to at least 16 KB, or Android 15+ devices with 16 KB pages run the app in backcompat mode.
@@ -162,6 +171,13 @@ jobs:
           test -f "$apk"
           cp "$apk" HookEcho-wsv3-arm64-v8a.apk
           ls -lh HookEcho-wsv3-arm64-v8a.apk
+          wear=android/wear/build/outputs/apk/release/wear-release.apk
+          test -f "$wear"
+          # A watch APK without its raster library installs and then crashes on the map.
+          unzip -l "$wear" | grep -q "lib/arm64-v8a/libhookecho_lite.so"
+          unzip -l "$wear" | grep -q "lib/armeabi-v7a/libhookecho_lite.so"
+          cp "$wear" HookEcho-wsv3-wearos.apk
+          ls -lh HookEcho-wsv3-wearos.apk
 
       # The packaging half of 16 KB support: uncompressed native libraries 16 KB zip-aligned.
       - name: Verify the APK is 16 KB zip-aligned
@@ -176,13 +192,16 @@ jobs:
         run: |
           apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
           "$apksigner" verify --print-certs HookEcho-wsv3-arm64-v8a.apk
+          "$apksigner" verify --print-certs HookEcho-wsv3-wearos.apk
 
       - name: Upload Android release file
         uses: actions/upload-artifact@v4
         with:
           name: HookEcho-wsv3-Android-arm64-v8a
           if-no-files-found: error
-          path: HookEcho-wsv3-arm64-v8a.apk
+          path: |
+            HookEcho-wsv3-arm64-v8a.apk
+            HookEcho-wsv3-wearos.apk
 
   # Republish both builds on a rolling pre-release, so an installed app can find and download
   # them: release assets need no token, Actions artifacts do. build.json names the run number,

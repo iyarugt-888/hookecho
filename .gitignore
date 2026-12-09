@@ -20,9 +20,12 @@ packaging/appimagetool-*.AppImage
 
 # Android build artifacts (the .so is produced by cargo-ndk; Gradle output is transient).
 /android/app/src/main/jniLibs/
+/android/wear/src/main/jniLibs/
 /android/.gradle/
 /android/build/
 /android/app/build/
+/android/wear/build/
+/android/wear/src/test/snapshots/
 /android/local.properties
 announce-drafts.md
 

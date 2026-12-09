@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HookEcho</string>
+    <string name="tile_label">Radar</string>
+    <string name="complication_label">Radar near you</string>
+</resources>

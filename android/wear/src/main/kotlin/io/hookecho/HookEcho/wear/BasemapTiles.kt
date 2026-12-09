@@ -1,0 +1,46 @@
+package io.hookecho.HookEcho.wear
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+
+/**
+ * USGS National Map tiles (public domain, keyless, the same service the lite page uses) with a
+ * small in-memory cache: a watch face needs four to nine tiles, and a session of panning a few
+ * dozen. Fetches run on a two-thread pool so a slow link never blocks the map; [onLoaded] asks the
+ * screen to redraw when one lands.
+ */
+class BasemapTiles(private val onLoaded: () -> Unit) {
+    private val cache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+    private val pending = ConcurrentHashMap.newKeySet<String>()
+    private val pool = Executors.newFixedThreadPool(2)
+
+    fun get(style: Basemap, z: Int, x: Int, y: Int): Bitmap? {
+        val service = when (style) {
+            Basemap.Topo -> "USGSTopo"
+            Basemap.Relief -> "USGSShadedReliefOnly"
+            Basemap.None -> return null
+        }
+        // ArcGIS tile URLs are z/y/x, not z/x/y.
+        val url = "https://basemap.nationalmap.gov/arcgis/rest/services/$service/MapServer/tile/$z/$y/$x"
+        cache.get(url)?.let { return it }
+        if (pending.add(url)) {
+            pool.execute {
+                val bmp = runCatching { Level3.get(url) }.getOrNull()
+                    ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                if (bmp != null) {
+                    cache.put(url, bmp)
+                    onLoaded()
+                }
+                pending.remove(url)
+            }
+        }
+        return null
+    }
+
+    fun close() = pool.shutdownNow()
+}

@@ -1,0 +1,214 @@
+package io.hookecho.HookEcho.wear
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.material.Chip
+import androidx.wear.compose.material.ChipDefaults
+import androidx.wear.compose.material.ListHeader
+import androidx.wear.compose.material.PositionIndicator
+import androidx.wear.compose.material.Scaffold
+import androidx.wear.compose.material.SwipeToDismissBox
+import androidx.wear.compose.material.Switch
+import androidx.wear.compose.material.Text
+import androidx.wear.compose.material.ToggleChip
+
+/** Next value in [choices] after [current] (wrapping), for the tap-to-cycle chips. */
+fun <T> cycle(choices: List<T>, current: T): T =
+    choices[(choices.indexOf(current) + 1).mod(choices.size)]
+
+/** One row of a watch list. */
+typealias Row = @Composable () -> Unit
+
+/**
+ * A list of [rows] on the round screen: a scaling, crown-scrollable list on the watch; a plain
+ * column when [static] (an off-device render, whose single frame never runs the scaling list's
+ * first-scroll effect, so it would show nothing). The rows are the same either way.
+ */
+@Composable
+fun WatchList(rows: List<Row>, static: Boolean = false) {
+    if (static) {
+        Column(
+            Modifier.fillMaxSize().padding(top = 24.dp, start = 10.dp, end = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) { rows.forEach { it() } }
+        return
+    }
+    val list = rememberScalingLazyListState()
+    Scaffold(positionIndicator = { PositionIndicator(list) }) {
+        ScalingLazyColumn(state = list, modifier = Modifier.fillMaxWidth()) {
+            rows.forEach { row -> item { row() } }
+        }
+    }
+}
+
+@Composable
+private fun ValueChip(label: String, value: String, onClick: () -> Unit) {
+    Chip(
+        onClick = onClick,
+        label = { Text(label) },
+        secondaryLabel = { Text(value) },
+        colors = ChipDefaults.secondaryChipColors(),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    ToggleChip(
+        checked = checked,
+        onCheckedChange = onChange,
+        label = { Text(label) },
+        toggleControl = { Switch(checked = checked) },
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/**
+ * The radar settings: product, site, loop, frames, speed, opacity, basemap, units, position and
+ * how often the tile and complication refresh. Every chip changes one thing and shows its value;
+ * swipe right to go back to the map.
+ */
+@Composable
+fun SettingsScreen(
+    settings: WatchSettings,
+    site: Site,
+    onChange: (WatchSettings) -> Unit,
+    onSites: () -> Unit,
+    onLocation: (Boolean) -> Unit,
+    onRefreshNow: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    SwipeToDismissBox(onDismissed = onDismiss) { background ->
+        if (background) return@SwipeToDismissBox
+        WatchList(settingsRows(settings, site, onChange, onSites, onLocation, onRefreshNow))
+    }
+}
+
+/** The settings rows, in order. */
+fun settingsRows(
+    settings: WatchSettings,
+    site: Site,
+    onChange: (WatchSettings) -> Unit,
+    onSites: () -> Unit,
+    onLocation: (Boolean) -> Unit,
+    onRefreshNow: () -> Unit,
+): List<Row> = listOf(
+    { ListHeader { Text("Radar settings") } },
+    {
+        ValueChip("Product", if (settings.velocity) "Velocity (N0G)" else "Reflectivity (N0B)") {
+            onChange(settings.copy(velocity = !settings.velocity))
+        }
+    },
+    {
+        ValueChip(
+            "Site",
+            if (settings.site.isEmpty()) "Nearest · ${site.id}" else "${site.id} · ${site.city}",
+            onSites,
+        )
+    },
+    { Toggle("Loop", settings.loop) { onChange(settings.copy(loop = it)) } },
+    {
+        ValueChip("Frames", "${settings.frames}") {
+            onChange(settings.copy(frames = cycle(WatchSettings.FRAME_CHOICES, settings.frames)))
+        }
+    },
+    {
+        ValueChip("Loop speed", "${settings.frameMs} ms a frame") {
+            onChange(settings.copy(frameMs = cycle(WatchSettings.SPEED_CHOICES, settings.frameMs)))
+        }
+    },
+    {
+        ValueChip("Radar opacity", "${(settings.opacity * 100).toInt()}%") {
+            onChange(settings.copy(opacity = cycle(WatchSettings.OPACITY_CHOICES, settings.opacity)))
+        }
+    },
+    {
+        ValueChip("Basemap", settings.basemap.label) {
+            onChange(settings.copy(basemap = cycle(Basemap.entries, settings.basemap)))
+        }
+    },
+    {
+        ValueChip("Velocity unit", settings.speedUnit.label) {
+            onChange(settings.copy(speedUnit = cycle(SpeedUnit.entries, settings.speedUnit)))
+        }
+    },
+    { Toggle("Use my location", settings.useLocation, onLocation) },
+    {
+        ValueChip("Tile refresh", "every ${settings.refreshMin} min") {
+            onChange(settings.copy(refreshMin = cycle(WatchSettings.REFRESH_CHOICES, settings.refreshMin)))
+        }
+    },
+    {
+        Chip(
+            onClick = onRefreshNow,
+            label = { Text("Refresh tile now") },
+            colors = ChipDefaults.primaryChipColors(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    },
+    {
+        Text(
+            "Radar: NOAA NEXRAD Level 3 (Unidata bucket). Map: USGS. No account; " +
+                "nothing leaves the watch but the data requests.",
+            fontSize = 10.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+    },
+)
+
+/** Pick a site: "nearest" first, then the sites around the watch (or the map), nearest first. */
+@Composable
+fun SitesScreen(
+    sites: List<Site>,
+    around: DoubleArray,
+    current: String,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    SwipeToDismissBox(onDismissed = onDismiss) { background ->
+        if (background) return@SwipeToDismissBox
+        WatchList(siteRows(sites, around, current, onPick))
+    }
+}
+
+/** The site picker's rows: "nearest to me", then the 30 sites nearest [around]. */
+fun siteRows(sites: List<Site>, around: DoubleArray, current: String, onPick: (String) -> Unit): List<Row> {
+    val header: List<Row> = listOf(
+        { ListHeader { Text("Site") } },
+        {
+            Chip(
+                onClick = { onPick("") },
+                label = { Text("Nearest to me") },
+                secondaryLabel = { Text(if (current.isEmpty()) "selected" else "follows the watch") },
+                colors = if (current.isEmpty()) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+    )
+    return header + Sites.nearest(sites, around[0], around[1], 30).map { s ->
+        val km = MapMath.km(around[0], around[1], s.lat, s.lon)
+        val row: Row = {
+            Chip(
+                onClick = { onPick(s.id) },
+                label = { Text("${s.id} · ${s.city}") },
+                secondaryLabel = { Text("${s.state} · %.0f km".format(km)) },
+                colors = if (s.id == current) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        row
+    }
+}

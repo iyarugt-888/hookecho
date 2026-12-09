@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="WatchTheme" parent="@android:style/Theme.DeviceDefault">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+    <!-- The map pans with a drag, so the system's swipe-right-to-close is off here; the crown
+         press leaves. The settings screens bring their own swipe-to-dismiss. -->
+    <style name="WatchTheme.Map">
+        <item name="android:windowSwipeToDismiss">false</item>
+    </style>
+</resources>

@@ -1,0 +1,129 @@
+package io.hookecho.HookEcho.wear
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import org.json.JSONObject
+import java.io.File
+import java.time.Instant
+
+/**
+ * The picture and numbers the tile and complication show, made by [RefreshWorker] in the
+ * background: the newest scan around the watch (or the site) over the basemap, and the strongest
+ * echo within [NEAR_KM]. The tile and complication read these files and never fetch, so a glance
+ * at the wrist costs no network and no decode.
+ */
+object Snapshot {
+    const val PNG = "wear_snapshot.png"
+    const val META = "wear_snapshot.json"
+    const val SIZE = 256
+    const val NEAR_KM = 15.0
+
+    data class Meta(
+        val site: String,
+        val velocity: Boolean,
+        /** When the scan shown was taken. */
+        val scan: Instant,
+        /** Strongest echo within [NEAR_KM] of [homeLat]/[homeLon] (dBZ, or |m/s|); null = none. */
+        val strongest: Float?,
+        val homeLat: Double,
+        val homeLon: Double,
+    ) {
+        fun toJson(): String = JSONObject()
+            .put("site", site).put("velocity", velocity).put("scan", scan.toString())
+            .put("strongest", strongest?.toDouble() ?: JSONObject.NULL)
+            .put("homeLat", homeLat).put("homeLon", homeLon)
+            .toString()
+
+        companion object {
+            fun parse(json: String): Meta? = runCatching {
+                val o = JSONObject(json)
+                Meta(
+                    o.getString("site"),
+                    o.getBoolean("velocity"),
+                    Instant.parse(o.getString("scan")),
+                    if (o.isNull("strongest")) null else o.getDouble("strongest").toFloat(),
+                    o.getDouble("homeLat"),
+                    o.getDouble("homeLon"),
+                )
+            }.getOrNull()
+        }
+    }
+
+    fun meta(context: Context): Meta? =
+        File(context.filesDir, META).takeIf { it.exists() }?.readText()?.let(Meta::parse)
+
+    fun png(context: Context): File? = File(context.filesDir, PNG).takeIf { it.exists() }
+
+    /** Fetch, render and write the snapshot. Blocking; call from a worker. False when offline. */
+    fun make(context: Context): Boolean {
+        val settings = WatchSettings.load(context)
+        val sites = loadSites(context)
+        val site = pickSite(context, settings, sites)
+        val home = homePoint(context, settings, site)
+        Radar().use { radar ->
+            radar.load(site, settings.velocity, 1)
+            val view = View(home[0], home[1], 7.5)
+            val loop = radar.render(view, SIZE, SIZE) ?: return false
+            val scan = loop.times.lastOrNull() ?: return false
+            val strongest = radar.strongestNear(home[0], home[1], NEAR_KM)
+            val out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            canvas.drawColor(android.graphics.Color.BLACK)
+            if (settings.basemap != Basemap.None) drawBasemap(canvas, settings.basemap, view)
+            canvas.drawBitmap(loop.frames.last(), 0f, 0f, Paint().apply { alpha = (settings.opacity * 255).toInt() })
+            val dot = Paint(Paint.ANTI_ALIAS_FLAG)
+            val h = MapMath.toScreen(view, home[0], home[1], SIZE, SIZE)
+            dot.color = 0xFF4FC3F7.toInt()
+            canvas.drawCircle(h[0].toFloat(), h[1].toFloat(), 6f, dot)
+            dot.style = Paint.Style.STROKE
+            dot.strokeWidth = 2f
+            dot.color = android.graphics.Color.WHITE
+            canvas.drawCircle(h[0].toFloat(), h[1].toFloat(), 6f, dot)
+            // The "near" circle the complication's number is about.
+            val r = (NEAR_KM * 1000 / MapMath.metresPerPixel(home[0], view.zoom)).toFloat()
+            dot.color = 0x88FFFFFF.toInt()
+            dot.strokeWidth = 1.5f
+            canvas.drawCircle(h[0].toFloat(), h[1].toFloat(), r, dot)
+            val tmp = File(context.filesDir, "$PNG.tmp")
+            tmp.outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            tmp.renameTo(File(context.filesDir, PNG))
+            File(context.filesDir, META).writeText(
+                Meta(site.id, settings.velocity, scan, strongest, home[0], home[1]).toJson(),
+            )
+            return true
+        }
+    }
+
+    private fun drawBasemap(canvas: Canvas, style: Basemap, view: View) {
+        val service = if (style == Basemap.Topo) "USGSTopo" else "USGSShadedReliefOnly"
+        val dim = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+            colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setScale(0.42f, 0.45f, 0.5f, 1f) })
+        }
+        for (t in MapMath.tiles(view, SIZE, SIZE)) {
+            val url = "https://basemap.nationalmap.gov/arcgis/rest/services/$service/MapServer/tile/${t.z}/${t.y}/${t.x}"
+            val bytes = runCatching { Level3.get(url) }.getOrNull() ?: continue
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
+            val dst = RectF(t.left.toFloat(), t.top.toFloat(), (t.left + t.size).toFloat(), (t.top + t.size).toFloat())
+            canvas.drawBitmap(bmp, Rect(0, 0, bmp.width, bmp.height), dst, dim)
+        }
+    }
+}
+
+/** "38 dBZ" / "42 kt" / "—": the complication's number. */
+fun strongestText(meta: Snapshot.Meta, unit: SpeedUnit): String {
+    val v = meta.strongest ?: return "—"
+    return if (!meta.velocity) "%.0f".format(v) else when (unit) {
+        SpeedUnit.Knots -> "%.0f".format(v * 1.943844f)
+        SpeedUnit.MetresPerSecond -> "%.0f".format(v)
+        SpeedUnit.MilesPerHour -> "%.0f".format(v * 2.236936f)
+    }
+}
+
+fun strongestUnit(meta: Snapshot.Meta, unit: SpeedUnit): String = if (!meta.velocity) "dBZ" else unit.label
