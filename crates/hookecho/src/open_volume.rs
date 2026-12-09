@@ -41,6 +41,8 @@ pub struct Source {
     pub name: String,
     pub path: Option<PathBuf>,
     pub bytes: Option<Arc<Vec<u8>>>,
+    /// A file inside the zip archive that `path` or `bytes` holds, read from it on demand.
+    pub member: Option<String>,
 }
 
 impl Source {
@@ -52,6 +54,7 @@ impl Source {
                 .unwrap_or_else(|| path.display().to_string()),
             path: Some(path),
             bytes: None,
+            member: None,
         }
     }
 
@@ -60,10 +63,27 @@ impl Source {
             name,
             path: None,
             bytes: Some(Arc::new(bytes)),
+            member: None,
         }
     }
 
     fn read(&self) -> anyhow::Result<Vec<u8>> {
+        let Some(member) = &self.member else {
+            return self.read_container();
+        };
+        let zip = match &self.bytes {
+            Some(b) => b.clone(),
+            None => Arc::new(self.read_container()?),
+        };
+        let e = wxdata::zip::entries(&zip)?
+            .into_iter()
+            .find(|e| &e.name == member)
+            .ok_or_else(|| anyhow::anyhow!("{member} is no longer in the archive"))?;
+        wxdata::zip::read(&zip, &e, MAX_FILE_BYTES)
+    }
+
+    /// The file itself (for a member, the archive).
+    fn read_container(&self) -> anyhow::Result<Vec<u8>> {
         if let Some(b) = &self.bytes {
             return Ok(b.as_ref().clone());
         }
@@ -114,6 +134,9 @@ pub struct LocalFrame {
     pub time: chrono::DateTime<chrono::Utc>,
     pub sources: Vec<Source>,
     pub records: Vec<SourceRecord>,
+    /// A position set by hand, `(lat, lon, height m MSL)`, used in place of the file's. The
+    /// file's own stays in `records` and is shown and exported beside it.
+    pub position: Option<(f64, f64, f64)>,
 }
 
 static FRAMES: Mutex<Vec<LocalFrame>> = Mutex::new(Vec::new());
@@ -158,16 +181,55 @@ pub fn radars() -> Vec<(&'static str, usize, String)> {
     out
 }
 
+/// Put every frame of `site` at a position set by hand (or back at the file's with `None`).
+///
+/// The frames become a new file radar at that position, with new names, so every pane, cache and
+/// map marker that held the old position lets go of it, and nothing drawn at the old position is
+/// passed off as the new one. Returns the new radar id.
+pub fn set_position(site: &str, position: Option<(f64, f64, f64)>) -> Option<&'static str> {
+    let mut all = frames();
+    let first = all.iter().find(|f| f.site == site)?;
+    let r = first.records.first()?.clone();
+    let (lat, lon, h) = position.unwrap_or((r.lat, r.lon, r.height_m));
+    if !(lat.abs() <= 90.0 && lon.abs() <= 180.0 && h.is_finite()) {
+        return None;
+    }
+    let label = match position {
+        Some(_) => format!(
+            "{} ({}, position set by hand)",
+            r.source_id,
+            r.format.label()
+        ),
+        None => format!("{} ({})", r.source_id, r.format.label()),
+    };
+    let new_site = wxdata::sites::register_local(&r.site_code, &label, lat, lon, h);
+    for f in all.iter_mut().filter(|f| f.site == site) {
+        f.site = new_site;
+        f.position = position;
+        let stem = f
+            .name
+            .rsplit_once("_F")
+            .map_or(f.name.as_str(), |(a, _)| a)
+            .to_string();
+        f.name = format!("{stem}_F{}", SEQ.fetch_add(1, Ordering::Relaxed));
+    }
+    Some(new_site)
+}
+
 /// Forget every frame of `site` (the page's Close). Panes still showing it keep what they hold.
 pub fn close(site: &str) {
     frames().retain(|f| f.site != site);
 }
 
 fn held_bytes() -> usize {
+    // Members of one held archive share its bytes; count them once.
+    let mut seen = std::collections::HashSet::new();
     frames()
         .iter()
         .flat_map(|f| &f.sources)
-        .filter_map(|s| s.bytes.as_ref().map(|b| b.len()))
+        .filter_map(|s| s.bytes.as_ref())
+        .filter(|b| seen.insert(Arc::as_ptr(b)))
+        .map(|b| b.len())
         .sum()
 }
 
@@ -181,7 +243,11 @@ pub fn decode(name: &str) -> Option<anyhow::Result<Scan>> {
             let opened = guarded_open(bytes, &s.name)?;
             scans.push(opened.scan);
         }
-        radar_file::merge(scans)
+        let scan = radar_file::merge(scans)?;
+        Ok(match f.position {
+            Some((lat, lon, h)) => radar_file::with_position(scan, lat, lon, h),
+            None => scan,
+        })
     })())
 }
 
@@ -289,6 +355,95 @@ pub fn start(sources: Vec<Source>, spawner: &crate::rt::Spawner, ctx: egui::Cont
     job
 }
 
+/// The file name a URL names: its last path segment, else its host.
+pub fn url_name(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let path = rest.split(['?', '#']).next().unwrap_or(rest);
+    path.rsplit('/')
+        .find(|s| !s.is_empty())
+        .unwrap_or(path)
+        .to_string()
+}
+
+/// Download one radar file (or zip of them) over HTTP(S), refusing anything past
+/// [`MAX_FILE_BYTES`] before or while it arrives.
+pub async fn fetch(client: &reqwest::Client, url: &str) -> anyhow::Result<Source> {
+    let lower = url.trim().to_ascii_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+        anyhow::bail!("only http:// and https:// addresses can be opened");
+    }
+    let resp = client
+        .get(url.trim())
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!("download failed: {e}"))?;
+    if !resp.status().is_success() {
+        anyhow::bail!("the server answered {}", resp.status());
+    }
+    if resp.content_length().is_some_and(|n| n > MAX_FILE_BYTES) {
+        anyhow::bail!(
+            "{} MB is larger than any radar volume this opens ({} MB)",
+            resp.content_length().unwrap_or(0) / (1024 * 1024),
+            MAX_FILE_BYTES / (1024 * 1024)
+        );
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| anyhow::anyhow!("download cut off: {e}"))?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        anyhow::bail!("the download is larger than any radar volume this opens");
+    }
+    Ok(Source::bytes(url_name(url), bytes.to_vec()))
+}
+
+/// Download `url` and import it; a failed download is reported on the job like a bad file.
+pub fn start_url(
+    url: String,
+    client: reqwest::Client,
+    spawner: &crate::rt::Spawner,
+    ctx: egui::Context,
+) {
+    if let Some(j) = job() {
+        j.cancel.store(true, Ordering::Relaxed);
+    }
+    let job = Arc::new(Job {
+        total: 1,
+        ..Default::default()
+    });
+    *job.current.lock().unwrap_or_else(|e| e.into_inner()) = format!("Downloading {url}");
+    *JOB.lock().unwrap_or_else(|e| e.into_inner()) = Some(job.clone());
+    let sp = spawner.clone();
+    spawner.spawn(async move {
+        let got = fetch(&client, &url).await;
+        if job.cancel.load(Ordering::Relaxed) {
+            job.outcomes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(Outcome::NotRead { file: url });
+        } else {
+            match got {
+                Ok(src) => {
+                    start(vec![src], &sp, ctx.clone());
+                    return;
+                }
+                Err(e) => {
+                    job.outcomes
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(Outcome::Failed {
+                            file: url,
+                            reason: e.to_string(),
+                        })
+                }
+            }
+        }
+        job.done.store(1, Ordering::Relaxed);
+        job.finished.store(true, Ordering::Release);
+        ctx.request_repaint();
+    });
+}
+
 #[cfg(target_arch = "wasm32")]
 async fn run_async(job: &Job, sources: Vec<Source>, ctx: &egui::Context) {
     // The same steps as `run`, with a yield between files.
@@ -329,19 +484,109 @@ struct Run {
     held: usize,
 }
 
+/// Whether a source is a zip archive (to be opened member by member), reading only its head.
+fn is_archive(s: &Source) -> bool {
+    if s.member.is_some() {
+        return false;
+    }
+    if let Some(b) = &s.bytes {
+        return wxdata::zip::is_zip(b);
+    }
+    let mut head = [0u8; 4];
+    s.path
+        .as_ref()
+        .and_then(|p| std::fs::File::open(p).ok())
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head).ok())
+        .is_some_and(|_| wxdata::zip::is_zip(&head))
+}
+
 impl Run {
     fn one(&mut self, job: &Job, s: Source) {
         *job.current.lock().unwrap_or_else(|e| e.into_inner()) = s.name.clone();
+        if is_archive(&s) {
+            self.archive(job, s);
+        } else {
+            self.open(s);
+        }
+        job.done.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Open every file of a zip archive, each named `archive.zip/member`. The archive's index is
+    /// read once; each member is inflated when opened (capped like a file) and again when shown,
+    /// so no member is held. Directories, hidden files and macOS resource forks are skipped.
+    fn archive(&mut self, job: &Job, s: Source) {
+        let listed = s
+            .read_container()
+            .and_then(|z| Ok((wxdata::zip::entries(&z)?, z.len())));
+        let (entries, size) = match listed {
+            Ok(v) => v,
+            Err(e) => {
+                self.failed.push((s.name.clone(), format!("archive: {e}")));
+                return;
+            }
+        };
+        if s.bytes.is_some() {
+            if self.held + held_bytes() + size > MAX_HELD_BYTES {
+                self.failed.push((
+                    s.name.clone(),
+                    format!(
+                        "over the {} MB this keeps in memory for files without a path",
+                        MAX_HELD_BYTES / (1024 * 1024)
+                    ),
+                ));
+                return;
+            }
+            self.held += size;
+        }
+        let files: Vec<_> = entries
+            .into_iter()
+            .filter(|e| !e.is_dir())
+            .filter(|e| {
+                let leaf = e.name.rsplit('/').next().unwrap_or_default();
+                !leaf.starts_with('.') && !e.name.starts_with("__MACOSX/")
+            })
+            .collect();
+        if files
+            .iter()
+            .any(|e| e.name.to_ascii_lowercase().ends_with(".shp"))
+        {
+            self.failed.push((
+                s.name.clone(),
+                "a zipped shapefile, not radar volumes: open it with Import GIS file".into(),
+            ));
+            return;
+        }
+        if files.is_empty() {
+            self.failed
+                .push((s.name.clone(), "the archive holds no files".into()));
+            return;
+        }
+        for e in files {
+            if job.cancel.load(Ordering::Relaxed) {
+                self.not_read.push(format!("{}/{}", s.name, e.name));
+                continue;
+            }
+            let m = Source {
+                name: format!("{}/{}", s.name, e.name),
+                member: Some(e.name.clone()),
+                ..s.clone()
+            };
+            *job.current.lock().unwrap_or_else(|e| e.into_inner()) = m.name.clone();
+            self.open(m);
+        }
+    }
+
+    fn open(&mut self, s: Source) {
         let n = self.opened.len() + self.failed.len();
         if n >= MAX_FILES {
             self.failed.push((
                 s.name.clone(),
                 format!("past the {MAX_FILES}-file limit of one import"),
             ));
-        } else if s
-            .bytes
-            .as_ref()
-            .is_some_and(|b| self.held + held_bytes() + b.len() > MAX_HELD_BYTES)
+        } else if s.member.is_none()
+            && s.bytes
+                .as_ref()
+                .is_some_and(|b| self.held + held_bytes() + b.len() > MAX_HELD_BYTES)
         {
             self.failed.push((
                 s.name.clone(),
@@ -354,13 +599,14 @@ impl Run {
             match s.read().and_then(|b| guarded_open(b, &s.name)) {
                 // Only the record is kept; the scan is decoded again when it is shown.
                 Ok(o) => {
-                    self.held += s.bytes.as_ref().map_or(0, |b| b.len());
+                    if s.member.is_none() {
+                        self.held += s.bytes.as_ref().map_or(0, |b| b.len());
+                    }
                     self.opened.push((s, o.record));
                 }
                 Err(e) => self.failed.push((s.name.clone(), e.to_string())),
             }
         }
-        job.done.fetch_add(1, Ordering::Relaxed);
     }
 
     fn finish(self, job: &Job) {
@@ -412,6 +658,7 @@ impl Run {
                     .iter()
                     .map(|&m| self.opened[m].1.clone())
                     .collect(),
+                position: None,
             });
         }
         for d in dups {
@@ -443,9 +690,16 @@ pub fn stamp(frame_name: &str) -> Option<String> {
         1 => r.file_name.clone(),
         n => format!("{} + {} more", r.file_name, n - 1),
     };
+    let moved = match f.position {
+        Some((lat, lon, _)) => format!(
+            "\nPosition set by hand: {lat:.4}, {lon:.4} (file: {:.4}, {:.4})",
+            r.lat, r.lon
+        ),
+        None => String::new(),
+    };
     Some(format!(
         // Two lines: a pane narrower than one long line would clip the file name.
-        "Source: {files}\n{} · {} · {}",
+        "Source: {files}\n{} · {} · {}{moved}",
         r.format.label(),
         r.source_id,
         r.time.format("%Y-%m-%d %H:%M:%SZ")
@@ -469,6 +723,12 @@ pub fn provenance(frame_name: &str) -> Option<serde_json::Value> {
                     "object": r.object,
                     "position_as_recorded": {
                         "lat": r.lat, "lon": r.lon, "height_m_msl": r.height_m,
+                    },
+                    "position_used": match f.position {
+                        Some((lat, lon, h)) => serde_json::json!({
+                            "lat": lat, "lon": lon, "height_m_msl": h, "set_by": "hand",
+                        }),
+                        None => serde_json::json!("as recorded"),
                     },
                     "start_utc": r.time.to_rfc3339(),
                     "end_utc": r.end.map(|t| t.to_rfc3339()),
@@ -706,6 +966,190 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("UF") || l.contains("CF/Radial")),
             "{labels:?}"
+        );
+    }
+
+    #[test]
+    fn a_zip_of_volumes_opens_member_by_member_without_holding_them() {
+        let read = |p: &str| std::fs::read(fixture(p)).unwrap();
+        let zip = crate::zipwrite::zip(
+            &[
+                ("vols/".into(), Vec::new()),
+                (
+                    "vols/uf.uf".into(),
+                    read("wxdata/tests/data/pyart/example_uf_ppi.uf"),
+                ),
+                (
+                    "vols/sig.sigmet".into(),
+                    read("wxdata/tests/data/pyart/example_sigmet_ppi.sigmet"),
+                ),
+                ("vols/readme.txt".into(), b"not radar".to_vec()),
+                ("__MACOSX/vols/._uf.uf".into(), b"resource fork".to_vec()),
+            ],
+            chrono::Utc::now(),
+        );
+        let dir = std::env::temp_dir().join(format!("hookecho-zip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("volumes.zip");
+        std::fs::write(&path, &zip).unwrap();
+        let shp = crate::zipwrite::zip(&[("roads.shp".into(), vec![0; 8])], chrono::Utc::now());
+        // One archive on disk, one held (as a browser pick is), and a zipped shapefile.
+        let src = vec![
+            Source::path(path),
+            Source::bytes("held.zip".into(), zip.clone()),
+            Source::bytes("roads.zip".into(), shp),
+        ];
+        let job = Job {
+            total: src.len(),
+            ..Default::default()
+        };
+        run(&job, src, &|| {});
+        assert_eq!(job.done.load(Ordering::Relaxed), 3, "one step per archive");
+        let out = job.outcomes();
+        let files: Vec<&str> = out.iter().map(|o| o.file()).collect();
+        assert!(files.contains(&"volumes.zip/vols/uf.uf"), "{files:?}");
+        assert!(!files.iter().any(|f| f.contains("__MACOSX")), "{files:?}");
+        let opened: Vec<&Outcome> = out
+            .iter()
+            .filter(
+                |o| matches!(o, Outcome::Opened { file, .. } if file.starts_with("volumes.zip/")),
+            )
+            .collect();
+        assert_eq!(opened.len(), 2, "{out:#?}");
+        assert!(out.iter().any(|o| matches!(o,
+            Outcome::Failed { file, reason } if file == "volumes.zip/vols/readme.txt"
+                && reason.contains("not a radar file"))));
+        // The held copy is the same volumes again.
+        assert!(out.iter().any(
+            |o| matches!(o, Outcome::Duplicate { file, .. } if file.starts_with("held.zip/"))
+        ));
+        assert!(out.iter().any(|o| matches!(o,
+            Outcome::Failed { file, reason } if file == "roads.zip" && reason.contains("shapefile"))));
+        // A member is decoded again from the archive when shown.
+        if let Some(Outcome::Opened { frame, .. }) = opened.first() {
+            assert!(!decode(frame).unwrap().unwrap().sweeps().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_url_names_its_file_and_only_web_addresses_are_fetched() {
+        assert_eq!(
+            url_name("https://x.org/a/b/KTLX20130520_200356_V06.gz?sig=1"),
+            "KTLX20130520_200356_V06.gz"
+        );
+        assert_eq!(url_name("https://x.org/dir/"), "dir");
+        assert_eq!(url_name("https://x.org"), "x.org");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let e = rt
+            .block_on(fetch(&reqwest::Client::new(), "file:///etc/passwd"))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("http"), "{e}");
+    }
+
+    #[test]
+    fn a_volume_downloaded_from_a_url_imports_and_an_error_status_is_reported() {
+        use std::io::{Read as _, Write as _};
+        let body =
+            std::fs::read(fixture("wxdata/tests/data/pyart/example_sigmet_ppi.sigmet")).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for conn in listener.incoming().take(2) {
+                let mut c = conn.unwrap();
+                let mut req = [0u8; 2048];
+                let n = c.read(&mut req).unwrap();
+                let req = String::from_utf8_lossy(&req[..n]).to_string();
+                if req.starts_with("GET /vol/xsapr.sigmet") {
+                    write!(
+                        c,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )
+                    .unwrap();
+                    c.write_all(&body).unwrap();
+                } else {
+                    c.write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .unwrap();
+                }
+            }
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let src = rt
+            .block_on(fetch(
+                &client,
+                &format!("http://127.0.0.1:{port}/vol/xsapr.sigmet?x=1"),
+            ))
+            .unwrap();
+        assert_eq!(src.name, "xsapr.sigmet");
+        let job = Job {
+            total: 1,
+            ..Default::default()
+        };
+        run(&job, vec![src], &|| {});
+        assert!(
+            matches!(&job.outcomes()[0], Outcome::Opened { file, .. } if file == "xsapr.sigmet"),
+            "{:?}",
+            job.outcomes()
+        );
+        let e = rt
+            .block_on(fetch(
+                &client,
+                &format!("http://127.0.0.1:{port}/missing.uf"),
+            ))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("404"), "{e}");
+    }
+
+    #[test]
+    fn a_position_set_by_hand_moves_the_radar_and_keeps_the_files_on_record() {
+        let src = sources(&["wxdata/tests/data/pyart/example_uf_ppi.uf"]);
+        let job = Job {
+            total: 1,
+            ..Default::default()
+        };
+        run(&job, src, &|| {});
+        let Outcome::Opened { site, frame, .. } = job.outcomes()[0].clone() else {
+            panic!("{:?}", job.outcomes())
+        };
+        let moved = set_position(site, Some((36.6, -97.4, 320.0))).unwrap();
+        assert_ne!(
+            moved, site,
+            "a new radar id, so nothing keeps the old position"
+        );
+        assert!(identifiers(site).is_empty());
+        let ids = identifiers(moved);
+        assert_eq!(ids.len(), 1);
+        assert_ne!(
+            ids[0].name(),
+            frame,
+            "a new frame name, so no cache serves the old decode"
+        );
+        let scan = decode(ids[0].name()).unwrap().unwrap();
+        let s = scan.site().unwrap();
+        assert!((s.latitude() - 36.6).abs() < 1e-4 && (s.longitude() + 97.4).abs() < 1e-4);
+        assert!(stamp(ids[0].name()).unwrap().contains("set by hand"));
+        let p = provenance(ids[0].name()).unwrap();
+        assert_eq!(p[0]["position_used"]["set_by"], "hand");
+        assert!((p[0]["position_as_recorded"]["lat"].as_f64().unwrap() - 36.49).abs() < 0.01);
+        // Back to the file's own.
+        let back = set_position(moved, None).unwrap();
+        let scan = decode(identifiers(back)[0].name()).unwrap().unwrap();
+        assert!((scan.site().unwrap().latitude() - 36.49).abs() < 0.01);
+        assert!(
+            set_position(back, Some((95.0, 0.0, 0.0))).is_none(),
+            "not a place"
         );
     }
 }

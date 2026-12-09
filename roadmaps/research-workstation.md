@@ -10,7 +10,8 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | --- | --- | --- |
 | `3d4839b1` | Tool pages tile: one workstation window hosts every page and card | The Open radar volume page uses it; no plan item depends on more |
 | `178d2bfc` | Open Radar Volume, first slice | Item 1 below |
-| this change | CF/Radial, SIGMET/IRIS and UF import; NetCDF classic reader; support matrix | Item 2 below |
+| `e7d4d5c0` | CF/Radial, SIGMET/IRIS and UF import; NetCDF classic reader; support matrix | Item 2 below |
+| this change | Zip and URL import; position set by hand beside the file's | Item 2 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
@@ -41,12 +42,12 @@ Status: **first import-to-export slice complete on the Linux container**; platfo
 | SIGMET/IRIS RAW, UF | **done (Linux)** | `wxdata::sigmet`, `wxdata::uf`; Py-ART XSAPR fixtures, values checked against Py-ART's own tests |
 | DORADE | implementation | no real fixture available; not started |
 | Folder import | done (desktop) | `open_volume::folder`, not recursive, 2,000-file cap |
-| URL import | implementation | fetch through the existing HTTP client, then the same import |
+| URL import | **done (Linux)** | page field → `open_volume::fetch`, size-capped; loopback-server test. Browser builds are subject to the server's CORS headers (runtime proof open) |
 | Sweep grouping | done for ODIM single-sweep `SCAN` files | Level II partial/chunk files are not merged |
-| Bounded archive handling (zip/tar of volumes) | implementation | `wxdata::zip` reads ZIP; per-member caps as in `open_volume` |
+| Bounded archive handling (zip of volumes) | **done (Linux)** | members read on demand with per-file caps; held bytes counted once per archive. tar is not read |
 | Support matrix of the guide's remaining formats | done | [`docs/radar-formats.md`](../docs/radar-formats.md) |
 | Native RHI, moving radars, projected grids, profilers as data/view types | implementation | the model is PPI-only (`Scan` → `Sweep` → `Radial`); RHI needs its own type, not a PPI with one azimuth |
-| Original metadata beside manual position override / processing | integration | the record and page exist; a position override does not yet |
+| Original metadata beside manual position override / processing | **done (Linux)** | Position on the page; the file's position stays on the page, stamp and provenance; conversion notes list every applied change |
 
 ## 3. Analyst workflow gaps
 

@@ -121,7 +121,7 @@ impl ImportKind {
             ImportKind::UdpProducts => &["json"],
             ImportKind::RadarVolume => &[
                 "ar2v", "gz", "bz2", "h5", "hdf", "hdf5", "odim", "V06", "nc", "cdf", "uf", "RAW",
-                "sigmet",
+                "sigmet", "zip",
             ],
         }
     }

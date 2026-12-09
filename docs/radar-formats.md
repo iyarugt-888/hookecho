@@ -4,6 +4,10 @@ What **Open radar volume** (Tools › Data & map, or drop files on the window) r
 not yet, and the evidence for each. Formats are recognised by content, never by file name; a
 file that is none of these is refused with the list of what was looked for.
 
+A radar's position can be set by hand on the page (Position); the frames then become a new file
+radar at that position, and the file's own position stays beside it on the page, on the pane
+stamp and in the export provenance (`position_as_recorded`, `position_used`).
+
 Every opened file keeps a *source record* — the file's own identifiers, position, times, sweep
 geometry, fields and units, attributes and processing history as written — and the notes on
 what the app's plan-position model changed. Both appear on the Open radar volume page and in
@@ -30,7 +34,8 @@ the provenance of an analysis export.
 | NCAR MDV (polar) | not read | — | none | — |
 | CSU-CHILL | not read | — | none | — |
 | TDWR (Level II from NCEI) | not verified | Level II path | none | — |
-| Zip of volumes | not read | `wxdata::zip` exists, not joined | none | — |
+| Zip of any of the above | **reads** | `open_volume` (members read on demand, each capped like a file; `__MACOSX` and hidden files skipped; a zipped shapefile sent to GIS import) | `a_zip_of_volumes_opens_member_by_member_without_holding_them` | — |
+| An http(s) URL to any of the above | **reads** | `open_volume::fetch` (512 MB cap before and after download) | loopback-server test `a_volume_downloaded_from_a_url_imports_and_an_error_status_is_reported` | — |
 
 All fixtures named here are in `crates/wxdata/tests/data/` (Py-ART's under `pyart/`, with its
 licence). Tests: `wxdata::radar_file::tests`, `wxdata::cfradial::tests`,

@@ -19,7 +19,7 @@ pub(crate) const PAGE: &str = "Open radar volume";
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 const EXTENSIONS: &[&str] = &[
     "ar2v", "gz", "bz2", "h5", "hdf", "hdf5", "odim", "V06", "V03", "nc", "cdf", "netcdf", "uf",
-    "RAW", "raw", "sigmet",
+    "RAW", "raw", "sigmet", "zip",
 ];
 
 pub(crate) fn open_page() {
@@ -269,6 +269,7 @@ impl HookEchoApp {
         let mut pick = None;
         let mut show = None;
         let mut close = None;
+        let mut fetch_url = None;
         window.show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Open files…").clicked() {
@@ -281,9 +282,27 @@ impl HookEchoApp {
                 }
             });
             ui.weak(
-                "NEXRAD Level II, ODIM_H5, CF/Radial, SIGMET/IRIS RAW and UF, any number at once, in any order: they play in \
-                 observation order. You can also drop files on the window.",
+                "NEXRAD Level II, ODIM_H5, CF/Radial, SIGMET/IRIS RAW and UF, any number at once, \
+                 in any order, loose or in a zip: they play in observation order. You can also \
+                 drop files on the window.",
             );
+            ui.horizontal(|ui| {
+                let id = ui.id().with("open-volume-url");
+                let mut url: String = ui.data_mut(|d| d.get_temp(id).unwrap_or_default());
+                ui.add(
+                    egui::TextEdit::singleline(&mut url)
+                        .hint_text("https://… radar file or zip")
+                        .desired_width(300.0),
+                );
+                if ui
+                    .add_enabled(!url.trim().is_empty(), egui::Button::new("Open URL"))
+                    .on_hover_text("Download it (up to 512 MB) and open it like a local file")
+                    .clicked()
+                {
+                    fetch_url = Some(url.trim().to_string());
+                }
+                ui.data_mut(|d| d.insert_temp(id, url));
+            });
             if let Some(job) = ov::job() {
                 ui.separator();
                 let active = self.views[self.active].site.clone();
@@ -321,10 +340,20 @@ impl HookEchoApp {
                 .and_then(|n| ov::frame(&n));
             if let Some(frame) = frame {
                 ui.separator();
+                if let Some(moved) = position_ui(ui, &frame) {
+                    show = Some(moved);
+                }
                 source_ui(ui, &frame);
             }
         });
         PAGE_OPEN.store(open, Ordering::Relaxed);
+        if let Some(url) = fetch_url {
+            self.toast(
+                ToastKind::Info,
+                format!("Downloading {}…", ov::url_name(&url)),
+            );
+            ov::start_url(url, self.http.clone(), &self.spawner, ctx.clone());
+        }
         if let Some(folder) = pick {
             self.pick_radar_files(folder, ctx);
         }
@@ -388,6 +417,75 @@ fn job_ui(ui: &mut egui::Ui, job: &ov::Job, active: Option<&str>, show: &mut Opt
 }
 
 /// What the file(s) behind the shown volume said, as written.
+/// The radar position in use beside the file's own, and a way to set it by hand (a mobile radar
+/// with a wrong or missing GPS fix, an archive with a truncated position). Returns the new radar
+/// id when the position changed, so the pane can follow it.
+fn position_ui(ui: &mut egui::Ui, frame: &ov::LocalFrame) -> Option<&'static str> {
+    let r = frame.records.first()?;
+    let mut out = None;
+    egui::CollapsingHeader::new(match frame.position {
+        Some(_) => "Position — set by hand",
+        None => "Position — as the file records it",
+    })
+    .id_salt(("open_volume_pos", frame.site))
+    .show(ui, |ui| {
+        ui.label(format!(
+            "File: {:.5}°, {:.5}°, {:.0} m MSL",
+            r.lat, r.lon, r.height_m
+        ));
+        if let Some((lat, lon, h)) = frame.position {
+            ui.label(format!(
+                "In use: {lat:.5}°, {lon:.5}°, {h:.0} m MSL (set by hand)"
+            ));
+        }
+        let id = ui.id().with(("pos_edit", frame.site));
+        let mut v: (f64, f64, f64) = ui.data_mut(|d| {
+            d.get_temp(id)
+                .unwrap_or(frame.position.unwrap_or((r.lat, r.lon, r.height_m)))
+        });
+        ui.horizontal(|ui| {
+            ui.label("Lat");
+            ui.add(
+                egui::DragValue::new(&mut v.0)
+                    .speed(0.0001)
+                    .range(-90.0..=90.0)
+                    .max_decimals(5),
+            );
+            ui.label("Lon");
+            ui.add(
+                egui::DragValue::new(&mut v.1)
+                    .speed(0.0001)
+                    .range(-180.0..=180.0)
+                    .max_decimals(5),
+            );
+            ui.label("m MSL");
+            ui.add(
+                egui::DragValue::new(&mut v.2)
+                    .speed(1.0)
+                    .range(-500.0..=9000.0),
+            );
+        });
+        ui.horizontal(|ui| {
+            if ui
+                .button("Use this position")
+                .on_hover_text(
+                    "Draw every volume of this radar here. The file's position stays on record, \
+                     on the pane stamp and in exports.",
+                )
+                .clicked()
+            {
+                out = ov::set_position(frame.site, Some(v));
+            }
+            if frame.position.is_some() && ui.button("Back to the file's position").clicked() {
+                out = ov::set_position(frame.site, None);
+                v = (r.lat, r.lon, r.height_m);
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(id, v));
+    });
+    out
+}
+
 fn source_ui(ui: &mut egui::Ui, frame: &ov::LocalFrame) {
     ui.strong(format!(
         "Source of {}",

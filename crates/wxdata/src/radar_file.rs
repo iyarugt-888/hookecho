@@ -442,6 +442,23 @@ pub struct Frame {
     pub members: Vec<usize>,
 }
 
+/// The same scan at another radar position (a position set by hand); identifier, scan strategy
+/// and sweeps unchanged.
+pub fn with_position(scan: Scan, lat: f64, lon: f64, height_m: f64) -> Scan {
+    let code = scan.site().map(|s| *s.identifier()).unwrap_or(*b"????");
+    Scan::with_site(
+        nexrad_model::meta::Site::new(
+            code,
+            lat as f32,
+            lon as f32,
+            height_m.clamp(i16::MIN as f64, i16::MAX as f64).round() as i16,
+            0,
+        ),
+        scan.coverage_pattern().clone(),
+        scan.sweeps().to_vec(),
+    )
+}
+
 /// What [`group`] could not use.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Duplicate {
