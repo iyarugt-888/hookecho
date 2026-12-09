@@ -496,6 +496,8 @@ impl HookEchoApp {
                 self.open_tornado_log_at(site);
             }
             Action::Copy(text) => ctx.copy_text(text),
+            Action::Save(name, ext, text) => self.save_tornado_track(&name, ext, &text),
+            Action::Share(text) => self.share_tornado(text, ctx),
         }
         ctx.request_repaint();
     }

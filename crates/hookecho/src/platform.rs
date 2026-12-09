@@ -269,7 +269,7 @@ pub fn open_url(url: &str) -> Result<(), String> {
 /// Hand `link` to the platform's own share sheet, if it has one. Returns whether it took it —
 /// `false` means the caller should fall back to the clipboard.
 ///
-/// Only the browser has one today, and only some of them: `navigator.share` is missing on desktop
+/// The browser and Android have one; in the browser only some: `navigator.share` is missing on desktop
 /// Firefox and outside a secure context, so the presence check is the whole design here. It also
 /// requires a user gesture, which is satisfied because this is only ever reached from a click.
 pub fn share_link(title: &str, link: &str) -> bool {
@@ -310,9 +310,67 @@ pub fn share_link(title: &str, link: &str) -> bool {
             }
         }
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(target_os = "android")]
+    {
+        share_text(title, link)
+    }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     {
         let _ = (title, link);
+        false
+    }
+}
+
+/// Hand `text` to the platform's share sheet: the browser's `navigator.share`, or Android's
+/// chooser. Returns whether it took it; `false` means the caller should copy it instead.
+pub fn share_text(title: &str, text: &str) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::{JsCast, JsValue};
+        let Some(nav) = web_sys::window().map(|w| w.navigator()) else {
+            return false;
+        };
+        let Ok(f) = js_sys::Reflect::get(&nav, &JsValue::from_str("share")) else {
+            return false;
+        };
+        let Ok(f) = f.dyn_into::<js_sys::Function>() else {
+            return false;
+        };
+        let data = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(
+            &data,
+            &JsValue::from_str("title"),
+            &JsValue::from_str(title),
+        );
+        let _ = js_sys::Reflect::set(&data, &JsValue::from_str("text"), &JsValue::from_str(text));
+        match f.call1(&nav, &data) {
+            Ok(p) => {
+                if let Ok(p) = p.dyn_into::<js_sys::Promise>() {
+                    wasm_bindgen_futures::spawn_local(async move {
+                        let _ = wasm_bindgen_futures::JsFuture::from(p).await;
+                    });
+                }
+                true
+            }
+            Err(e) => {
+                log::warn!("share sheet refused: {e:?}");
+                false
+            }
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        match android_browser::share(title, text) {
+            Ok(()) => true,
+            Err(e) => {
+                log::warn!("share sheet failed: {e:?}");
+                false
+            }
+        }
+    }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    {
+        let _ = (title, text);
         false
     }
 }
@@ -1248,6 +1306,66 @@ mod android_browser {
             let _ = env.exception_clear();
         }
         res.map(|_| ())
+    }
+
+    /// `startActivity(Intent.createChooser(new Intent(ACTION_SEND)
+    /// .setType("text/plain").putExtra(EXTRA_SUBJECT, title).putExtra(EXTRA_TEXT, text), title))`
+    /// — the Android half of [`super::share_text`].
+    pub(super) fn share(title: &str, text: &str) -> jni::errors::Result<()> {
+        let Some(app) = super::android::app() else {
+            return Ok(());
+        };
+        let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) }?;
+        let mut env = vm.attach_current_thread()?;
+        let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
+        let res = (|| {
+            let action = env.new_string("android.intent.action.SEND")?;
+            let intent = env.new_object(
+                "android/content/Intent",
+                "(Ljava/lang/String;)V",
+                &[(&action).into()],
+            )?;
+            let mime = env.new_string("text/plain")?;
+            env.call_method(
+                &intent,
+                "setType",
+                "(Ljava/lang/String;)Landroid/content/Intent;",
+                &[(&mime).into()],
+            )?;
+            for (key, value) in [
+                ("android.intent.extra.SUBJECT", title),
+                ("android.intent.extra.TEXT", text),
+            ] {
+                let key = env.new_string(key)?;
+                let value = env.new_string(value)?;
+                env.call_method(
+                    &intent,
+                    "putExtra",
+                    "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
+                    &[(&key).into(), (&value).into()],
+                )?;
+            }
+            let heading = env.new_string(title)?;
+            let chooser = env
+                .call_static_method(
+                    "android/content/Intent",
+                    "createChooser",
+                    "(Landroid/content/Intent;Ljava/lang/CharSequence;)Landroid/content/Intent;",
+                    &[(&intent).into(), (&heading).into()],
+                )?
+                .l()?;
+            env.call_method(
+                &activity,
+                "startActivity",
+                "(Landroid/content/Intent;)V",
+                &[(&chooser).into()],
+            )?;
+            Ok(())
+        })();
+        if res.is_err() {
+            let _ = env.exception_clear();
+        }
+        res
     }
 }
 

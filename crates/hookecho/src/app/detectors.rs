@@ -1223,6 +1223,11 @@ impl HookEchoApp {
                     format!("{km:.0} km {} of {site}", cardinal(bearing))
                 })
                 .unwrap_or_else(|| format!("{:.2}, {:.2}", t.lat, t.lon));
+            // What matters most on a phone: how far it is from you, or from a place you watch.
+            let where_ = match nearest_watched(&self.watched_points(), t.lon, t.lat) {
+                Some(near) => format!("{near}; {where_}"),
+                None => where_,
+            };
             let mut detail = vec![format!(
                 "evidence {}",
                 wxdata::evidence::out_of_100(t.score)
@@ -1265,6 +1270,32 @@ impl HookEchoApp {
         }
     }
 }
+
+/// How far a tornado at (`lon`, `lat`) is from the nearest watched point (your location when
+/// alerts follow it, or a saved marker), when one is within [`NEAR_KM`]: "8 km WSW of Home". Your
+/// own location wins over a marker that is only a little nearer, since that is where you are.
+fn nearest_watched(points: &[WatchedPoint], lon: f64, lat: f64) -> Option<String> {
+    let mut best: Option<(f64, f64, &WatchedPoint)> = None;
+    for p in points {
+        // From the place to the tornado: "the tornado is 8 km WSW of Home".
+        let (km, bearing) = crate::geo::great_circle([p.lon, p.lat], [lon, lat]);
+        let rank = if p.id == GPS_POINT_ID { km * 0.5 } else { km };
+        if km <= NEAR_KM && best.is_none_or(|(r, _, _)| rank < r) {
+            best = Some((rank, bearing, p));
+        }
+    }
+    best.map(|(_, bearing, p)| {
+        let (km, _) = crate::geo::great_circle([p.lon, p.lat], [lon, lat]);
+        if km < 1.5 {
+            format!("at {}", p.name)
+        } else {
+            format!("{km:.0} km {} of {}", cardinal(bearing), p.name)
+        }
+    })
+}
+
+/// Farthest a watched point can be from a tornado and still be named in its alert (km).
+const NEAR_KM: f64 = 120.0;
 
 /// Whether a banner is one Tornado detection raised: "⚠ Tornado debris", "⟳ Tornado likely" and
 /// so on, as `tornado_alert` titles them.
@@ -1604,5 +1635,40 @@ mod retie_tests {
         let got = retie(held, &couplets, &tds);
         let e: Vec<Evidence> = got[0].members.iter().map(|m| m.evidence).collect();
         assert_eq!(e, [Evidence::Rotation(1), Evidence::Debris(0)]);
+    }
+}
+
+#[cfg(test)]
+mod nearest_watched_tests {
+    use super::*;
+
+    fn at(id: &str, name: &str, lon: f64, lat: f64) -> WatchedPoint {
+        WatchedPoint {
+            id: id.into(),
+            name: name.into(),
+            lon,
+            lat,
+            radius_mi: 20.0,
+        }
+    }
+
+    #[test]
+    fn an_alert_names_the_nearest_place_you_watch() {
+        let home = || at("h", "Home", -97.5, 35.3);
+        let work = at("w", "Work", -97.0, 35.3);
+        // About 9 km west of Home, 54 of Work.
+        let got = nearest_watched(&[work, home()], -97.59, 35.27).unwrap();
+        assert_eq!(got, "9 km W of Home");
+        // Your own location is named before a marker barely nearer.
+        let me = at(GPS_POINT_ID, "my location", -97.65, 35.27);
+        let got = nearest_watched(&[home(), me], -97.59, 35.27).unwrap();
+        assert_eq!(got, "5 km E of my location");
+        assert_eq!(
+            nearest_watched(&[home()], -97.5, 35.3).as_deref(),
+            Some("at Home")
+        );
+        // Nothing near: nothing said.
+        assert_eq!(nearest_watched(&[home()], -90.0, 40.0), None);
+        assert_eq!(nearest_watched(&[], -97.5, 35.3), None);
     }
 }

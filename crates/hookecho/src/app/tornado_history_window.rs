@@ -293,6 +293,10 @@ pub(crate) enum Action {
     SetSpan,
     Reload,
     Copy(String),
+    /// Save a file: its default name, extension and contents.
+    Save(String, &'static str, String),
+    /// Share a text summary through the platform's share sheet, or copy it where there is none.
+    Share(String),
     /// Look up the towns in the picked tornado's projected path (leaves the machine).
     FindTowns,
     /// Open the Tornado ID log at this radar.
@@ -806,6 +810,44 @@ fn detail(
             .clicked()
         {
             actions.push(Action::Copy(track.csv()));
+        }
+        if let Some((entries, t)) = crate::tornado_log::track::from_history(view.site, track) {
+            use crate::tornado_log::track as tt;
+            let pts: Vec<&crate::tornado_log::Entry> = entries.iter().collect();
+            ui.menu_button(if narrow { "Export" } else { "Export track" }, |ui| {
+                let stem = tt::file_stem(&t);
+                if ui
+                    .button("GeoJSON")
+                    .on_hover_text("Its path and verdicts, for GIS")
+                    .clicked()
+                {
+                    actions.push(Action::Save(
+                        format!("{stem}.geojson"),
+                        "geojson",
+                        tt::geojson(&t, &pts),
+                    ));
+                    ui.close();
+                }
+                if ui
+                    .button("KML")
+                    .on_hover_text("Its path and verdicts, for Google Earth and mapping apps")
+                    .clicked()
+                {
+                    actions.push(Action::Save(
+                        format!("{stem}.kml"),
+                        "kml",
+                        tt::kml(&t, &pts),
+                    ));
+                    ui.close();
+                }
+            });
+            if ui
+                .button("Share")
+                .on_hover_text("Send a summary of it to another app")
+                .clicked()
+            {
+                actions.push(Action::Share(tt::summary(&t, &pts, view.tz)));
+            }
         }
     });
 

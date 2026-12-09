@@ -683,10 +683,10 @@ pub(crate) fn moore_evidence() -> Vec<ScanEvidence> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn point(t: i64, lon: f64, tier: Option<Tier>, score: f32) -> Point {
+    pub(crate) fn point(t: i64, lon: f64, tier: Option<Tier>, score: f32) -> Point {
         Point {
             time: DateTime::from_timestamp(t, 0).unwrap(),
             volume: format!("V{t}"),

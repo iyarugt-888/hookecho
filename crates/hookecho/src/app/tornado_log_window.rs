@@ -306,6 +306,10 @@ enum Action {
         explore: bool,
     },
     Copy(String),
+    /// Save a file: its default name, extension and contents.
+    Save(String, &'static str, String),
+    /// Share a text summary through the platform's share sheet, or copy it where there is none.
+    Share(String),
     Clear,
     /// Show the radar at this verdict (see [`radar`]), or hide it.
     Radar(Option<radar::Key>),
@@ -762,6 +766,8 @@ impl HookEchoApp {
                 }
             }
             Action::Copy(text) => ctx.copy_text(text),
+            Action::Save(name, ext, text) => self.save_tornado_track(&name, ext, &text),
+            Action::Share(text) => self.share_tornado(text, ctx),
             Action::Radar(key) => {
                 self.tornado_log.radar.want = key;
                 self.tornado_log_radar(ctx);
@@ -774,6 +780,29 @@ impl HookEchoApp {
                 tl.grouped = None;
                 tl.save(true);
             }
+        }
+    }
+}
+
+impl HookEchoApp {
+    /// Save an exported tornado track, and say where.
+    pub(crate) fn save_tornado_track(&mut self, name: &str, ext: &str, text: &str) {
+        match crate::dialog::save_bytes(name, ext, text.as_bytes()) {
+            crate::dialog::Saved::Where(w) => {
+                self.toast(ToastKind::Success, format!("Track saved to {w}"))
+            }
+            crate::dialog::Saved::Failed(e) => {
+                self.toast(ToastKind::Error, format!("Track export failed: {e}"))
+            }
+            crate::dialog::Saved::Cancelled => {}
+        }
+    }
+
+    /// Hand a tornado's summary to the share sheet, or copy it where there is none.
+    pub(crate) fn share_tornado(&mut self, text: String, ctx: &egui::Context) {
+        if !crate::platform::share_text("Tornado ID", &text) {
+            ctx.copy_text(text);
+            self.toast(ToastKind::Info, "Summary copied");
         }
     }
 }
@@ -1249,6 +1278,40 @@ fn tornado_detail(
         }
         if ui.button("Copy CSV").clicked() {
             actions.push(Action::Copy(tlog::csv(&pts)));
+        }
+        ui.menu_button("Export track", |ui| {
+            let stem = tlog::track::file_stem(t);
+            if ui
+                .button("GeoJSON")
+                .on_hover_text("Its path and verdicts, for GIS")
+                .clicked()
+            {
+                actions.push(Action::Save(
+                    format!("{stem}.geojson"),
+                    "geojson",
+                    tlog::track::geojson(t, &pts),
+                ));
+                ui.close();
+            }
+            if ui
+                .button("KML")
+                .on_hover_text("Its path and verdicts, for Google Earth and mapping apps")
+                .clicked()
+            {
+                actions.push(Action::Save(
+                    format!("{stem}.kml"),
+                    "kml",
+                    tlog::track::kml(t, &pts),
+                ));
+                ui.close();
+            }
+        });
+        if ui
+            .button("Share")
+            .on_hover_text("Send a summary of it to another app")
+            .clicked()
+        {
+            actions.push(Action::Share(tlog::track::summary(t, &pts, view.tz)));
         }
     });
     // What can be seen of the column: a dock clips what runs past it.
