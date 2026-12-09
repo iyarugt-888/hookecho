@@ -212,6 +212,21 @@ fn cap_texture_limit_to_adapter(options: &mut egui_wgpu::WgpuConfiguration) {
     });
 }
 
+/// The backends for a page the device-lost handler reloaded (`?relaunched`, see
+/// `app/construct.rs`): WebGL2 only. A WebGPU device that was lost once is usually lost again on
+/// the same browser and GPU. Headless Chromium on SwiftShader loses it at every launch, and the
+/// retry then panicked on its first buffer. WebGL2 boots and streams there. The page drops the
+/// flag after a minute of healthy running, so the next visit tries WebGPU again. `None` for a
+/// normal launch.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn relaunch_backends(search: &str) -> Option<wgpu::Backends> {
+    search
+        .trim_start_matches('?')
+        .split('&')
+        .any(|kv| kv.split('=').next() == Some("relaunched"))
+        .then_some(wgpu::Backends::GL)
+}
+
 /// Is the OS drawing the window frame?
 ///
 /// Normally it isn't: the app is borderless and draws its own controls into the floating chrome
@@ -346,6 +361,16 @@ pub async fn start(canvas_id: String) -> Result<(), wasm_bindgen::JsValue> {
 
     let mut web_options = eframe::WebOptions::default();
     cap_texture_limit_to_adapter(&mut web_options.wgpu_options);
+    let search = web_sys::window()
+        .and_then(|w| w.location().search().ok())
+        .unwrap_or_default();
+    if let (Some(backends), egui_wgpu::WgpuSetup::CreateNew(setup)) = (
+        relaunch_backends(&search),
+        &mut web_options.wgpu_options.wgpu_setup,
+    ) {
+        log::warn!("relaunched after a lost GPU device: using WebGL2 this time");
+        setup.instance_descriptor.backends = backends;
+    }
 
     eframe::WebRunner::new()
         .start(
@@ -520,5 +545,22 @@ mod android_trim {
                 Err(_) => log::warn!("memory trim, level {level:?}: the app was busy"),
             };
         }
+    }
+}
+
+#[cfg(test)]
+mod relaunch_tests {
+    use super::relaunch_backends;
+
+    #[test]
+    fn only_a_relaunch_falls_back_to_webgl() {
+        assert_eq!(relaunch_backends(""), None);
+        assert_eq!(relaunch_backends("?site=KTLX"), None);
+        assert_eq!(relaunch_backends("?notrelaunched=1"), None);
+        assert_eq!(relaunch_backends("?relaunched"), Some(wgpu::Backends::GL));
+        assert_eq!(
+            relaunch_backends("?site=KTLX&relaunched"),
+            Some(wgpu::Backends::GL)
+        );
     }
 }

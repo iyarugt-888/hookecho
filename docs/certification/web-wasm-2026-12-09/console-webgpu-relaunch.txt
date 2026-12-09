@@ -1,0 +1,18 @@
+[probe] webgpu: not probed
+[error] Failed to load resource: the server responded with a status of 404 (Not Found)
+[info] gpu:  (Other, BrowserWebGpu) driver 
+[info] event handlers installed.
+[warning] A valid external Instance reference no longer exists.
+[error] wgpu device lost: A valid external Instance reference no longer exists.
+[info] fonts: fallback faces installed
+[error] Failed to load resource: the server responded with a status of 404 (Not Found)
+[warning] relaunched after a lost GPU device: using WebGL2 this time
+[warning] Software rasterizer detected - loss of performance expected. backend: Gl, device_type: Cpu, name: "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)", driver_info: "WebGL 2.0 (OpenGL ES 3.0 Chromium)", subgroup_size: 4..=128, transient_saves_memory: false
+[info] gpu: ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver) (Cpu, Gl) driver 
+[info] event handlers installed.
+[info] fonts: fallback faces installed
+[info] KTLX: provider switch Completed-volume poll -> Unidata Level II (AWS S3): live stream reconnected; progressive radials
+[info] live stream started for KTLX
+[info] performance: sustained slow frames, reducing visual quality
+--- failed requests ---
+
