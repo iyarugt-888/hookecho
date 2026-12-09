@@ -48,6 +48,7 @@ pub(crate) fn clean_if_figure_frame(ctx: &egui::Context) {
 
 /// Where a pending screenshot is delivered: saved to a file, or copied to the clipboard, or
 /// captured as one frame of a loop-GIF export.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) enum ShotDest {
     File(std::path::PathBuf),
     Clipboard,

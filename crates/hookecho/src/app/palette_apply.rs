@@ -258,6 +258,7 @@ impl HookEchoApp {
                 }
             }
             PaletteAction::ToggleRadarSwipe => pane_swipe::toggle(self.active, self.views.len()),
+            PaletteAction::TogglePaneCappi => self.toggle_pane_cappi(),
             PaletteAction::AllTilts => self.apply_all_tilts(),
             PaletteAction::ToggleOutputWindow => self.output.open = !self.output.open,
             PaletteAction::ClearStormTracks => {

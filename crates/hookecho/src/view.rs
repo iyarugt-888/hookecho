@@ -976,6 +976,27 @@ impl Volume {
     }
 }
 
+/// A pane's CAPPI product: a constant-altitude slice of the pane's own volume.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaneCappi {
+    /// Altitude in `datum`, km.
+    pub alt_km: f32,
+    pub datum: wxdata::cappi::HeightDatum,
+    /// Shade where no beam passes through this altitude (cone of silence, under the lowest
+    /// beam, between far tilts) so a gap is never read as "no echo".
+    pub show_gaps: bool,
+}
+
+impl Default for PaneCappi {
+    fn default() -> Self {
+        PaneCappi {
+            alt_km: 3.0,
+            datum: wxdata::cappi::HeightDatum::AboveSeaLevel,
+            show_gaps: true,
+        }
+    }
+}
+
 /// One map pane.
 pub struct MapView {
     pub camera: crate::render::mercator::Camera,
@@ -1064,6 +1085,9 @@ pub struct MapView {
     /// Basemap source under the radar (`None` = off).
     pub basemap: crate::tiles::BasemapStyle,
     pub show_radar: bool,
+    /// This pane shows a CAPPI instead of the tilt (`app/cappi_pane.rs`): its own altitude and
+    /// datum, independent of every other pane and of the CAPPI window.
+    pub cappi: Option<PaneCappi>,
     pub show_legend: bool,
     pub loading: bool,
     pub last_poll: Option<Instant>,
@@ -1273,6 +1297,7 @@ impl MapView {
             storm_speed_kt: 25.0,
             basemap: crate::tiles::BasemapStyle::default(),
             show_radar: true,
+            cappi: None,
             show_legend: true,
             loading: false,
             last_poll: None,

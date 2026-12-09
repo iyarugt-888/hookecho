@@ -1073,5 +1073,49 @@ mod acceptance {
             live_before,
             "the live pane is back in its place"
         );
+
+        // CAPPI as the file pane's product, at its own altitude and datum; the live pane keeps
+        // its tilt. 2 km MSL is placed with the antenna height from the file's own record.
+        let tilt = shoot("-cappi-before", &mut app, false);
+        app.active = 1;
+        app.apply_palette(PaletteAction::TogglePaneCappi, &ctx);
+        app.views[1].cappi = Some(crate::view::PaneCappi {
+            alt_km: 2.0,
+            ..Default::default()
+        });
+        let cappi = shoot("-cappi-2km-msl", &mut app, false);
+        let (h, from) = super::cappi_pane::antenna_height(&app.views[1]).expect("file height");
+        assert_eq!(from, "from the file");
+        let (arl, counts) = app.pane_cappi_built(1).expect("built");
+        assert!(
+            (arl - (2.0 - h / 1000.0)).abs() < 1e-6,
+            "MSL placed by the antenna: {arl} {h}"
+        );
+        assert!(counts[0] > 0, "echo at 2 km in the Moore storm: {counts:?}");
+        assert!(
+            counts[2] > 0,
+            "and gaps (under the lowest beam far out): {counts:?}"
+        );
+        assert!(app.views[0].cappi.is_none() && app.pane_cappi_built(0).is_none());
+        let file_rect = rects(&app)[1];
+        assert!(
+            dist(mean(&cappi, file_rect), mean(&tilt, file_rect)) > 1.0,
+            "the pane shows the slice, not the tilt"
+        );
+        // 10 km above the antenna: the cone of silence over the radar is a gap, not "no echo".
+        app.views[1].cappi = Some(crate::view::PaneCappi {
+            alt_km: 10.0,
+            datum: wxdata::cappi::HeightDatum::AboveRadar,
+            show_gaps: true,
+        });
+        shoot("-cappi-10km-arl", &mut app, false);
+        let (arl10, counts10) = app.pane_cappi_built(1).unwrap();
+        assert_eq!(arl10, 10.0);
+        eprintln!("cappi counts [echo, no echo, gap]: 2 km MSL {counts:?}, 10 km ARL {counts10:?}");
+        // Rebuilt for the new altitude, and still with gaps: the cone of silence over the radar
+        // (far out, the lowest tilts reach 10 km, so the outer ring is covered up there).
+        assert!(counts10 != counts && counts10[2] > 0, "{counts10:?}");
+        app.apply_palette(PaletteAction::TogglePaneCappi, &ctx);
+        assert!(app.views[1].cappi.is_none(), "back to tilts");
     }
 }

@@ -15,7 +15,8 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | `da9d1114` | Pane move/swap | Item 3 below |
 | 0ddfb97d | Publication figure presets | Item 3 below |
 | f71df254 | Radar swipe between panes | Item 3 below |
-| this change | Wear OS app (map, settings, tile, complication); lite raster made platform-neutral | Platform extensions below |
+| 85e4844e | Wear OS app (map, settings, tile, complication); lite raster made platform-neutral | Platform extensions below |
+| this change | CAPPI as a pane product: own altitude, datum and hatched gaps | Item 3 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
@@ -57,7 +58,7 @@ Status: **first import-to-export slice complete on the Linux container**; platfo
 
 | Part | Class | Notes |
 | --- | --- | --- |
-| CAPPI as an independently configurable map-pane product, explicit height datum and coverage gaps | implementation | `ui::cappi_window` is window-only, one shared altitude |
+| CAPPI as an independently configurable map-pane product, explicit height datum and coverage gaps | **done (Linux)**: `app::cappi_pane`, `wxdata::cappi`. Each pane has its own altitude and datum (MSL or above radar), with the antenna-height source shown and gaps hatched and counted; [evidence](../docs/certification/workstation/README.md#cappi-as-a-pane-product). Windows/WASM/Android runtime not run | `ui::cappi_window` is window-only, one shared altitude |
 | Radar swipe comparison | **done (Linux)** | was missing: the old swipe was model-field only. Now palette › Swipe with the next pane draws two panes in one place with a draggable split, one camera, and each half keeping its own input. [evidence](../docs/certification/workstation/README.md) |
 | Pane move or swap | **done (Linux)** | palette: Move pane to the main place / Swap pane with the next; places swap, panes and their GPU state do not. [evidence](../docs/certification/workstation/README.md) |
 | Linked map/section/3D replay | runtime proof | pane links exist (`PaneLinks`); section/3D replay linkage unverified |

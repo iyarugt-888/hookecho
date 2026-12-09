@@ -445,8 +445,9 @@ pub struct Cappi {
     pub dbz: Vec<Option<f32>>,
 }
 
-/// Re-slice the stacked tilts at a single altitude `alt_km` into an `n × n` CAPPI out to
-/// `half_km`. Mirrors [`build`]'s inner column loop but samples one height. `None` if no sweeps.
+/// Re-slice the stacked tilts at a single altitude `alt_km` (above the radar) into an `n × n`
+/// CAPPI out to `half_km`, one [`crate::cappi::cell`] per cell; `dbz` keeps the echo cells.
+/// `None` if no sweeps.
 pub fn cappi(sweeps: &[BinnedSweep], alt_km: f32, n: usize, half_km: f32) -> Option<Cappi> {
     sweeps.first()?;
     let n = n.max(2);
@@ -462,29 +463,13 @@ pub fn cappi(sweeps: &[BinnedSweep], alt_km: f32, n: usize, half_km: f32) -> Opt
                 continue;
             }
             let az = x.atan2(y).to_degrees().rem_euclid(360.0);
-            let mut samples: Vec<(f64, f32)> = Vec::with_capacity(sweeps.len());
-            for s in sweeps {
-                // The gate under this ground point by the one 4/3-earth nearest-gate rule every
-                // vertical profile in this crate uses (`xsection::gate_over_ground`), so a voxel,
-                // the cross-section and the derived grids read the same gate for the same point.
-                let e = s.elevation_deg as f64;
-                let Some((cell, slant)) = crate::xsection::gate_over_ground(s, ground, az) else {
-                    continue;
-                };
-                let idx = s.data[cell];
-                if idx < 2 {
-                    continue;
-                }
-                let h = beam_height_km(slant, e);
-                // Each sweep decodes with its own range: velocity's Nyquist differs by tilt.
-                let v = s.value_min + (idx as f32 - 2.0) / 253.0 * (s.value_max - s.value_min);
-                samples.push((h, v));
+            // Per cell by `crate::cappi`: a dry tilt between two wet ones stays dry, and a
+            // height no beam passes through is a gap, not the nearest tilt stretched over it.
+            if let crate::cappi::Cell::Echo(v) =
+                crate::cappi::cell(sweeps, ground, az, alt_km as f64)
+            {
+                dbz[i + n * j] = Some(v);
             }
-            if samples.is_empty() {
-                continue;
-            }
-            samples.sort_by(|p, q| p.0.partial_cmp(&q.0).unwrap_or(std::cmp::Ordering::Equal));
-            dbz[i + n * j] = sample_profile(&samples, alt_km as f64).0;
         }
     }
 

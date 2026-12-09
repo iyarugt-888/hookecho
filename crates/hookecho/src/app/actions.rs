@@ -166,6 +166,8 @@ pub(crate) enum PaletteAction {
     PaneToMain,
     /// Swipe the active pane against the pane in the next place, or end the swipe.
     ToggleRadarSwipe,
+    /// Show a CAPPI in the active pane instead of the tilt, or go back to the tilt.
+    TogglePaneCappi,
     CycleBasemap,
     ToggleMute,
     /// Show/hide the docked timeline bar under the map (desktop).

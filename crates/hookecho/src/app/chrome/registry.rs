@@ -2003,6 +2003,15 @@ impl HookEchoApp {
             );
         }
         push(
+            "CAPPI in this pane",
+            "Radar",
+            "Show a constant-altitude slice of this pane's volume instead of the tilt: its own \
+             altitude in MSL or above the radar, with no-beam gaps hatched (again: back to tilts)",
+            false,
+            PaletteAction::TogglePaneCappi,
+            None,
+        );
+        push(
             "Reload",
             "Tools",
             "Fetch the latest data again",

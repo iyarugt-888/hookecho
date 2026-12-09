@@ -11,6 +11,7 @@ pub mod aviation;
 pub mod azshear;
 pub mod banding;
 pub mod beam_geometry;
+pub mod cappi;
 pub mod cellscore;
 pub mod celltrack;
 pub mod census;

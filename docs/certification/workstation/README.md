@@ -69,3 +69,38 @@ radar panes.
 ![radar swipe](radar-swipe.jpg)
 
 Regression: `app::pane_swipe::tests` (clip per side, overlay rects, toggle and split bounds).
+
+## CAPPI as a pane product
+
+**Workflow:** in a pane that holds a volume (a file or a live scan), command palette › *CAPPI in
+this pane*. The pane draws a constant-altitude slice in place of its tilt. Each pane has its own
+altitude, from 0.5 to 15 km, and its own height datum: **MSL** (above sea level) or **above
+radar**. The label always gives both, e.g. "CAPPI 2.0 km MSL = 1.61 km above the antenna (388 m
+MSL, from the file)", and names where the antenna height came from: set by hand, from the file,
+or the site elevation from the registry, which leaves out the tower. If the CAPPI asks for MSL and
+no antenna height is known, the pane refuses and says why. It never treats an unknown height as
+zero.
+
+Cells are classed three ways (`wxdata::cappi::cell`):
+- **echo:** taken from the beam whose half-power thickness holds the height, or interpolated
+  between two wet beams that bracket it;
+- **no echo:** two dry beams bracket the height;
+- **gap:** no beam reaches the height. That is the cone of silence above the top tilt, or the
+  space under the lowest beam or between beams too far apart.
+
+Gaps are hatched (the hatching can be turned off) and counted in the label, so an empty area is
+never read as "no echo". Range-folded gates are skipped and never treated as echo. Turn it off
+with *Back to tilts*. The 3D view's CAPPI uses the same `cappi::cell`.
+
+| Platform | Commit | Result |
+| --- | --- | --- |
+| Linux container, Mesa llvmpipe | this change | **passed**. `gpu_pane_swap_moves_each_pane_with_its_content` sets the Moore file pane (KTLX-F) to 2 km MSL and checks that the height above the antenna equals 2 km less the file's antenna height. Cells (echo, no echo, gap) are 3062, 17377 and 81961. The pane differs from its tilt render, and the sibling pane is unchanged. Then 10 km above radar: 8462, 65386 and 28552, with gaps still there. Then back to tilts |
+| Windows desktop | — | not run |
+| Browser/WASM | — | builds (`cargo check --target wasm32-unknown-unknown`); not run in a browser |
+| Android device | — | not run |
+
+![CAPPI pane](cappi-pane.jpg)
+
+Regression: `wxdata::cappi::tests` covers the in-beam, bracketed, dry-pair, mixed-pair and gap
+cases, the MSL datum without an antenna height, and skipping folded gates. Also
+`app::cappi_pane::tests`.

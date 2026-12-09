@@ -434,6 +434,11 @@ impl HookEchoApp {
             draw_radar = false;
             draw_observed = false;
         }
+        // A CAPPI pane shows its slice (painted over the map by `app/cappi_pane.rs`), not a tilt.
+        if self.views[idx].cappi.is_some() {
+            draw_radar = false;
+            draw_observed = false;
+        }
         let (center, scale) = cam.world_to_clip_uniform(vp);
         let (wind_upload, wind) = if cam.is_3d() {
             // The particle compositor is a screen-space trail buffer and cannot be pitched without
