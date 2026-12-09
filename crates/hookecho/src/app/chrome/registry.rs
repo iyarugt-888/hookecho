@@ -1992,6 +1992,15 @@ impl HookEchoApp {
                 PaletteAction::PaneToMain,
                 None,
             );
+            push(
+                "Swipe with the next pane",
+                "Tools",
+                "Draw the active pane and the next one in one place with a split to drag: two \
+                 radars, times or products, or a file against live, at the same spot (again ends it)",
+                false,
+                PaletteAction::ToggleRadarSwipe,
+                None,
+            );
         }
         push(
             "Reload",

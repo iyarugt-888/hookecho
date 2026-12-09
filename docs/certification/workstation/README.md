@@ -38,7 +38,7 @@ provenance JSON.
 
 | Platform | Commit | Result |
 | --- | --- | --- |
-| Linux container, Mesa llvmpipe | this change | **passed** — the same GPU test renders a figure frame of the file pane and saves a single-column figure through `save_figure`: 580 px (the pane, below 1050 px, so not upscaled), `pHYs` present, source file name and `position_as_recorded` in the PNG |
+| Linux container, Mesa llvmpipe | 0ddfb97d | **passed** — the same GPU test renders a figure frame of the file pane and saves a single-column figure through `save_figure`: 580 px (the pane, below 1050 px, so not upscaled), `pHYs` present, source file name and `position_as_recorded` in the PNG |
 | Windows desktop | — | not run (the save dialog is the desktop one) |
 | Browser/WASM | — | not offered (no save dialog); not run |
 | Android device | — | not offered; not run |
@@ -46,3 +46,26 @@ provenance JSON.
 ![single-column figure](figure-single-column.png)
 
 Regression: `app::figure::tests::a_figure_is_the_pane_sized_down_never_up_with_its_size_and_source_in_the_png`.
+
+## Radar swipe comparison
+
+**Workflow:** with two or more panes, command palette › *Swipe with the next pane*. The active
+pane and the pane in the next place are drawn into the active pane's place: the active pane left
+of a split, the other right of it, each through its own GPU state, so two radars, two times, two
+products, or a file against live line up at one spot. Drag the ↔ handle to move the split. Each
+half keeps its own input (a gate read on the right reads the right pane). The two cameras stay
+in step, and whichever half you pan leads. The second pane's own place shows where it went. Run
+the command again to end the swipe (`app::pane_swipe`). Before this change, the only swipe was
+between the two fields of one model comparison (`View::swipe_compare`). It could not compare two
+radar panes.
+
+| Platform | Commit | Result |
+| --- | --- | --- |
+| Linux container, Mesa llvmpipe | this change | **passed** — `gpu_pane_swap_moves_each_pane_with_its_content` swipes the Moore file pane (KTLX-F, left) against the live pane (right; empty, because this container has no network). The mean colour left of the split equals the file pane alone on the same spot, to all digits. Right of the split is the live pane's colour. The cameras are equal, the live pane's own place is empty, dragging the split to 0.2 uncovers more of the live pane, and ending the swipe puts the live pane back in its place |
+| Windows desktop | — | not run |
+| Browser/WASM | — | builds (`cargo check --target wasm32-unknown-unknown`); not run in a browser |
+| Android device | — | not offered on a phone, which shows one pane at a time (`solo` drops the swipe); not run |
+
+![radar swipe](radar-swipe.jpg)
+
+Regression: `app::pane_swipe::tests` (clip per side, overlay rects, toggle and split bounds).

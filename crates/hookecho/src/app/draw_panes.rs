@@ -19,7 +19,7 @@ impl HookEchoApp {
             // nothing; the pane strip above the scrubber is how you get to the others.
             // Only where one pane is all that fits: a tablet shows the split.
             let solo = cfg!(target_os = "android") && n > 1 && chrome::compact(ctx);
-            let rects = if solo {
+            let mut rects = if solo {
                 vec![full; n]
             } else {
                 placed_pane_rects(full, n, self.pane_layout)
@@ -27,6 +27,8 @@ impl HookEchoApp {
 
             self.step_camera_flights(&rects, ctx); // jumps fly there (ROADMAP_2 §4.4)
             spatial_groups::sync_cameras(&mut self.views, self.active);
+            // A radar swipe puts its second pane in the first one's place (`app/pane_swipe.rs`).
+            let swipe = pane_swipe::place(&mut self.views, &mut rects, solo);
 
             // Each pane fetches and draws its own `View::basemap` (see `render_pane`). Two things
             // stay global for now: the GOES frame cursor and the vector palette, both driven by
@@ -129,6 +131,10 @@ impl HookEchoApp {
                     continue;
                 }
                 let first = i == head;
+                let unclipped = ui.clip_rect();
+                if let Some(clip) = swipe.and_then(|s| s.clip(i)) {
+                    ui.set_clip_rect(clip.intersect(unclipped));
+                }
                 self.render_pane(
                     ui,
                     ctx,
@@ -140,7 +146,9 @@ impl HookEchoApp {
                     solo || i + 1 == n,
                     &placefile_labels,
                 );
+                ui.set_clip_rect(unclipped);
             }
+            let rects = swipe.map_or(rects.clone(), |s| s.overlay_rects(&rects));
 
             self.paint_storm_tracks(ui, &rects);
             self.paint_storm_notes(ui, &rects);
@@ -149,11 +157,17 @@ impl HookEchoApp {
             self.paint_linked_cursor(ui, &rects, solo);
             self.paint_layer_probe(ui, &rects);
             self.paint_selected_storm(ui, &rects, solo);
+            if let Some(placed) = swipe {
+                self.paint_radar_swipe(ui, placed);
+            }
 
             // Pane borders; the active pane gets an accent outline. Nothing to outline under
             // `solo` — there is one pane on screen and the strip says which.
             if n > 1 && !solo && !figure::is_figure_frame() {
                 for (i, prect) in rects.iter().enumerate() {
+                    if swipe.is_some_and(|s| s.swipe.b == i) {
+                        continue;
+                    }
                     let (w, col) = if i == self.active {
                         (2.0, crate::theme::accent(self.settings.theme))
                     } else {

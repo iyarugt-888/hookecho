@@ -164,6 +164,8 @@ pub(crate) enum PaletteAction {
     SwapPaneNext,
     /// Put the active pane in the first (in Focus layouts, the large) slot.
     PaneToMain,
+    /// Swipe the active pane against the pane in the next place, or end the swipe.
+    ToggleRadarSwipe,
     CycleBasemap,
     ToggleMute,
     /// Show/hide the docked timeline bar under the map (desktop).

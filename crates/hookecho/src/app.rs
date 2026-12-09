@@ -132,6 +132,7 @@ pub(crate) mod memory_trim;
 mod pane_3d_overlays;
 mod pane_feeds;
 mod pane_layout;
+mod pane_swipe;
 mod pane_legends;
 mod pane_marks;
 mod pane_overlays;

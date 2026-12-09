@@ -13,7 +13,8 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | `e7d4d5c0` | CF/Radial, SIGMET/IRIS and UF import; NetCDF classic reader; support matrix | Item 2 below |
 | `8a6a5827` | Zip and URL import; position set by hand beside the file's | Item 2 below |
 | `da9d1114` | Pane move/swap | Item 3 below |
-| this change | Publication figure presets | Item 3 below |
+| 0ddfb97d | Publication figure presets | Item 3 below |
+| this change | Radar swipe between panes | Item 3 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
@@ -56,7 +57,7 @@ Status: **first import-to-export slice complete on the Linux container**; platfo
 | Part | Class | Notes |
 | --- | --- | --- |
 | CAPPI as an independently configurable map-pane product, explicit height datum and coverage gaps | implementation | `ui::cappi_window` is window-only, one shared altitude |
-| Radar swipe comparison | runtime proof | swipe compare exists for fields (`swipe_compare`, ROADMAP_NEW F6/J4); radar-vs-radar between panes needs checking |
+| Radar swipe comparison | **done (Linux)** | was missing: the old swipe was model-field only. Now palette › Swipe with the next pane draws two panes in one place with a draggable split, one camera, and each half keeping its own input. [evidence](../docs/certification/workstation/README.md) |
 | Pane move or swap | **done (Linux)** | palette: Move pane to the main place / Swap pane with the next; places swap, panes and their GPU state do not. [evidence](../docs/certification/workstation/README.md) |
 | Linked map/section/3D replay | runtime proof | pane links exist (`PaneLinks`); section/3D replay linkage unverified |
 | Stamped export | done for file panes | source stamp painted on the pane; live panes carry the network credit only |

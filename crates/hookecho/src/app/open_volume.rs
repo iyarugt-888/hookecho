@@ -889,7 +889,7 @@ mod acceptance {
             let mut first = dropping;
             // A figure frame is the captured one: the last of the four drawn.
             let mut frame_no = 0;
-            let figure = label == "-figure-frame";
+            let figure = label.ends_with("figure-frame");
             crate::headless::ui::save_with_state(&state, &path, size, 4, |ui| {
                 frame_no += 1;
                 if figure && frame_no == 4 {
@@ -1015,6 +1015,63 @@ mod acceptance {
         assert!(
             has(b"position_as_recorded"),
             "provenance of the files rides along"
+        );
+
+        // Radar swipe: the file pane (active) and the live pane in the file pane's place, file
+        // left of the split and live right of it, one camera; the live pane's own place empty.
+        app.apply_palette(PaletteAction::ToggleRadarSwipe, &ctx);
+        let s = super::pane_swipe::current().expect("swiping");
+        assert_eq!((s.a, s.b), (1, 0));
+        shoot("-swipe", &mut app, false);
+        // Measured on a clean frame: the pane's info card and toasts float over the left half.
+        let swiped = shoot("-swipe-figure-frame", &mut app, false);
+        assert!(super::spatial_groups::same_camera(
+            app.views[0].camera,
+            app.views[1].camera
+        ));
+        let shared = rects(&app)[1];
+        let side = |r: egui::Rect, from: f32, to: f32| {
+            egui::Rect::from_x_y_ranges(
+                r.left() + r.width() * from..=r.left() + r.width() * to,
+                r.top() + 40.0..=r.bottom() - 40.0,
+            )
+        };
+        let (left, right) = (side(shared, 0.05, 0.45), side(shared, 0.55, 0.95));
+        let (bl, br) = (mean(&back, left), mean(&back, right));
+        let (sl, sr) = (mean(&swiped, left), mean(&swiped, right));
+        let (ll, lr) = (
+            mean(&after, side(live_after, 0.05, 0.45)),
+            mean(&after, side(live_after, 0.55, 0.95)),
+        );
+        eprintln!("swipe: back {bl:?} {br:?} swiped {sl:?} {sr:?} live {ll:?} {lr:?}");
+        assert!(
+            dist(sl, bl) < 3.0,
+            "the file stays left of the split: {sl:?} vs {bl:?}"
+        );
+        assert!(
+            dist(sr, br) > dist(sr, lr),
+            "right of the split is the live pane: {sr:?} file {br:?} live {lr:?}"
+        );
+        let vacated = mean(&swiped, side(live_before, 0.1, 0.9));
+        assert!(
+            dist(vacated, mean(&swiped, side(live_before, 0.3, 0.7))) < 2.0,
+            "the live pane's own place is left empty: {vacated:?}"
+        );
+        // Dragging the split: more of the live pane shows.
+        super::pane_swipe::set_fraction(0.2);
+        let dragged = shoot("-swipe-dragged-figure-frame", &mut app, false);
+        let mid = side(shared, 0.3, 0.45);
+        assert!(
+            dist(mean(&dragged, mid), mean(&swiped, mid)) > 1.0,
+            "the split moved over the live pane"
+        );
+        app.apply_palette(PaletteAction::ToggleRadarSwipe, &ctx);
+        assert_eq!(super::pane_swipe::current(), None, "and it ends");
+        shoot("-swipe-ended", &mut app, false);
+        assert_eq!(
+            rects(&app)[0],
+            live_before,
+            "the live pane is back in its place"
         );
     }
 }
