@@ -158,6 +158,8 @@ pub(crate) enum PaletteAction {
     SetPanes(usize),
     /// Switch between equal panes and an AWIPS-style large pane 1 with a supporting detail rail.
     SetPaneLayout(crate::workspace::PaneLayout),
+    /// Save the active pane as a publication figure (desktop: asks where).
+    SaveFigure(super::figure::FigurePreset),
     /// Swap the active pane's place with the pane in the next screen slot.
     SwapPaneNext,
     /// Put the active pane in the first (in Focus layouts, the large) slot.

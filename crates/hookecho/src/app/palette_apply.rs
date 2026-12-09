@@ -232,6 +232,20 @@ impl HookEchoApp {
             PaletteAction::SetPaneLayout(layout) => {
                 self.pane_layout = layout;
             }
+            PaletteAction::SaveFigure(preset) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(path) =
+                    crate::dialog::save_path(&format!("hookecho-{}.png", preset.slug()), "png")
+                {
+                    // Straight to the viewport, not through the share card: a figure carries
+                    // its caption in the file, and the frame captured is this clean one.
+                    super::figure::clean_next_frame();
+                    self.screenshot_pending = Some(ShotDest::Figure(path, preset));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+                }
+                #[cfg(target_arch = "wasm32")]
+                let _ = preset;
+            }
             PaletteAction::SwapPaneNext | PaletteAction::PaneToMain => {
                 let n = self.views.len();
                 let here = pane_layout::slot_of(self.active, n);

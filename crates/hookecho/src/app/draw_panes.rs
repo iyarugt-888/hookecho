@@ -152,7 +152,7 @@ impl HookEchoApp {
 
             // Pane borders; the active pane gets an accent outline. Nothing to outline under
             // `solo` — there is one pane on screen and the strip says which.
-            if n > 1 && !solo {
+            if n > 1 && !solo && !figure::is_figure_frame() {
                 for (i, prect) in rects.iter().enumerate() {
                     let (w, col) = if i == self.active {
                         (2.0, crate::theme::accent(self.settings.theme))

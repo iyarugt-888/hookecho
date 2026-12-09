@@ -7,6 +7,7 @@ mod acquisition;
 mod actions;
 mod boundaries;
 mod case;
+mod figure;
 mod cell_core;
 /// Touch-first Android chrome (top bar, bottom dock, slide-up sheets), replacing the desktop
 /// drawer / pills / alert dock. Only the chrome differs; the map,
@@ -817,24 +818,7 @@ enum SyncMsg {
     Error(String),
 }
 
-/// Where a pending screenshot is delivered: saved to a file, or copied to the clipboard, or
-/// captured as one frame of a loop-GIF export.
-pub(crate) enum ShotDest {
-    File(std::path::PathBuf),
-    Clipboard,
-    Loop,
-    /// Pushed to the user's ntfy topic as an attachment, captioned with this title.
-    Push(String),
-    /// Written silently for the Android home-screen widget to pick up.
-    Widget(std::path::PathBuf),
-    /// The map image for an analysis export (ROADMAP_NEW K4); see `app/report.rs`.
-    Report,
-    /// The thumbnail of the scene just saved under this name (`app/scenes.rs`).
-    SceneThumb(String),
-    /// The window for the local API's snapshot endpoint, sent back to the waiting request.
-    #[cfg(not(target_arch = "wasm32"))]
-    Api(std::sync::mpsc::Sender<Result<Vec<u8>, String>>),
-}
+pub(crate) use figure::ShotDest;
 
 /// A pane's smooth volume grid: `n`, `nz`, half-width km, top km, centre km east/north.
 type SmoothDims = (u32, u32, f32, f32, [f32; 2]);
@@ -8642,6 +8626,7 @@ impl HookEchoApp {
         self.draw_panes(ctx, root);
 
         self.frame_end(ctx, root);
+        figure::clean_if_figure_frame(ctx);
     }
 }
 

@@ -11,7 +11,9 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | `3d4839b1` | Tool pages tile: one workstation window hosts every page and card | The Open radar volume page uses it; no plan item depends on more |
 | `178d2bfc` | Open Radar Volume, first slice | Item 1 below |
 | `e7d4d5c0` | CF/Radial, SIGMET/IRIS and UF import; NetCDF classic reader; support matrix | Item 2 below |
-| this change | Zip and URL import; position set by hand beside the file's; pane move/swap | Items 2 and 3 below |
+| `8a6a5827` | Zip and URL import; position set by hand beside the file's | Item 2 below |
+| `da9d1114` | Pane move/swap | Item 3 below |
+| this change | Publication figure presets | Item 3 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
@@ -58,7 +60,7 @@ Status: **first import-to-export slice complete on the Linux container**; platfo
 | Pane move or swap | **done (Linux)** | palette: Move pane to the main place / Swap pane with the next; places swap, panes and their GPU state do not. [evidence](../docs/certification/workstation/README.md) |
 | Linked map/section/3D replay | runtime proof | pane links exist (`PaneLinks`); section/3D replay linkage unverified |
 | Stamped export | done for file panes | source stamp painted on the pane; live panes carry the network credit only |
-| Publication figure presets on the capture path | implementation | — |
+| Publication figure presets on the capture path | **done (Linux, desktop)** | single/double column and slide; clean frame, crop to pane, size down only, `pHYs` + source/provenance in the PNG. [evidence](../docs/certification/workstation/README.md) |
 | Optional 3D presentation effects | parked | after the rows above |
 
 ## 4. Science and weather layers

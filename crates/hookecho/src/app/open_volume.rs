@@ -887,7 +887,14 @@ mod acceptance {
         let mut shoot = |label: &str, app: &mut HookEchoApp, dropping: bool| {
             let path = out.join(format!("pane-swap{label}.png"));
             let mut first = dropping;
+            // A figure frame is the captured one: the last of the four drawn.
+            let mut frame_no = 0;
+            let figure = label == "-figure-frame";
             crate::headless::ui::save_with_state(&state, &path, size, 4, |ui| {
+                frame_no += 1;
+                if figure && frame_no == 4 {
+                    super::figure::clean_next_frame();
+                }
                 if std::mem::take(&mut first) {
                     ui.ctx().input_mut(|i| {
                         i.raw.dropped_files = vec![egui::DroppedFile {
@@ -975,5 +982,39 @@ mod acceptance {
         app.apply_palette(PaletteAction::SwapPaneNext, &ctx);
         shoot("-back", &mut app, false);
         assert_eq!(rects(&app)[1], file_before, "and back");
+        // The frame a figure is captured from: no windows, toasts or outlines over the map.
+        let back = shoot("-figure-frame", &mut app, false);
+
+        // A publication figure of the active (file) pane from that render, through the app's
+        // own figure path: cropped to the pane, sized for a column, source in the PNG.
+        let img = image::open(&back).unwrap().to_rgba8();
+        let shot = egui::ColorImage::from_rgba_unmultiplied(
+            [img.width() as usize, img.height() as usize],
+            img.as_raw(),
+        );
+        let fig_path = out.join("pane-swap-figure.png");
+        app.save_figure(
+            &shot,
+            &fig_path,
+            super::figure::FigurePreset::SingleColumn,
+            ppp,
+        );
+        let bytes = std::fs::read(&fig_path).expect("figure written");
+        let fig = image::load_from_memory(&bytes).unwrap();
+        let pane_px = (file_before.width() * ppp).round() as u32;
+        assert_eq!(
+            fig.width(),
+            pane_px.min(1050),
+            "the pane, sized down never up"
+        );
+        let has = |k: &[u8]| bytes.windows(k.len()).any(|w| w == k);
+        assert!(
+            has(b"pHYs") && has(b"KTLX20130520_200356_V06.gz"),
+            "size and source on record"
+        );
+        assert!(
+            has(b"position_as_recorded"),
+            "provenance of the files rides along"
+        );
     }
 }

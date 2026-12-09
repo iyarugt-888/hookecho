@@ -13,7 +13,7 @@ re-uploaded and no pane can show another's textures.
 
 | Platform | Commit | Result |
 | --- | --- | --- |
-| Linux container, Mesa llvmpipe | this change | **passed** — `app::open_volume::acceptance::gpu_pane_swap_moves_each_pane_with_its_content`: a file pane (KTLX-F, Moore 20:03:56) beside live KTLX moved to the main place and back; places swapped, each pane's site, volume and live state unchanged, and the rendered pixels of each pane moved with its rect |
+| Linux container, Mesa llvmpipe | `da9d1114` | **passed** — `app::open_volume::acceptance::gpu_pane_swap_moves_each_pane_with_its_content`: a file pane (KTLX-F, Moore 20:03:56) beside live KTLX moved to the main place and back; places swapped, each pane's site, volume and live state unchanged, and the rendered pixels of each pane moved with its rect |
 | Windows desktop | — | not run |
 | Browser/WASM | — | not run |
 | Android device | — | not run |
@@ -25,3 +25,24 @@ Regression: `app::pane_layout::pane_rects_tests::swapping_panes_moves_their_plac
 
 Run: `HOOKECHO_MOORE_DIR=<13 KTLX gz files of 2013-05-20> cargo test -p hookecho --lib --
 --include-ignored gpu_pane_swap`.
+
+## Publication figure presets
+
+**Workflow:** command palette › *Save figure: single column (3.5 in, 300 dpi)…*, *double column
+(7 in, 300 dpi)…* or *slide (13.3 in, 150 dpi)…* (desktop). The capture path takes one frame with
+every window, menu, toast, tooltip and pane outline removed (`app::figure`), crops it to the
+active pane, sizes it down to the preset (never up: a narrower pane keeps its pixels and the
+effective dpi is stated), and writes a PNG whose `pHYs` chunk carries the physical size and whose
+`iTXt` Description carries the pane's source stamp, the preset and, for a file pane, the files'
+provenance JSON.
+
+| Platform | Commit | Result |
+| --- | --- | --- |
+| Linux container, Mesa llvmpipe | this change | **passed** — the same GPU test renders a figure frame of the file pane and saves a single-column figure through `save_figure`: 580 px (the pane, below 1050 px, so not upscaled), `pHYs` present, source file name and `position_as_recorded` in the PNG |
+| Windows desktop | — | not run (the save dialog is the desktop one) |
+| Browser/WASM | — | not offered (no save dialog); not run |
+| Android device | — | not offered; not run |
+
+![single-column figure](figure-single-column.png)
+
+Regression: `app::figure::tests::a_figure_is_the_pane_sized_down_never_up_with_its_size_and_source_in_the_png`.

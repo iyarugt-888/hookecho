@@ -1963,6 +1963,18 @@ impl HookEchoApp {
                 Some(self.pane_layout == layout),
             );
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        for preset in super::super::figure::FigurePreset::ALL {
+            push(
+                &format!("Save figure: {}\u{2026}", preset.label()),
+                "Tools",
+                "The active pane as a PNG for a paper or a slide: cropped, sized down (never up), \
+                 with its physical size and its source written into the file",
+                false,
+                PaletteAction::SaveFigure(preset),
+                None,
+            );
+        }
         if panes > 1 {
             push(
                 "Swap pane with the next",
