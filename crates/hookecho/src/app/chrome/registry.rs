@@ -2032,6 +2032,16 @@ impl HookEchoApp {
             None,
         );
         push(
+            "Dual-PRF corrected velocity in this pane",
+            "Radar",
+            "Correct the shown tilt's velocity for dual-PRF unfolding errors using the file's own \
+             PRF pair, with changed gates marked and the original read beside them (again: back \
+             to tilts)",
+            false,
+            PaletteAction::TogglePaneDprf,
+            None,
+        );
+        push(
             "Reload",
             "Tools",
             "Fetch the latest data again",

@@ -104,9 +104,9 @@ impl HookEchoApp {
         if view.show_legend && legend_allowed && !crate::platform::phone_layout() {
             // The moment's scale floats over this pane's edge (no panel, no card) so the map
             // keeps the pixels; the field/wind ramps still need their cards.
-            // A rain-rate pane carries its own mm/h scale in its controls; the tilt's dBZ scale
-            // would be read against the rates.
-            if scale_drawn && view.rain.is_none() {
+            // A rain-rate pane carries its own mm/h scale in its controls, and a dual-PRF pane
+            // shows velocity whatever moment the tilt is on: the tilt's scale would mislead.
+            if scale_drawn && view.rain.is_none() && view.dprf.is_none() {
                 if let Some((table, _, units)) = self.product_legend(idx) {
                     ui::legend::draw_vertical(
                         painter,

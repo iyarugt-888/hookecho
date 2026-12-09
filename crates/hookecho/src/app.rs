@@ -131,8 +131,10 @@ mod measure;
 pub(crate) mod memory_trim;
 mod pane_3d_overlays;
 mod pane_feeds;
-mod cappi_pane;
 mod attn_pane;
+mod cappi_pane;
+mod dprf_pane;
+mod pane_products;
 mod rain_pane;
 mod pane_layout;
 mod pane_swipe;
@@ -6395,9 +6397,7 @@ impl HookEchoApp {
         // NEXRAD/TDWR site reads in miles, everything else in kilometers. The four ring radii are
         // picked to be round numbers in whichever unit is showing; the geodesic math underneath
         // (`destination_point`) always takes kilometers regardless.
-        self.paint_pane_cappi(&painter, prect, cam, vp, idx);
-        self.paint_pane_rain(&painter, prect, cam, vp, idx);
-        self.paint_pane_attn(&painter, prect, cam, vp, idx);
+        self.paint_pane_products(&painter, prect, cam, vp, idx);
         self.paint_range_rings(&painter, prect, cam, vp, idx);
 
         // Scan age: a ring at the edge of the sweep, coloured by how long before the newest data

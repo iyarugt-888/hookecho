@@ -65,13 +65,11 @@ pub(crate) fn antenna_height(view: &MapView) -> Option<(f64, &'static str)> {
 impl HookEchoApp {
     /// Turn the active pane's CAPPI on or off.
     pub(crate) fn toggle_pane_cappi(&mut self) {
-        let v = &mut self.views[self.active];
-        v.rain = None;
-        v.attn = None;
-        v.cappi = match v.cappi {
-            Some(_) => None,
-            None => Some(crate::view::PaneCappi::default()),
-        };
+        let on = self.views[self.active].cappi.is_none();
+        super::pane_products::clear(&mut self.views[self.active]);
+        if on {
+            self.views[self.active].cappi = Some(crate::view::PaneCappi::default());
+        }
     }
 
     /// Paint pane `idx`'s CAPPI (building it when its inputs changed), its label and its

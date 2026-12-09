@@ -932,6 +932,9 @@ mod acceptance {
         let settings = crate::settings::Settings {
             default_site: "KTLX".into(),
             setup_done: true,
+            // The harness restarts input time at every shot, so an animated camera flight would
+            // never leave its start: jump instead, as with the app's own reduce-motion setting.
+            reduce_motion: true,
             scan_chime: false,
             overlays_on: Some(Vec::new()),
             whats_new_seen: crate::ui::help_hub::newest_release()
@@ -966,7 +969,7 @@ mod acceptance {
         let mut app = HookEchoApp::new(&cc);
         let mut frame = eframe::Frame::_new_kittest();
         let size = (1500u32, 900u32);
-        let drop = moore.join("KTLX20130520_200356_V06.gz");
+        let drop = std::cell::RefCell::new(moore.join("KTLX20130520_200356_V06.gz"));
         let mut shoot = |label: &str, app: &mut HookEchoApp, dropping: bool| {
             let path = out.join(format!("pane-swap{label}.png"));
             let mut first = dropping;
@@ -981,7 +984,7 @@ mod acceptance {
                 if std::mem::take(&mut first) {
                     ui.ctx().input_mut(|i| {
                         i.raw.dropped_files = vec![egui::DroppedFile {
-                            path: Some(drop.clone()),
+                            path: Some(drop.borrow().clone()),
                             ..Default::default()
                         }]
                     });
@@ -1021,7 +1024,7 @@ mod acceptance {
         assert_eq!(app.views[1].site.as_deref(), Some("KTLX-F"));
         assert_eq!(
             app.views[1].volume.as_ref().map(|v| v.name.clone()),
-            Some(volume)
+            Some(volume.clone())
         );
         assert!(app.views[0].timeline.following && !app.views[1].timeline.following);
         assert_eq!(app.active, 1, "the moved pane stays the active one");
@@ -1329,5 +1332,72 @@ mod acceptance {
         assert_eq!(after, refl.data, "the tilt is untouched");
         app.apply_palette(PaletteAction::TogglePaneAttn, &ctx);
         assert!(app.views[1].attn.is_none(), "back to tilts");
+
+        // Dual-PRF correction. Level II states no PRF pair: the pane says so and draws nothing.
+        app.apply_palette(PaletteAction::TogglePaneDprf, &ctx);
+        shoot("-dprf-level2", &mut app, false);
+        assert!(super::dprf_pane::pane_prf(&app.views[1]).is_none());
+        assert!(app.pane_dprf_built(1).is_none());
+        app.apply_palette(PaletteAction::TogglePaneDprf, &ctx);
+        // A real DWD dual-PRF sweep (Isen, 800/600 Hz, C band) dropped on the file pane.
+        *drop.borrow_mut() = repo.join("crates/wxdata/tests/data/dwd-isn-vradh-dualprf.h5");
+        shoot("-dprf-drop", &mut app, true);
+        let t0 = std::time::Instant::now();
+        while app.views[1].volume.as_ref().map(|v| v.name.as_str()) == Some(volume.as_str())
+            || app.views[1].volume.is_none()
+        {
+            assert!(t0.elapsed().as_secs() < 120, "the DWD sweep did not land");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            shoot("-dprf-loading", &mut app, false);
+        }
+        let prf = super::dprf_pane::pane_prf(&app.views[1]).expect("a PRF pair");
+        assert_eq!((prf.high_hz, prf.low_hz), (800.0, 600.0));
+        // The pane moved to the new radar, half a world away.
+        let c = app.views[1].camera.center;
+        let (lon, lat) = crate::render::mercator::world_to_lonlat(c.0, c.1);
+        assert!(
+            (lon - 12.10).abs() < 0.05 && (lat - 48.17).abs() < 0.05,
+            "{lon} {lat}"
+        );
+        app.views[1].tilt = 0;
+        app.views[1].moment = Moment::Velocity;
+        let vel = app.views[1]
+            .volume
+            .as_mut()
+            .unwrap()
+            .binned(Moment::Velocity, 0, false)
+            .unwrap()
+            .data
+            .clone();
+        let raw = shoot("-dprf-before", &mut app, false);
+        app.apply_palette(PaletteAction::TogglePaneDprf, &ctx);
+        let fixed = shoot("-dprf", &mut app, false);
+        let (changed, before_o, after_o) = app.pane_dprf_built(1).expect("built");
+        assert!(
+            changed > 0 && after_o < before_o,
+            "{changed} {before_o} → {after_o}"
+        );
+        let (_, _, line) = app.pane_dprf_first_change(1).unwrap();
+        assert!(line.contains(" → ") && line.contains("Nyquist"), "{line}");
+        assert!(
+            dist(mean(&fixed, file_rect), mean(&raw, file_rect)) > 0.0,
+            "the marked corrections show"
+        );
+        assert!(app.views[0].dprf.is_none() && app.pane_dprf_built(0).is_none());
+        let after = app.views[1]
+            .volume
+            .as_mut()
+            .unwrap()
+            .binned(Moment::Velocity, 0, false)
+            .unwrap()
+            .data
+            .clone();
+        assert_eq!(after, vel, "the velocity tilt is untouched");
+        eprintln!(
+            "dual-PRF: site {:?}, {changed} gates changed, outliers {before_o} → {after_o}; {line}",
+            app.views[1].site
+        );
+        app.apply_palette(PaletteAction::TogglePaneDprf, &ctx);
+        assert!(app.views[1].dprf.is_none(), "back to tilts");
     }
 }

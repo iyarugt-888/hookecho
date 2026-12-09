@@ -66,13 +66,11 @@ pub(crate) fn pane_band(view: &MapView) -> Option<(Band, String)> {
 
 impl HookEchoApp {
     pub(crate) fn toggle_pane_attn(&mut self) {
-        let v = &mut self.views[self.active];
-        v.cappi = None;
-        v.rain = None;
-        v.attn = match v.attn {
-            Some(_) => None,
-            None => Some(PaneAttn::default()),
-        };
+        let on = self.views[self.active].attn.is_none();
+        super::pane_products::clear(&mut self.views[self.active]);
+        if on {
+            self.views[self.active].attn = Some(PaneAttn::default());
+        }
     }
 
     pub(crate) fn paint_pane_attn(

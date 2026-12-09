@@ -1003,6 +1003,19 @@ pub struct PaneAttn {
     pub band_by_hand: Option<wxdata::attenuation::Band>,
 }
 
+/// A pane's dual-PRF velocity correction product (`app::dprf_pane`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaneDprf {
+    /// Paint the gates the correction changed in one flat colour.
+    pub mark_changes: bool,
+}
+
+impl Default for PaneDprf {
+    fn default() -> Self {
+        PaneDprf { mark_changes: true }
+    }
+}
+
 /// One map pane.
 pub struct MapView {
     pub camera: crate::render::mercator::Camera,
@@ -1099,6 +1112,8 @@ pub struct MapView {
     pub rain: Option<wxdata::rainrate::Method>,
     /// The pane's attenuation-corrected reflectivity product (`app::attn_pane`).
     pub attn: Option<PaneAttn>,
+    /// The pane's dual-PRF corrected velocity product (`app::dprf_pane`).
+    pub dprf: Option<PaneDprf>,
     pub show_legend: bool,
     pub loading: bool,
     pub last_poll: Option<Instant>,
@@ -1311,6 +1326,7 @@ impl MapView {
             cappi: None,
             rain: None,
             attn: None,
+            dprf: None,
             show_legend: true,
             loading: false,
             last_poll: None,

@@ -205,3 +205,45 @@ Before this QC was added, the same volume gave a 12.8 dB maximum from phase wrap
 noise reading 357°). The wrap test covers that case. **Not yet validated** against a reference
 (for example disdrometer Z or a second radar). The linear α is the textbook approximation. ZPHI
 and self-consistent methods are not implemented.
+
+## Dual-PRF velocity correction
+
+**Workflow:** open a dual-PRF file (for example DWD ODIM), then command palette › *Dual-PRF
+corrected velocity in this pane*. The PRF pair and wavelength come from the file's own `how`
+attributes. The label shows both Nyquists and the extended Nyquist, for example 10.7 / 8.0 /
+32.0 m/s for DWD's 800/600 Hz at 5.33 cm. A file that states no PRF pair, such as Level II or a
+single-PRF scan, gets "nothing to correct", and nothing is drawn.
+
+How it works (`wxdata::dualprf`, median reference after Joe and May 2003 and Holleman and
+Beekhuis 2003):
+- An outlier is a gate further than the low-PRF Nyquist from the median of its neighbours
+  (±2 rays, ±2 gates).
+- It takes the unfolding v + 2k·Vh or v + 2k·Vl (k = ±1, ±2), inside the extended Nyquist,
+  that brings it within half the low-PRF Nyquist of that median.
+- Passes repeat until stable, each deciding every gate afresh from its original value.
+
+Changed gates are marked (magenta; the marking can be turned off). The pointer reads "original →
+corrected (+2 × k × Nyquist, which PRF)". The binned velocity is not modified.
+
+| Platform | Commit | Result |
+| --- | --- | --- |
+| Linux container, Mesa llvmpipe | this change | **passed**. In `gpu_pane_swap_moves_each_pane_with_its_content`, the Moore Level II pane states no PRF pair, so nothing is built. The real Isen sweep (`dwd-isn-vradh-dualprf.h5`, 2026-12-09 18:55 UTC) dropped onto the same pane moves it to the radar and states 800/600 Hz. 545 gates change and outliers fall from 1129 to 746 (the remainder are not dual-PRF shaped). The first change reads "1.5 m/s → −14.5 m/s (+2 × −1 × 8.0 m/s, low-PRF Nyquist)". The velocity bytes are unchanged, and the live sibling pane carries no product |
+| Windows desktop | — | not run |
+| Browser/WASM | — | builds; not run in a browser |
+| Android device | — | not run |
+
+![dual-PRF pane](dual-prf-pane.jpg)
+
+Regression: `wxdata::dualprf::tests`:
+- Nyquists for DWD's PRFs, and PRFs read from attributes (single PRF refused).
+- Injected ±2Vh and ±2Vl errors are undone exactly, and the input is untouched.
+- **Negative controls:** smooth wind, and a real 7 m/s shear line, are left unchanged.
+- The real Isen sweep: every change is an exact even multiple of one Nyquist, fewer than 2%
+  of changes still read as correctable afterwards, and under 5% of echo is changed.
+
+The test's pane runs with reduce-motion on. The harness restarts input time at every shot, so an
+animated camera flight to a radar half a world away would never leave its start.
+
+**Not yet validated** against a reference such as a single-PRF scan or a wind profiler. The
+per-ray PRF is not in these files, so both candidates are tried. Altube et al. (2017) use the
+per-ray PRF and would be more exact.

@@ -435,9 +435,9 @@ impl HookEchoApp {
             draw_observed = false;
         }
         // A CAPPI or rain-rate pane shows its product (painted over the map by
-        // `app/cappi_pane.rs`, `app/rain_pane.rs`, `app/attn_pane.rs`), not the tilt.
+        // `app/cappi_pane.rs`, `app/pane_products.rs`), not the tilt.
         let v = &self.views[idx];
-        if v.cappi.is_some() || v.rain.is_some() || v.attn.is_some() {
+        if v.cappi.is_some() || v.rain.is_some() || v.attn.is_some() || v.dprf.is_some() {
             draw_radar = false;
             draw_observed = false;
         }

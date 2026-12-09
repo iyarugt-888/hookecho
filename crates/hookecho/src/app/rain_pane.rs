@@ -67,13 +67,11 @@ thread_local! {
 impl HookEchoApp {
     /// Turn the active pane's rain rate on or off (it replaces a CAPPI there).
     pub(crate) fn toggle_pane_rain(&mut self) {
-        let v = &mut self.views[self.active];
-        v.cappi = None;
-        v.attn = None;
-        v.rain = match v.rain {
-            Some(_) => None,
-            None => Some(Method::default()),
-        };
+        let on = self.views[self.active].rain.is_none();
+        super::pane_products::clear(&mut self.views[self.active]);
+        if on {
+            self.views[self.active].rain = Some(Method::default());
+        }
     }
 
     pub(crate) fn paint_pane_rain(

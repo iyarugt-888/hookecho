@@ -172,6 +172,8 @@ pub(crate) enum PaletteAction {
     TogglePaneRain,
     /// Show the shown tilt's attenuation-corrected reflectivity, or go back to the tilt.
     TogglePaneAttn,
+    /// Show the shown tilt's dual-PRF corrected velocity, or go back to the tilt.
+    TogglePaneDprf,
     CycleBasemap,
     ToggleMute,
     /// Show/hide the docked timeline bar under the map (desktop).
