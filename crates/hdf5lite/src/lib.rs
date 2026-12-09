@@ -185,4 +185,28 @@ impl File {
         let raw = read::raw_bytes(&self.data, &ds)?;
         Ok(ds.decode(&raw))
     }
+
+    /// A text dataset's strings, trailing NULs and spaces trimmed. A NetCDF `char` array (one
+    /// byte per element, last dimension the string length) gives one string per row; an HDF5
+    /// fixed-length string dataset gives one per element.
+    pub fn read_strings(&self, name: &str) -> Result<Vec<String>> {
+        let ds = self.dataset(name)?;
+        let header::Datatype::Str { size } = ds.dtype else {
+            return Err(Error::Unsupported(format!("{name} is not text")));
+        };
+        let raw = read::raw_bytes(&self.data, &ds)?;
+        let width = if size == 1 {
+            ds.dims.last().copied().unwrap_or(1).max(1) as usize
+        } else {
+            size.max(1)
+        };
+        Ok(raw
+            .chunks(width)
+            .map(|c| {
+                String::from_utf8_lossy(c)
+                    .trim_end_matches(['\0', ' '])
+                    .to_string()
+            })
+            .collect())
+    }
 }

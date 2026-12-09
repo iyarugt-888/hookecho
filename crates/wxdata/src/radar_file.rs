@@ -26,6 +26,12 @@ pub enum Format {
     NexradLevel2,
     /// ODIM_H5 (OPERA's HDF5 profile): `PVOL`, `SCAN` or `AZIM` objects.
     OdimH5,
+    /// CF/Radial 1.x or 2, NetCDF classic or NetCDF-4.
+    CfRadial,
+    /// Universal Format, with or without Fortran record padding.
+    Uf,
+    /// Vaisala SIGMET/IRIS RAW product.
+    Sigmet,
 }
 
 impl Format {
@@ -33,25 +39,34 @@ impl Format {
         match self {
             Format::NexradLevel2 => "NEXRAD Level II",
             Format::OdimH5 => "ODIM_H5",
+            Format::CfRadial => "CF/Radial",
+            Format::Uf => "UF",
+            Format::Sigmet => "SIGMET/IRIS RAW",
         }
     }
 }
 
-/// The HDF5 signature. It may sit at 0, 512, 1024, 2048… (a user block can precede it).
-const HDF5_MAGIC: &[u8] = b"\x89HDF\r\n\x1a\n";
-
 /// Which format `head` (the first few KB of a file) is, or `None` for one this build does not
 /// read. Content only: a renamed file still opens, and a `.h5` that is not HDF5 is refused here
 /// with a clear reason instead of failing somewhere inside a decoder.
+///
+/// An HDF5 file is reported as ODIM_H5 here; [`open`] reads its attributes to tell a NetCDF-4
+/// CF/Radial file apart. A classic NetCDF file is CF/Radial.
 pub fn sniff(head: &[u8]) -> Option<Format> {
-    if [0usize, 512, 1024, 2048]
-        .iter()
-        .any(|&o| head.get(o..o + HDF5_MAGIC.len()) == Some(HDF5_MAGIC))
-    {
+    if crate::ncread::is_hdf5(head) {
         return Some(Format::OdimH5);
+    }
+    if crate::ncread::is_classic(head) {
+        return Some(Format::CfRadial);
     }
     if head.starts_with(b"AR2V") || head.starts_with(b"ARCHIVE2") {
         return Some(Format::NexradLevel2);
+    }
+    if crate::uf::sniff(head) {
+        return Some(Format::Uf);
+    }
+    if crate::sigmet::sniff(head) {
+        return Some(Format::Sigmet);
     }
     if head.starts_with(&[0x1f, 0x8b]) {
         // A gzip member: look inside for the Archive II header.
@@ -133,7 +148,7 @@ pub fn open(bytes: Vec<u8>, file_name: &str) -> anyhow::Result<Opened> {
     let size = bytes.len() as u64;
     let format = sniff(&bytes[..bytes.len().min(4096)]).ok_or_else(|| {
         anyhow::anyhow!(
-            "not a radar file this build reads (looked for NEXRAD Level II and ODIM_H5){}",
+            "not a radar file this build reads (looked for NEXRAD Level II, ODIM_H5, CF/Radial, SIGMET/IRIS and UF){}",
             if bytes.is_empty() {
                 " — the file is empty"
             } else {
@@ -143,8 +158,83 @@ pub fn open(bytes: Vec<u8>, file_name: &str) -> anyhow::Result<Opened> {
     })?;
     match format {
         Format::NexradLevel2 => level2(bytes, file_name, size),
+        Format::OdimH5 if !is_odim(&bytes) => cfradial(bytes, file_name, size),
         Format::OdimH5 => odim(bytes, file_name, size),
+        Format::CfRadial => cfradial(bytes, file_name, size),
+        Format::Uf => {
+            let v = crate::uf::read(&bytes).map_err(|e| anyhow::anyhow!("UF: {e}"))?;
+            drop(bytes);
+            polar(Format::Uf, v, file_name, size)
+        }
+        Format::Sigmet => {
+            let v = crate::sigmet::read(&bytes).map_err(|e| anyhow::anyhow!("SIGMET: {e:#}"))?;
+            drop(bytes);
+            polar(Format::Sigmet, v, file_name, size)
+        }
     }
+}
+
+/// An HDF5 file is ODIM unless its root says CF/Radial (or its layout does).
+fn is_odim(bytes: &[u8]) -> bool {
+    let Ok(f) = hdf5lite::File::open(bytes.to_vec()) else {
+        return true;
+    };
+    let conv = f
+        .attributes("")
+        .ok()
+        .and_then(|a| {
+            a.get("Conventions")
+                .and_then(|v| v.as_str().map(str::to_string))
+        })
+        .unwrap_or_default();
+    if conv.contains("ODIM") {
+        return true;
+    }
+    !crate::cfradial_read::is_cfradial(&crate::ncread::Nc::Hdf(f))
+}
+
+fn cfradial(bytes: Vec<u8>, file_name: &str, size: u64) -> anyhow::Result<Opened> {
+    let nc = crate::ncread::Nc::open(bytes).map_err(|e| anyhow::anyhow!("NetCDF: {e}"))?;
+    if !crate::cfradial_read::is_cfradial(&nc) {
+        anyhow::bail!(
+            "a NetCDF file, but not CF/Radial (Conventions {:?}); gridded NetCDF is not a radar volume",
+            nc.global_text("Conventions").unwrap_or_default()
+        );
+    }
+    let volume = crate::cfradial_read::read(&nc).map_err(|e| anyhow::anyhow!("CF/Radial: {e}"))?;
+    drop(nc);
+    polar(Format::CfRadial, volume, file_name, size)
+}
+
+/// A decoded non-Level-II, non-ODIM file: pack it and keep its record.
+fn polar(
+    format: Format,
+    volume: crate::polar_build::Volume,
+    file_name: &str,
+    size: u64,
+) -> anyhow::Result<Opened> {
+    let d = crate::polar_build::assemble(volume)
+        .map_err(|e| anyhow::anyhow!("{}: {e}", format.label()))?;
+    Ok(Opened {
+        record: SourceRecord {
+            format,
+            file_name: file_name.to_string(),
+            size_bytes: size,
+            source_id: d.source_id,
+            site_code: d.site_code,
+            lat: d.lat,
+            lon: d.lon,
+            height_m: d.height_m,
+            time: d.time,
+            end: d.end,
+            object: d.object,
+            sweeps: d.sweeps,
+            attributes: d.attributes,
+            missing: d.missing,
+            notes: d.notes,
+        },
+        scan: d.scan,
+    })
 }
 
 fn level2(bytes: Vec<u8>, file_name: &str, size: u64) -> anyhow::Result<Opened> {
@@ -621,5 +711,195 @@ mod tests {
         let other = register_local("KTLX", "moved", 36.0, -97.0, 384.0);
         assert_eq!(other, "KTLX-F2");
         assert!((site_by_id(other).unwrap().latitude - 36.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_cfradial_ppi_from_another_tool_opens_with_its_metadata() {
+        let o = open(
+            read("tests/data/pyart/example_cfradial_ppi.nc"),
+            "example_cfradial_ppi.nc",
+        )
+        .expect("open");
+        let r = &o.record;
+        assert_eq!(r.format, Format::CfRadial);
+        assert_eq!(r.source_id, "xsapr-sgp");
+        assert_eq!(r.site_code, "XSAP");
+        assert!((r.lat - 36.4908).abs() < 1e-3 && (r.lon + 97.5942).abs() < 1e-3);
+        assert_eq!(r.height_m, 214.0);
+        assert_eq!(r.sweeps.len(), 1);
+        assert_eq!((r.sweeps[0].rays, r.sweeps[0].gates), (40, 42));
+        assert_eq!(r.sweeps[0].gate_m, 960.0);
+        assert_eq!(r.sweeps[0].quantities, vec!["reflectivity_horizontal"]);
+        assert!(r
+            .attributes
+            .iter()
+            .any(|(k, v)| k == "history" && v.contains("jhelmus")));
+        assert!(r
+            .attributes
+            .iter()
+            .any(|(k, v)| k == "Field reflectivity_horizontal" && v.contains("dBZ")));
+        assert!(r.missing.iter().any(|m| m.contains("_FillValue")));
+        // The first ray's first gates are the file's values (−6.05, 17.45, 30.85 dBZ).
+        let ray = &o.scan.sweeps()[0].radials()[0];
+        assert!((ray.azimuth_angle_degrees() - 359.9368).abs() < 1e-3);
+        let v = ray.reflectivity().unwrap().values();
+        for (i, want) in [-6.05f32, 17.45, 30.85].into_iter().enumerate() {
+            assert!(
+                matches!(v[i], MomentValue::Value(x) if (x - want).abs() < 0.006),
+                "gate {i}: {:?}",
+                v[i]
+            );
+        }
+    }
+
+    #[test]
+    fn a_native_rhi_is_refused_with_the_reason_until_an_rhi_view_exists() {
+        let e = open(
+            read("tests/data/pyart/example_cfradial_rhi.nc"),
+            "example_cfradial_rhi.nc",
+        )
+        .err()
+        .expect("an RHI-only file has nothing to draw in plan view")
+        .to_string();
+        assert!(e.contains("RHI") && e.contains("plan-position"), "{e}");
+    }
+
+    #[test]
+    fn a_netcdf_that_is_not_cfradial_is_refused_by_name() {
+        let grid = crate::mrms::MrmsField {
+            values: vec![1.0; 4],
+            nx: 2,
+            ny: 2,
+            lon_west: -98.0,
+            lon_east: -97.0,
+            lat_north: 36.0,
+            lat_south: 35.0,
+            time: "2013-05-20T20:08:00Z".parse().unwrap(),
+        };
+        let bytes = crate::netcdf::write(&grid, "x", "x", None, "").unwrap();
+        let e = open(bytes, "grid.nc").err().expect("not radar").to_string();
+        assert!(e.contains("not CF/Radial"), "{e}");
+    }
+
+    #[test]
+    fn a_uf_file_opens_with_its_header_values() {
+        let o = open(
+            read("tests/data/pyart/example_uf_ppi.uf"),
+            "example_uf_ppi.uf",
+        )
+        .expect("open");
+        let r = &o.record;
+        assert_eq!(r.format, Format::Uf);
+        assert!(
+            (r.lat - 36.49).abs() < 0.01 && (r.lon + 97.59).abs() < 0.01,
+            "{} {}",
+            r.lat,
+            r.lon
+        );
+        assert_eq!(r.height_m, 214.0);
+        assert_eq!(r.time.to_rfc3339(), "2011-05-20T10:54:16+00:00");
+        let s = &r.sweeps[0];
+        assert_eq!((s.rays, s.gates), (1, 667));
+        assert_eq!((s.first_gate_m, s.gate_m), (30.0, 60.0));
+        assert_eq!(s.elevation_deg, 0.5);
+        let ray = &o.scan.sweeps()[0].radials()[0];
+        assert!((ray.azimuth_angle_degrees() - 359.9375).abs() < 1e-4);
+        assert!((ray.elevation_angle_degrees() - 0.484375).abs() < 1e-4);
+        let v = ray.reflectivity().unwrap().values();
+        assert!(
+            matches!(v[0], MomentValue::Value(x) if (x + 6.05).abs() < 0.006),
+            "{:?}",
+            v[0]
+        );
+        let phi = ray.differential_phase().unwrap().values();
+        assert!(
+            matches!(phi[0], MomentValue::Value(x) if (x - 90.0).abs() < 0.006),
+            "PH, not KD"
+        );
+        assert!(
+            r.notes.iter().any(|n| n.contains("Not drawn")),
+            "{:?}",
+            r.notes
+        );
+    }
+
+    #[test]
+    fn a_cut_uf_file_names_the_record_that_ends_early() {
+        let b = read("tests/data/pyart/example_uf_ppi.uf");
+        let e = open(b[..b.len() / 2].to_vec(), "cut.uf")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("record 1") && e.contains("file ends"), "{e}");
+    }
+
+    #[test]
+    fn a_sigmet_ppi_opens_with_its_geometry_and_short_rays_masked() {
+        let o = open(
+            read("tests/data/pyart/example_sigmet_ppi.sigmet"),
+            "x.sigmet",
+        )
+        .expect("open");
+        let r = &o.record;
+        assert_eq!(r.format, Format::Sigmet);
+        assert!(
+            (r.lat - 36.0).abs() < 1.0 && (r.lon + 98.0).abs() < 1.0,
+            "{} {}",
+            r.lat,
+            r.lon
+        );
+        assert!(
+            r.attributes
+                .iter()
+                .any(|(k, v)| k == "Ground height" && v == "214 m"),
+            "{:?}",
+            r.attributes
+        );
+        let s = &r.sweeps[0];
+        assert_eq!((s.rays, s.gates), (20, 25));
+        assert!((s.elevation_deg - 0.5).abs() < 0.01);
+        assert_eq!(r.time.date_naive().to_string(), "2011-05-20");
+        let sw = &o.scan.sweeps()[0];
+        let near = |az: f32| {
+            sw.radials()
+                .iter()
+                .any(|ray| ((ray.azimuth_angle_degrees() - az + 540.0) % 360.0 - 180.0).abs() < 1.0)
+        };
+        assert!(near(0.0) && near(180.0));
+        // Py-ART's test: the last ray has 15 collected bins; gate 14 is 0 dBZ and 15 on missing.
+        let last = sw
+            .radials()
+            .iter()
+            .max_by_key(|r| r.collection_timestamp())
+            .unwrap();
+        let v = last.reflectivity().unwrap().values();
+        assert!(matches!(v[15], MomentValue::BelowThreshold), "{:?}", v[15]);
+        assert!(
+            r.sweeps[0].quantities.iter().any(|q| q.starts_with("DBZ")),
+            "{:?}",
+            r.sweeps[0].quantities
+        );
+    }
+
+    #[test]
+    fn a_sigmet_rhi_is_refused_until_an_rhi_view_exists() {
+        let e = open(
+            read("tests/data/pyart/example_sigmet_rhi.sigmet"),
+            "rhi.sigmet",
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(e.contains("RHI"), "{e}");
+    }
+
+    #[test]
+    fn a_cut_sigmet_file_is_refused_with_a_reason() {
+        let b = read("tests/data/pyart/example_sigmet_ppi.sigmet");
+        let e = open(b[..7000].to_vec(), "cut.sigmet")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("SIGMET"), "{e}");
     }
 }

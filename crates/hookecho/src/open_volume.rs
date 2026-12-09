@@ -655,4 +655,57 @@ mod tests {
     fn decode_one(s: &Source) -> radar_file::Opened {
         radar_file::open(s.read().unwrap(), &s.name).unwrap()
     }
+
+    #[test]
+    fn cfradial_sigmet_and_uf_files_from_another_tool_import_together() {
+        let src = sources(&[
+            "wxdata/tests/data/pyart/example_sigmet_ppi.sigmet",
+            "wxdata/tests/data/pyart/example_cfradial_rhi.nc",
+            "wxdata/tests/data/pyart/example_uf_ppi.uf",
+            "wxdata/tests/data/pyart/example_cfradial_ppi.nc",
+            "wxdata/tests/data/pyart/example_sigmet_rhi.sigmet",
+        ]);
+        let job = Job {
+            total: src.len(),
+            ..Default::default()
+        };
+        run(&job, src, &|| {});
+        let out = job.outcomes();
+        assert_eq!(out.len(), 5, "{out:#?}");
+        let mut opened = Vec::new();
+        for o in &out {
+            match o {
+                Outcome::Opened { frame, .. } => opened.push(frame.clone()),
+                Outcome::Failed { file, reason } => {
+                    assert!(file.contains("rhi"), "{file}: {reason}");
+                    assert!(reason.contains("RHI"), "{file}: {reason}");
+                }
+                // Py-ART's UF and CF/Radial examples are one XSAPR volume written twice: same
+                // radar, same start. Whichever arrives second is reported, not stacked.
+                Outcome::Duplicate { file, of } => {
+                    let pair = [file.as_str(), of.as_str()];
+                    assert!(
+                        pair.contains(&"example_uf_ppi.uf")
+                            && pair.contains(&"example_cfradial_ppi.nc"),
+                        "{pair:?}"
+                    );
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(opened.len(), 2, "{out:#?}");
+        let mut labels = Vec::new();
+        for f in &opened {
+            let scan = decode(f).unwrap().unwrap();
+            assert!(!scan.sweeps().is_empty());
+            labels.push(stamp(f).unwrap());
+        }
+        assert!(labels.iter().any(|l| l.contains("SIGMET")), "{labels:?}");
+        assert!(
+            labels
+                .iter()
+                .any(|l| l.contains("UF") || l.contains("CF/Radial")),
+            "{labels:?}"
+        );
+    }
 }

@@ -103,7 +103,9 @@ impl ImportKind {
             ImportKind::GisFile => "GIS file (GeoJSON, Shapefile or zipped Shapefile, KML or KMZ)",
             ImportKind::Case => "HookEcho case",
             ImportKind::UdpProducts => "User-defined products",
-            ImportKind::RadarVolume => "Radar volume (NEXRAD Level II, ODIM_H5)",
+            ImportKind::RadarVolume => {
+                "Radar volume (NEXRAD Level II, ODIM_H5, CF/Radial, SIGMET/IRIS, UF)"
+            }
         }
     }
 
@@ -117,7 +119,10 @@ impl ImportKind {
             ImportKind::GisFile => &["json", "geojson", "shp", "zip", "kml", "kmz"],
             ImportKind::Case => &["json"],
             ImportKind::UdpProducts => &["json"],
-            ImportKind::RadarVolume => &["ar2v", "gz", "bz2", "h5", "hdf", "hdf5", "odim", "V06"],
+            ImportKind::RadarVolume => &[
+                "ar2v", "gz", "bz2", "h5", "hdf", "hdf5", "odim", "V06", "nc", "cdf", "uf", "RAW",
+                "sigmet",
+            ],
         }
     }
 

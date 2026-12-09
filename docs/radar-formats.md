@@ -1,0 +1,45 @@
+# Radar file formats — support matrix
+
+What **Open radar volume** (Tools › Data & map, or drop files on the window) reads, what it does
+not yet, and the evidence for each. Formats are recognised by content, never by file name; a
+file that is none of these is refused with the list of what was looked for.
+
+Every opened file keeps a *source record* — the file's own identifiers, position, times, sweep
+geometry, fields and units, attributes and processing history as written — and the notes on
+what the app's plan-position model changed. Both appear on the Open radar volume page and in
+the provenance of an analysis export.
+
+| Format | Status | Decoder | Fixture and test | What the model changes |
+| --- | --- | --- | --- | --- |
+| NEXRAD Level II (Archive II, raw/gzip/bzip2 blocks) | **reads** | `wxdata::level2` via `radar_file` | `corpus/mayfield-2021-first-records.ar2`; KTLX Moore set (acceptance demo) | nothing; below-threshold and range-folded kept apart |
+| ODIM_H5 `PVOL`, `SCAN`, `AZIM` | **reads** | `wxdata::odim` | `bewid.h5` (KNMI/RMI), DWD single-tilt files | `undetect` and `nodata` drawn alike (counts kept); KDP in the PHI slot when no PHIDP |
+| CF/Radial 1.x, NetCDF classic (CDF-1/CDF-2) | **reads** | `wxdata::ncread` + `cfradial_read` | HookEcho's own CF/Radial export, round-tripped | 16-bit repacking (step ≤ 0.01 unit, reported) |
+| CF/Radial 1.x, NetCDF-4 | **reads** | `hdf5lite` + `cfradial_read` | Py-ART `example_cfradial_ppi.nc` (ARM XSAPR) | as above |
+| CF/Radial 2 (group per sweep) | **reads the layout; not proven on a real file** | `cfradial_read` (groups with `azimuth`) | none — no CF/Radial 2 file from another tool is in the repository | as above |
+| CF/Radial ragged (`n_gates_vary`) | reads | `cfradial_read` | none (code path only) | short rays padded with missing gates |
+| Vaisala SIGMET/IRIS RAW | **reads** | `wxdata::sigmet` | Py-ART `example_sigmet_ppi.sigmet` (ARM XSAPR) | 1-byte VEL/WIDTH scaled by the Nyquist from wavelength and PRF; ray angle = mean of start/end; whole-second ray times |
+| Universal Format (UF) | **reads** | `wxdata::uf` | Py-ART `example_uf_ppi.uf` (ARM XSAPR) | gate start → gate centre; whole-second ray times |
+| Native RHI (any of the above) | **refused with the reason** | — | Py-ART `example_cfradial_rhi.nc`, `example_sigmet_rhi.sigmet` | no RHI view type yet; mixed files keep their PPI sweeps and list the RHI ones |
+| Vertically pointing / fixed beam | refused with the reason | — | none | no profiler view type yet |
+| Moving platform (per-ray position) | reads, drawn from the first ray's position | `cfradial_read` | none | the movement in km is stated in the notes |
+| DORADE (sweep files) | **not read** | — | none available offline; needs a real file first | — |
+| NEXRAD Level III products | live feed only, not file import | `wxdata::level3` | — | — |
+| Gematronik Rainbow 5 | not read | — | none | — |
+| GAMIC HDF5 | not read (refused as not ODIM) | — | none | — |
+| Furuno SCN/SCNX | not read | — | none | — |
+| NCAR MDV (polar) | not read | — | none | — |
+| CSU-CHILL | not read | — | none | — |
+| TDWR (Level II from NCEI) | not verified | Level II path | none | — |
+| Zip of volumes | not read | `wxdata::zip` exists, not joined | none | — |
+
+All fixtures named here are in `crates/wxdata/tests/data/` (Py-ART's under `pyart/`, with its
+licence). Tests: `wxdata::radar_file::tests`, `wxdata::cfradial::tests`,
+`wxdata::ncread::tests`, `wxdata::polar_build::tests`, and
+`hookecho::open_volume::tests::cfradial_sigmet_and_uf_files_from_another_tool_import_together`.
+
+Py-ART's UF and CF/Radial examples are the same XSAPR volume in two formats; imported together,
+the second is reported as a duplicate of the first, not stacked on the timeline.
+
+**Platform evidence:** the rows marked *reads* are proven by tests on the Linux container only.
+The Windows, browser/WASM and Android pickers send the same bytes to the same decoder, but no run
+on those platforms has been recorded for these formats.

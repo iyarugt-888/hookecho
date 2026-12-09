@@ -18,7 +18,8 @@ pub(crate) const PAGE: &str = "Open radar volume";
 /// "all files" choice is always there too; the content decides, not the name.
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 const EXTENSIONS: &[&str] = &[
-    "ar2v", "gz", "bz2", "h5", "hdf", "hdf5", "odim", "V06", "V03",
+    "ar2v", "gz", "bz2", "h5", "hdf", "hdf5", "odim", "V06", "V03", "nc", "cdf", "netcdf", "uf",
+    "RAW", "raw", "sigmet",
 ];
 
 pub(crate) fn open_page() {
@@ -69,7 +70,10 @@ impl HookEchoApp {
                 dialog.pick_folder().map(|d| ov::folder(&d))
             } else {
                 dialog
-                    .add_filter("Radar volumes (Level II, ODIM_H5)", EXTENSIONS)
+                    .add_filter(
+                        "Radar volumes (Level II, ODIM_H5, CF/Radial, SIGMET, UF)",
+                        EXTENSIONS,
+                    )
                     .add_filter("All files", &["*"])
                     .pick_files()
                     .map(|v| v.into_iter().map(ov::Source::path).collect())
@@ -150,7 +154,7 @@ impl HookEchoApp {
             rect.center(),
             egui::Align2::CENTER_CENTER,
             format!(
-                "Drop to open {n} file{} — radar volumes (Level II, ODIM_H5) go on the \
+                "Drop to open {n} file{} — radar volumes (Level II, ODIM_H5, CF/Radial, SIGMET, UF) go on the \
                  active pane's timeline",
                 if n == 1 { "" } else { "s" }
             ),
@@ -277,7 +281,7 @@ impl HookEchoApp {
                 }
             });
             ui.weak(
-                "NEXRAD Level II and ODIM_H5, any number at once, in any order: they play in \
+                "NEXRAD Level II, ODIM_H5, CF/Radial, SIGMET/IRIS RAW and UF, any number at once, in any order: they play in \
                  observation order. You can also drop files on the window.",
             );
             if let Some(job) = ov::job() {

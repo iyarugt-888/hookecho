@@ -492,4 +492,64 @@ mod tests {
         assert!(write(site(), t, &[]).is_none());
         assert!(write(site(), t, &[vec![]]).is_none());
     }
+
+    #[test]
+    fn an_export_opens_again_as_a_radar_file_with_its_values() {
+        let t = "2013-05-20T20:08:00Z".parse().unwrap();
+        let tilts = vec![
+            vec![
+                sweep(Moment::Reflectivity, 0.5, 360, 40, |a, g| {
+                    ((a + g) % 250 + 2) as u8
+                }),
+                sweep(
+                    Moment::Velocity,
+                    0.5,
+                    360,
+                    30,
+                    |_, g| if g < 2 { 0 } else { 130 },
+                ),
+            ],
+            vec![sweep(Moment::Reflectivity, 1.5, 720, 20, |_, _| 100)],
+        ];
+        let bytes = write(site(), t, &tilts).unwrap();
+        let o = crate::radar_file::open(bytes, "export.nc").expect("reopen");
+        let r = &o.record;
+        assert_eq!(r.format, crate::radar_file::Format::CfRadial);
+        assert_eq!(r.source_id, "KTLX");
+        assert!((r.lat - 35.333).abs() < 1e-4 && (r.height_m - 384.0).abs() < 0.5);
+        assert_eq!(r.time.to_rfc3339(), "2013-05-20T20:08:00+00:00");
+        assert_eq!(r.sweeps.len(), 2);
+        assert_eq!((r.sweeps[0].rays, r.sweeps[1].rays), (360, 720));
+        assert!((r.sweeps[0].elevation_deg - 0.5).abs() < 1e-4);
+        assert_eq!(o.scan.sweeps().len(), 2);
+        // A gate reads back as the binned value the export wrote.
+        let (lo, hi) = Moment::Reflectivity.value_range();
+        let step = (hi - lo) / 253.0;
+        let ray = &o.scan.sweeps()[0].radials()[10];
+        let az = ray.azimuth_angle_degrees();
+        let a = (az / 1.0).floor() as usize;
+        let vals = ray.reflectivity().unwrap().values();
+        let want = lo + (((a + 5) % 250 + 2) as f32 - 2.0) * step;
+        match vals[5] {
+            nexrad_model::data::MomentValue::Value(v) => {
+                assert!((v - want).abs() < 0.02, "az {az}: {v} vs {want}")
+            }
+            other => panic!("{other:?}"),
+        }
+        // The not-measured gates of velocity, and past its reach, are missing.
+        let v = ray.velocity().unwrap().values();
+        assert!(matches!(
+            v[0],
+            nexrad_model::data::MomentValue::BelowThreshold
+        ));
+        assert!(matches!(
+            v[35],
+            nexrad_model::data::MomentValue::BelowThreshold
+        ));
+        assert!(
+            r.missing.iter().any(|m| m.starts_with("VEL:")),
+            "{:?}",
+            r.missing
+        );
+    }
 }

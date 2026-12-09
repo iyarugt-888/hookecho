@@ -9,7 +9,8 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | Commit | What it changed | Bearing on this plan |
 | --- | --- | --- |
 | `3d4839b1` | Tool pages tile: one workstation window hosts every page and card | The Open radar volume page uses it; no plan item depends on more |
-| this change | Open Radar Volume, first slice | Item 1 below |
+| `178d2bfc` | Open Radar Volume, first slice | Item 1 below |
+| this change | CF/Radial, SIGMET/IRIS and UF import; NetCDF classic reader; support matrix | Item 2 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
@@ -35,13 +36,15 @@ Status: **first import-to-export slice complete on the Linux container**; platfo
 
 | Part | Class | Notes |
 | --- | --- | --- |
-| CF/Radial 1.x and 2.0 import | implementation | `wxdata::cfradial` writes CF/Radial 1.4; `netcdf` reads classic NetCDF only — CF/Radial 2 (NetCDF-4/HDF5 groups) can build on `hdf5lite` |
-| DORADE, SIGMET/IRIS RAW, UF | implementation | no decoder; needs real fixtures first (none in the repository) |
+| CF/Radial 1.x import | **done (Linux)** | `ncread` (classic + NetCDF-4) and `cfradial_read`; Py-ART XSAPR fixture and the app's own export round-trip |
+| CF/Radial 2.0 import | runtime proof | group-per-sweep layout read; no CF/Radial 2 file from another tool available offline (installing a writer was not permitted here) |
+| SIGMET/IRIS RAW, UF | **done (Linux)** | `wxdata::sigmet`, `wxdata::uf`; Py-ART XSAPR fixtures, values checked against Py-ART's own tests |
+| DORADE | implementation | no real fixture available; not started |
 | Folder import | done (desktop) | `open_volume::folder`, not recursive, 2,000-file cap |
 | URL import | implementation | fetch through the existing HTTP client, then the same import |
 | Sweep grouping | done for ODIM single-sweep `SCAN` files | Level II partial/chunk files are not merged |
 | Bounded archive handling (zip/tar of volumes) | implementation | `wxdata::zip` reads ZIP; per-member caps as in `open_volume` |
-| Support matrix of the guide's remaining formats | implementation | add as `docs/radar-formats.md` when the first new decoder lands |
+| Support matrix of the guide's remaining formats | done | [`docs/radar-formats.md`](../docs/radar-formats.md) |
 | Native RHI, moving radars, projected grids, profilers as data/view types | implementation | the model is PPI-only (`Scan` → `Sweep` → `Radial`); RHI needs its own type, not a PPI with one azimuth |
 | Original metadata beside manual position override / processing | integration | the record and page exist; a position override does not yet |
 
@@ -82,6 +85,7 @@ Carried from [live radar](live-radar/README.md) L2–L4; nothing new was impleme
 
 ## Order
 
-Item 1's platform proofs and item 2's CF/Radial import come next; decoder breadth (DORADE,
-SIGMET/IRIS, UF) waits for real fixtures. Items 3–5 proceed as their rows say, each closed only
+Item 1's platform proofs remain open. Item 2's CF/Radial 1, SIGMET/IRIS and UF import landed
+with real fixtures; CF/Radial 2 and DORADE wait for real files, and RHI/profiler view types,
+URL and archive import come next. Items 3–5 proceed as their rows say, each closed only
 with a reproducible workflow, regression coverage and evidence tied to a commit and platform.

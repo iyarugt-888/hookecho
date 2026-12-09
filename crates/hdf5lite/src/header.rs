@@ -21,15 +21,25 @@ pub enum Layout {
 /// The on-disk numeric type of a dataset's elements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Datatype {
-    Int { size: usize, signed: bool },
-    Float { size: usize },
+    Int {
+        size: usize,
+        signed: bool,
+    },
+    Float {
+        size: usize,
+    },
+    /// Fixed-length text (class 3): NetCDF-4 `char` variables, CF/Radial's `sweep_mode` and
+    /// time-coverage strings. Read through [`crate::File::read_strings`]; as a number it is NaN.
+    Str {
+        size: usize,
+    },
 }
 
 impl Datatype {
     /// Width of one element in bytes.
     pub fn size_of(self) -> usize {
         match self {
-            Datatype::Int { size, .. } | Datatype::Float { size } => size,
+            Datatype::Int { size, .. } | Datatype::Float { size } | Datatype::Str { size } => size,
         }
     }
 
@@ -426,6 +436,10 @@ fn parse_datatype(d: &[u8], at: usize) -> Result<Datatype> {
     let _flags1 = c.u8()?;
     let _flags2 = c.u8()?;
     let size = c.u32()? as usize;
+    // Text has no byte order, and class 3 reuses the low flag bits for padding and charset.
+    if class == 3 {
+        return Ok(Datatype::Str { size });
+    }
     // Bit 0 of the first flags byte is the byte order: 0 little-endian, 1 big-endian.
     if flags0 & 0x01 != 0 {
         return Err(Error::Unsupported("big-endian datatype".into()));

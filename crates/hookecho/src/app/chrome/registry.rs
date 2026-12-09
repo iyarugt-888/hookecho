@@ -2083,7 +2083,7 @@ impl HookEchoApp {
         push(
             "Open radar volume\u{2026}",
             "Tools",
-            "Open local NEXRAD Level II or ODIM_H5 files on this pane's timeline, in observation \
+            "Open local NEXRAD Level II, ODIM_H5, CF/Radial, SIGMET/IRIS or UF files on this pane's timeline, in observation \
              order; the other panes stay live",
             true,
             PaletteAction::OpenRadarFiles(false),
