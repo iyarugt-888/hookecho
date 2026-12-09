@@ -2022,6 +2022,16 @@ impl HookEchoApp {
             None,
         );
         push(
+            "Attenuation-corrected reflectivity in this pane",
+            "Radar",
+            "Correct the shown tilt's reflectivity for rain attenuation from its own differential \
+             phase, with the band and coefficient stated; the original is read beside it (again: \
+             back to tilts)",
+            false,
+            PaletteAction::TogglePaneAttn,
+            None,
+        );
+        push(
             "Reload",
             "Tools",
             "Fetch the latest data again",

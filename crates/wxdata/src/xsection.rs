@@ -136,6 +136,12 @@ pub(crate) fn dist_bearing(lon0: f64, lat0: f64, lon: f64, lat: f64) -> (f64, f6
 /// (deg from north), and that gate's slant range (km) — nearest gate in range, the azimuth bin the
 /// point falls in. `None` past either end of the sweep. Every vertical profile in this crate
 /// (cross-sections, derived products, column user products) samples through this one rule.
+/// The index into `s.data` of the gate over the ground point `ground_km` out at compass azimuth
+/// `az`, or `None` beyond the sweep.
+pub fn gate_index(s: &BinnedSweep, ground_km: f64, az: f64) -> Option<usize> {
+    gate_over_ground(s, ground_km, az).map(|(i, _)| i)
+}
+
 pub(crate) fn gate_over_ground(s: &BinnedSweep, ground_km: f64, az: f64) -> Option<(usize, f64)> {
     if s.az_bins == 0 || s.gate_count == 0 {
         return None;

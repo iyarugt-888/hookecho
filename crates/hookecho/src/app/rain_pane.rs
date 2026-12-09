@@ -69,6 +69,7 @@ impl HookEchoApp {
     pub(crate) fn toggle_pane_rain(&mut self) {
         let v = &mut self.views[self.active];
         v.cappi = None;
+        v.attn = None;
         v.rain = match v.rain {
             Some(_) => None,
             None => Some(Method::default()),
@@ -174,18 +175,9 @@ impl HookEchoApp {
                     .cloned()
             })
             .flatten();
-        let (rlat, rlon) = (refl.radar_lat as f64, refl.radar_lon as f64);
-        let half_km =
-            (refl.first_gate_km + refl.gate_count as f32 * refl.gate_interval_km).max(50.0) as f64;
-        let (cx, cy) = crate::render::mercator::lonlat_to_world(rlon, rlat);
-        let half_w =
-            half_km * 1000.0 * crate::render::mercator::Camera::world_units_per_metre(rlat);
-        let world = [cx - half_w, cy - half_w, cx + half_w, cy + half_w];
+        let world = sweep_world(&refl);
         let grid = wxdata::rainrate::grid(&refl, kdp.as_ref(), m, N, |col, row| {
-            let wx = world[0] + (world[2] - world[0]) * (col as f64 + 0.5) / N as f64;
-            let wy = world[1] + (world[3] - world[1]) * (row as f64 + 0.5) / N as f64;
-            let (lon, lat) = crate::render::mercator::world_to_lonlat(wx, wy);
-            (lat, lon)
+            cell_latlon(world, N, col, row)
         });
         let tex = ctx.load_texture(
             format!("pane-rain-{idx}"),
@@ -289,6 +281,23 @@ impl HookEchoApp {
         let m = self.views[idx].rain?;
         BUILT.with(|b| b.borrow().get(&idx).map(|x| pointer_line(x, lat, lon, m)))
     }
+}
+
+/// The Web Mercator square a sweep's range fills: `[x0, y0, x1, y1]`.
+pub(super) fn sweep_world(s: &wxdata::level2::BinnedSweep) -> [f64; 4] {
+    let (rlat, rlon) = (s.radar_lat as f64, s.radar_lon as f64);
+    let half_km = (s.first_gate_km + s.gate_count as f32 * s.gate_interval_km).max(50.0) as f64;
+    let (cx, cy) = crate::render::mercator::lonlat_to_world(rlon, rlat);
+    let half_w = half_km * 1000.0 * crate::render::mercator::Camera::world_units_per_metre(rlat);
+    [cx - half_w, cy - half_w, cx + half_w, cy + half_w]
+}
+
+/// The (lat, lon) of cell (`col`, `row`)'s centre on an `n × n` grid over `world`.
+pub(super) fn cell_latlon(world: [f64; 4], n: usize, col: usize, row: usize) -> (f64, f64) {
+    let wx = world[0] + (world[2] - world[0]) * (col as f64 + 0.5) / n as f64;
+    let wy = world[1] + (world[3] - world[1]) * (row as f64 + 0.5) / n as f64;
+    let (lon, lat) = crate::render::mercator::world_to_lonlat(wx, wy);
+    (lat, lon)
 }
 
 /// "At pointer: 47.5 dBZ (KDP 1.20 °/km) → 23.1 mm/h by R(Z)". The original values come first.

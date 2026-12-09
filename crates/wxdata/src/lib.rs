@@ -11,6 +11,7 @@ pub mod aviation;
 pub mod azshear;
 pub mod banding;
 pub mod beam_geometry;
+pub mod attenuation;
 pub mod cappi;
 pub mod rainrate;
 pub mod cellscore;

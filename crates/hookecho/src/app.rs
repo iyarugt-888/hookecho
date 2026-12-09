@@ -132,6 +132,7 @@ pub(crate) mod memory_trim;
 mod pane_3d_overlays;
 mod pane_feeds;
 mod cappi_pane;
+mod attn_pane;
 mod rain_pane;
 mod pane_layout;
 mod pane_swipe;
@@ -6396,6 +6397,7 @@ impl HookEchoApp {
         // (`destination_point`) always takes kilometers regardless.
         self.paint_pane_cappi(&painter, prect, cam, vp, idx);
         self.paint_pane_rain(&painter, prect, cam, vp, idx);
+        self.paint_pane_attn(&painter, prect, cam, vp, idx);
         self.paint_range_rings(&painter, prect, cam, vp, idx);
 
         // Scan age: a ring at the edge of the sweep, coloured by how long before the newest data

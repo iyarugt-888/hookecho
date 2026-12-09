@@ -997,6 +997,12 @@ impl Default for PaneCappi {
     }
 }
 
+/// A pane's attenuation-correction product (`app::attn_pane`): the band set by hand, if any.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PaneAttn {
+    pub band_by_hand: Option<wxdata::attenuation::Band>,
+}
+
 /// One map pane.
 pub struct MapView {
     pub camera: crate::render::mercator::Camera,
@@ -1091,6 +1097,8 @@ pub struct MapView {
     /// The pane's per-tilt rain-rate product (`app::rain_pane`): the shown tilt's reflectivity
     /// through a stated relation, painted in place of the tilt. The tilt itself is untouched.
     pub rain: Option<wxdata::rainrate::Method>,
+    /// The pane's attenuation-corrected reflectivity product (`app::attn_pane`).
+    pub attn: Option<PaneAttn>,
     pub show_legend: bool,
     pub loading: bool,
     pub last_poll: Option<Instant>,
@@ -1302,6 +1310,7 @@ impl MapView {
             show_radar: true,
             cappi: None,
             rain: None,
+            attn: None,
             show_legend: true,
             loading: false,
             last_poll: None,

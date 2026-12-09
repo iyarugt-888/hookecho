@@ -67,6 +67,7 @@ impl HookEchoApp {
     pub(crate) fn toggle_pane_cappi(&mut self) {
         let v = &mut self.views[self.active];
         v.rain = None;
+        v.attn = None;
         v.cappi = match v.cappi {
             Some(_) => None,
             None => Some(crate::view::PaneCappi::default()),

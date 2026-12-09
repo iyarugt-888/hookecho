@@ -18,7 +18,8 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | 85e4844e | Wear OS app (map, settings, tile, complication); lite raster made platform-neutral | Platform extensions below |
 | 8ffbcc4f | CAPPI as a pane product: own altitude, datum and hatched gaps | Item 3 below |
 | 67977924 | Linked map/section/3D replay proven | Item 3 below |
-| this change | Per-tilt rain rate as a pane product | Item 4 below |
+| 978cd1c9 | Per-tilt rain rate as a pane product | Item 4 below |
+| this change | Attenuation correction as a pane product | Item 4 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
@@ -73,7 +74,7 @@ Status: **first import-to-export slice complete on the Linux container**; platfo
 | Part | Class | Notes |
 | --- | --- | --- |
 | Per-tilt rain rate | **done (Linux)**: `wxdata::rainrate`, `app::rain_pane` | stated Z–R (three relations), hail cap at 53 dBZ, optional R(KDP) with thresholds and clipped KDP refused. The original value is read beside the rate; reflectivity bytes are unchanged. [evidence](../docs/certification/workstation/README.md#per-tilt-rain-rate). Not validated against gauges |
-| Attenuation correction | implementation | needs PHIDP quality control; ODIM `how` attributes are now on record |
+| Attenuation correction | **done (Linux)**: `wxdata::attenuation`, `app::attn_pane` | linear ΔZ = α(ΦDP − Φ₀) at a stated band (from Level II, file attributes, network, or set by hand; refused when unknown). Per-ray QC (ρhv, 10 dBZ, circular Φ₀, unwrapping, texture, running max). Original read beside it; negative controls in tests. [evidence](../docs/certification/workstation/README.md#attenuation-correction). Not validated against a reference |
 | Dual-PRF velocity correction | implementation | ODIM `highprf`/`lowprf` are recorded when present; current dealiasing is Level II sector-Nyquist |
 | Precipitation-type source coverage | audit | MRMS precipitation flag is consumed (`mrms_cache`); coverage outside CONUS unknown |
 | Nadocast | audit → implementation | no source in the code |

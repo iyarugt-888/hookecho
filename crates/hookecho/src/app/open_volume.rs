@@ -1281,5 +1281,53 @@ mod acceptance {
         assert_eq!(after, refl.data, "the tilt is untouched");
         app.apply_palette(PaletteAction::TogglePaneRain, &ctx);
         assert!(app.views[1].rain.is_none(), "back to tilts");
+
+        // Attenuation-corrected reflectivity from the tilt's own ΦDP: S band from Level II, the
+        // coefficient stated, the original read beside it, the bytes untouched.
+        app.apply_palette(PaletteAction::TogglePaneAttn, &ctx);
+        let (band, from) = super::attn_pane::pane_band(&app.views[1]).expect("a band");
+        assert_eq!(band, wxdata::attenuation::Band::S);
+        assert!(from.contains("Level II"), "{from}");
+        let attn = shoot("-attn-s", &mut app, false);
+        let (rays, max_s, clipped) = app.pane_attn_built(1).expect("built");
+        assert!(
+            rays > 0 && max_s > 0.0,
+            "corrected rays {rays}, max {max_s} dB"
+        );
+        assert!(max_s < 8.0, "S band losses stay small: {max_s} dB");
+        assert!(
+            dist(mean(&attn, file_rect), mean(&tilt, file_rect)) < 40.0,
+            "the corrected field looks like the tilt, not something else"
+        );
+        let line_a = app.pane_attn_at(1, pt[1], pt[0]).unwrap();
+        assert!(
+            line_a.starts_with(&format!("At pointer: {dbz:.1} dBZ + ")),
+            "{line_a}"
+        );
+        // The same phase at X band: seven times the correction.
+        app.views[1].attn = Some(crate::view::PaneAttn {
+            band_by_hand: Some(wxdata::attenuation::Band::X),
+        });
+        shoot("-attn-x", &mut app, false);
+        let (_, max_x, _) = app.pane_attn_built(1).unwrap();
+        assert!((max_x / max_s - 7.0).abs() < 0.01, "X {max_x} vs S {max_s}");
+        assert_eq!(
+            super::attn_pane::pane_band(&app.views[1]).unwrap().1,
+            "set by hand"
+        );
+        // The live pane states its band from its network and carries no product.
+        assert!(app.views[0].attn.is_none() && app.pane_attn_built(0).is_none());
+        eprintln!("attenuation: {rays} rays, S max {max_s:.2} dB ({clipped} clipped), X max {max_x:.2} dB; {line_a}");
+        let after = app.views[1]
+            .volume
+            .as_mut()
+            .unwrap()
+            .binned(Moment::Reflectivity, 0, false)
+            .unwrap()
+            .data
+            .clone();
+        assert_eq!(after, refl.data, "the tilt is untouched");
+        app.apply_palette(PaletteAction::TogglePaneAttn, &ctx);
+        assert!(app.views[1].attn.is_none(), "back to tilts");
     }
 }

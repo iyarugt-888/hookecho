@@ -161,3 +161,47 @@ dry, folded and beyond-range kept apart, originals untouched).
 
 **Not yet validated against gauges.** The relations are the published ones. No comparison with
 rain gauges or Stage IV has been made, and the rates are for analysis, not hydrology.
+
+## Attenuation correction
+
+**Workflow:** in a pane that holds a volume, command palette › *Attenuation-corrected reflectivity
+in this pane*. The shown tilt's reflectivity is corrected from its own differential phase:
+ΔZ = α (ΦDP − Φ₀), with α = 0.04, 0.08 or 0.28 dB/° at S, C or X band. The band is stated, and
+the label says where it came from:
+- Level II, which is always S band;
+- the file's own wavelength or frequency attribute;
+- the network: WSR-88D is S band; TDWR and DWD are C band;
+- set by hand.
+
+With none of those, the pane refuses, because a band is never assumed.
+
+Per-ray quality control (`wxdata::attenuation`):
+- Only gates of at least 10 dBZ with ρhv ≥ 0.90 count as rain phase.
+- Φ₀ is the circular mean of the ray's first ten such gates.
+- Phase is unwrapped about Φ₀, because ΦDP is stored modulo 360°.
+- A nine-gate median filter is applied, and a window whose phase varies by more than 12° is
+  dropped.
+- The running maximum is taken, so the correction never shrinks outward.
+
+The label gives the maximum correction, the median Φ₀, the rays corrected and skipped, and the
+gates clipped. Under the pointer it reads "original dBZ + correction (phase, coefficient) =
+corrected". The binned reflectivity is not modified, and *Back to tilts* returns to it.
+
+| Platform | Commit | Result |
+| --- | --- | --- |
+| Linux container, Mesa llvmpipe | this change | **passed**. In `gpu_pane_swap_moves_each_pane_with_its_content`, the Moore file pane is S band "NEXRAD Level II: WSR-88D, 10 cm". 618 of 720 rays are corrected, the maximum is +6.1 dB, the median Φ₀ is 35°, and nothing is clipped. With the band set by hand to X, the same phase gives exactly 7× the correction. The pointer at the strongest gate reads "67.4 dBZ + 0.4 dB (ΦDP 10° over Φ₀ × 0.04) = 67.8 dBZ". The reflectivity bytes are unchanged, and the live sibling pane carries no product |
+| Windows desktop | — | not run |
+| Browser/WASM | — | builds; not run in a browser |
+| Android device | — | not run |
+
+![attenuation pane](attenuation-pane.jpg)
+
+Regression: `wxdata::attenuation::tests` covers phase-proportional correction and the band ratio,
+a backscatter spike and low ρhv (no correction), wrapped noise around a 15° system phase (no
+correction), the **negative control** of flat ΦDP with no rain path (no correction), and band
+from ODIM, SIGMET and CF attributes.
+
+Before this QC was added, the same volume gave a 12.8 dB maximum from phase wrap (Φ₀ ≈ 21° with
+noise reading 357°). The wrap test covers that case. **Not yet validated** against a reference
+(for example disdrometer Z or a second radar). The linear α is the textbook approximation. ZPHI
+and self-consistent methods are not implemented.
