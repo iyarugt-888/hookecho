@@ -153,7 +153,7 @@ mod touch_hover;
 mod view3d_state;
 mod workspace_apply;
 pub(crate) use overlay_toggle::OverlayToggle;
-pub(crate) use pane_layout::arranged_pane_rects;
+pub(crate) use pane_layout::placed_pane_rects;
 mod request_book;
 mod scale_bar;
 pub(crate) mod storm_notes;

@@ -543,7 +543,7 @@ impl HookEchoApp {
         image: &egui::ColorImage,
     ) {
         let n = self.views.len();
-        let rects = arranged_pane_rects(self.chrome_rect, n, self.pane_layout);
+        let rects = placed_pane_rects(self.chrome_rect, n, self.pane_layout);
         let ppp = ctx.pixels_per_point();
         let Some(pane) = rects.get(self.active.min(n.saturating_sub(1))) else {
             return;

@@ -1,6 +1,67 @@
 //! Where each pane goes: the grid for a pane count, and the arranged layouts (focus, rows,
 //! columns). Moved out of `app.rs` unchanged (ROADMAP_2 §7).
 
+use std::sync::Mutex;
+
+/// Which screen slot each pane (view index) is drawn in. Swapping panes swaps slots, never the
+/// views themselves: every per-pane GPU resource, upload key and cache is indexed by view, so
+/// moving the placement keeps each pane's textures, 3D volume and tiles with it.
+static SLOT_OF: Mutex<[usize; crate::view::MAX_PANES]> = Mutex::new({
+    let mut a = [0; crate::view::MAX_PANES];
+    let mut i = 0;
+    while i < a.len() {
+        a[i] = i;
+        i += 1;
+    }
+    a
+});
+
+/// The slot order for `n` panes: what was set, or the natural order if that is not a
+/// permutation of `0..n` (the pane count changed).
+fn slots(n: usize) -> Vec<usize> {
+    let s = SLOT_OF.lock().unwrap_or_else(|e| e.into_inner());
+    let v: Vec<usize> = s[..n.min(s.len())].to_vec();
+    let mut seen = v.clone();
+    seen.sort_unstable();
+    if seen.iter().copied().eq(0..v.len()) {
+        v
+    } else {
+        (0..v.len()).collect()
+    }
+}
+
+/// [`arranged_pane_rects`] with each pane in its slot: element `i` is view `i`'s rect.
+pub(crate) fn placed_pane_rects(
+    r: egui::Rect,
+    n: usize,
+    layout: crate::workspace::PaneLayout,
+) -> Vec<egui::Rect> {
+    let rects = arranged_pane_rects(r, n, layout);
+    let order = slots(rects.len());
+    order.iter().map(|&slot| rects[slot]).collect()
+}
+
+/// Swap the screen places of panes `a` and `b` (view indices), of `n`.
+pub(crate) fn swap_panes(a: usize, b: usize, n: usize) {
+    if a >= n || b >= n || a == b {
+        return;
+    }
+    let mut order = slots(n);
+    order.swap(a, b);
+    let mut s = SLOT_OF.lock().unwrap_or_else(|e| e.into_inner());
+    s[..n].copy_from_slice(&order);
+}
+
+/// The pane in screen slot `slot` (the view drawn there), of `n`.
+pub(crate) fn pane_in_slot(slot: usize, n: usize) -> Option<usize> {
+    slots(n).iter().position(|&s| s == slot)
+}
+
+/// The screen slot pane `view` is drawn in, of `n`.
+pub(crate) fn slot_of(view: usize, n: usize) -> usize {
+    slots(n).get(view).copied().unwrap_or(view)
+}
+
 /// Split `r` into `n` pane rects: 1 full; 2 and 3 as an adaptive row/column strip (columns in
 /// landscape, rows in portrait); 4 as a 2x2 grid; 6 as an adaptive 3x2/2x3 grid; 9 as 3x3.
 pub(crate) fn pane_rects(r: egui::Rect, n: usize) -> Vec<egui::Rect> {
@@ -205,7 +266,9 @@ pub(crate) fn arranged_pane_rects(
 
 #[cfg(test)]
 mod pane_rects_tests {
-    use super::{arranged_pane_rects, pane_rects};
+    use super::{
+        arranged_pane_rects, pane_in_slot, pane_rects, placed_pane_rects, slot_of, swap_panes,
+    };
     use crate::workspace::PaneLayout;
     use egui::Rect;
 
@@ -407,5 +470,30 @@ mod pane_rects_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn swapping_panes_moves_their_places_not_the_panes() {
+        let r = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0));
+        let base = arranged_pane_rects(r, 3, PaneLayout::Focus);
+        assert_eq!(placed_pane_rects(r, 3, PaneLayout::Focus), base);
+        // Bring pane 2 into the focus slot: it gets slot 0's rect and pane 0 gets slot 2's.
+        swap_panes(2, pane_in_slot(0, 3).unwrap(), 3);
+        let placed = placed_pane_rects(r, 3, PaneLayout::Focus);
+        assert_eq!(
+            (placed[2], placed[0], placed[1]),
+            (base[0], base[2], base[1])
+        );
+        assert_eq!(slot_of(2, 3), 0);
+        assert_eq!(pane_in_slot(0, 3), Some(2));
+        // A different pane count cannot use a three-pane order; it starts natural.
+        assert_eq!(
+            placed_pane_rects(r, 2, PaneLayout::Focus),
+            arranged_pane_rects(r, 2, PaneLayout::Focus)
+        );
+        swap_panes(0, 2, 3);
+        assert_eq!(placed_pane_rects(r, 3, PaneLayout::Focus), base);
+        swap_panes(0, 9, 3); // out of range: nothing
+        assert_eq!(placed_pane_rects(r, 3, PaneLayout::Focus), base);
     }
 }

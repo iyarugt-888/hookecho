@@ -826,4 +826,154 @@ mod acceptance {
             );
         }
     }
+
+    /// Pane swap through the whole app on a GPU: a file pane (Moore, KTLX-F) beside a live pane
+    /// is moved to the main place and back. Each pane keeps its own radar, volume and live state,
+    /// and the picture moves with it: the half that showed the file shows it after the swap.
+    #[test]
+    #[ignore = "GPU + HOOKECHO_MOORE_DIR + isolated app storage: run in its own process"]
+    fn gpu_pane_swap_moves_each_pane_with_its_content() {
+        let moore = std::path::PathBuf::from(
+            std::env::var("HOOKECHO_MOORE_DIR").expect("HOOKECHO_MOORE_DIR"),
+        );
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
+        let out = repo.join("target/ui-review");
+        let storage = repo.join(format!("target/pane-swap/{}", std::process::id()));
+        std::fs::create_dir_all(&out).unwrap();
+        crate::paths::set_base(storage.clone());
+        let config = crate::paths::config_dir().unwrap();
+        std::fs::create_dir_all(&config).unwrap();
+        let settings = crate::settings::Settings {
+            default_site: "KTLX".into(),
+            setup_done: true,
+            scan_chime: false,
+            overlays_on: Some(Vec::new()),
+            whats_new_seen: crate::ui::help_hub::newest_release()
+                .map(crate::ui::whats_new::key)
+                .unwrap_or_default(),
+            ..Default::default()
+        };
+        std::fs::write(
+            config.join("settings.json"),
+            serde_json::to_vec(&settings).unwrap(),
+        )
+        .unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (device, queue, adapter) = crate::headless::init_gpu(&rt).unwrap();
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let renderer = eframe::egui_wgpu::Renderer::new(
+            &device,
+            format,
+            eframe::egui_wgpu::RendererOptions::PREDICTABLE,
+        );
+        let state = eframe::egui_wgpu::RenderState {
+            available_adapters: vec![adapter.clone()],
+            adapter,
+            device,
+            queue,
+            target_format: format,
+            renderer: std::sync::Arc::new(egui::mutex::RwLock::new(renderer)),
+            surface_config: eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY,
+        };
+        let mut cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        cc.wgpu_render_state = Some(state.clone());
+        let mut app = HookEchoApp::new(&cc);
+        let mut frame = eframe::Frame::_new_kittest();
+        let size = (1500u32, 900u32);
+        let drop = moore.join("KTLX20130520_200356_V06.gz");
+        let mut shoot = |label: &str, app: &mut HookEchoApp, dropping: bool| {
+            let path = out.join(format!("pane-swap{label}.png"));
+            let mut first = dropping;
+            crate::headless::ui::save_with_state(&state, &path, size, 4, |ui| {
+                if std::mem::take(&mut first) {
+                    ui.ctx().input_mut(|i| {
+                        i.raw.dropped_files = vec![egui::DroppedFile {
+                            path: Some(drop.clone()),
+                            ..Default::default()
+                        }]
+                    });
+                }
+                eframe::App::ui(app, ui, &mut frame)
+            })
+            .unwrap();
+            path
+        };
+        app.set_pane_count(2);
+        app.active = 1;
+        shoot("-setup", &mut app, true);
+        let t0 = std::time::Instant::now();
+        while app.views[1].volume.is_none() || app.views[1].site.as_deref() != Some("KTLX-F") {
+            assert!(t0.elapsed().as_secs() < 120, "import did not land");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            shoot("-loading", &mut app, false);
+        }
+        PAGE_OPEN.store(false, Ordering::Relaxed);
+        let ctx = egui::Context::default();
+        let volume = app.views[1].volume.as_ref().unwrap().name.clone();
+        let before = shoot("-before", &mut app, false);
+        let rects = |app: &HookEchoApp| {
+            crate::app::placed_pane_rects(app.maps_rect, app.views.len(), app.pane_layout)
+        };
+        let (file_before, live_before) = (rects(&app)[1], rects(&app)[0]);
+
+        app.apply_palette(PaletteAction::PaneToMain, &ctx);
+        let after = shoot("-after", &mut app, false);
+        let (file_after, live_after) = (rects(&app)[1], rects(&app)[0]);
+        assert_eq!(
+            (file_after, live_after),
+            (live_before, file_before),
+            "the places swapped"
+        );
+        // The panes themselves did not move: same radar, same volume, same live state.
+        assert_eq!(app.views[1].site.as_deref(), Some("KTLX-F"));
+        assert_eq!(
+            app.views[1].volume.as_ref().map(|v| v.name.clone()),
+            Some(volume)
+        );
+        assert!(app.views[0].timeline.following && !app.views[1].timeline.following);
+        assert_eq!(app.active, 1, "the moved pane stays the active one");
+
+        // The picture moved with the pane: the file pane's pixels are where its rect now is.
+        let ppp = size.0 as f32 / app.maps_rect.right().max(1.0);
+        let mean = |path: &std::path::Path, r: egui::Rect| {
+            let img = image::open(path).unwrap().to_rgba8();
+            let (mut sum, mut n) = ([0f64; 3], 0f64);
+            let (x0, y0) = ((r.left() * ppp) as u32, (r.top() * ppp) as u32);
+            let (x1, y1) = ((r.right() * ppp) as u32, (r.bottom() * ppp) as u32);
+            for y in (y0..y1.min(img.height())).step_by(3) {
+                for x in (x0..x1.min(img.width())).step_by(3) {
+                    let p = img.get_pixel(x, y);
+                    for c in 0..3 {
+                        sum[c] += p[c] as f64;
+                    }
+                    n += 1.0;
+                }
+            }
+            sum.map(|v| v / n.max(1.0))
+        };
+        let dist = |a: [f64; 3], b: [f64; 3]| {
+            ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+        };
+        let (fb, lb) = (mean(&before, file_before), mean(&before, live_before));
+        let (fa, la) = (mean(&after, file_after), mean(&after, live_after));
+        assert!(
+            dist(fb, lb) > 2.0,
+            "the two panes differ to begin with: {fb:?} {lb:?}"
+        );
+        assert!(
+            dist(fa, fb) < dist(fa, lb),
+            "file pane moved: {fa:?} vs {fb:?} / {lb:?}"
+        );
+        assert!(
+            dist(la, lb) < dist(la, fb),
+            "live pane moved: {la:?} vs {lb:?} / {fb:?}"
+        );
+
+        app.apply_palette(PaletteAction::SwapPaneNext, &ctx);
+        shoot("-back", &mut app, false);
+        assert_eq!(rects(&app)[1], file_before, "and back");
+    }
 }

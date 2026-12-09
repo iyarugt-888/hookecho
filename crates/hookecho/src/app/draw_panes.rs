@@ -22,7 +22,7 @@ impl HookEchoApp {
             let rects = if solo {
                 vec![full; n]
             } else {
-                arranged_pane_rects(full, n, self.pane_layout)
+                placed_pane_rects(full, n, self.pane_layout)
             };
 
             self.step_camera_flights(&rects, ctx); // jumps fly there (ROADMAP_2 §4.4)

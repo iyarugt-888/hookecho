@@ -11,7 +11,7 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | `3d4839b1` | Tool pages tile: one workstation window hosts every page and card | The Open radar volume page uses it; no plan item depends on more |
 | `178d2bfc` | Open Radar Volume, first slice | Item 1 below |
 | `e7d4d5c0` | CF/Radial, SIGMET/IRIS and UF import; NetCDF classic reader; support matrix | Item 2 below |
-| this change | Zip and URL import; position set by hand beside the file's | Item 2 below |
+| this change | Zip and URL import; position set by hand beside the file's; pane move/swap | Items 2 and 3 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
@@ -55,7 +55,7 @@ Status: **first import-to-export slice complete on the Linux container**; platfo
 | --- | --- | --- |
 | CAPPI as an independently configurable map-pane product, explicit height datum and coverage gaps | implementation | `ui::cappi_window` is window-only, one shared altitude |
 | Radar swipe comparison | runtime proof | swipe compare exists for fields (`swipe_compare`, ROADMAP_NEW F6/J4); radar-vs-radar between panes needs checking |
-| Pane move or swap | implementation | no swap/move action found |
+| Pane move or swap | **done (Linux)** | palette: Move pane to the main place / Swap pane with the next; places swap, panes and their GPU state do not. [evidence](../docs/certification/workstation/README.md) |
 | Linked map/section/3D replay | runtime proof | pane links exist (`PaneLinks`); section/3D replay linkage unverified |
 | Stamped export | done for file panes | source stamp painted on the pane; live panes carry the network credit only |
 | Publication figure presets on the capture path | implementation | — |

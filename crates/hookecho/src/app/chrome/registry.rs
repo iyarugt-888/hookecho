@@ -1963,6 +1963,24 @@ impl HookEchoApp {
                 Some(self.pane_layout == layout),
             );
         }
+        if panes > 1 {
+            push(
+                "Swap pane with the next",
+                "Tools",
+                "Move the active pane one place on; each pane keeps its radar, time and 3D",
+                false,
+                PaletteAction::SwapPaneNext,
+                None,
+            );
+            push(
+                "Move pane to the main place",
+                "Tools",
+                "Put the active pane first — the large pane in a Focus layout",
+                false,
+                PaletteAction::PaneToMain,
+                None,
+            );
+        }
         push(
             "Reload",
             "Tools",

@@ -232,6 +232,17 @@ impl HookEchoApp {
             PaletteAction::SetPaneLayout(layout) => {
                 self.pane_layout = layout;
             }
+            PaletteAction::SwapPaneNext | PaletteAction::PaneToMain => {
+                let n = self.views.len();
+                let here = pane_layout::slot_of(self.active, n);
+                let target = match action {
+                    PaletteAction::PaneToMain => 0,
+                    _ => (here + 1) % n.max(1),
+                };
+                if let Some(other) = pane_layout::pane_in_slot(target, n) {
+                    pane_layout::swap_panes(self.active, other, n);
+                }
+            }
             PaletteAction::AllTilts => self.apply_all_tilts(),
             PaletteAction::ToggleOutputWindow => self.output.open = !self.output.open,
             PaletteAction::ClearStormTracks => {
