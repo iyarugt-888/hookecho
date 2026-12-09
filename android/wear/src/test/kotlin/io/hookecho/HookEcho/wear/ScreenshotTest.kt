@@ -78,6 +78,8 @@ class ScreenshotTest {
                 status = "",
                 onSettings = {},
                 onToggleLoop = {},
+                now = Instant.parse("2026-12-09T17:38:21Z"),
+                clockText = "5:38",
             )
         }
     }

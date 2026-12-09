@@ -457,6 +457,14 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release --lib -p hookecho
 
+      # The radar raster the Android Auto screen and the watch draw with (android/lite).
+      - name: Build libhookecho_lite.so
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          cargo ndk -t arm64-v8a -t armeabi-v7a -P 30 -o android/lite/src/main/jniLibs \
+            build --release --lib -p hookecho-lite
+
       # 16 KB pages (expansion.md §6.1): every LOAD segment of the native library must be aligned
       # to at least 16 KB, or Android 15+ devices with 16 KB pages run the app in backcompat mode.
       # The flags are in .cargo/config.toml; this fails the build if a toolchain dropped them.
@@ -502,6 +510,8 @@ jobs:
           # Without the keystore secrets (forks) AGP emits app-release-unsigned.apk instead.
           apk=android/app/build/outputs/apk/release/app-release.apk
           [ -f "$apk" ] || apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          # The Android Auto map draws with the lite raster; without it the car screen says so.
+          unzip -l "$apk" | grep -q "lib/arm64-v8a/libhookecho_lite.so"
           cp "$apk" HookEcho-arm64-v8a.apk
           cp android/app/build/outputs/bundle/release/app-release.aab HookEcho-arm64-v8a.aab
 

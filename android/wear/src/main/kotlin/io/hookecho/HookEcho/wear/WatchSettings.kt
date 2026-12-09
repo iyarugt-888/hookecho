@@ -2,16 +2,6 @@ package io.hookecho.HookEcho.wear
 
 import android.content.Context
 
-/** Basemaps the watch can draw under the radar. */
-enum class Basemap(val label: String) {
-    /** USGS topo, dimmed for an OLED face at night. */
-    Topo("Topo (dimmed)"),
-    /** USGS shaded relief only: lighter on the eye and on the link. */
-    Relief("Shaded relief"),
-    /** No basemap: radar on black, the cheapest on battery and data. */
-    None("None"),
-}
-
 /** Velocity units shown in a gate reading. */
 enum class SpeedUnit(val label: String) { Knots("kt"), MetresPerSecond("m/s"), MilesPerHour("mph") }
 

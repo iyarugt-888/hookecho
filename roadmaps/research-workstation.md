@@ -102,7 +102,7 @@ Carried from [live radar](live-radar/README.md) L2–L4. Running-app record: [li
 | Part | Class | Notes |
 | --- | --- | --- |
 | Wear OS app for large round watches (Pixel Watch 4, 45 mm class): interactive radar map with settings, tile and complication | **implemented; runtime proof open** | `android/wear`: a pannable, crown-zoomed map with gate readings, radar settings, a site picker, a radar tile and a "Radar near you" complication, over the Rust lite raster through JNI. Unit tests, layoutlib renders and the release APK are done. Not yet run on a physical watch or an emulator (no KVM here). [evidence](../docs/certification/wearos/README.md) |
-| Android Auto | implementation | Comes after everything else, as asked: a Car App Library map/alerts template, not a phone UI projected into the car |
+| Android Auto: radar map, nearby echo, NWS alerts and site picker on the car screen | **implemented; runtime proof open** | `android/auto` is a weather-category Car App Library app packaged in the phone APK. It uses a `MapWithContentTemplate` surface with a radar map from the shared `android/lite` core (the Rust raster), a readings pane, ranked NWS alerts and a site picker, with a pane-only fallback for older hosts. JVM tests, layoutlib template and surface tests with a real scan and real alerts, and the merged manifest are done. Not yet run in the Desktop Head Unit or a car. [evidence](../docs/certification/android-auto/README.md) |
 
 ## Order
 

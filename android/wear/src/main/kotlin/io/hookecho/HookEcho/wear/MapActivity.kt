@@ -310,6 +310,9 @@ fun MapFace(
     status: String,
     onSettings: () -> Unit,
     onToggleLoop: () -> Unit,
+    // Fixed only by the screenshot test, so its image does not depend on the wall clock.
+    now: Instant? = null,
+    clockText: String? = null,
 ) {
     Box(Modifier.fillMaxSize()) {
             Canvas(Modifier.fillMaxSize()) {
@@ -358,7 +361,16 @@ fun MapFace(
                     drawCircle(Color.White, 7.dp.toPx(), p, style = Stroke(2f))
                 }
             }
-            TimeText()
+            if (clockText == null) {
+                TimeText()
+            } else {
+                TimeText(
+                    timeSource = object : androidx.wear.compose.material.TimeSource {
+                        override val currentTime: String
+                            @Composable get() = clockText
+                    },
+                )
+            }
             reading?.let { (_, text) ->
                 Text(
                     text,
@@ -377,7 +389,7 @@ fun MapFace(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    status.ifEmpty { caption(site, settings.velocity, loop?.times?.getOrNull(frame)) },
+                    status.ifEmpty { caption(site, settings.velocity, loop?.times?.getOrNull(frame), now ?: Instant.now()) },
                     fontSize = 11.sp,
                     color = Color.White,
                     textAlign = TextAlign.Center,
@@ -406,9 +418,9 @@ fun MapFace(
 private val hhmm = DateTimeFormatter.ofPattern("HH:mm'Z'").withZone(ZoneOffset.UTC)
 
 /** "KTLX · REF · 21:04Z · 3 min" — what, which product, when, and how old. */
-fun caption(site: Site, velocity: Boolean, time: Instant?): String {
+fun caption(site: Site, velocity: Boolean, time: Instant?, now: Instant = Instant.now()): String {
     val product = if (velocity) "VEL" else "REF"
     if (time == null) return "${site.id} · $product"
-    val age = Duration.between(time, Instant.now()).toMinutes().coerceAtLeast(0)
+    val age = Duration.between(time, now).toMinutes().coerceAtLeast(0)
     return "${site.id} · $product · ${hhmm.format(time)} · ${age} min"
 }

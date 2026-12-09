@@ -6,6 +6,11 @@ The Android app is the **same Rust codebase** as the desktop build, compiled to 
 every pixel. The Kotlin is deliberately thin: the activity itself (deep links + predictive back),
 the background alert service, and the home-screen widget.
 
+Two more modules sit beside `:app`. [`auto`](auto/README.md) is the Android Auto car screen
+(Car App Library templates), packaged inside the phone APK. [`wear`](wear/README.md) is the
+standalone Wear OS app. Both draw radar with [`lite`](lite/build.gradle.kts), which holds the Level 3
+fetch and the Rust lite raster (`libhookecho_lite.so`).
+
 GameActivity rather than NativeActivity for one reason — GameTextInput is the real system IME.
 Its editor state is bridged into egui events by `platform::pump_ime`; nothing upstream does that
 for you. It also requires an AppCompat theme (`res/values/themes.xml`) or the activity throws on

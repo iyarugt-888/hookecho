@@ -8,7 +8,7 @@ the [lite page](../../web/lite/), and USGS basemap tiles. Nothing else leaves th
 
 The radar pixels come from the same Rust code as the lite page:
 [`crates/hookecho-lite`](../../crates/hookecho-lite) (`raster.rs`). It is loaded as
-`libhookecho_lite.so` through JNI (`android.rs` ↔ `LiteRaster.kt`), so the colours come from the
+`libhookecho_lite.so` through JNI (`android.rs` ↔ `LiteRaster.kt` in [`../lite`](../lite), the core the watch shares with [Android Auto](../auto/README.md)), so the colours come from the
 same `.pal` tables as the desktop and phone app. The screens are Compose for Wear OS.
 
 ## What it does

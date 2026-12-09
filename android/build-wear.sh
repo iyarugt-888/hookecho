@@ -5,7 +5,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
-cargo ndk -t arm64-v8a -t armeabi-v7a -P 30 -o android/wear/src/main/jniLibs \
+cargo ndk -t arm64-v8a -t armeabi-v7a -P 30 -o android/lite/src/main/jniLibs \
   build --release --lib -p hookecho-lite
 cd "$here"
 ./gradlew :wear:testReleaseUnitTest :wear:assembleRelease --no-daemon

@@ -83,6 +83,10 @@ class Radar : AutoCloseable {
         return Loop(s, velocity, view, w, h, bitmaps, times)
     }
 
+    /** When the newest held scan was taken, or null before a load. */
+    @Synchronized
+    fun newestScan(): Instant? = keys.mapNotNull { Level3.timeOf(it) }.maxOrNull()
+
     /** The raw reading of frame [idx] at pixel x, y of the last rendered view. */
     @Synchronized
     fun reading(idx: Int, x: Int, y: Int): Float = raster.reading(idx, x, y)
@@ -128,18 +132,6 @@ fun lastPosition(context: Context): DoubleArray? {
         .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
         .maxByOrNull { it.time }
         ?.let { doubleArrayOf(it.latitude, it.longitude) }
-}
-
-/** Where "near me" is: the watch's position when allowed and known, else the site. */
-fun homePoint(context: Context, settings: WatchSettings, site: Site): DoubleArray =
-    (if (settings.useLocation) lastPosition(context) else null) ?: doubleArrayOf(site.lat, site.lon)
-
-/** The site to show: the chosen one, else the nearest to the watch, else KTLX. */
-fun pickSite(context: Context, settings: WatchSettings, sites: List<Site>): Site {
-    sites.firstOrNull { it.id == settings.site }?.let { return it }
-    val here = if (settings.useLocation) lastPosition(context) else null
-    if (here != null) Sites.nearest(sites, here[0], here[1], 1).firstOrNull()?.let { return it }
-    return sites.firstOrNull { it.id == "KTLX" } ?: sites.first()
 }
 
 /** The site list from the APK's assets (see [Sites]). */

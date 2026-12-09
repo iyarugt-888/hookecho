@@ -20,7 +20,7 @@ packaging/appimagetool-*.AppImage
 
 # Android build artifacts (the .so is produced by cargo-ndk; Gradle output is transient).
 /android/app/src/main/jniLibs/
-/android/wear/src/main/jniLibs/
+/android/lite/src/main/jniLibs/
 /android/.gradle/
 /android/build/
 /android/app/build/
@@ -62,3 +62,5 @@ docs/clips/
 # Local editor/agent tooling config, not part of the project.
 /.serena/
 /.tokensave/
+/android/auto/build/
+/android/lite/build/

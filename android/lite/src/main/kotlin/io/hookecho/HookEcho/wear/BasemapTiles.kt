@@ -44,3 +44,13 @@ class BasemapTiles(private val onLoaded: () -> Unit) {
 
     fun close() = pool.shutdownNow()
 }
+
+/** Basemaps the watch (and the car) can draw under the radar. */
+enum class Basemap(val label: String) {
+    /** USGS topo, dimmed for an OLED face at night. */
+    Topo("Topo (dimmed)"),
+    /** USGS shaded relief only: lighter on the eye and on the link. */
+    Relief("Shaded relief"),
+    /** No basemap: radar on black, the cheapest on battery and data. */
+    None("None"),
+}

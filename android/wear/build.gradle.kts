@@ -1,6 +1,6 @@
 // HookEcho for Wear OS: a standalone watch app. Kotlin + Compose for Wear for the screens, the
-// Rust lite raster (crates/hookecho-lite, built by cargo-ndk into src/main/jniLibs — see
-// ../build-wear.sh) for decoding and painting the radar.
+// Rust lite raster (crates/hookecho-lite, through the shared :lite module — see ../lite) for
+// decoding and painting the radar.
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -14,13 +14,6 @@ val cargoVersion: String =
         ?: error("no version in ../Cargo.toml")
 val cargoVersionCode: Int = cargoVersion.split(".", "-")
     .let { it[0].toInt() * 1_000_000 + it[1].toInt() * 10_000 + it[2].toInt() }
-
-// The site list comes from the one committed registry, copied into the APK at build time.
-val sitesAssets = layout.buildDirectory.dir("generated/sites-assets")
-val copySites by tasks.registering(Copy::class) {
-    from(rootProject.file("../site/src/data/nexrad-sites.json"))
-    into(sitesAssets)
-}
 
 android {
     namespace = "io.hookecho.HookEcho.wear"
@@ -47,18 +40,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    sourceSets["main"].jniLibs.srcDirs("src/main/jniLibs")
-    sourceSets["main"].assets.srcDir(sitesAssets)
-
-    tasks.named("preBuild") {
-        dependsOn(copySites)
-        doFirst {
-            file("src/main/jniLibs").listFiles()?.forEach { abi ->
-                abi.listFiles()?.filter { it.name != "libhookecho_lite.so" }?.forEach { it.delete() }
-            }
-        }
     }
 
     buildTypes {
@@ -92,6 +73,8 @@ android {
 }
 
 dependencies {
+    // The shared radar core: Level 3 fetch, the Rust raster, map maths, sites, basemap.
+    implementation(project(":lite"))
     val composeBom = platform("androidx.compose:compose-bom:2024.06.00")
     implementation(composeBom)
     implementation("androidx.activity:activity-compose:1.9.0")

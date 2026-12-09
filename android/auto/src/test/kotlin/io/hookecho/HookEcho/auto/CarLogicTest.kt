@@ -1,0 +1,122 @@
+package io.hookecho.HookEcho.auto
+
+import io.hookecho.HookEcho.wear.MapMath
+import io.hookecho.HookEcho.wear.Site
+import io.hookecho.HookEcho.wear.View
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Instant
+
+class CarLogicTest {
+    private val katx = Site("KATX", "Seattle", "WA", 48.1946, -122.4957)
+    private val now = Instant.parse("2026-12-09T21:05:00Z")
+    private fun res(name: String) = javaClass.getResource(name)!!.readText()
+
+    @Test
+    fun parsesRealNwsAlertsMostSevereFirst() {
+        val a = CarAlerts.parse(res("/nws_alerts_wa_20261209.json"))
+        assertEquals(12, a.size)
+        // Severe warnings lead, then Moderate, then the Minor coastal flood advisory last.
+        assertEquals(listOf("Severe"), a.take(5).map { it.severity }.distinct())
+        assertTrue(a.take(5).all { it.event.endsWith("Warning") })
+        assertEquals("Coastal Flood Advisory", a.last().event)
+        assertTrue(a.all { it.expires != null && it.area.isNotBlank() })
+        // Within one severity, the sooner-ending warning comes first.
+        val severe = a.filter { it.severity == "Severe" }
+        assertEquals(severe.sortedBy { it.expires }, severe)
+    }
+
+    @Test
+    fun junkAlertsAreEmptyNotACrash() {
+        assertEquals(emptyList<CarAlert>(), CarAlerts.parse("not json"))
+        assertEquals(emptyList<CarAlert>(), CarAlerts.parse("""{"features":[{"properties":{"status":"Test","event":"Tornado Warning"}}]}"""))
+        assertEquals(emptyList<CarAlert>(), CarAlerts.parse("""{"features":[{}]}"""))
+    }
+
+    @Test
+    fun remainingTime() {
+        assertEquals("Ends in 25 min", CarAlerts.remaining(now.plusSeconds(25 * 60), now))
+        assertEquals("Ends in 2 h 5 min", CarAlerts.remaining(now.plusSeconds(125 * 60), now))
+        assertEquals("Expired", CarAlerts.remaining(now.minusSeconds(120), now))
+        assertEquals("No end time given", CarAlerts.remaining(null, now))
+    }
+
+    @Test
+    fun alertUrlUsesADotWhateverTheLocale() {
+        val old = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.GERMANY)
+            assertEquals("https://api.weather.gov/alerts/active?point=47.6062,-122.3321", CarAlerts.url(47.60621, -122.33207))
+        } finally {
+            java.util.Locale.setDefault(old)
+        }
+    }
+
+    @Test
+    fun readingsText() {
+        val m = CarModel(katx, view = View(47.6, -122.3, 8.0), position = doubleArrayOf(47.6, -122.3), scan = now.minusSeconds(240), strongest = 38.4f, loading = false)
+        assertEquals("38 dBZ within 15 km", m.nearText())
+        assertEquals("KATX Seattle · Reflectivity · 4 min old", m.statusText(now))
+        assertEquals("No echo within 15 km", m.copy(strongest = null).nearText())
+        // 20 m/s is 39 kt; velocity is shown in knots.
+        assertEquals("39 kt within 15 km", m.copy(velocity = true, strongest = 20f).nearText())
+        assertEquals("38 dBZ within 15 km of the radar", m.copy(position = null).nearText())
+        assertEquals("KATX Seattle · Reflectivity · 20 min old, radar may be down", m.copy(scan = now.minusSeconds(1200)).statusText(now))
+        assertEquals("Loading radar…", m.copy(scan = null, loading = true).nearText())
+    }
+
+    @Test
+    fun alertsText() {
+        val m = CarModel(katx, view = View(47.6, -122.3, 8.0), position = doubleArrayOf(47.6, -122.3))
+        assertEquals("Checking alerts…", m.alertsText())
+        assertEquals("Alerts need your location", m.copy(position = null).alertsText())
+        assertEquals("No active alerts here", m.copy(alerts = emptyList()).alertsText())
+        val a = CarAlerts.parse(res("/nws_alerts_wa_20261209.json"))
+        assertEquals("12 alerts · ${a.first().event}", m.copy(alerts = a).alertsText())
+    }
+
+    @Test
+    fun gesturesMoveTheMapAndStopFollowing() {
+        val m = CarModel(katx, view = View(47.6, -122.3, 8.0), position = doubleArrayOf(47.6, -122.3))
+        // Dragging the finger left (distance +100) moves the content left: the centre goes east.
+        val panned = m.scroll(100f, 0f)
+        assertTrue(panned.view.lon > m.view.lon)
+        assertFalse(panned.following)
+        // Recentre goes back to the car and resumes following.
+        val back = panned.recentre()
+        assertEquals(47.6, back.view.lat, 1e-9)
+        assertTrue(back.following)
+        // A pinch keeps the point under the fingers still.
+        val focus = MapMath.fromScreen(m.view, 600.0, 120.0, 800, 480)
+        val z = m.scale(600f, 120f, 2f, 800, 480)
+        assertEquals(9.0, z.view.zoom, 1e-9)
+        val after = MapMath.toScreen(z.view, focus[0], focus[1], 800, 480)
+        assertEquals(600.0, after[0], 0.5)
+        assertEquals(120.0, after[1], 0.5)
+        // Nonsense factors are ignored; zoom stays in range.
+        assertEquals(m, m.scale(1f, 1f, Float.NaN, 800, 480))
+        assertEquals(MapMath.MAX_ZOOM, (1..10).fold(m) { a, _ -> a.zoomIn() }.view.zoom, 1e-9)
+    }
+
+    @Test
+    fun mapCentresInTheVisibleArea() {
+        val v = View(47.6, -122.3, 8.0)
+        // The host's pane covers the left 300 px: the view's centre lands mid-way in the rest.
+        val sv = CarMapPainter.surfaceView(v, 800, 480, 550.0, 240.0)
+        val c = MapMath.toScreen(sv, v.lat, v.lon, 800, 480)
+        assertEquals(550.0, c[0], 0.5)
+        assertEquals(240.0, c[1], 0.5)
+        val same = CarMapPainter.surfaceView(v, 800, 480, 400.0, 240.0)
+        assertEquals(v.lat, same.lat, 1e-9)
+        assertEquals(v.lon, same.lon, 1e-9)
+    }
+
+    @Test
+    fun scaleBarPicksRoundDistances() {
+        assertEquals(20.0, CarMapPainter.scaleKm(500.0, 50.0), 0.0)
+        assertEquals(50.0, CarMapPainter.scaleKm(600.0, 100.0), 0.0)
+        assertEquals(100.0, CarMapPainter.scaleKm(1200.0, 100.0), 0.0)
+    }
+}

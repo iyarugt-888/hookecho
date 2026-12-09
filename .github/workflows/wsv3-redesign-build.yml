@@ -113,12 +113,12 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release --lib -p hookecho
 
-      # The Wear OS app (android/wear) draws its radar with the lite raster, not the full app.
-      - name: Build Wear OS native library
+      # The Wear OS app and the Android Auto screen draw radar with the lite raster (android/lite).
+      - name: Build lite raster native library
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
-          cargo ndk -t arm64-v8a -t armeabi-v7a -P 30 -o android/wear/src/main/jniLibs \
+          cargo ndk -t arm64-v8a -t armeabi-v7a -P 30 -o android/lite/src/main/jniLibs \
             build --release --lib -p hookecho-lite
 
       # 16 KB pages (expansion.md §6.1): every LOAD segment of the native library must be aligned
@@ -169,6 +169,8 @@ jobs:
           apk=android/app/build/outputs/apk/release/app-release.apk
           [ -f "$apk" ] || apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
           test -f "$apk"
+          # The Android Auto map (android/auto) draws with the lite raster from android/lite.
+          unzip -l "$apk" | grep -q "lib/arm64-v8a/libhookecho_lite.so"
           cp "$apk" HookEcho-wsv3-arm64-v8a.apk
           ls -lh HookEcho-wsv3-arm64-v8a.apk
           wear=android/wear/build/outputs/apk/release/wear-release.apk
