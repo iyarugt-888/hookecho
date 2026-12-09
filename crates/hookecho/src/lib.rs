@@ -87,6 +87,7 @@ pub mod notify;
 pub mod nwr;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod object_store;
+pub mod open_volume;
 pub mod outage_draw;
 pub mod overlay_build;
 mod pane_links;

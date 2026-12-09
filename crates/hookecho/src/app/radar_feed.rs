@@ -185,6 +185,8 @@ impl HookEchoApp {
                     Network::Tdwr | Network::Nexrad => {
                         wxdata::tdwr::fetch_volume(&http, &site, cur).await
                     }
+                    // A radar opened from files has no feed: its frames are the files.
+                    Network::Local => Ok(None),
                 };
                 let msg = match fetched {
                     Ok(None) => DataMsg::UpToDate {

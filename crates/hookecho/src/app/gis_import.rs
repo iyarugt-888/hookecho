@@ -45,7 +45,8 @@ impl HookEchoApp {
         use crate::dialog::ImportKind as K;
         match import.kind {
             // Routed to `open_case` before this, which needs the egui context.
-            K::Case => {}
+            // Gathered into one import by `frame_intake` before this.
+            K::Case | K::RadarVolume => {}
             K::SettingsBundle => self.apply_settings_bundle(&import),
             K::UdpProducts => self.apply_udp_import(&import),
             K::Palette if import.tag == crate::ui::palette_editor::EDITOR_TAG => {

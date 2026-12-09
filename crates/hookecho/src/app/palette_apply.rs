@@ -428,6 +428,7 @@ impl HookEchoApp {
                     log::warn!("could not open {url}: {e}");
                 }
             }
+            PaletteAction::OpenRadarFiles(folder) => self.pick_radar_files(folder, ctx),
             PaletteAction::ImportGis => {
                 crate::dialog::request_open(crate::dialog::ImportKind::GisFile, "");
             }
@@ -491,6 +492,7 @@ impl HookEchoApp {
                     self.digest_window.open = true;
                     self.generate_digest(ctx);
                 }
+                W::OpenRadar => super::open_volume::open_page(),
                 W::Afd => {
                     self.afd_open = true;
                     self.fetch_afd();

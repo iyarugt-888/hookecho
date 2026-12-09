@@ -1,0 +1,727 @@
+//! Open Radar Volume in the app (`crate::open_volume` holds the import and the frame registry):
+//! the picker and drag-and-drop, putting a finished import on a pane, a local pane's timeline,
+//! the import/source page, and the source stamp every export of a local pane carries.
+
+use super::*;
+use crate::open_volume as ov;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// The page is open. One page app-wide, so a flag rather than a field on the (size-capped) app.
+static PAGE_OPEN: AtomicBool = AtomicBool::new(false);
+/// Asked for again: come back over whatever page covers it.
+static RAISE: AtomicBool = AtomicBool::new(false);
+
+/// Page title, also its drawer key.
+pub(crate) const PAGE: &str = "Open radar volume";
+
+/// What the picker offers first. Level II archive objects often have no extension at all, so an
+/// "all files" choice is always there too; the content decides, not the name.
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+const EXTENSIONS: &[&str] = &[
+    "ar2v", "gz", "bz2", "h5", "hdf", "hdf5", "odim", "V06", "V03",
+];
+
+pub(crate) fn open_page() {
+    PAGE_OPEN.store(true, Ordering::Relaxed);
+    RAISE.store(true, Ordering::Relaxed);
+}
+
+/// The credit line a radar network's licence asks for, or `None` for one that asks for nothing
+/// (NOAA's WSR-88Ds and TDWRs are public domain). One arm per source, added as sources are.
+///
+/// ponytail: a function, not a NOTICE file or a licence registry. Attribution belongs on the map
+/// beside the data it covers; if a distribution ever needs a bundled notice, generate it from here.
+pub(crate) fn data_attribution(site_id: &str) -> Option<&'static str> {
+    match wxdata::sites::network(site_id) {
+        wxdata::sites::Network::Dwd => Some("Radar data © Deutscher Wetterdienst (DL-DE/BY-2.0)"),
+        // ORD publishes every member's data under one licence, and the credit EUMETNET asks for
+        // names the network rather than the twenty national services behind it.
+        wxdata::sites::Network::Opera => {
+            Some("Radar data © EUMETNET OPERA / OpenRadarData (CC BY 4.0)")
+        }
+        _ => None,
+    }
+}
+
+/// The credit line under a pane: a local frame's source stamp, else the network's licence
+/// credit. Painted on the map, so every screenshot, loop and analysis export carries it.
+pub(crate) fn pane_credit(view: &crate::view::MapView) -> Option<String> {
+    credit_line(
+        view.site.as_deref(),
+        view.volume.as_ref().map(|v| v.name.as_str()),
+    )
+}
+
+fn credit_line(site: Option<&str>, frame: Option<&str>) -> Option<String> {
+    frame
+        .and_then(ov::stamp)
+        .or_else(|| site.and_then(data_attribution).map(String::from))
+}
+
+impl HookEchoApp {
+    /// Ask for files (or, `folder`, a directory) to open.
+    pub(crate) fn pick_radar_files(&mut self, folder: bool, ctx: &egui::Context) {
+        open_page();
+        #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+        {
+            let dialog = rfd::FileDialog::new();
+            let sources = if folder {
+                dialog.pick_folder().map(|d| ov::folder(&d))
+            } else {
+                dialog
+                    .add_filter("Radar volumes (Level II, ODIM_H5)", EXTENSIONS)
+                    .add_filter("All files", &["*"])
+                    .pick_files()
+                    .map(|v| v.into_iter().map(ov::Source::path).collect())
+            };
+            if let Some(s) = sources.filter(|s: &Vec<ov::Source>| !s.is_empty()) {
+                self.start_radar_import(s, ctx);
+            }
+        }
+        #[cfg(any(target_os = "android", target_arch = "wasm32"))]
+        {
+            let _ = (folder, ctx);
+            crate::dialog::request_open(crate::dialog::ImportKind::RadarVolume, "");
+        }
+    }
+
+    pub(crate) fn start_radar_import(&mut self, sources: Vec<ov::Source>, ctx: &egui::Context) {
+        open_page();
+        let n = sources.len();
+        ov::start(sources, &self.spawner, ctx.clone());
+        self.toast(
+            ToastKind::Info,
+            format!("Opening {n} radar file{}…", if n == 1 { "" } else { "s" }),
+        );
+    }
+
+    /// Files dropped on the window this frame: radar files are imported together; a GIS layer,
+    /// palette, GPX track or case goes where its picker would have sent it.
+    pub(crate) fn take_dropped_files(&mut self, ctx: &egui::Context) -> Vec<ov::Source> {
+        use crate::dialog::ImportKind as K;
+        let dropped = ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
+        let mut radar = Vec::new();
+        for f in dropped {
+            let name = f
+                .path
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| f.name.clone());
+            let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+            let kind = match ext.as_str() {
+                "geojson" | "shp" | "kml" | "kmz" => Some(K::GisFile),
+                "pal" | "pal3" => Some(K::Palette),
+                "gpx" => Some(K::ChaseGpx),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                self.apply_import(crate::dialog::Import {
+                    kind,
+                    tag: String::new(),
+                    path: f.path.clone().unwrap_or_else(|| name.clone().into()),
+                    bytes: f.bytes.map(|b| b.to_vec()),
+                });
+                continue;
+            }
+            match (f.path, f.bytes) {
+                (Some(p), _) if p.is_dir() => radar.extend(ov::folder(&p)),
+                (Some(p), _) => radar.push(ov::Source::path(p)),
+                (None, Some(b)) => radar.push(ov::Source::bytes(name, b.to_vec())),
+                (None, None) => {}
+            }
+        }
+        radar
+    }
+
+    /// While files hover over the window: say what dropping them does.
+    pub(crate) fn drop_hint(&self, ctx: &egui::Context) {
+        let n = ctx.input(|i| i.raw.hovered_files.len());
+        if n == 0 {
+            return;
+        }
+        let rect = ctx.content_rect();
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("radar_drop_hint"),
+        ));
+        painter.rect_filled(rect, 0.0, egui::Color32::from_black_alpha(150));
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            format!(
+                "Drop to open {n} file{} — radar volumes (Level II, ODIM_H5) go on the \
+                 active pane's timeline",
+                if n == 1 { "" } else { "s" }
+            ),
+            egui::FontId::proportional(18.0),
+            egui::Color32::WHITE,
+        );
+    }
+
+    /// A finished import goes on the active pane, once.
+    pub(crate) fn apply_radar_import(&mut self) {
+        let Some(job) = ov::job() else { return };
+        if !job.finished.load(Ordering::Acquire) || job.applied.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let outcomes = job.outcomes();
+        let opened = outcomes
+            .iter()
+            .filter(|o| matches!(o, ov::Outcome::Opened { .. }))
+            .count();
+        let failed = outcomes.len() - opened;
+        if let Some(site) = job.primary() {
+            let idx = self.active.min(self.views.len() - 1);
+            self.views[idx].site = Some(site.to_string());
+        }
+        let msg = match (opened, failed) {
+            (0, _) => {
+                format!("No radar volume opened ({failed} not opened, see Open radar volume)")
+            }
+            (n, 0) => format!("Opened {n} radar file{}", if n == 1 { "" } else { "s" }),
+            (n, f) => format!("Opened {n}; {f} not opened (reasons on the Open radar volume page)"),
+        };
+        let kind = if opened == 0 {
+            ToastKind::Error
+        } else {
+            ToastKind::Info
+        };
+        self.toast(kind, msg);
+    }
+
+    /// A local radar's timeline is its opened files: list them, oldest first, and never follow
+    /// "live". Runs once the pane's site change has been taken (`sync_pane`), and again whenever
+    /// another import adds frames for the same radar.
+    pub(crate) fn list_local_frames(&mut self, idx: usize) {
+        let v = &mut self.views[idx];
+        let local = v.site.as_deref().is_some_and(wxdata::sites::is_local);
+        // Files have no model forecast after them; a live radar gets its tail back.
+        v.timeline.forecast_hours = if local {
+            0
+        } else {
+            crate::timeline::Timeline::default().forecast_hours
+        };
+        let Some(site) = v.site.clone().filter(|_| local) else {
+            return;
+        };
+        if v.loaded_site != v.site {
+            return;
+        }
+        let ids = ov::identifiers(&site);
+        let fresh = v.timeline.frames_key.as_ref().map(|k| k.0.as_str()) != Some(site.as_str());
+        if !fresh && ids.len() == v.timeline.frames.len() {
+            if v.timeline.following {
+                v.timeline.following = false; // there is no live head to follow
+            }
+            return;
+        }
+        let (Some(first), Some(last)) = (
+            ids.first().and_then(|i| i.date_time()),
+            ids.last().and_then(|i| i.date_time()),
+        ) else {
+            return;
+        };
+        if fresh {
+            // A time carried over from the previous radar means nothing here unless it falls
+            // inside these files; otherwise start at the first of them.
+            let slack = chrono::Duration::minutes(30);
+            if v.timeline
+                .seek_target
+                .is_none_or(|t| t < first - slack || t > last + slack)
+            {
+                v.timeline.seek_target = Some(first);
+            }
+            v.timeline.playing = false;
+        } else {
+            v.timeline.seek_target = v.timeline.current().and_then(|i| i.date_time());
+        }
+        v.timeline.date = first.date_naive();
+        v.timeline.set_frames(ids, (site, first.date_naive()));
+        v.timeline.following = false;
+        self.pane_shown.remove(&idx);
+    }
+
+    /// The page: open, progress and cancel, every file's outcome, the radars opened, and the
+    /// active pane's source exactly as its file(s) recorded it.
+    pub(crate) fn show_open_volume_page(&mut self, ctx: &egui::Context) {
+        let mut open = PAGE_OPEN.load(Ordering::Relaxed);
+        if !open {
+            return;
+        }
+        if RAISE.swap(false, Ordering::Relaxed) {
+            self.drawer.raise(PAGE);
+        }
+        let Some(window) = self.drawer.page(
+            ctx,
+            PAGE,
+            &mut open,
+            false,
+            egui::Window::new(PAGE).default_width(460.0),
+        ) else {
+            PAGE_OPEN.store(open, Ordering::Relaxed);
+            return;
+        };
+        let mut pick = None;
+        let mut show = None;
+        let mut close = None;
+        window.show(ctx, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Open files…").clicked() {
+                    pick = Some(false);
+                }
+                if !cfg!(any(target_os = "android", target_arch = "wasm32"))
+                    && ui.button("Open folder…").clicked()
+                {
+                    pick = Some(true);
+                }
+            });
+            ui.weak(
+                "NEXRAD Level II and ODIM_H5, any number at once, in any order: they play in \
+                 observation order. You can also drop files on the window.",
+            );
+            if let Some(job) = ov::job() {
+                ui.separator();
+                let active = self.views[self.active].site.clone();
+                job_ui(ui, &job, active.as_deref(), &mut show);
+            }
+            let radars = ov::radars();
+            if !radars.is_empty() {
+                ui.separator();
+                ui.strong("Opened radars");
+                let active = self.views[self.active].site.clone();
+                for (site, n, src) in radars {
+                    ui.horizontal(|ui| {
+                        ui.label(format!(
+                            "{site} — {n} volume{} — {src}",
+                            if n == 1 { "" } else { "s" }
+                        ));
+                        if active.as_deref() != Some(site) && ui.small_button("Show here").clicked()
+                        {
+                            show = Some(site);
+                        }
+                        if ui
+                            .small_button("Close")
+                            .on_hover_text("Forget these files; panes showing them keep the volume")
+                            .clicked()
+                        {
+                            close = Some(site);
+                        }
+                    });
+                }
+            }
+            let frame = self.views[self.active]
+                .volume
+                .as_ref()
+                .map(|v| v.name.clone())
+                .and_then(|n| ov::frame(&n));
+            if let Some(frame) = frame {
+                ui.separator();
+                source_ui(ui, &frame);
+            }
+        });
+        PAGE_OPEN.store(open, Ordering::Relaxed);
+        if let Some(folder) = pick {
+            self.pick_radar_files(folder, ctx);
+        }
+        if let Some(site) = show {
+            self.views[self.active].site = Some(site.to_string());
+        }
+        if let Some(site) = close {
+            ov::close(site);
+        }
+    }
+}
+
+fn job_ui(ui: &mut egui::Ui, job: &ov::Job, active: Option<&str>, show: &mut Option<&'static str>) {
+    let done = job.done.load(Ordering::Relaxed);
+    if !job.finished.load(Ordering::Acquire) {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(format!(
+                "Reading {} of {}: {}",
+                (done + 1).min(job.total),
+                job.total,
+                job.current.lock().unwrap_or_else(|e| e.into_inner())
+            ));
+        });
+        ui.add(egui::ProgressBar::new(
+            done as f32 / job.total.max(1) as f32,
+        ));
+        if ui.button("Cancel").clicked() {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+        return;
+    }
+    let outcomes = job.outcomes();
+    let opened = outcomes
+        .iter()
+        .filter(|o| matches!(o, ov::Outcome::Opened { .. }))
+        .count();
+    ui.strong(format!("{opened} of {} file(s) opened", outcomes.len()));
+    for o in &outcomes {
+        match o {
+            ov::Outcome::Opened { .. } => {}
+            ov::Outcome::Failed { file, reason } => {
+                ui.colored_label(
+                    egui::Color32::from_rgb(230, 110, 100),
+                    format!("Not opened: {file} — {reason}"),
+                );
+            }
+            ov::Outcome::Duplicate { file, of } => {
+                ui.weak(format!("Skipped: {file} — the same volume as {of}"));
+            }
+            ov::Outcome::NotRead { file } => {
+                ui.weak(format!("Not read: {file} — the import was cancelled"));
+            }
+        }
+    }
+    if let Some(site) = job.primary().filter(|s| Some(*s) != active) {
+        if ui.small_button(format!("Show {site} here")).clicked() {
+            *show = Some(site);
+        }
+    }
+}
+
+/// What the file(s) behind the shown volume said, as written.
+fn source_ui(ui: &mut egui::Ui, frame: &ov::LocalFrame) {
+    ui.strong(format!(
+        "Source of {}",
+        frame.time.format("%Y-%m-%d %H:%M:%SZ")
+    ));
+    for r in &frame.records {
+        egui::CollapsingHeader::new(format!("{} — {}", r.file_name, r.format.label()))
+            .id_salt(("open_volume_src", &r.file_name))
+            .default_open(frame.records.len() == 1)
+            .show(ui, |ui| {
+                egui::Grid::new(("src_grid", &r.file_name))
+                    .num_columns(2)
+                    .show(ui, |ui| {
+                        let mut row = |k: &str, v: String| {
+                            ui.weak(k);
+                            ui.label(v);
+                            ui.end_row();
+                        };
+                        row("Radar (as written)", r.source_id.clone());
+                        row("Shown as", frame.site.to_string());
+                        row("Object", r.object.clone());
+                        row(
+                            "Position (as recorded)",
+                            format!("{:.5}°, {:.5}°, {:.0} m MSL", r.lat, r.lon, r.height_m),
+                        );
+                        row("Start", r.time.to_rfc3339());
+                        if let Some(e) = r.end {
+                            row("End", e.to_rfc3339());
+                        }
+                        row("Size", format!("{:.1} MB", r.size_bytes as f64 / 1e6));
+                    });
+                egui::CollapsingHeader::new(format!("{} sweeps", r.sweeps.len()))
+                    .id_salt(("src_sweeps", &r.file_name))
+                    .show(ui, |ui| {
+                        for s in &r.sweeps {
+                            ui.label(format!(
+                                "{:>5.2}°  {} rays × {} gates of {:.0} m from {:.0} m  {}",
+                                s.elevation_deg,
+                                s.rays,
+                                s.gates,
+                                s.gate_m,
+                                s.first_gate_m,
+                                s.quantities.join(" ")
+                            ));
+                        }
+                    });
+                ui.label("Missing values");
+                for m in &r.missing {
+                    ui.weak(format!("• {m}"));
+                }
+                if !r.notes.is_empty() {
+                    ui.label("Conversion");
+                    for n in &r.notes {
+                        ui.weak(format!("• {n}"));
+                    }
+                }
+                egui::CollapsingHeader::new("Original metadata and processing history")
+                    .id_salt(("src_attrs", &r.file_name))
+                    .show(ui, |ui| {
+                        for (k, v) in &r.attributes {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.weak(k);
+                                ui.label(v);
+                            });
+                        }
+                    });
+            });
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod acceptance {
+    use super::*;
+
+    /// Open Radar Volume, first acceptance demo, through the whole app on a GPU: two real KTLX
+    /// Level II volumes of the Moore case and one corrupt file are *dropped* on the window (out
+    /// of time order) while the active pane of two is chosen and the other stays on live KTLX.
+    /// The files play in observation order with the corrupt one reported; two scans are scrubbed;
+    /// the strongest low-level gate is read in 2D and again through a cross-section across it;
+    /// and an analysis export of the view carries the source stamp and the files' own record.
+    /// Renders `target/ui-review/open-volume-*.png` and writes the export's
+    /// `provenance.json` beside them.
+    #[test]
+    #[ignore = "GPU + HOOKECHO_MOORE_DIR + isolated app storage: run in its own process"]
+    fn gpu_open_radar_volume_import_to_export() {
+        let moore = std::path::PathBuf::from(
+            std::env::var("HOOKECHO_MOORE_DIR").expect("HOOKECHO_MOORE_DIR"),
+        );
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
+        let out = repo.join("target/ui-review");
+        let storage = repo.join(format!("target/open-volume/{}", std::process::id()));
+        std::fs::create_dir_all(&storage).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        crate::paths::set_base(storage.clone());
+        let config = crate::paths::config_dir().unwrap();
+        std::fs::create_dir_all(&config).unwrap();
+        let settings = crate::settings::Settings {
+            default_site: "KTLX".into(),
+            setup_done: true,
+            scan_chime: false,
+            overlays_on: Some(Vec::new()),
+            whats_new_seen: crate::ui::help_hub::newest_release()
+                .map(crate::ui::whats_new::key)
+                .unwrap_or_default(),
+            ..Default::default()
+        };
+        std::fs::write(
+            config.join("settings.json"),
+            serde_json::to_vec(&settings).unwrap(),
+        )
+        .unwrap();
+        let corrupt = storage.join("KTLX20130520_201229_V06.cut");
+        let mut bytes = std::fs::read(moore.join("KTLX20130520_201229_V06.gz")).unwrap();
+        bytes.truncate(4096); // a real header, then the download stopped
+        std::fs::write(&corrupt, bytes).unwrap();
+        let drops = [
+            moore.join("KTLX20130520_200356_V06.gz"),
+            corrupt.clone(),
+            moore.join("KTLX20130520_195941_V06.gz"),
+        ];
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (device, queue, adapter) = crate::headless::init_gpu(&rt).unwrap();
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let renderer = eframe::egui_wgpu::Renderer::new(
+            &device,
+            format,
+            eframe::egui_wgpu::RendererOptions::PREDICTABLE,
+        );
+        let state = eframe::egui_wgpu::RenderState {
+            available_adapters: vec![adapter.clone()],
+            adapter,
+            device,
+            queue,
+            target_format: format,
+            renderer: std::sync::Arc::new(egui::mutex::RwLock::new(renderer)),
+            surface_config: eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY,
+        };
+        let mut cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        cc.wgpu_render_state = Some(state.clone());
+        let mut app = HookEchoApp::new(&cc);
+        let mut frame = eframe::Frame::_new_kittest();
+        let size = (1500, 900);
+        let mut drop_now = false;
+        let mut shoot = |label: &str, app: &mut HookEchoApp, drop: bool| {
+            let path = out.join(format!("open-volume{label}.png"));
+            let mut first = drop;
+            crate::headless::ui::save_with_state(&state, &path, size, 4, |ui| {
+                if std::mem::take(&mut first) {
+                    ui.ctx().input_mut(|i| {
+                        i.raw.dropped_files = drops
+                            .iter()
+                            .map(|p| egui::DroppedFile {
+                                path: Some(p.clone()),
+                                ..Default::default()
+                            })
+                            .collect()
+                    });
+                }
+                eframe::App::ui(app, ui, &mut frame)
+            })
+            .unwrap();
+            path
+        };
+
+        // Two panes; the second is where the files go, the first stays on live KTLX.
+        app.set_pane_count(2);
+        app.active = 1;
+        shoot("-before", &mut app, std::mem::take(&mut drop_now));
+        let live_before = (app.views[0].site.clone(), app.views[0].timeline.following);
+        assert_eq!(live_before, (Some("KTLX".to_string()), true));
+
+        shoot("-dropped", &mut app, true);
+        // The import runs on the app's own worker; keep drawing until it lands on the pane.
+        let t0 = std::time::Instant::now();
+        while !(ov::job().is_some_and(|j| j.applied.load(Ordering::Acquire))
+            && app.views[1].timeline.frames.len() == 2
+            && app.views[1].volume.is_some())
+        {
+            assert!(t0.elapsed().as_secs() < 120, "import did not land");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            shoot("-loading", &mut app, false);
+        }
+        let outcomes = ov::job().unwrap().outcomes();
+        assert!(
+            outcomes.iter().any(|o| matches!(o,
+                ov::Outcome::Failed { file, .. } if file == "KTLX20130520_201229_V06.cut")),
+            "{outcomes:#?}"
+        );
+        let v = &app.views[1];
+        assert_eq!(v.site.as_deref(), Some("KTLX-F"));
+        assert!(!v.timeline.following, "a file timeline never follows live");
+        let times: Vec<_> = v
+            .timeline
+            .frames
+            .iter()
+            .map(|f| f.date_time().unwrap())
+            .collect();
+        assert!(times[0] < times[1], "observation order: {times:?}");
+        // The file's own volume header, not its name: the archive object is called 195941, the
+        // volume it holds started at 19:59:44.
+        assert_eq!(times[0].format("%H%M%S").to_string(), "195944");
+
+        // Scrub: each scan in turn, its gate read in 2D.
+        let ctx = egui::Context::default();
+        let mut reads = Vec::new();
+        for i in 0..2 {
+            app.views[1].timeline.playhead = i;
+            let want = app.views[1].timeline.frames[i].name().to_string();
+            let t0 = std::time::Instant::now();
+            while app.views[1].volume.as_ref().map(|v| v.name.as_str()) != Some(want.as_str()) {
+                assert!(t0.elapsed().as_secs() < 60, "frame {i} never shown");
+                shoot(&format!("-scan{i}"), &mut app, false);
+            }
+            app.views[1].moment = Moment::Reflectivity;
+            app.views[1].tilt = 0;
+            // The strongest gate 20–80 km out on the lowest tilt.
+            let sweep = app.views[1]
+                .volume
+                .as_mut()
+                .unwrap()
+                .binned(Moment::Reflectivity, 0, false)
+                .unwrap()
+                .clone();
+            let (mut best, mut at) = (0u8, (0usize, 0usize));
+            for az in 0..sweep.az_bins {
+                for g in 0..sweep.gate_count {
+                    let km = sweep.first_gate_km + g as f32 * sweep.gate_interval_km;
+                    let b = sweep.data[az * sweep.gate_count + g];
+                    if (20.0..80.0).contains(&km) && b > best {
+                        (best, at) = (b, (az, g));
+                    }
+                }
+            }
+            let az = (at.0 as f64 + 0.5) * 360.0 / sweep.az_bins as f64;
+            // The middle of the gate: its leading edge can round into the one before it.
+            let slant = (sweep.first_gate_km + (at.1 as f32 + 0.5) * sweep.gate_interval_km) as f64;
+            let recorded =
+                sweep.value_min + (best - 2) as f32 / 253.0 * (sweep.value_max - sweep.value_min);
+            let ground = wxdata::xsection::ground_from_slant_km(slant, sweep.elevation_deg as f64);
+            let radar = [sweep.radar_lon as f64, sweep.radar_lat as f64];
+            let p = crate::geo::destination_point(radar, az, ground);
+            let gate = app
+                .inspect_gate(&ctx, 1, p[0], p[1], None)
+                .expect("a gate under the strongest echo");
+            let dbz = gate.inspection.sample.value.expect("a value, not missing");
+            assert!(dbz > 50.0, "the Moore core reads {dbz} dBZ");
+            assert_eq!(
+                dbz, recorded,
+                "the inspector reads the gate the radar recorded"
+            );
+            assert_eq!(gate.site.as_deref(), Some("KTLX-F"));
+
+            // The same gate in a cross-section through it, along the beam.
+            let a = crate::geo::destination_point(radar, az, ground - 15.0);
+            let b = crate::geo::destination_point(radar, az, ground + 15.0);
+            app.xsection_pts = vec![a, b];
+            app.xsection_moment = Moment::Reflectivity;
+            app.build_xsection(1, &ctx);
+            let xs = app.xsection.as_ref().expect("a section");
+            assert_eq!(
+                app.xsection_source.as_ref().map(|s| s.volume.as_str()),
+                Some(want.as_str())
+            );
+            let col = xs.cols / 2;
+            let h = xs.beam_lines[0].height_km[col].expect("the lowest beam is on the panel");
+            let row = (((xs.max_height_km - h) / xs.max_height_km) * xs.rows as f32) as usize;
+            let in_section = (row.saturating_sub(1)..=(row + 1).min(xs.rows - 1))
+                .filter_map(|r| xs.at(col, r))
+                .fold(f32::MIN, f32::max);
+            assert!(
+                (in_section - dbz).abs() < 8.0,
+                "2D {dbz} dBZ vs section {in_section} dBZ at ({:.4}, {:.4})",
+                p[0],
+                p[1]
+            );
+            reads.push((want, p, dbz, in_section));
+        }
+        assert!(reads[0].0 != reads[1].0);
+
+        // A source-stamped export of the view.
+        let png = shoot("-export", &mut app, false);
+        let stamp = pane_credit(&app.views[1]).expect("a stamp");
+        assert!(
+            stamp.starts_with("Source: KTLX20130520_200356_V06.gz"),
+            "{stamp}"
+        );
+        assert!(stamp.contains("NEXRAD Level II"), "{stamp}");
+        let img = image::open(&png).unwrap().to_rgba8();
+        let image = egui::ColorImage::from_rgba_unmultiplied(
+            [img.width() as usize, img.height() as usize],
+            img.as_raw(),
+        );
+        let (_, file, entries) = app.analysis_entries(&image, chrono::Utc::now());
+        assert!(file.ends_with("-analysis.zip"));
+        assert!(entries.iter().any(|(n, b)| n == "map.png" && !b.is_empty()));
+        let prov = &entries
+            .iter()
+            .find(|(n, _)| n == "provenance.json")
+            .unwrap()
+            .1;
+        let prov: serde_json::Value = serde_json::from_slice(prov).unwrap();
+        let pane = &prov["panes"][1];
+        assert_eq!(pane["site"], "KTLX-F");
+        assert_eq!(
+            pane["source_files"][0]["file"],
+            "KTLX20130520_200356_V06.gz"
+        );
+        assert_eq!(pane["source_files"][0]["radar_as_written"], "KTLX");
+        assert!(prov["panes"][0]["source_files"].is_null());
+        std::fs::write(
+            out.join("open-volume-provenance.json"),
+            serde_json::to_vec_pretty(&prov).unwrap(),
+        )
+        .unwrap();
+        // The page, with every file's outcome and the shown volume's source.
+        open_page();
+        shoot("-page", &mut app, false);
+        assert_eq!(app.drawer.top(), Some(PAGE), "the page is on top");
+        assert_eq!(
+            app.dock.page_top.as_deref(),
+            Some(PAGE),
+            "in the workstation's window"
+        );
+
+        // The sibling pane never moved off live KTLX.
+        assert_eq!(
+            (app.views[0].site.clone(), app.views[0].timeline.following),
+            live_before
+        );
+        for (name, p, d2, ds) in &reads {
+            eprintln!(
+                "{name}: gate ({:.4}, {:.4}) 2D {d2:.1} dBZ, section {ds:.1} dBZ",
+                p[0], p[1]
+            );
+        }
+    }
+}

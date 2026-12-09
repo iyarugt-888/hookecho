@@ -18,6 +18,8 @@ pub(crate) enum AppWindow {
     ChaseReplay,
     Digest,
     Afd,
+    /// Open Radar Volume: local Level II / ODIM_H5 files, their outcomes and their source.
+    OpenRadar,
     Cappi,
     Volume3d,
     StormTable,
@@ -187,6 +189,9 @@ pub(crate) enum PaletteAction {
     OpenInWindy,
     /// Open the file picker to import a GeoJSON file (ROADMAP_NEW I1).
     ImportGis,
+    /// Open local radar volumes (NEXRAD Level II, ODIM_H5) onto the active pane's timeline;
+    /// `true` picks a folder.
+    OpenRadarFiles(bool),
     /// Write everything currently drawn on the map out as GeoJSON (ROADMAP_NEW I6).
     ExportGis,
     /// Frame the active pane on the last GeoJSON import's own extent.

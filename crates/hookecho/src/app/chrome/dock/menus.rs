@@ -18,7 +18,7 @@ pub(super) enum Menu {
 
 /// Every window the palette can open, in menu order. Kept beside [`window_home`], whose
 /// exhaustive match is what forces a new window to be added here too.
-pub(super) const ALL_WINDOWS: [AppWindow; 27] = [
+pub(super) const ALL_WINDOWS: [AppWindow; 28] = [
     AppWindow::StormTable,
     AppWindow::TornadoHistory,
     AppWindow::TornadoLog,
@@ -31,6 +31,7 @@ pub(super) const ALL_WINDOWS: [AppWindow; 27] = [
     AppWindow::Verify,
     AppWindow::ModelVerify,
     AppWindow::Site,
+    AppWindow::OpenRadar,
     AppWindow::LayerManager,
     AppWindow::Placefiles,
     AppWindow::Palettes,
@@ -67,6 +68,7 @@ pub(super) fn window_home(w: AppWindow) -> (Menu, &'static str, &'static str) {
         W::Verify => (Menu::Tools, ANALYSIS, "Warning verification"),
         W::ModelVerify => (Menu::Tools, ANALYSIS, "Model verification"),
         W::Site => (Menu::Tools, DATA, "Radar site"),
+        W::OpenRadar => (Menu::Tools, DATA, "Open radar volume"),
         W::LayerManager => (Menu::Tools, DATA, "Layer manager"),
         W::Placefiles => (Menu::Tools, DATA, "Placefile manager"),
         W::Palettes => (Menu::Tools, DATA, "Color-table editor"),

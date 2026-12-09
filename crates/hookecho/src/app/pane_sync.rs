@@ -174,6 +174,7 @@ impl HookEchoApp {
         if !crate::platform::activity::is_active() {
             return; // backgrounded: no listings, no head polls, no downloads
         }
+        self.list_local_frames(idx);
         // (Re)list volumes when the site or selected date changed.
         let (site, date, following, need_list, listing) = {
             let v = &self.views[idx];

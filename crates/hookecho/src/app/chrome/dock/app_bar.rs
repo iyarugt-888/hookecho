@@ -1053,6 +1053,7 @@ pub(super) fn share_rows(
         ("Open in Windy", A::OpenInWindy),
         ("Export the map as GeoJSON", A::ExportGis),
         ("Import GeoJSON or Shapefile\u{2026}", A::ImportGis),
+        ("Open radar volume\u{2026}", A::OpenRadarFiles(false)),
     ] {
         if ui.button(text).clicked() {
             pick = Some(MenuPick::Palette(act));

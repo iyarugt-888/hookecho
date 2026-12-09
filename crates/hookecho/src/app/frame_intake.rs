@@ -51,14 +51,27 @@ impl HookEchoApp {
         // click — through the same file handover a notification tap uses.
         #[cfg(not(target_arch = "wasm32"))]
         self.tick_local_api(ctx);
-        if let Some(import) = crate::dialog::take_result() {
+        // Radar files arrive several at a time (a multi-pick, a drop) and open as one import.
+        let mut radar = self.take_dropped_files(ctx);
+        while let Some(import) = crate::dialog::take_result() {
             // A case restores panes, which needs the context the other imports do not.
-            if import.kind == crate::dialog::ImportKind::Case {
-                self.open_case(&import, ctx);
-            } else {
-                self.apply_import(import);
+            match import.kind {
+                crate::dialog::ImportKind::Case => self.open_case(&import, ctx),
+                crate::dialog::ImportKind::RadarVolume => radar.push(match import.bytes {
+                    Some(b) => crate::open_volume::Source::bytes(
+                        import.path.to_string_lossy().into_owned(),
+                        b,
+                    ),
+                    None => crate::open_volume::Source::path(import.path),
+                }),
+                _ => self.apply_import(import),
             }
         }
+        if !radar.is_empty() {
+            self.start_radar_import(radar, ctx);
+        }
+        self.apply_radar_import();
+        self.drop_hint(ctx);
 
         // Android paste: re-focus the text field that lost focus to the Paste-button tap, before
         // any window draws, so the queued Paste event (see `raw_input_hook`) lands in it.

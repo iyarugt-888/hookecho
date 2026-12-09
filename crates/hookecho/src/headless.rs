@@ -396,6 +396,9 @@ pub fn run(
                     wxdata::opera::fetch_volume(&http, site, None).await
                 }
                 wxdata::sites::Network::Nexrad => unreachable!("guarded above"),
+                wxdata::sites::Network::Local => {
+                    anyhow::bail!("{site} is a radar opened from files; it has no feed")
+                }
             }?;
             let (name, time, scan) =
                 fetched.ok_or_else(|| anyhow::anyhow!("no current volume for {site}"))?;

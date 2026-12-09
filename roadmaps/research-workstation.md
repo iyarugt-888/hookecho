@@ -1,0 +1,87 @@
+# Research radar workstation — audit and plan (2026-12-09)
+
+Goal: HookEcho opens outside radar data, interrogates it beside live radar, and produces
+reproducible output — account-free, local-first, in HookEcho's own interface.
+
+**Audit baseline `dc3bf1da`** (radar width estimate and survey expansion), reconciled with this
+index's [README](README.md) and with every commit after it on `feat/wsv3-redesign`:
+
+| Commit | What it changed | Bearing on this plan |
+| --- | --- | --- |
+| `3d4839b1` | Tool pages tile: one workstation window hosts every page and card | The Open radar volume page uses it; no plan item depends on more |
+| this change | Open Radar Volume, first slice | Item 1 below |
+
+Each item is classed by what it still needs: **implementation** (code does not exist),
+**integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
+workflow exists; evidence on a named platform does not). Platform evidence is recorded per
+platform and never inferred from another: *Linux container* (headless, Mesa llvmpipe), *Windows
+desktop*, *browser/WASM*, *Android device*.
+
+## 1. Open Radar Volume
+
+| Part | Before | Now | Still needs |
+| --- | --- | --- | --- |
+| Level II / ODIM_H5 decoders | existed (`level2`, `odim`, live feeds only) | `wxdata::radar_file`: content sniffing, decode, source record | — |
+| Picker, folder, drag-and-drop | absent | multi-file picker and folder (desktop), multi-file picker (browser), single file (Android SAF), window drop | runtime proof: Windows, browser, Android |
+| Offline multi-file play in observation order, per-file errors | absent | file radar `<code>-F` per radar; frames ordered by the file's own time; failures, duplicates and cancelled files listed with reasons | runtime proof off Linux |
+| Reuse of timeline, inspector, section, 3D, export | — | integration done: frames are archive-shaped names decoded from the files (`volume::fetch` → `open_volume::load`) | 3D view of a file volume in an interactive window |
+| Geometry, times, units, missing values, processing history | — | source record per file; ODIM `undetect`/`nodata` counts kept though drawn alike; conversion notes; provenance in exports | a distinct `nodata` gate state in the model (implementation, if an analysis needs it drawn) |
+| Corrupt files, cancellation, bounded memory | — | tests; 13-volume import peaks with one decode (150 vs 141 MB) | browser memory on a real tab |
+| Acceptance demo | — | **passed** on the Linux container, [evidence](../docs/certification/open-volume/README.md) | Windows walkthrough; browser/WASM run; Android device run |
+
+Status: **first import-to-export slice complete on the Linux container**; platform proofs open.
+
+## 2. Format coverage and research workflows
+
+| Part | Class | Notes |
+| --- | --- | --- |
+| CF/Radial 1.x and 2.0 import | implementation | `wxdata::cfradial` writes CF/Radial 1.4; `netcdf` reads classic NetCDF only — CF/Radial 2 (NetCDF-4/HDF5 groups) can build on `hdf5lite` |
+| DORADE, SIGMET/IRIS RAW, UF | implementation | no decoder; needs real fixtures first (none in the repository) |
+| Folder import | done (desktop) | `open_volume::folder`, not recursive, 2,000-file cap |
+| URL import | implementation | fetch through the existing HTTP client, then the same import |
+| Sweep grouping | done for ODIM single-sweep `SCAN` files | Level II partial/chunk files are not merged |
+| Bounded archive handling (zip/tar of volumes) | implementation | `wxdata::zip` reads ZIP; per-member caps as in `open_volume` |
+| Support matrix of the guide's remaining formats | implementation | add as `docs/radar-formats.md` when the first new decoder lands |
+| Native RHI, moving radars, projected grids, profilers as data/view types | implementation | the model is PPI-only (`Scan` → `Sweep` → `Radial`); RHI needs its own type, not a PPI with one azimuth |
+| Original metadata beside manual position override / processing | integration | the record and page exist; a position override does not yet |
+
+## 3. Analyst workflow gaps
+
+| Part | Class | Notes |
+| --- | --- | --- |
+| CAPPI as an independently configurable map-pane product, explicit height datum and coverage gaps | implementation | `ui::cappi_window` is window-only, one shared altitude |
+| Radar swipe comparison | runtime proof | swipe compare exists for fields (`swipe_compare`, ROADMAP_NEW F6/J4); radar-vs-radar between panes needs checking |
+| Pane move or swap | implementation | no swap/move action found |
+| Linked map/section/3D replay | runtime proof | pane links exist (`PaneLinks`); section/3D replay linkage unverified |
+| Stamped export | done for file panes | source stamp painted on the pane; live panes carry the network credit only |
+| Publication figure presets on the capture path | implementation | — |
+| Optional 3D presentation effects | parked | after the rows above |
+
+## 4. Science and weather layers
+
+| Part | Class | Notes |
+| --- | --- | --- |
+| Per-tilt rain rate | implementation | needs a stated Z–R / R(KDP) choice and provenance; originals untouched |
+| Attenuation correction | implementation | needs PHIDP quality control; ODIM `how` attributes are now on record |
+| Dual-PRF velocity correction | implementation | ODIM `highprf`/`lowprf` are recorded when present; current dealiasing is Level II sector-Nyquist |
+| Precipitation-type source coverage | audit | MRMS precipitation flag is consumed (`mrms_cache`); coverage outside CONUS unknown |
+| Nadocast | audit → implementation | no source in the code |
+| JTWC | audit → implementation | ATCF parsing exists (`atcf`); JTWC feed not wired |
+| Rotation/debris detection changes | gated | only with independent reference cases and negative controls (detector owner lane) |
+
+## 5. Live reliability as a release gate
+
+Carried from [live radar](live-radar/README.md) L2–L4; nothing new was implemented in this change.
+
+| Part | Class | Notes |
+| --- | --- | --- |
+| Configurable Level II polling | backlog | only where it fills a verified provider gap |
+| Primary-feed interruption mid-volume, independent fallback and recovery | runtime proof | L2 |
+| Late data cannot overwrite an archive selection | runtime proof | `Timeline::accepts_fetched_volume` and `LiveScan::accept_volume` guard it; a file pane never follows, so no live poll targets it |
+| Receipt→GPU and visible-presentation latency, separately | runtime proof | L3/L4; presentation is not observed anywhere yet |
+
+## Order
+
+Item 1's platform proofs and item 2's CF/Radial import come next; decoder breadth (DORADE,
+SIGMET/IRIS, UF) waits for real fixtures. Items 3–5 proceed as their rows say, each closed only
+with a reproducible workflow, regression coverage and evidence tied to a commit and platform.

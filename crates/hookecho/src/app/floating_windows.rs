@@ -627,6 +627,7 @@ impl HookEchoApp {
             }
         }
         self.show_climatology_window(ctx);
+        self.show_open_volume_page(ctx);
         // GOES frame times arrived → keep the scrub at latest until the user moves it.
         if let Some(rx) = &self.goes_times_rx {
             if let Ok(times) = rx.try_recv() {

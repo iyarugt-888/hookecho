@@ -85,6 +85,7 @@ pub fn show(
                 wxdata::sites::Network::Dwd => "DWD",
                 wxdata::sites::Network::Opera => "OPERA",
                 wxdata::sites::Network::Nexrad => "WSR-88D",
+                wxdata::sites::Network::Local => "File",
             },
             dist_km: haversine_km(center, (s.longitude as f64, s.latitude as f64)),
             starred: settings.presets.iter().any(|p| p == s.id),

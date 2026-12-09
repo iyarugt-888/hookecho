@@ -2081,6 +2081,25 @@ impl HookEchoApp {
             None,
         );
         push(
+            "Open radar volume\u{2026}",
+            "Tools",
+            "Open local NEXRAD Level II or ODIM_H5 files on this pane's timeline, in observation \
+             order; the other panes stay live",
+            true,
+            PaletteAction::OpenRadarFiles(false),
+            None,
+        );
+        if !cfg!(any(target_os = "android", target_arch = "wasm32")) {
+            push(
+                "Open radar folder\u{2026}",
+                "Tools",
+                "Open every radar file in a folder on this pane's timeline",
+                false,
+                PaletteAction::OpenRadarFiles(true),
+                None,
+            );
+        }
+        push(
             "Import GIS file\u{2026}",
             "Tools",
             "Load GeoJSON or an ESRI Shapefile as a styled reference overlay; polygon attributes \

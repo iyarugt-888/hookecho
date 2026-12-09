@@ -98,6 +98,7 @@ pub mod placefile;
 pub mod probsevere;
 pub mod projection;
 pub mod provider_topology;
+pub mod radar_file;
 pub mod radar_status;
 pub mod raob;
 pub mod recon;
@@ -182,12 +183,17 @@ pub mod sites {
         Dwd,
         /// Europe's, from EUMETNET's OpenRadarData bucket.
         Opera,
+        /// A radar known only from files the user opened ([`register_local`]). Nothing to poll,
+        /// list or stream: its timeline is exactly the files that were opened.
+        Local,
     }
 
     /// The network `id` belongs to. An id no table knows reads as [`Network::Nexrad`], which is
     /// what every path assumed before there was more than one network.
     pub fn network(id: &str) -> Network {
-        if crate::tdwr::is_tdwr(id) {
+        if is_local(id) {
+            Network::Local
+        } else if crate::tdwr::is_tdwr(id) {
             Network::Tdwr
         } else if crate::dwd::is_dwd(id) {
             Network::Dwd
@@ -200,7 +206,8 @@ pub mod sites {
 
     /// The site with this id, from any network (case-insensitive).
     pub fn site_by_id(id: &str) -> Option<&'static SiteEntry> {
-        nexrad_model::meta::registry::site_by_id(id)
+        local_by_id(id)
+            .or_else(|| nexrad_model::meta::registry::site_by_id(id))
             .or_else(|| crate::tdwr::site_by_id(id))
             .or_else(|| crate::dwd::site_by_id(id))
             .or_else(|| crate::opera::site_by_id(id))
@@ -214,6 +221,70 @@ pub mod sites {
         network(id) == Network::Nexrad
     }
 
+    /// Radars registered from opened files. Leaked on purpose: every lookup in the app hands out
+    /// `&'static SiteEntry`, and one entry per distinct radar ever opened in a session is bytes.
+    static LOCAL: std::sync::Mutex<Vec<&'static SiteEntry>> = std::sync::Mutex::new(Vec::new());
+
+    fn local() -> std::sync::MutexGuard<'static, Vec<&'static SiteEntry>> {
+        LOCAL.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn local_by_id(id: &str) -> Option<&'static SiteEntry> {
+        local().iter().copied().find(|s| s.id.eq_ignore_ascii_case(id))
+    }
+
+    /// Whether `id` names a radar registered from an opened file.
+    pub fn is_local(id: &str) -> bool {
+        local_by_id(id).is_some()
+    }
+
+    /// The suffix that marks a file-backed radar's id, so `KTLX` opened from a file is never
+    /// mistaken for the live `KTLX` (whose archive and stream would then be fetched over it).
+    pub const LOCAL_SUFFIX: &str = "-F";
+
+    /// Register a radar seen in an opened file and return its id: `code` plus [`LOCAL_SUFFIX`],
+    /// numbered when another radar already holds that code at a different position. The same
+    /// code at the same position (to ~100 m) and height is the same radar and returns its id.
+    pub fn register_local(code: &str, name: &str, lat: f64, lon: f64, height_m: f64) -> &'static str {
+        let code: String = code
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .take(8)
+            .collect::<String>()
+            .to_ascii_uppercase();
+        let code = if code.is_empty() { "RADR".to_string() } else { code };
+        let mut reg = local();
+        let near = |s: &SiteEntry| {
+            (s.latitude as f64 - lat).abs() < 1e-3
+                && (s.longitude as f64 - lon).abs() < 1e-3
+                && (s.elevation_meters as f64 - height_m).abs() < 1.0
+        };
+        let mut n = 1;
+        loop {
+            let id = if n == 1 {
+                format!("{code}{LOCAL_SUFFIX}")
+            } else {
+                format!("{code}{LOCAL_SUFFIX}{n}")
+            };
+            match reg.iter().find(|s| s.id == id) {
+                Some(s) if near(s) => return s.id,
+                Some(_) => n += 1,
+                None => {
+                    let entry: &'static SiteEntry = Box::leak(Box::new(SiteEntry {
+                        id: Box::leak(id.into_boxed_str()),
+                        city: Box::leak(name.to_string().into_boxed_str()),
+                        state: "file",
+                        latitude: lat as f32,
+                        longitude: lon as f32,
+                        elevation_meters: height_m.round().clamp(-500.0, 9000.0) as i16,
+                    }));
+                    reg.push(entry);
+                    return entry.id;
+                }
+            }
+        }
+    }
+
     /// Every site the app can fetch: WSR-88Ds first, then TDWRs, then DWD, then OPERA.
     pub fn all() -> impl Iterator<Item = &'static SiteEntry> {
         sites()
@@ -221,5 +292,6 @@ pub mod sites {
             .chain(crate::tdwr::SITES)
             .chain(crate::dwd::SITES)
             .chain(crate::opera::SITES)
+            .chain(local().clone())
     }
 }

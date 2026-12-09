@@ -345,6 +345,8 @@ impl HookEchoApp {
                         }
                     }),
                     "vcp": vol.map(|vol| vol.vcp.clone()),
+                    // A volume opened from files: what each file said, as written.
+                    "source_files": vol.and_then(|vol| crate::open_volume::provenance(&vol.name)),
                     "following_live": v.timeline.following,
                 })
             })
@@ -380,6 +382,7 @@ impl HookEchoApp {
             })),
             "sources": [
                 "NOAA NEXRAD Level II (AWS Open Data: unidata-nexrad-level2)",
+                "Panes with source_files: local files the user opened, decoded as recorded there",
                 "Detections: HookEcho heuristics, not NWS products",
             ],
         })
@@ -520,6 +523,27 @@ impl HookEchoApp {
     /// Assemble and save the archive, `image` being the map just captured.
     pub(crate) fn write_report(&mut self, image: &egui::ColorImage) {
         let now = chrono::Utc::now();
+        let (name, file, entries) = self.analysis_entries(image, now);
+        let zip = crate::zipwrite::zip(&entries, now);
+        match crate::dialog::save_bytes(&file, "zip", &zip) {
+            crate::dialog::Saved::Where(w) => self.toast(
+                ToastKind::Success,
+                format!("Analysis of {name} ({} files) saved to {w}", entries.len()),
+            ),
+            crate::dialog::Saved::Failed(e) => {
+                log::warn!("analysis export failed: {e}");
+                self.toast(ToastKind::Error, format!("Analysis export failed: {e}"));
+            }
+            crate::dialog::Saved::Cancelled => {}
+        }
+    }
+
+    /// The analysis export's files: `(case name, zip file name, entries)`.
+    pub(crate) fn analysis_entries(
+        &mut self,
+        image: &egui::ColorImage,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> (String, String, Vec<(String, Vec<u8>)>) {
         let mut entries: Vec<(String, Vec<u8>)> = vec![("README.txt".into(), README.into())];
         let (w, h) = (image.size[0] as u32, image.size[1] as u32);
         let rgba: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
@@ -610,19 +634,8 @@ impl HookEchoApp {
                 ));
             }
         }
-        let zip = crate::zipwrite::zip(&entries, now);
         let file = case.file_name().replace(".hookecho.json", "-analysis.zip");
-        match crate::dialog::save_bytes(&file, "zip", &zip) {
-            crate::dialog::Saved::Where(w) => self.toast(
-                ToastKind::Success,
-                format!("Analysis of {name} ({} files) saved to {w}", entries.len()),
-            ),
-            crate::dialog::Saved::Failed(e) => {
-                log::warn!("analysis export failed: {e}");
-                self.toast(ToastKind::Error, format!("Analysis export failed: {e}"));
-            }
-            crate::dialog::Saved::Cancelled => {}
-        }
+        (name, file, entries)
     }
 }
 

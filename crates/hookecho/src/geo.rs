@@ -164,6 +164,8 @@ pub fn nearest_sites(
                 Network::Nexrad => 460.0,
                 Network::Tdwr => 90.0,
                 Network::Dwd | Network::Opera => 250.0,
+                // Not a feed this app can fetch: "nearby radars" offers live sources.
+                Network::Local => -1.0,
             };
             (km <= range).then_some((site, km, bearing))
         })

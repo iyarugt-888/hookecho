@@ -49,6 +49,10 @@ pub async fn fetch(
     archived: bool,
     cache: Option<std::path::PathBuf>,
 ) -> anyhow::Result<Scan> {
+    // A volume from a file the user opened is decoded from that file, never fetched.
+    if let Some(local) = crate::open_volume::load(id.name()).await {
+        return local;
+    }
     #[cfg(target_arch = "wasm32")]
     {
         let _ = &cache;

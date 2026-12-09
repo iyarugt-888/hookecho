@@ -13,6 +13,12 @@ pub use chrono_tz::Tz;
 /// Timezone of the radar site `id` (e.g. `"KTLX"`), or `None` if the id is not a known site.
 pub fn site_tz(id: &str) -> Option<Tz> {
     use chrono_tz::Tz::*;
+    // A radar opened from files keeps the zone of the radar it names (`KTLX-F` is KTLX); one this
+    // table does not know is told in UTC rather than given a guessed zone.
+    if crate::sites::is_local(id) {
+        let base = id.split(crate::sites::LOCAL_SUFFIX).next().unwrap_or(id);
+        return Some(site_tz(base).unwrap_or(UTC));
+    }
     Some(match id {
         // Alaska. Southeast (Sitka/Yakutat) keeps its own zone name; everything else is Anchorage.
         "KACG" | "PACG" => America__Sitka,

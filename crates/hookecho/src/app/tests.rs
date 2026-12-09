@@ -18,7 +18,7 @@ fn an_id_shorter_than_the_buffer_does_not_carry_trailing_junk() {
 /// `app/`; when an extraction lands, lower the ceiling to the new length so it stays down.
 #[test]
 fn app_rs_only_gets_smaller() {
-    const CEILING: usize = 8957;
+    const CEILING: usize = 8941;
     let lines = include_str!("../app.rs").lines().count();
     assert!(
         lines <= CEILING,
@@ -129,10 +129,10 @@ fn a_palette_change_uploads_the_table_and_nothing_else() {
 #[test]
 fn only_licences_that_ask_for_a_credit_get_one() {
     assert_eq!(
-        super::data_attribution("DEBO"),
+        super::open_volume::data_attribution("DEBO"),
         Some("Radar data © Deutscher Wetterdienst (DL-DE/BY-2.0)")
     );
-    assert_eq!(super::data_attribution("KTLX"), None);
+    assert_eq!(super::open_volume::data_attribution("KTLX"), None);
 }
 
 /// Scrubbing reverses constantly, so the paused set has to reach backwards as well; playback

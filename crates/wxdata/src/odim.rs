@@ -340,6 +340,168 @@ fn moment(f: &hdf5lite::File, path: &str, gates: usize) -> anyhow::Result<Option
     }))
 }
 
+/// An ODIM file's metadata as written, for [`crate::radar_file::SourceRecord`].
+pub struct Description {
+    pub source: String,
+    pub object: String,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    pub height: Option<f64>,
+    pub sweeps: Vec<crate::radar_file::SweepRecord>,
+    pub attributes: Vec<(String, String)>,
+    pub missing: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+fn shown(v: &Value) -> String {
+    match v {
+        Value::Str(s) => s.clone(),
+        Value::Num(n) if n.fract() == 0.0 && n.abs() < 1e15 => format!("{}", *n as i64),
+        Value::Num(n) => format!("{n}"),
+    }
+}
+
+/// Read what an ODIM file says about itself without building a scan: identifiers, position,
+/// root and first-dataset `what`/`where`/`how`, every sweep's geometry and quantities, and how
+/// many gates each reserved level (`undetect`, `nodata`) holds — the decode folds those two onto
+/// one state, so this is where the difference survives.
+pub fn describe(bytes: &[u8]) -> anyhow::Result<Description> {
+    let f = hdf5lite::File::open(bytes.to_vec()).map_err(|e| anyhow::anyhow!("odim: {e}"))?;
+    let root = |g: &str| f.attributes(g).unwrap_or_default();
+    let (what, wher) = (root("what"), root("where"));
+    let mut attributes = Vec::new();
+    for g in ["what", "where", "how"] {
+        let a = root(g);
+        let mut keys: Vec<&String> = a.keys().collect();
+        keys.sort();
+        for k in keys {
+            attributes.push((format!("{g}/{k}"), shown(&a[k])));
+        }
+    }
+    let mut groups: Vec<(u32, String)> = f
+        .names()
+        .iter()
+        .filter_map(|n| Some((n.strip_prefix("dataset")?.parse().ok()?, n.to_string())))
+        .collect();
+    groups.sort_unstable();
+    // Processing attributes of the first sweep (dual-PRF, pulse width, filters…); later sweeps
+    // usually repeat them.
+    if let Some((_, g)) = groups.first() {
+        let a = root(&format!("{g}/how"));
+        let mut keys: Vec<&String> = a.keys().collect();
+        keys.sort();
+        for k in keys {
+            attributes.push((format!("{g}/how/{k}"), shown(&a[k])));
+        }
+    }
+    /// quantity, undetect level, nodata level, undetect gates, nodata gates
+    type Missing = (String, Option<f64>, Option<f64>, usize, usize);
+    let mut missing: Vec<Missing> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    let mut note = |n: String| {
+        if !notes.contains(&n) {
+            notes.push(n);
+        }
+    };
+    let mut sweeps = Vec::new();
+    for (_, g) in &groups {
+        let w = root(&format!("{g}/where"));
+        let gw = root(&format!("{g}/what"));
+        let rscale = num(&w, "rscale").unwrap_or(0.0);
+        let mut quantities = Vec::new();
+        let mut slots: [Vec<String>; 6] = Default::default();
+        for child in f.children(g).unwrap_or_default() {
+            if !child.starts_with("data") || child.starts_with("dataset") {
+                continue;
+            }
+            let path = format!("{g}/{child}");
+            let dw = root(&format!("{path}/what"));
+            let q = text(&dw, "quantity").unwrap_or("?").to_string();
+            match moment_slot(&q) {
+                Some(s) => slots[s].push(q.clone()),
+                None => note(format!(
+                    "{q} is kept in the file but not drawn: no matching moment"
+                )),
+            }
+            if q.starts_with('U') && moment_slot(&q).is_some() {
+                note(format!(
+                    "{q} is the unfiltered (before clutter removal) quantity"
+                ));
+            }
+            if q == "KDP" {
+                note("KDP is carried in the differential-phase slot".to_string());
+            }
+            let (u, n) = (num(&dw, "undetect"), num(&dw, "nodata"));
+            let (mut cu, mut cn) = (0, 0);
+            if let Ok(vals) = f.read_f64(&format!("{path}/data")) {
+                for v in vals {
+                    if Some(v) == u {
+                        cu += 1;
+                    } else if Some(v) == n {
+                        cn += 1;
+                    }
+                }
+            }
+            match missing.iter_mut().find(|m| m.0 == q) {
+                Some(m) => {
+                    m.3 += cu;
+                    m.4 += cn;
+                }
+                None => missing.push((q.clone(), u, n, cu, cn)),
+            }
+            quantities.push(q);
+        }
+        for s in slots.iter().filter(|s| s.len() > 1) {
+            note(format!(
+                "{} all read as one moment; {} (listed last) is the one drawn",
+                s.join(", "),
+                s.last().expect("len > 1")
+            ));
+        }
+        sweeps.push(crate::radar_file::SweepRecord {
+            elevation_deg: num(&w, "elangle").unwrap_or(0.0) as f32,
+            rays: num(&w, "nrays").unwrap_or(0.0) as usize,
+            gates: num(&w, "nbins").unwrap_or(0.0) as usize,
+            gate_m: rscale as f32,
+            first_gate_m: (num(&w, "rstart").unwrap_or(0.0) * 1000.0 + rscale / 2.0) as f32,
+            quantities,
+            start: timestamp(&gw, "startdate", "starttime"),
+            end: timestamp(&gw, "enddate", "endtime"),
+        });
+    }
+    note(
+        "Rays are placed in file order from north; a1gate (first ray in time) is not a rotation"
+            .to_string(),
+    );
+    let lvl = |v: Option<f64>| v.map_or_else(|| "not set".to_string(), |v| format!("{v}"));
+    let missing = missing
+        .into_iter()
+        .map(|(q, u, n, cu, cn)| {
+            format!(
+                "{q}: undetect = {} ({cu} gates, drawn as no echo); nodata = {} ({cn} gates, \
+                 not scanned — also drawn as no echo)",
+                lvl(u),
+                lvl(n)
+            )
+        })
+        .chain(std::iter::once(
+            "Raw level 1 of every quantity reads as range folded (ODIM has no folded level)"
+                .to_string(),
+        ))
+        .collect();
+    Ok(Description {
+        source: text(&what, "source").unwrap_or_default().to_string(),
+        object: text(&what, "object").unwrap_or_default().to_string(),
+        lat: num(&wher, "lat"),
+        lon: num(&wher, "lon"),
+        height: num(&wher, "height"),
+        sweeps,
+        attributes,
+        missing,
+        notes,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

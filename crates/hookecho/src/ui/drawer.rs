@@ -79,6 +79,14 @@ impl Drawer {
         self.stack.last().map(String::as_str)
     }
 
+    /// Bring an open page back on top: asked for again while another page covers it.
+    pub fn raise(&mut self, title: &str) {
+        if let Some(i) = self.stack.iter().position(|t| t == title) {
+            let t = self.stack.remove(i);
+            self.stack.push(t);
+        }
+    }
+
     /// Close the page on top: the workstation's Page window, which shows it, was closed. The
     /// page beneath it, if any, comes back.
     pub fn close_top(&mut self) {

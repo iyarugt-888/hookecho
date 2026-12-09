@@ -1,0 +1,84 @@
+# Open Radar Volume — first import-to-export slice (2026-12-09)
+
+Goal item 1 ([research workstation roadmap](../../../roadmaps/research-workstation.md#1-open-radar-volume)).
+Platform for everything below: **Linux cloud container, Mesa llvmpipe (software Vulkan)**, headless,
+1500 × 900. Not a Windows, browser or Android run; those are recorded separately and are open.
+
+## Operator workflow
+
+1. **Tools › Data & map › Open radar volume**, then *Open files…* or (desktop) *Open folder…*;
+   or *Open radar volume…* in the command palette or the Share menu; or drop files on the window. NEXRAD Level II (raw or gzip) and ODIM_H5
+   (`PVOL`/`SCAN`) are recognised by content, not by name; any number, in any order.
+2. The import runs in the background with a progress bar and **Cancel**. The *Open radar volume*
+   page lists every file that did not open, with the reason; duplicates are skipped and named.
+3. The volumes go on the **active pane** as a radar called `<code>-F` (`KTLX-F`), never the live
+   radar of the same code. The timeline holds exactly those volumes, oldest first, by the time the
+   file itself records; it never follows live, and other panes keep their own sites and feeds.
+4. Scrub, step, play, inspect gates, cut sections, open 3D and export as for any archive volume.
+5. The pane's corner carries the stamp `Source: <file>` / `<format> · <radar as written> · <time>`,
+   so every screenshot, loop and analysis export of the view says where it came from. *Export
+   analysis…* adds `source_files` to `provenance.json`: per file, its position, times, sweep
+   geometry, quantities, missing-value conventions, conversion notes and original metadata.
+
+## Acceptance demo — `app::open_volume::acceptance::gpu_open_radar_volume_import_to_export`
+
+```
+HOOKECHO_MOORE_DIR=<KTLX 2013-05-20 Level II> \
+  cargo test -p hookecho --lib gpu_open_radar_volume_import_to_export -- --include-ignored
+```
+
+Two panes; pane 2 active, pane 1 on live KTLX (following). Three files are delivered through the
+real drop path (`egui` `dropped_files`) out of time order: `KTLX20130520_200356_V06.gz`, a 4 KB
+truncation of `…201229_V06.gz` and `…195941_V06.gz`. Result (all asserted):
+
+| Check | Observed |
+| --- | --- |
+| Per-file errors | the truncated file: `Level II decode failed: decompress: data file IO error`; 2 of 3 opened |
+| Observation order | frame 1 = 19:59:44Z (the file's own header; its name says 195941), frame 2 = 20:03:59Z |
+| Pane / sibling | pane 2 `KTLX-F`, not following; pane 1 still `KTLX`, following live, before and after |
+| Scan 1, 2D gate | strongest 0.5° gate 20–80 km at (−97.6167, 35.2998): **65.4 dBZ**, equal to the recorded gate |
+| Scan 1, section | same gate in a 30 km section along the beam, at the 0.5° beam height: **63.9 dBZ** |
+| Scan 2, 2D gate | (−97.5927, 35.3067): **67.4 dBZ**, equal to the recorded gate |
+| Scan 2, section | **64.4 dBZ** (tolerance 8 dB: the section interpolates between beams and columns) |
+| Export | `map.png` + `provenance.json`; pane 2 `source_files[0].file` = `KTLX20130520_200356_V06.gz`, `radar_as_written` = `KTLX`; pane 1 has none |
+
+[provenance.json](provenance.json) is the export's provenance from that run.
+[import-page-and-stamp.jpg](import-page-and-stamp.jpg): the page after the import (outcomes,
+opened radar, the shown volume's source as recorded) and the two-line stamp in the pane corner.
+The sibling pane is empty only because this container has no network.
+
+## Regression coverage
+
+| Test | What it holds |
+| --- | --- |
+| `wxdata::radar_file` (7) | content sniffing; ODIM record keeps source string, packing, `undetect`/`nodata` gate counts and `what/where/how`; truncated Level II opens with header and registry position; empty, truncated, foreign and byte-flipped files fail with a reason, never a panic; DWD single-sweep files of one volume join in elevation order; frames sort by observation time and duplicates are reported; a file radar never takes a live radar's identity |
+| `open_volume::tests` (3 + 1 ignored) | an import reports every file (opened, failed, duplicate) across ODIM, Level II and junk; cancellation reads nothing more and says so; in-memory content is capped; peak memory (below) |
+| `tz::tests::every_site_has_a_timezone` | file radars resolve a zone (the radar they name, else UTC) |
+| `app::tests::app_rs_only_gets_smaller` | ceiling lowered 8957 → 8941 |
+
+## Bounded memory — `open_volume::tests::importing_many_volumes_peaks_near_one_decode`
+
+An import keeps each file's record, not its decoded volume; a frame is decoded again when shown and
+the app's scan LRU is the only holder of decoded volumes. Importing all 13 Moore volumes
+(105 MB of files) peaked **150 MB** over baseline against **141 MB** for decoding one (VmHWM, test
+build, same container). Browser picks and drops have no path, so their bytes are held, up
+to 768 MB per session; beyond that a file is refused with that reason. One file may be at most
+512 MB; one import at most 2,000 files.
+
+## Missing values and processing history — what is and is not preserved
+
+- Level II below-threshold and range-folded gates stay distinct gate states.
+- ODIM `undetect` (looked, no echo) and `nodata` (not scanned) both draw as no echo — the model has
+  one state for both — but the record keeps each level and its gate count per quantity, and the
+  page and provenance say so. Raw level 1 reads as range folded (ODIM has no folded level); this is
+  stated on every ODIM record.
+- Quantities the model has no slot for (`SQI`, `TH` beside `DBZH`, …) are named as kept in the
+  file but not drawn; `U`-prefixed quantities are labelled unfiltered.
+- ODIM root and first-dataset `what`/`where`/`how` attributes (task, software, dual-PRF settings
+  where present) and Level II volume header and VCP are shown as written.
+
+## Not established here
+
+Windows desktop walkthrough (native picker and OS drag-and-drop), browser/WASM runtime (multi-file
+picker builds; `cargo check --target wasm32-unknown-unknown` passes), Android (single-file SAF pick;
+compile in CI only), 3D view of a file volume in an interactive window, and timing on real hardware.

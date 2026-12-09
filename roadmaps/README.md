@@ -15,6 +15,7 @@ certification. No blanket competitor parity is claimed.
 | 3 | [Storm analysis](storm-analysis/README.md) | Partially implemented | Validate landed S1 archived local-cell replay; audit S2 end-to-end workflow transitions | Time/revision integrity; pinned storm and negative cases |
 | 4 | [Broadcast](broadcast/README.md), [GIS](gis/README.md) | Partially implemented | B1: sustained independent program/capture proof; G1: external reader round trip | Existing scenes, manifests and collection model |
 | 5 | [Mobile](mobile/README.md) | Partially implemented | M1: physical phone/tablet lifecycle and input runs | Device access; stable increment and Android build |
+| 2a | [Research workstation](research-workstation.md) | Open Radar Volume first slice landed (Linux container proof) | Windows/browser/Android walkthroughs of Open Radar Volume; CF/Radial import | Real format fixtures; existing timeline/inspector/section/export paths |
 | Supporting | [Models/satellite](models-satellite/README.md) | Partially implemented | C1: remaining context/health/mesoscale acceptance; do not rebuild independent GOES or HREF probability work | Existing request-keyed pane state; provider availability |
 | Continuous | [Certification](certification/README.md) | Partially implemented | E1: extend full-app harness while retaining renderer-only long-run evidence | Starts now; never waits for feature backlog completion |
 

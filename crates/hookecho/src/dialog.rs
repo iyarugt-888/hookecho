@@ -88,6 +88,8 @@ pub enum ImportKind {
     Case,
     /// A user-defined product file (ROADMAP_PARITY M3.2).
     UdpProducts,
+    /// A radar volume to open: NEXRAD Level II or ODIM_H5 (`crate::open_volume`).
+    RadarVolume,
 }
 
 impl ImportKind {
@@ -101,6 +103,7 @@ impl ImportKind {
             ImportKind::GisFile => "GIS file (GeoJSON, Shapefile or zipped Shapefile, KML or KMZ)",
             ImportKind::Case => "HookEcho case",
             ImportKind::UdpProducts => "User-defined products",
+            ImportKind::RadarVolume => "Radar volume (NEXRAD Level II, ODIM_H5)",
         }
     }
 
@@ -114,6 +117,7 @@ impl ImportKind {
             ImportKind::GisFile => &["json", "geojson", "shp", "zip", "kml", "kmz"],
             ImportKind::Case => &["json"],
             ImportKind::UdpProducts => &["json"],
+            ImportKind::RadarVolume => &["ar2v", "gz", "bz2", "h5", "hdf", "hdf5", "odim", "V06"],
         }
     }
 
@@ -134,6 +138,8 @@ impl ImportKind {
             ImportKind::GisFile => "*/*",
             ImportKind::Case => "application/json",
             ImportKind::UdpProducts => "application/json",
+            // Archive objects often have no extension and no type; the content decides.
+            ImportKind::RadarVolume => "*/*",
         }
     }
 }
@@ -141,7 +147,11 @@ impl ImportKind {
 /// The result of the last completed request, waiting to be collected: what it is, which thing
 /// asked for it, and where it landed. The tag is how a result finds its way back to the row that
 /// opened the picker — by the time the user has finished choosing, nothing else remembers.
-static RESULT: std::sync::Mutex<Option<Import>> = std::sync::Mutex::new(None);
+///
+/// A queue, not a slot: one pick can hand over several files (radar volumes), and each arrives
+/// as its own result.
+static RESULT: std::sync::Mutex<std::collections::VecDeque<Import>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
 
 /// A file the user picked.
 #[derive(Debug, Clone)]
@@ -213,13 +223,16 @@ pub fn request_open(kind: ImportKind, tag: impl Into<String>) {
 pub fn take_result() -> Option<Import> {
     #[cfg(target_os = "android")]
     android_open::drain();
-    RESULT.lock().unwrap_or_else(|e| e.into_inner()).take()
+    RESULT.lock().unwrap_or_else(|e| e.into_inner()).pop_front()
 }
 
 /// Record a picked file, for the app to route on its next frame.
 #[allow(dead_code)]
 fn deliver(import: Import) {
-    *RESULT.lock().unwrap_or_else(|e| e.into_inner()) = Some(import);
+    RESULT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push_back(import);
 }
 
 /// Storage Access Framework, through the activity.
@@ -243,6 +256,7 @@ mod android_open {
             ImportKind::GisFile => "gis",
             ImportKind::Case => "case",
             ImportKind::UdpProducts => "udp",
+            ImportKind::RadarVolume => "radar",
         }
     }
 
@@ -256,6 +270,7 @@ mod android_open {
             "gis" => ImportKind::GisFile,
             "case" => ImportKind::Case,
             "udp" => ImportKind::UdpProducts,
+            "radar" => ImportKind::RadarVolume,
             _ => return None,
         })
     }
@@ -336,6 +351,7 @@ mod web_open {
         // dotted-extension accept list.
         let accept: Vec<String> = kind.extensions().iter().map(|e| format!(".{e}")).collect();
         input.set_accept(&accept.join(","));
+        input.set_multiple(kind == ImportKind::RadarVolume);
         input.style().set_property("display", "none")?;
         doc.body()
             .ok_or_else(|| JsValue::from_str("no body"))?
@@ -343,24 +359,29 @@ mod web_open {
 
         let el = input.clone();
         let on_change = Closure::once(Box::new(move || {
-            let file = el.files().and_then(|f| f.get(0));
+            let files: Vec<web_sys::File> = el
+                .files()
+                .map(|f| (0..f.length()).filter_map(|i| f.get(i)).collect())
+                .unwrap_or_default();
             el.remove();
-            let Some(file) = file else { return };
-            let name = file.name();
-            wasm_bindgen_futures::spawn_local(async move {
-                match wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await {
-                    Ok(buf) => {
-                        let bytes = js_sys::Uint8Array::new(&buf).to_vec();
-                        deliver(Import {
-                            kind,
-                            tag,
-                            path: std::path::PathBuf::from(&name),
-                            bytes: Some(bytes),
-                        });
+            for file in files {
+                let tag = tag.clone();
+                let name = file.name();
+                wasm_bindgen_futures::spawn_local(async move {
+                    match wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await {
+                        Ok(buf) => {
+                            let bytes = js_sys::Uint8Array::new(&buf).to_vec();
+                            deliver(Import {
+                                kind,
+                                tag,
+                                path: std::path::PathBuf::from(&name),
+                                bytes: Some(bytes),
+                            });
+                        }
+                        Err(e) => log::warn!("could not read {name}: {e:?}"),
                     }
-                    Err(e) => log::warn!("could not read {name}: {e:?}"),
-                }
-            });
+                });
+            }
         }) as Box<dyn FnOnce()>);
         input.set_onchange(Some(on_change.as_ref().unchecked_ref()));
         // The closure outlives this function by design — it fires when the user picks, which may

@@ -1,0 +1,341 @@
+{
+  "algorithms": {
+    "debris_min_confidence": 0.6000000238418579,
+    "debris_signature": "tds-6",
+    "rotation": "rot-5",
+    "rotation_min_confidence": 0.5
+  },
+  "app": "HookEcho",
+  "app_version": "0.12.0-beta.2",
+  "created_utc": "2026-12-09T03:12:20.814897372+00:00",
+  "melting_level": null,
+  "observations": null,
+  "panes": [
+    {
+      "archive_receipt": null,
+      "elevation_deg": null,
+      "following_live": true,
+      "pane": 1,
+      "product": "REF",
+      "radar": {
+        "elevation_m": 370,
+        "lat": 35.333099365234375,
+        "lon": -97.27780151367188
+      },
+      "site": "KTLX",
+      "source_files": null,
+      "tilt_index": 0,
+      "vcp": null,
+      "volume": null,
+      "volume_time_utc": null
+    },
+    {
+      "archive_receipt": null,
+      "elevation_deg": 0.52734375,
+      "following_live": false,
+      "pane": 2,
+      "product": "REF",
+      "radar": {
+        "elevation_m": 388,
+        "lat": 35.33305740356445,
+        "lon": -97.27748107910156
+      },
+      "site": "KTLX-F",
+      "source_files": [
+        {
+          "attributes": [
+            [
+              "Volume header",
+              "AR2V0006.936"
+            ],
+            [
+              "ICAO",
+              "KTLX"
+            ],
+            [
+              "Header time",
+              "2013-05-20T20:03:59+00:00"
+            ],
+            [
+              "VCP",
+              "VCP 12 (Precipitation, fast update)"
+            ]
+          ],
+          "bytes": 8793000,
+          "conversion_notes": [],
+          "end_utc": "2013-05-20T20:08:04.077+00:00",
+          "file": "KTLX20130520_200356_V06.gz",
+          "format": "NEXRAD Level II",
+          "missing_values": [
+            "Below threshold and range folded are kept as their own gate states."
+          ],
+          "object": "VOLUME",
+          "position_as_recorded": {
+            "height_m_msl": 388.0,
+            "lat": 35.33305740356445,
+            "lon": -97.27748107910156
+          },
+          "radar_as_written": "KTLX",
+          "shown_as": "KTLX-F",
+          "start_utc": "2013-05-20T20:03:59+00:00",
+          "sweeps": [
+            {
+              "elevation_deg": 0.52734375,
+              "first_gate_m": 2125.0,
+              "gate_m": 250.0,
+              "gates": 1832,
+              "quantities": [
+                "REF",
+                "ZDR",
+                "PHI",
+                "RHO"
+              ],
+              "rays": 720
+            },
+            {
+              "elevation_deg": 0.52734375,
+              "first_gate_m": 2125.0,
+              "gate_m": 250.0,
+              "gates": 1192,
+              "quantities": [
+                "REF",
+                "VEL",
+                "SW"
+              ],
+              "rays": 720
+            },
+            {
+              "elevation_deg": 0.9228515625,
+              "first_gate_m": 2125.0,
+              "gate_m": 250.0,
+              "gates": 1832,
+              "quantities": [
+                "REF",
+                "ZDR",
+                "PHI",
+                "RHO"
+              ],
+              "rays": 720
+            },
+            {
+              "elevation_deg": 0.9228515625,
+              "first_gate_m": 2125.0,
+              "gate_m": 250.0,
+              "gates": 1192,
+              "quantities": [
+                "REF",
+                "VEL",
+                "SW"
+              ],
+              "rays": 720
+            },
+            {
+              "elevation_deg": 1.3623046875,
+              "first_gate_m": 2125.0,
+              "gate_m": 250.0,
+              "gates": 1720,
+              "quantities": [
+                "REF",
+                "ZDR",
+                "PHI",
+                "RHO"
+              ],
+              "rays": 720
+            },
+            {
+              "elevation_deg": 1.3623046875,
+              "first_gate_m": 2125.0,
+              "gate_m": 250.0,
+              "gates": 1192,
+              "quantities": [
+                "REF",
+                "VEL",
+                "SW"
+              ],
+              "rays": 720
+            },
+            {
+              "elevation_deg": 1.845703125,
+              "first_gate_m": 2125.0,
+              "gate_m": 250.0,
+              "gates": 1536,
+              "quantities": [
+                "REF",
+                "VEL",
+                "SW",
+                "ZDR",
+                "PHI",
+                "RHO"
+              ],
+              "rays": 360
+            },
+            {
+              "elevation_deg": 2.4609375,
+              "first_gate_m": 2125.0,
+              "gate_m": 250.0,
+              "gates": 1336,
+              "quantities": [
+                "REF",
+                "VEL",
+                "SW",
+                "ZDR",
+                "PHI",
+                "RHO"
+              ],
+              "rays": 360
+            },
+            {
+              "elevation_deg": 3.1640625,
+              "first_gate_m": 2125.0,
+              "gate_m": 250.0,
+              "gates": 1160,
+              "quantities": [
+                "REF",
+                "VEL",
+                "SW",
+                "ZDR",
+                "PHI",
+                "RHO"
+              ],
+              "rays": 360
+            },
+            {
+              "elevation_deg": 4.04296875,
+              "first_gate_m": 2125.0,
+              "gate_m": 250.0,
+              "gates": 984,
+              "quantities": [
+                "REF",
+                "VEL",
+                "SW",
+                "ZDR",
+                "PHI",
+                "RHO"
+              ],
+              "rays": 360
+            },
+            {
+              "elevation_deg": 5.1416015625,
+              "first_gate_m": 2125.0,
+              "gate_m": 250.0,
+              "gates": 820,
+              "quantities": [
+                "REF",
+                "VEL",
+                "SW",
+                "ZDR",
+                "PHI",
+                "RHO"
+              ],
+              "rays": 360
+            },
+            {
+              "elevation_deg": 6.4599609375,
+              "first_gate_m": 2125.0,
+              "gate_m": 250.0,
+              "gates": 680,
+              "quantities": [
+                "REF",
+                "VEL",
+                "SW",
+                "ZDR",
+                "PHI",
+                "RHO"
+              ],
+              "rays": 360
+            },
+            {
+              "elevation_deg": 8.0419921875,
+              "first_gate_m": 2125.0,
+              "gate_m": 250.0,
+              "gates": 540,
+              "quantities": [
+                "REF",
+                "VEL",
+                "SW",
+                "ZDR",
+                "PHI",
+                "RHO"
+              ],
+              "rays": 360
+            },
+            {
+              "elevation_deg": 10.107421875,
+              "first_gate_m": 2125.0,
+              "gate_m": 250.0,
+              "gates": 456,
+              "quantities": [
+                "REF",
+                "VEL",
+                "SW",
+                "ZDR",
+                "PHI",
+                "RHO"
+              ],
+              "rays": 360
+            },
+            {
+              "elevation_deg": 12.5244140625,
+              "first_gate_m": 2125.0,
+              "gate_m": 250.0,
+              "gates": 368,
+              "quantities": [
+                "REF",
+                "VEL",
+                "SW",
+                "ZDR",
+                "PHI",
+                "RHO"
+              ],
+              "rays": 360
+            },
+            {
+              "elevation_deg": 15.6884765625,
+              "first_gate_m": 2125.0,
+              "gate_m": 250.0,
+              "gates": 296,
+              "quantities": [
+                "REF",
+                "VEL",
+                "SW",
+                "ZDR",
+                "PHI",
+                "RHO"
+              ],
+              "rays": 360
+            },
+            {
+              "elevation_deg": 19.5556640625,
+              "first_gate_m": 2125.0,
+              "gate_m": 250.0,
+              "gates": 240,
+              "quantities": [
+                "REF",
+                "VEL",
+                "SW",
+                "ZDR",
+                "PHI",
+                "RHO"
+              ],
+              "rays": 360
+            }
+          ]
+        }
+      ],
+      "tilt_index": 0,
+      "vcp": "VCP 12 (Precipitation, fast update)",
+      "volume": "KTLX20130520_200359_F2",
+      "volume_time_utc": "2013-05-20T20:03:59+00:00"
+    }
+  ],
+  "sources": [
+    "NOAA NEXRAD Level II (AWS Open Data: unidata-nexrad-level2)",
+    "Panes with source_files: local files the user opened, decoded as recorded there",
+    "Detections: HookEcho heuristics, not NWS products"
+  ],
+  "tornado_id": {
+    "note": "Tornado ID was not shown on this volume, so no verdicts or lineage were recorded",
+    "shown": false
+  },
+  "warnings": []
+}

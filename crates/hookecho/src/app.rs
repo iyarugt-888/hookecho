@@ -88,6 +88,7 @@ mod model_groups;
 mod models;
 mod near_storm;
 mod nearby_radars;
+mod open_volume;
 mod output_window;
 mod overlay_poll;
 mod overlay_toggle;
@@ -122,11 +123,11 @@ mod gis_layers;
 pub(crate) use gis_layers::paint_symbol as paint_gis_symbol;
 mod loop_capture;
 use loop_capture::LoopExport;
+mod android_frame;
 mod map_click;
 mod map_volume;
 mod measure;
 pub(crate) mod memory_trim;
-mod android_frame;
 mod pane_3d_overlays;
 mod pane_feeds;
 mod pane_layout;
@@ -1110,23 +1111,6 @@ fn is_embed() -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 fn is_embed() -> bool {
     false
-}
-
-/// The credit line a radar network's licence asks for, or `None` for one that asks for nothing
-/// (NOAA's WSR-88Ds and TDWRs are public domain). One arm per source, added as sources are.
-///
-/// ponytail: a function, not a NOTICE file or a licence registry. Attribution belongs on the map
-/// beside the data it covers; if a distribution ever needs a bundled notice, generate it from here.
-fn data_attribution(site_id: &str) -> Option<&'static str> {
-    match wxdata::sites::network(site_id) {
-        wxdata::sites::Network::Dwd => Some("Radar data © Deutscher Wetterdienst (DL-DE/BY-2.0)"),
-        // ORD publishes every member's data under one licence, and the credit EUMETNET asks for
-        // names the network rather than the twenty national services behind it.
-        wxdata::sites::Network::Opera => {
-            Some("Radar data © EUMETNET OPERA / OpenRadarData (CC BY 4.0)")
-        }
-        _ => None,
-    }
 }
 
 /// How a lightning flash looks at `age_secs`: bright white-hot when it just happened, fading to a
@@ -5644,9 +5628,9 @@ impl HookEchoApp {
             );
         }
 
-        // Radar-data attribution, opposite the basemap credit so neither has to know the other's
-        // width. Only sources whose licence asks for a credit line get an arm.
-        if let Some(credit) = view.site.as_deref().and_then(data_attribution) {
+        // Radar-data credit or a file's source stamp, opposite the basemap credit so neither has
+        // to know the other's width. Only sources whose licence asks for a credit line get an arm.
+        if let Some(credit) = open_volume::pane_credit(view) {
             painter.text(
                 egui::pos2(prect.right() - 6.0, prect.bottom() - 4.0),
                 egui::Align2::RIGHT_BOTTOM,
