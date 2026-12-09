@@ -229,6 +229,7 @@ mod tests {
             min_cc: (debris > 0).then_some(0.6),
             mean_cc: None,
             motion_ms: None,
+            width: None,
         }
     }
 

@@ -67,6 +67,16 @@ pub struct DamageTrack {
     pub storm: Option<chrono::DateTime<chrono::Utc>>,
     /// The path's `globalid`, which its damage points name in `path_guid`.
     pub id: String,
+    /// The survey's own name for it ("Moore EF5"), when it gave one.
+    pub name: Option<String>,
+    /// When it touched down and lifted, as surveyed.
+    pub start: Option<chrono::DateTime<chrono::Utc>>,
+    pub end: Option<chrono::DateTime<chrono::Utc>>,
+    /// Property and crop damage, US dollars, when the survey recorded them (most leave them out).
+    pub property_usd: Option<f64>,
+    pub crop_usd: Option<f64>,
+    /// Whether the survey passed the office's quality control.
+    pub qc: bool,
 }
 
 /// The rating as a 0–5 number, or `None` when the survey didn't rate it. Surveys write the scale
@@ -179,6 +189,12 @@ pub fn parse_tracks(json: &str) -> anyhow::Result<Vec<DamageTrack>> {
                 comments: opt_text(&props, "comments"),
                 storm: stamp(&props, "stormdate"),
                 id: guid(&props, "globalid").unwrap_or_default(),
+                name: opt_text(&props, "event_id"),
+                start: stamp(&props, "starttime"),
+                end: stamp(&props, "endtime"),
+                property_usd: num(&props, "propdamage").filter(|d| *d > 0.0),
+                crop_usd: num(&props, "cropdamage").filter(|d| *d > 0.0),
+                qc: text(&props, "qc").eq_ignore_ascii_case("y"),
             });
         }
     })?;
@@ -569,7 +585,8 @@ mod tests {
         "coordinates":[[-97.6,35.30],[-97.4,35.35],[-97.2,35.38]]},
        "properties":{"objectid":9,"stormdate":1369079760000,"efscale":"EF5","efnum":5,
          "length":13.85,"width":1900,"maxwind":210,"fatalities":24,"injuries":212,"wfo":"OUN",
-         "comments":"null"}}]}"#;
+         "comments":"null","event_id":"Moore EF5","starttime":1369079760000,
+         "endtime":1369082400000,"propdamage":2000000000,"cropdamage":-99.0,"qc":"Y"}}]}"#;
 
     #[tokio::test]
     async fn cached_surveys_are_read_back_without_the_service() {
@@ -636,6 +653,14 @@ mod tests {
         assert_eq!(t[0].path.len(), 3);
         assert_eq!(t[0].length_mi, Some(13.85));
         assert_eq!(t[0].width_yd, Some(1900.0));
+        assert_eq!(t[0].name.as_deref(), Some("Moore EF5"));
+        assert_eq!(
+            t[0].end.zip(t[0].start).map(|(e, s)| (e - s).num_minutes()),
+            Some(44)
+        );
+        assert_eq!(t[0].property_usd, Some(2e9));
+        assert_eq!(t[0].crop_usd, None);
+        assert!(t[0].qc);
         assert_eq!(t[0].fatalities, 24);
         assert_eq!(t[0].comments, None);
     }
@@ -681,6 +706,12 @@ mod tests {
             comments: None,
             storm: chrono::DateTime::from_timestamp(1_369_076_640, 0),
             id: id.into(),
+            name: None,
+            start: None,
+            end: None,
+            property_usd: None,
+            crop_usd: None,
+            qc: false,
         }
     }
 

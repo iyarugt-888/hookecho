@@ -41,7 +41,7 @@ pub(crate) enum SurveyMode {
 enum Reply {
     Events(u64, Result<Vec<SurveyEvent>, String>),
     /// A near-point path's own indicators, for the event at this index.
-    Event(u64, usize, Result<SurveyEvent, String>),
+    Event(u64, usize, Result<Box<SurveyEvent>, String>),
 }
 
 pub(crate) struct Surveys {
@@ -135,7 +135,7 @@ fn facts(e: &SurveyEvent) -> String {
         if let Some(w) = t.width_yd.filter(|w| *w > 0.0) {
             parts.push(format!("{w:.0} yd wide"));
         }
-        if let Some(w) = t.max_wind {
+        if let Some(w) = t.max_wind.filter(|w| *w > 0) {
             parts.push(format!("{w} mph"));
         }
     } else {
@@ -149,6 +149,107 @@ fn facts(e: &SurveyEvent) -> String {
         parts.push(format!("{} indicators", e.points.len()));
     }
     parts.join(" \u{b7} ")
+}
+
+/// "1,900 yd (1.08 mi)": a width as the survey wrote it, and in miles once it is a good part of
+/// one.
+fn width_text(yd: f64) -> String {
+    if yd >= 440.0 {
+        format!("{yd:.0} yd ({:.2} mi)", yd / 1760.0)
+    } else {
+        format!("{yd:.0} yd ({:.0} m)", yd * 0.9144)
+    }
+}
+
+/// "$2.0 billion", "$350k".
+fn dollars(usd: f64) -> String {
+    if usd >= 1e9 {
+        format!("${:.1} billion", usd / 1e9)
+    } else if usd >= 1e6 {
+        format!("${:.1} million", usd / 1e6)
+    } else if usd >= 1e3 {
+        format!("${:.0}k", usd / 1e3)
+    } else {
+        format!("${usd:.0}")
+    }
+}
+
+/// What the survey says about a path beyond its size and strength, worked out where it can be:
+/// when it was down and for how long, how fast it moved, which way, the ground it covered, and
+/// what it cost.
+fn path_facts(e: &SurveyEvent) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    let Some(t) = &e.track else {
+        return out;
+    };
+    let zone = e
+        .bounds()
+        .and_then(|(w, s, east, n)| local_tz((w + east) / 2.0, (s + n) / 2.0));
+    let at = |d: chrono::DateTime<chrono::Utc>| match zone {
+        Some(tz) => d.with_timezone(&tz).format("%-I:%M %p").to_string(),
+        None => d.format("%H:%MZ").to_string(),
+    };
+    let minutes = match (t.start, t.end) {
+        (Some(s), Some(e)) if e > s => Some((e - s).num_seconds() as f64 / 60.0),
+        _ => None,
+    };
+    if let (Some(s), Some(end)) = (t.start, t.end) {
+        out.push((
+            "On the ground",
+            match minutes {
+                Some(m) => format!("{} \u{2013} {} ({m:.0} min)", at(s), at(end)),
+                None => at(s),
+            },
+        ));
+    }
+    let length = t.length_mi.filter(|l| *l > 0.0);
+    if let (Some(l), Some(m)) = (length, minutes.filter(|m| *m >= 1.0)) {
+        out.push(("Forward speed", format!("{:.0} mph", l / (m / 60.0))));
+    }
+    if let (Some(first), Some(last)) = (t.path.first(), t.path.last()) {
+        let (km, bearing) = crate::geo::great_circle(*first, *last);
+        if km > 0.3 {
+            out.push((
+                "Heading",
+                format!("toward the {}", crate::geo::compass(bearing as f32)),
+            ));
+        }
+    }
+    if let (Some(l), Some(w)) = (length, t.width_yd.filter(|w| *w > 0.0)) {
+        // The most it can have covered: its whole length at its widest.
+        out.push((
+            "Damage area (at most)",
+            format!("{:.1} sq mi", l * w / 1760.0),
+        ));
+    }
+    if let Some(d) = t.property_usd {
+        out.push(("Property damage", dollars(d)));
+    }
+    if let Some(d) = t.crop_usd {
+        out.push(("Crop damage", dollars(d)));
+    }
+    out
+}
+
+/// "Residence" for "One- or Two-Family Residence (FR12)": the indicator without its code.
+fn short_indicator(damage: &str) -> String {
+    let name = damage.split(" (").next().unwrap_or(damage).trim();
+    if name.is_empty() {
+        "damage".into()
+    } else {
+        name.to_string()
+    }
+}
+
+/// The kinds of thing damaged, most first.
+fn indicator_kinds(points: &[DamagePoint]) -> Vec<(String, usize)> {
+    let mut counts: std::collections::HashMap<String, usize> = Default::default();
+    for p in points.iter().filter(|p| !p.damage.is_empty()) {
+        *counts.entry(short_indicator(&p.damage)).or_default() += 1;
+    }
+    let mut out: Vec<(String, usize)> = counts.into_iter().collect();
+    out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    out
 }
 
 /// How many indicators carry each rating, EF0 to EF5, then unrated.
@@ -238,7 +339,7 @@ impl HookEchoApp {
             let got = wxdata::dat::fetch_event(&http, track)
                 .await
                 .map_err(|e| format!("{e:#}"));
-            let _ = tx.send(Reply::Event(generation, i, got));
+            let _ = tx.send(Reply::Event(generation, i, got.map(Box::new)));
         });
     }
 
@@ -282,7 +383,7 @@ impl HookEchoApp {
             Reply::Event(g, i, got) if g == s.generation => match got {
                 Ok(event) => {
                     if let Some(slot) = s.events.get_mut(i) {
-                        *slot = event;
+                        *slot = *event;
                     }
                 }
                 Err(e) => s.error = Some(e),
@@ -442,6 +543,9 @@ impl HookEchoApp {
         if let Some(i) = s.selected.filter(|i| *i < s.events.len()) {
             let e = &s.events[i];
             ui.separator();
+            if let Some(name) = e.track.as_ref().and_then(|t| t.name.as_ref()) {
+                ui.label(RichText::new(name.as_str()).strong());
+            }
             ui.label(
                 RichText::new(format!(
                     "{} tornado \u{b7} NWS {} \u{b7} {}",
@@ -462,10 +566,13 @@ impl HookEchoApp {
                         crate::theme::stat_card(ui, "Length", &format!("{l:.1} mi"));
                     }
                     if let Some(w) = t.width_yd.filter(|w| *w > 0.0) {
-                        crate::theme::stat_card(ui, "Width", &format!("{w:.0} yd"));
+                        crate::theme::stat_card(ui, "Max width", &width_text(w));
                     }
-                    if let Some(w) = t.max_wind {
+                    if let Some(w) = t.max_wind.filter(|w| *w > 0) {
                         crate::theme::stat_card(ui, "Peak wind", &format!("{w} mph"));
+                    }
+                    for (label, value) in path_facts(e) {
+                        crate::theme::stat_card(ui, label, &value);
                     }
                     // Only what the path record states: a re-analysed path can carry no
                     // casualties at all (Moore's reads 0 of the 24 killed).
@@ -477,7 +584,33 @@ impl HookEchoApp {
                     }
                 }
                 crate::theme::stat_card(ui, "Indicators", &e.points.len().to_string());
+                if let Some((w, p)) = e
+                    .points
+                    .iter()
+                    .filter_map(|p| p.windspeed.filter(|w| *w > 0).map(|w| (w, p)))
+                    .max_by_key(|(w, _)| *w)
+                {
+                    crate::theme::stat_card(
+                        ui,
+                        "Strongest indicator",
+                        &format!("{w} mph, {}", short_indicator(&p.damage)),
+                    );
+                }
             });
+            let kinds = indicator_kinds(&e.points);
+            if !kinds.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.weak("Damaged:");
+                    for (kind, n) in kinds.iter().take(5) {
+                        ui.label(format!("{kind} \u{d7}{n}"));
+                    }
+                });
+            }
+            if let Some(t) = &e.track {
+                if !t.qc {
+                    ui.weak("This survey has not passed its office's quality control yet.");
+                }
+            }
             if !e.points.is_empty() {
                 let n = ef_counts(&e.points);
                 ui.horizontal_wrapped(|ui| {
@@ -602,6 +735,27 @@ impl HookEchoApp {
             let color = super::ef_color(&rating_text(e));
             if let Some(t) = &e.track {
                 let width = 2.0 + f32::from(e.rating().unwrap_or(0)) * 0.6;
+                // The picked path at its surveyed width, once that is wider than its line: what
+                // the ground under it was, to scale.
+                if let (true, Some(yd), Some(first)) =
+                    (picked, t.width_yd.filter(|w| *w > 0.0), t.path.first())
+                {
+                    let m = yd * 0.9144;
+                    let dlon = m / (111_320.0 * first[1].to_radians().cos().max(0.1));
+                    let px = (to_screen(first[0] + dlon, first[1]).x
+                        - to_screen(first[0], first[1]).x)
+                        .abs();
+                    if px > width + 2.0 {
+                        for run in t.drawable_runs() {
+                            let pts: Vec<egui::Pos2> =
+                                run.iter().map(|p| to_screen(p[0], p[1])).collect();
+                            painter.add(egui::Shape::line(
+                                pts,
+                                egui::Stroke::new(px, color.gamma_multiply(0.3)),
+                            ));
+                        }
+                    }
+                }
                 for run in t.drawable_runs() {
                     let pts: Vec<egui::Pos2> = run.iter().map(|p| to_screen(p[0], p[1])).collect();
                     if picked {
@@ -725,6 +879,56 @@ mod tests {
             storm: None,
             path_id: None,
         }
+    }
+
+    #[test]
+    fn a_surveyed_path_reads_as_its_times_speed_area_and_cost() {
+        let t = chrono::DateTime::from_timestamp(1_369_079_760, 0).unwrap();
+        let track = wxdata::dat::DamageTrack {
+            path: vec![[-97.6, 35.30], [-97.2, 35.38]],
+            efscale: "EF5".into(),
+            length_mi: Some(13.85),
+            width_yd: Some(1900.0),
+            max_wind: Some(210),
+            fatalities: 24,
+            injuries: 212,
+            wfo: "OUN".into(),
+            comments: None,
+            storm: Some(t),
+            id: "x".into(),
+            name: Some("Moore".into()),
+            start: Some(t),
+            end: Some(t + chrono::Duration::minutes(39)),
+            property_usd: Some(2.0e9),
+            crop_usd: None,
+            qc: true,
+        };
+        let mut house = point("EF5");
+        house.damage = "One- or Two-Family Residence (FR12)".into();
+        house.windspeed = Some(200);
+        let mut tree = point("EF1");
+        tree.damage = "Trees - Softwood (TS)".into();
+        let e = SurveyEvent {
+            track: Some(track),
+            points: vec![house.clone(), house, tree],
+        };
+        let facts: std::collections::HashMap<_, _> = path_facts(&e).into_iter().collect();
+        // KTLX is on Central time: 19:56Z is 2:56 PM CDT.
+        assert_eq!(facts["On the ground"], "2:56 PM \u{2013} 3:35 PM (39 min)");
+        assert_eq!(facts["Forward speed"], "21 mph");
+        assert_eq!(facts["Heading"], "toward the ENE");
+        assert_eq!(facts["Damage area (at most)"], "15.0 sq mi");
+        assert_eq!(facts["Property damage"], "$2.0 billion");
+        assert!(!facts.contains_key("Crop damage"));
+        assert_eq!(width_text(1900.0), "1900 yd (1.08 mi)");
+        assert_eq!(width_text(100.0), "100 yd (91 m)");
+        assert_eq!(
+            indicator_kinds(&e.points),
+            vec![
+                ("One- or Two-Family Residence".to_string(), 2),
+                ("Trees - Softwood".to_string(), 1)
+            ]
+        );
     }
 
     #[test]

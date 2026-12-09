@@ -425,6 +425,7 @@ mod tests {
             min_cc: None,
             mean_cc: None,
             motion_ms: None,
+            width: None,
         }
     }
 

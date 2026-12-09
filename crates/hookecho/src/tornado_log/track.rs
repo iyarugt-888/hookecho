@@ -27,6 +27,7 @@ pub fn from_history(
                 vrot_ms: p.vrot_ms,
                 min_cc: p.min_cc,
                 logged_at: p.time,
+                width: p.width,
             })
         })
         .collect();
@@ -47,6 +48,7 @@ pub fn from_history(
         peak_score: entries.iter().map(|e| e.score).fold(0.0, f32::max),
         peak_vrot_ms: fold(|e| e.vrot_ms, f32::max),
         min_cc: fold(|e| e.min_cc, f32::min),
+        width: crate::tornado_log::width::widest(entries.iter().filter_map(|e| e.width)),
         path_km: entries
             .windows(2)
             .map(|w| crate::geo::great_circle([w[0].lon, w[0].lat], [w[1].lon, w[1].lat]).0)
@@ -85,6 +87,9 @@ pub fn geojson(t: &Tornado, pts: &[&Entry]) -> String {
                 "peak_vrot_ms": t.peak_vrot_ms,
                 "min_cc": t.min_cc,
                 "path_km": (t.path_km * 100.0).round() / 100.0,
+                "width_est_low_m": t.width.map(|w| w.low_m.round()),
+                "width_est_high_m": t.width.map(|w| w.high_m.round()),
+                "width_est_basis": t.width.map(|w| w.basis.label()),
                 "verdicts": pts.len(),
             })
             .as_object()
@@ -105,6 +110,8 @@ pub fn geojson(t: &Tornado, pts: &[&Entry]) -> String {
                 "vrot_ms": e.vrot_ms,
                 "min_cc": e.min_cc,
                 "live": e.live(),
+                "width_est_low_m": e.width.map(|w| w.low_m.round()),
+                "width_est_high_m": e.width.map(|w| w.high_m.round()),
             })
             .as_object()
             .cloned()
@@ -137,6 +144,9 @@ pub fn summary(t: &Tornado, pts: &[&Entry], tz: Option<wxdata::tz::Tz>) -> Strin
     }
     if let Some(cc) = t.min_cc {
         facts.push(format!("lowest CC {cc:.2}"));
+    }
+    if let Some(w) = t.width {
+        facts.push(format!("width {} (radar estimate)", w.text(false)));
     }
     out.push_str(&facts.join(", "));
     if let Some(e) = pts.last() {
@@ -201,6 +211,9 @@ pub fn kml(t: &Tornado, pts: &[&Entry]) -> String {
         if let Some(cc) = t.min_cc {
             about.push_str(&format!(", lowest CC {cc:.2}"));
         }
+        if let Some(w) = t.width {
+            about.push_str(&format!(", width {} (radar estimate)", w.text(false)));
+        }
         out.push_str(&format!(
             "<Placemark><name>{}</name><description>{}</description>\
              <styleUrl>#{}</styleUrl><LineString><tessellate>1</tessellate>\
@@ -255,6 +268,7 @@ mod tests {
             vrot_ms: Some(40.0),
             min_cc: Some(0.4),
             logged_at: time,
+            width: None,
         }
     }
 

@@ -112,6 +112,9 @@ pub struct Point {
     pub mean_cc: Option<f32>,
     /// Motion, m/s east and north, from the tracker; `None` in a track's first scan.
     pub motion_ms: Option<(f32, f32)>,
+    /// How wide it may be, estimated from its debris or rotation footprint
+    /// ([`crate::tornado_log::width`]).
+    pub width: Option<crate::tornado_log::width::WidthEstimate>,
 }
 
 impl Point {
@@ -186,6 +189,8 @@ pub struct Stats {
     /// Minutes spent at each verdict (`None`: followed without one), each scan counting from
     /// halfway to the one before to halfway to the one after. Strongest first; only those seen.
     pub tier_minutes: Vec<(Option<Tier>, f64)>,
+    /// The widest it was estimated to be in a scan with a verdict, and when.
+    pub widest: Option<(crate::tornado_log::width::WidthEstimate, DateTime<Utc>)>,
 }
 
 /// See [`Stats::tier_minutes`]. A lone scan counts as one typical volume (5 minutes).
@@ -298,6 +303,10 @@ impl Track {
             rooted_scans: p.iter().filter(|p| p.rooted).count(),
             max_tilts: p.iter().map(|p| p.tilts).max().unwrap_or(0),
             tier_minutes: tier_minutes(p),
+            widest: verdicts
+                .iter()
+                .filter_map(|p| p.width.map(|w| (w, p.time)))
+                .max_by(|a, b| a.0.mid_m().total_cmp(&b.0.mid_m())),
         }
     }
 
@@ -310,13 +319,14 @@ impl Track {
     pub fn csv(&self) -> String {
         let mut out = String::from(
             "tornado_id,time_utc,volume,lon,lat,tier,score,max_shear_s1,low_shear_s1,vrot_ms,\
-             depth_km,tilts,rooted,debris,min_cc,mean_cc,motion_heading_deg,motion_ms\n",
+             depth_km,tilts,rooted,debris,min_cc,mean_cc,motion_heading_deg,motion_ms,\
+             width_est_low_m,width_est_high_m,width_est_basis\n",
         );
         let opt = |v: Option<f32>, d: usize| v.map_or(String::new(), |v| format!("{v:.d$}"));
         for p in &self.points {
             let (heading, speed) = p.heading_speed().unzip();
             out.push_str(&format!(
-                "{},{},{},{:.4},{:.4},{},{:.3},{:.4},{},{},{:.2},{},{},{},{},{},{},{}\n",
+                "{},{},{},{:.4},{:.4},{},{:.3},{:.4},{},{},{:.2},{},{},{},{},{},{},{},{},{},{}\n",
                 self.id,
                 p.time.to_rfc3339(),
                 p.volume,
@@ -335,6 +345,9 @@ impl Track {
                 opt(p.mean_cc, 3),
                 opt(heading, 0),
                 opt(speed, 1),
+                opt(p.width.map(|w| w.low_m), 0),
+                opt(p.width.map(|w| w.high_m), 0),
+                p.width.map_or("", |w| w.basis.label()),
             ));
         }
         out
@@ -417,6 +430,7 @@ pub fn build(
                     min_cc: a.debris.iter().map(|(h, _, _)| h.min_cc).reduce(f32::min),
                     mean_cc: a.debris.first().map(|(h, _, _)| h.mean_cc),
                     motion_ms: None,
+                    width: crate::tornado_log::width::of_analysed(a),
                 };
                 (c.sense, point)
             })
@@ -704,6 +718,7 @@ pub(crate) mod tests {
             min_cc: (tier == Some(Tier::Debris)).then_some(0.7),
             mean_cc: (tier == Some(Tier::Debris)).then_some(0.8),
             motion_ms: Some((10.0, 10.0)),
+            width: None,
         }
     }
 
@@ -856,6 +871,46 @@ pub(crate) mod tests {
     /// tornado, many scans, the same ID throughout. `HOOKECHO_MOORE_DIR` names a directory of the
     /// archive's KTLX20130520_19xx/20xx volumes.
     #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "a directory of archived KTLX volumes (HOOKECHO_MOORE_DIR)"]
+    fn moore_is_estimated_about_as_wide_as_it_was_surveyed() {
+        let read = moore_evidence();
+        let got: Vec<&ScanEvidence> = read.iter().collect();
+        let tracks = build(&got, |_, _, _| Confirmation::default(), None);
+        let moore = tracks
+            .iter()
+            .filter(|t| {
+                t.points.iter().any(|p| {
+                    crate::geo::great_circle([p.lon, p.lat], [-97.49, 35.33]).0 < 5.0
+                        && p.tier.is_some()
+                })
+            })
+            .max_by_key(|t| t.points.len())
+            .expect("Moore is tracked");
+        for p in &moore.points {
+            println!(
+                "{} {:?} {:?}",
+                p.time.format("%H%M"),
+                p.tier,
+                p.width
+                    .map(|w| (w.low_m as i32, w.high_m as i32, w.basis, w.resolved))
+            );
+        }
+        let w = crate::tornado_log::width::widest(
+            moore
+                .points
+                .iter()
+                .filter(|p| p.tier.is_some())
+                .filter_map(|p| p.width),
+        )
+        .expect("a width");
+        // Surveyed at 1.3 mi (2.1 km) at its widest.
+        assert!(
+            w.low_m < 1500.0 && (2100.0..3500.0).contains(&w.high_m),
+            "{w:?}"
+        );
+    }
+
     #[test]
     #[ignore = "a directory of archived KTLX volumes (HOOKECHO_MOORE_DIR)"]
     fn moore_keeps_one_id_through_its_scans_as_they_arrive() {

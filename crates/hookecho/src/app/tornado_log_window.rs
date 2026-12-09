@@ -378,7 +378,21 @@ fn entry_of(
     volume: &str,
     time: DateTime<Utc>,
     id: &wxdata::tornado_id::TornadoId,
+    analysed: &[wxdata::llsd_analyst::Analysed],
 ) -> Entry {
+    // The analysed circulation under the verdict: the column it was made from.
+    let width = analysed
+        .iter()
+        .map(|a| {
+            let c = &a.tracked.column;
+            (
+                crate::geo::great_circle([c.lon, c.lat], [id.lon, id.lat]).0,
+                a,
+            )
+        })
+        .filter(|(km, _)| *km <= 3.0)
+        .min_by(|x, y| x.0.total_cmp(&y.0))
+        .and_then(|(_, a)| tlog::width::of_analysed(a));
     Entry {
         site: site.to_owned(),
         volume: volume.to_owned(),
@@ -390,6 +404,7 @@ fn entry_of(
         vrot_ms: id.vrot_ms,
         min_cc: id.min_cc,
         logged_at: Utc::now(),
+        width,
     }
 }
 
@@ -435,10 +450,16 @@ impl HookEchoApp {
             return;
         }
         tl.last_seen = Some((lineage.volume.clone(), sig));
+        // The fused pipeline's analysis of this same volume, for each verdict's width.
+        let analysed: &[wxdata::llsd_analyst::Analysed] = match &self.llsd_cache {
+            Some((key, a, _)) if key.1 == lineage.volume => a,
+            _ => &[],
+        };
         let entries = circs
             .iter()
-            .map(|c| entry_of(site, &lineage.volume, time, &c.id))
+            .map(|c| entry_of(site, &lineage.volume, time, &c.id, analysed))
             .collect();
+        let tl = &mut self.tornado_log;
         tl.log().record(site, &lineage.volume, entries);
     }
 
@@ -465,6 +486,7 @@ impl HookEchoApp {
                         vrot_ms: p.vrot_ms,
                         min_cc: p.min_cc,
                         logged_at: now,
+                        width: p.width,
                     });
             }
         }
@@ -1249,6 +1271,17 @@ fn tornado_detail(
             format!("{live} of {} logged live", pts.len())
         });
     });
+    if let Some(w) = t.width {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("Width {}", w.text(view.metric)));
+            ui.weak(format!("radar estimate, from its {}", w.basis.label()))
+                .on_hover_text(
+                    "The widest it may have been, estimated from the size of its debris signature \
+                     (or its rotation, where it had none). Not a surveyed damage path; \"under\" \
+                     means the beam was too wide to see more.",
+                );
+        });
+    }
     let peak = pts
         .iter()
         .max_by(|a, b| a.tier.cmp(&b.tier).then(a.score.total_cmp(&b.score)))
@@ -1407,6 +1440,7 @@ fn track_of(pts: &[&Entry]) -> crate::tornado_history::Track {
                 min_cc: e.min_cc,
                 mean_cc: None,
                 motion_ms: None,
+                width: e.width,
             })
             .collect(),
     }
@@ -2332,6 +2366,7 @@ pub(crate) mod tests {
                 vrot_ms: Some(20.0 + 30.0 * score),
                 min_cc: (tier >= Tier::Debris).then_some(0.55),
                 logged_at: time + chrono::Duration::minutes(2),
+                width: None,
             });
             log.record(site, &volume, entries);
         };
@@ -2401,12 +2436,12 @@ pub(crate) mod tests {
         let fused = lineage(Pipeline::Fused, None);
         let (site, time) = loggable(&fused).unwrap();
         assert_eq!(site, "KTLX");
-        let e = entry_of(site, "KTLX20130520_200000", time, &circ.id);
+        let e = entry_of(site, "KTLX20130520_200000", time, &circ.id, &[]);
         assert!(tl.log().record(site, &e.volume.clone(), vec![e]));
         // Read back from an archive years later, not live.
         assert!(!tl.log().entries[0].live());
         // A light frame's same verdicts again change nothing.
-        let e = entry_of(site, "KTLX20130520_200000", time, &circ.id);
+        let e = entry_of(site, "KTLX20130520_200000", time, &circ.id, &[]);
         assert!(!tl.log().record(site, &e.volume.clone(), vec![e]));
     }
 

@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use wxdata::tornado_id::Tier;
 
 pub mod track;
+pub mod width;
 
 /// Most verdicts kept: months of an active spring at a few radars.
 pub const MAX_ENTRIES: usize = 20_000;
@@ -46,6 +47,9 @@ pub struct Entry {
     pub min_cc: Option<f32>,
     /// When it was logged: during the scan (live) or later (reading an archive).
     pub logged_at: DateTime<Utc>,
+    /// How wide it may be, estimated from the radar ([`width`]); older entries have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<width::WidthEstimate>,
 }
 
 mod tier_name {
@@ -207,6 +211,8 @@ pub struct Tornado {
     pub min_cc: Option<f32>,
     /// Along its verdicts, km.
     pub path_km: f64,
+    /// The widest it was estimated to be from the radar ([`width`]).
+    pub width: Option<width::WidthEstimate>,
 }
 
 /// Group `entries` (time-ordered) into tornadoes, per radar. Newest-ending first.
@@ -253,6 +259,7 @@ pub fn tornadoes(entries: &[&Entry]) -> Vec<Tornado> {
                     (Some(a), Some(b)) => Some(a.min(b)),
                     (a, b) => a.or(b),
                 };
+                t.width = width::widest(t.width.into_iter().chain(e.width));
             }
             None => open.push(Tornado {
                 site: e.site.clone(),
@@ -264,6 +271,7 @@ pub fn tornadoes(entries: &[&Entry]) -> Vec<Tornado> {
                 peak_vrot_ms: e.vrot_ms,
                 min_cc: e.min_cc,
                 path_km: 0.0,
+                width: e.width,
             }),
         }
     }
@@ -295,11 +303,13 @@ pub fn by_start_hour(tornadoes: &[Tornado]) -> [[usize; 4]; 24] {
 
 /// The verdicts as CSV.
 pub fn csv(entries: &[&Entry]) -> String {
-    let mut out =
-        String::from("time_utc,site,volume,tier,score,lon,lat,vrot_ms,min_cc,logged_at_utc\n");
+    let mut out = String::from(
+        "time_utc,site,volume,tier,score,lon,lat,vrot_ms,min_cc,logged_at_utc,\
+         width_est_low_m,width_est_high_m,width_est_basis\n",
+    );
     for e in entries {
         out.push_str(&format!(
-            "{},{},{},{},{:.3},{:.4},{:.4},{},{},{}\n",
+            "{},{},{},{},{:.3},{:.4},{:.4},{},{},{},{},{},{}\n",
             e.time.to_rfc3339(),
             e.site,
             e.volume,
@@ -310,6 +320,10 @@ pub fn csv(entries: &[&Entry]) -> String {
             e.vrot_ms.map_or(String::new(), |v| format!("{v:.1}")),
             e.min_cc.map_or(String::new(), |v| format!("{v:.3}")),
             e.logged_at.to_rfc3339(),
+            e.width.map_or(String::new(), |w| format!("{:.0}", w.low_m)),
+            e.width
+                .map_or(String::new(), |w| format!("{:.0}", w.high_m)),
+            e.width.map_or("", |w| w.basis.label()),
         ));
     }
     out
@@ -337,6 +351,7 @@ mod tests {
             vrot_ms: Some(30.0 + mins as f32),
             min_cc: None,
             logged_at: time,
+            width: None,
         }
     }
 

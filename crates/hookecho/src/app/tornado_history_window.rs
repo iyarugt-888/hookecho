@@ -65,16 +65,18 @@ pub(crate) enum Metric {
     Depth,
     Debris,
     Speed,
+    Width,
 }
 
 impl Metric {
-    const ALL: [Metric; 6] = [
+    const ALL: [Metric; 7] = [
         Metric::Score,
         Metric::Shear,
         Metric::Vrot,
         Metric::Depth,
         Metric::Debris,
         Metric::Speed,
+        Metric::Width,
     ];
     fn label(self) -> &'static str {
         match self {
@@ -84,6 +86,7 @@ impl Metric {
             Metric::Depth => "Rotation depth",
             Metric::Debris => "Debris (mean CC)",
             Metric::Speed => "Forward speed",
+            Metric::Width => "Width (radar estimate)",
         }
     }
     fn short(self) -> &'static str {
@@ -94,6 +97,7 @@ impl Metric {
             Metric::Depth => "Depth",
             Metric::Debris => "Debris mean CC",
             Metric::Speed => "Speed",
+            Metric::Width => "Width (est.)",
         }
     }
     /// The value at a point in display units, and how it is written.
@@ -107,6 +111,14 @@ impl Metric {
             Metric::Speed => p
                 .heading_speed()
                 .map(|(_, s)| if metric_units { s * 3.6 } else { s * KT }),
+            Metric::Width => p.width.map(|w| {
+                let m = w.mid_m();
+                if metric_units {
+                    m
+                } else {
+                    m * 1.093_613
+                }
+            }),
         }
     }
     fn unit(self, metric_units: bool) -> &'static str {
@@ -129,13 +141,20 @@ impl Metric {
                     "kt"
                 }
             }
+            Metric::Width => {
+                if metric_units {
+                    "m (est.)"
+                } else {
+                    "yd (est.)"
+                }
+            }
         }
     }
     fn decimals(self) -> usize {
         match self {
             Metric::Score | Metric::Debris => 2,
             Metric::Shear | Metric::Depth => 1,
-            Metric::Vrot | Metric::Speed => 0,
+            Metric::Vrot | Metric::Speed | Metric::Width => 0,
         }
     }
     /// Fixed y ranges where the scale means something; `None` fits the data.
@@ -152,7 +171,7 @@ impl Metric {
         match self {
             Metric::Score | Metric::Shear | Metric::Vrot | Metric::Depth => Some(true),
             Metric::Debris => Some(false),
-            Metric::Speed => None,
+            Metric::Speed | Metric::Width => None,
         }
     }
     /// Reference lines drawn across the chart.
@@ -1342,6 +1361,18 @@ fn stat_cards(
             crate::geo::fmt_distance(s.path_km, view.metric_units, 1),
             "Along its detections, scan to scan",
         ),
+        Card {
+            jump: s.widest.map(|(_, t)| t),
+            ..card(
+                "Width (radar estimate)",
+                s.widest.map_or("\u{2014}".into(), |(w, _)| {
+                    format!("{}, from its {}", w.text(view.metric_units), w.basis.label())
+                }),
+                "The widest it may have been in a scan with a verdict: an estimate from the size of \
+                 its debris signature, or of its rotation where it had none, not a measured damage \
+                 path. \"Under\" means the beam was too wide to see more. Click to go there.",
+            )
+        },
         card(
             "Mean motion",
             s.mean_motion.map_or("\u{2014}".into(), |(h, v)| {
