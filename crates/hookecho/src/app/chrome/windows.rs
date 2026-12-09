@@ -153,11 +153,17 @@ impl HookEchoApp {
         };
         let mut open = true;
         let mut dismiss = false;
-        egui::Window::new("HookEcho closed unexpectedly last time")
-            .open(&mut open)
-            .collapsible(false)
-            .default_size([560.0, 320.0])
-            .show(ctx, |ui| {
+        if let Some(window) = self.drawer.page_sized(
+            ctx,
+            "HookEcho closed unexpectedly last time",
+            &mut open,
+            false,
+            560.0,
+            egui::Window::new("HookEcho closed unexpectedly last time")
+                .collapsible(false)
+                .default_size([560.0, 320.0]),
+        ) {
+            window.show(ctx, |ui| {
                 ui.label("Here is what it left behind. Nothing in it identifies you.");
                 ui.add_space(4.0);
                 egui::ScrollArea::vertical()
@@ -183,6 +189,7 @@ impl HookEchoApp {
                     );
                 });
             });
+        }
         if dismiss || !open {
             #[cfg(not(target_arch = "wasm32"))]
             crate::crash::dismiss();
@@ -197,13 +204,18 @@ impl HookEchoApp {
                 Some(z) => {
                     let mut open = true;
                     let mut remove = false;
-                    self.popovers
-                        .card(ctx, "zone", egui::Window::new("Watch zone"))
-                        .open(&mut open)
-                        .resizable(false)
-                        .vscroll(false)
-                        .default_width(240.0)
-                        .show(ctx, |ui| {
+                    if let Some(window) = self.drawer.page_sized(
+                        ctx,
+                        "Watch zone",
+                        &mut open,
+                        false,
+                        300.0,
+                        egui::Window::new("Watch zone")
+                            .resizable(false)
+                            .vscroll(false)
+                            .default_width(240.0),
+                    ) {
+                        window.show(ctx, |ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut z.name)
                                     .hint_text("Name")
@@ -214,6 +226,7 @@ impl HookEchoApp {
                             // faster than any handle-dragging UI would be to build.
                             remove = ui.button("✖ Remove").clicked();
                         });
+                    }
                     if remove {
                         self.settings.alert_polygons.remove(i);
                         self.zone_popup = None;

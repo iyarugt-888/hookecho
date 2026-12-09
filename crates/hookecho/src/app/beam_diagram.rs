@@ -249,15 +249,21 @@ impl HookEchoApp {
             });
         let mut open = true;
         let d = &mut self.beam_diagram;
-        egui::Window::new("Beam diagram")
-            .open(&mut open)
-            .default_width(460.0)
-            .show(ctx, |ui| match (site, elevations) {
+        if let Some(window) = self.drawer.page_sized(
+            ctx,
+            "Beam diagram",
+            &mut open,
+            false,
+            460.0,
+            egui::Window::new("Beam diagram").default_width(460.0),
+        ) {
+            window.show(ctx, |ui| match (site, elevations) {
                 (Some(site), Some(elevations)) => diagram_ui(ui, d, site, &elevations, hovered),
                 _ => {
                     ui.weak("Pick a radar and load a scan to see its beams.");
                 }
             });
+        }
         self.beam_diagram.open = open;
     }
 }

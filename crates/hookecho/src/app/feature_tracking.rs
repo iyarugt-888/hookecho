@@ -263,12 +263,18 @@ impl HookEchoApp {
         let mut open = true;
         let mut clear = false;
         let unit = t.kind.unit();
-        egui::Window::new(format!("Following a {}", t.title()))
-            .id(egui::Id::new("feature_track"))
-            .open(&mut open)
-            .default_width(340.0)
-            .resizable(false)
-            .show(ctx, |ui| {
+        if let Some(window) = self.drawer.page_sized(
+            ctx,
+            &format!("Following a {}", t.title()),
+            &mut open,
+            false,
+            340.0,
+            egui::Window::new(format!("Following a {}", t.title()))
+                .id(egui::Id::new("feature_track"))
+                .default_width(340.0)
+                .resizable(false),
+        ) {
+            window.show(ctx, |ui| {
                 ui.weak(format!(
                     "{} · picked at {}",
                     t.site,
@@ -361,6 +367,7 @@ impl HookEchoApp {
                      tornado probability.",
                 );
             });
+        }
         if clear || !open {
             self.feature_tracking.track = None;
         }

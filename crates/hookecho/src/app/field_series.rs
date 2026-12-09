@@ -139,11 +139,17 @@ impl HookEchoApp {
         let tz = self.active_tz();
         let s = &mut self.field_series;
         let mut open = true;
-        egui::Window::new("Model field at a point")
-            .id(egui::Id::new("field_series"))
-            .open(&mut open)
-            .default_width(360.0)
-            .show(ctx, |ui| {
+        if let Some(window) = self.drawer.page_sized(
+            ctx,
+            "Model field at a point",
+            &mut open,
+            false,
+            360.0,
+            egui::Window::new("Model field at a point")
+                .id(egui::Id::new("field_series"))
+                .default_width(360.0),
+        ) {
+            window.show(ctx, |ui| {
                 ui.strong(&s.title);
                 ui.weak(format!(
                     "{:.3}, {:.3}{}{}",
@@ -185,6 +191,7 @@ impl HookEchoApp {
                     }
                 }
             });
+        }
         if !open {
             self.field_series.open = false;
         }

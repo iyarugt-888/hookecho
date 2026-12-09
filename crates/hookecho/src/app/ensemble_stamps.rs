@@ -63,10 +63,15 @@ impl HookEchoApp {
         let shown = self.ensemble.member;
         let showing_mean =
             shown.is_none() && self.ensemble.kind == crate::ensemble_layer::StatKind::Mean;
-        egui::Window::new("Ensemble members")
-            .open(&mut open)
-            .default_width(4.0 * (STAMP_W as f32 + 10.0))
-            .show(ctx, |ui| {
+        if let Some(window) = self.drawer.page_sized(
+            ctx,
+            "Ensemble members",
+            &mut open,
+            false,
+            4.0 * (STAMP_W as f32 + 10.0),
+            egui::Window::new("Ensemble members").default_width(4.0 * (STAMP_W as f32 + 10.0)),
+        ) {
+            window.show(ctx, |ui| {
                 let Some(run) = &self.ensemble_run else {
                     ui.weak(self.ensemble_status_line());
                     return;
@@ -104,6 +109,7 @@ impl HookEchoApp {
                     });
                 });
             });
+        }
         self.ensemble_stamps.open = open;
         if let Some(choice) = pick {
             self.ensemble.member = choice;

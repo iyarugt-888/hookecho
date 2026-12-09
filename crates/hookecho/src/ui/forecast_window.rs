@@ -101,18 +101,22 @@ pub fn show(
     tz: Option<wxdata::tz::Tz>,
     minute: Option<&[Option<f32>]>,
     now: Option<(&str, &wxdata::obs::Observation)>,
-    popovers: &mut crate::ui::popover::Popovers,
+    drawer: &mut crate::ui::drawer::Drawer,
     models: &mut dyn FnMut(&mut egui::Ui),
     plume_ui: &mut PlumeUi,
     plume_state: &PlumeState,
 ) -> ForecastResult {
     let mut open = true;
     let mut plume_changed = false;
-    popovers
-        .card(ctx, "forecast", egui::Window::new("Forecast"))
-        .open(&mut open)
-        .default_size([460.0, 520.0])
-        .show(ctx, |ui| {
+    if let Some(window) = drawer.page_sized(
+        ctx,
+        "Forecast",
+        &mut open,
+        false,
+        460.0,
+        egui::Window::new("Forecast").default_size([460.0, 520.0]),
+    ) {
+        window.show(ctx, |ui| {
             // The window is a fixed default size but the content is not — the daily list, and
             // now the model-forecast section below it, both vary with what came back. An outer
             // scroll area means a tall render never clips instead of the window having to grow
@@ -154,6 +158,7 @@ pub fn show(
                 plume_changed = plume_section(ui, plume_ui, plume_state, tz);
             });
         });
+    }
     ForecastResult {
         open,
         plume_changed,

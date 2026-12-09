@@ -36,6 +36,7 @@ mod sources;
 mod storm_associations;
 mod storms;
 pub(crate) use storms::Resolved;
+mod page;
 mod timeline;
 mod tornado;
 mod view3d;
@@ -187,10 +188,13 @@ pub(crate) enum DockWin {
     TornadoHistory,
     /// The Tornado ID log: every fused verdict logged, kept across sessions.
     TornadoLog,
+    /// The tool page on top (Warning verification, Location markers, the surveys...): every
+    /// window that opens as a page, docked, tabbed and floated like the rest.
+    Page,
 }
 
 impl DockWin {
-    pub(crate) const ALL: [DockWin; 16] = [
+    pub(crate) const ALL: [DockWin; 17] = [
         DockWin::Layers,
         DockWin::Inspector,
         DockWin::View3d,
@@ -202,6 +206,7 @@ impl DockWin {
         DockWin::Gauges,
         DockWin::TornadoHistory,
         DockWin::TornadoLog,
+        DockWin::Page,
         DockWin::Alerts,
         DockWin::Sources,
         DockWin::Log,
@@ -229,6 +234,7 @@ impl DockWin {
             DockWin::Gauges => (ph::DROP, "Gauges"),
             DockWin::TornadoHistory => (ph::CHART_LINE, "Tornado history"),
             DockWin::TornadoLog => (ph::LIST_BULLETS, "Tornado log"),
+            DockWin::Page => (ph::WRENCH, page::tab_title()),
         };
         ws::HeaderTab {
             glyph,
@@ -256,6 +262,7 @@ impl DockWin {
             DockWin::Gauges => "Gauges",
             DockWin::TornadoHistory => "TornadoHistory",
             DockWin::TornadoLog => "TornadoLog",
+            DockWin::Page => "Page",
         }
     }
 
@@ -282,6 +289,7 @@ impl DockWin {
             DockWin::Gauges => gauges::GAUGES_W,
             DockWin::TornadoHistory => tornado::HISTORY_W,
             DockWin::TornadoLog => tornado::LOG_W,
+            DockWin::Page => page::PAGE_W,
         }
     }
 }
@@ -370,7 +378,8 @@ pub(crate) enum Sheet {
 }
 
 /// The windows a phone's bottom sheet lists, in its tab order: the everyday ones first.
-pub(crate) const PHONE_ORDER: [DockWin; 16] = [
+pub(crate) const PHONE_ORDER: [DockWin; 17] = [
+    DockWin::Page,
     DockWin::Inspector,
     DockWin::Layers,
     DockWin::Storms,
@@ -436,6 +445,9 @@ pub(crate) struct DockState {
     pub gauges: WindowChrome,
     pub tornado_history: WindowChrome,
     pub tornado_log: WindowChrome,
+    pub page: WindowChrome,
+    /// The tool page on top of the drawer's stack, as of last frame: the Page window shows it.
+    pub page_top: Option<String>,
     /// Whether the 3D volume is open (`show_3d`). Set each frame.
     pub volume_available: bool,
     /// The Storms table's sort column and direction.
@@ -542,6 +554,8 @@ impl Default for DockState {
             gauges: WindowChrome::at(false, Place::Right),
             tornado_history: WindowChrome::at(false, Place::Right),
             tornado_log: WindowChrome::at(false, Place::Right),
+            page: WindowChrome::at(false, Place::Right),
+            page_top: None,
             volume_available: false,
             storm_sort: Default::default(),
             storm_desc: true,
@@ -616,6 +630,7 @@ impl DockState {
             gauges: WindowChrome::at(false, Place::Right),
             tornado_history: WindowChrome::at(false, Place::Right),
             tornado_log: WindowChrome::at(false, Place::Right),
+            page: WindowChrome::at(false, Place::Right),
             timeline_open: true,
             footer_open: false,
         }
@@ -651,6 +666,7 @@ impl DockState {
             gauges: self.gauges,
             tornado_history: self.tornado_history,
             tornado_log: self.tornado_log,
+            page: self.page,
             timeline_open: self.timeline_open,
             footer_open: self.footer_open,
         }
@@ -678,6 +694,7 @@ impl DockState {
         self.gauges = w.gauges;
         self.tornado_history = w.tornado_history;
         self.tornado_log = w.tornado_log;
+        self.page = w.page;
         self.timeline_open = w.timeline_open;
         self.footer_open = w.footer_open;
     }
@@ -700,6 +717,7 @@ impl DockState {
             DockWin::Gauges => &self.gauges,
             DockWin::TornadoHistory => &self.tornado_history,
             DockWin::TornadoLog => &self.tornado_log,
+            DockWin::Page => &self.page,
         }
     }
 
@@ -721,6 +739,7 @@ impl DockState {
             DockWin::Gauges => &mut self.gauges,
             DockWin::TornadoHistory => &mut self.tornado_history,
             DockWin::TornadoLog => &mut self.tornado_log,
+            DockWin::Page => &mut self.page,
         }
     }
 
@@ -735,6 +754,7 @@ impl DockState {
                 DockWin::Cell => self.cell_available,
                 DockWin::Region => self.region_available,
                 DockWin::Volume => self.volume_available,
+                DockWin::Page => self.page_top.is_some(),
                 _ => true,
             }
     }
@@ -1438,6 +1458,7 @@ impl HookEchoApp {
         self.dock.phone = false;
         ws::set_touch(ctx, false);
         self.dock_sync_arrangement();
+        self.dock_page_frame(ctx);
         self.dock_sync_bulletin();
         if !self.ribbon_collapsed {
             self.dock_app_bar(root, ctx);
@@ -1659,6 +1680,7 @@ impl HookEchoApp {
             DockWin::Gauges => self.dock_gauges(host, ctx),
             DockWin::TornadoHistory => self.dock_tornado_history(host, ctx),
             DockWin::TornadoLog => self.dock_tornado_log(host, ctx),
+            DockWin::Page => self.dock_page(host, ctx),
         }
     }
 
@@ -2058,6 +2080,7 @@ mod tests {
             gauges: WindowChrome::at(true, Place::Left),
             tornado_history: WindowChrome::at(true, Place::Bottom),
             tornado_log: WindowChrome::at(true, Place::Float),
+            page: WindowChrome::at(false, Place::Right),
             timeline_open: false,
             footer_open: false,
         };

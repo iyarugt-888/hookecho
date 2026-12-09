@@ -381,10 +381,19 @@ impl HookEchoApp {
         };
         let (done, total) = (le.frames.len(), le.total);
         let mut choice = None;
-        egui::Window::new("Loop export paused")
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
+        // Closing the page decides nothing: it is back while the export waits.
+        let mut open = true;
+        if let Some(window) = self.drawer.page_sized(
+            ctx,
+            "Loop export paused",
+            &mut open,
+            false,
+            380.0,
+            egui::Window::new("Loop export paused")
+                .collapsible(false)
+                .resizable(false),
+        ) {
+            window.show(ctx, |ui| {
                 ui.label(format!(
                     "Frame {} of {total} ({waiting}) did not load in {} s. {done} frame{} \
                      captured so far; a partial manifest is saved beside the file.",
@@ -420,6 +429,7 @@ impl HookEchoApp {
                     }
                 });
             });
+        }
         if let Some(c) = choice {
             self.resolve_pause(c);
         }

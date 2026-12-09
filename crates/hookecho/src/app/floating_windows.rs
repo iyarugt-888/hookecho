@@ -288,7 +288,7 @@ impl HookEchoApp {
             let (rt, http) = (self.spawner.clone(), self.http.clone());
             self.stations.pair_cameras(&rt, &http, ctx);
             let tz = self.active_tz();
-            if self.stations.show_cards(ctx, tz) {
+            if self.stations.show_cards(ctx, tz, &mut self.drawer) {
                 ctx.request_repaint_after(std::time::Duration::from_millis(33));
             }
         }
@@ -296,7 +296,7 @@ impl HookEchoApp {
         {
             let (rt, http) = (self.spawner.clone(), self.http.clone());
             let tz = self.active_tz();
-            for action in self.gauge_cards.show(ctx, tz, &rt, &http) {
+            for action in self.gauge_cards.show(ctx, tz, &rt, &http, &mut self.drawer) {
                 self.gauge_card_action(action, ctx);
             }
             // A stage a card put on the map: move the map to its flooding when it lands.
@@ -585,7 +585,7 @@ impl HookEchoApp {
                 tz,
                 minute.as_deref(),
                 now,
-                &mut self.popovers,
+                &mut self.drawer,
                 &mut |ui: &mut egui::Ui| point_models.section(ui, at, tz, temp_unit),
                 &mut self.plume_ui,
                 &self.plume_state,
@@ -703,7 +703,7 @@ impl HookEchoApp {
                 .detail_impact
                 .as_ref()
                 .and_then(|k| self.impacts.by_id.get(k));
-            if !ui::detail_window::show(ctx, detail, tex, &mut self.popovers, impact) {
+            if !ui::detail_window::show(ctx, detail, tex, &mut self.drawer, impact) {
                 self.detail = None;
                 self.detail_impact = None;
             }
@@ -881,7 +881,7 @@ impl HookEchoApp {
                 popup,
                 tz,
                 &self.settings.udp_products,
-                &mut self.popovers,
+                &mut self.drawer,
             );
             if !open {
                 self.gate_popup = None;
@@ -896,12 +896,8 @@ impl HookEchoApp {
         self.field_series_window(ctx);
         if let Some(popup) = &self.suitability_popup {
             let current_site = self.views[self.active].site.clone();
-            let (keep_open, switch_to, compare_with) = ui::suitability_popup::show(
-                ctx,
-                popup,
-                current_site.as_deref(),
-                &mut self.popovers,
-            );
+            let (keep_open, switch_to, compare_with) =
+                ui::suitability_popup::show(ctx, popup, current_site.as_deref(), &mut self.drawer);
             if let Some(id) = switch_to {
                 self.apply_palette(PaletteAction::SetSite(encode_site_id(id)), ctx);
             }
@@ -923,7 +919,7 @@ impl HookEchoApp {
                 // The list shrank under us (the manager window deleted a row this frame).
                 None => self.marker_popup = None,
                 Some(m) => {
-                    let r = ui::marker_popup::show(ctx, m, &mut self.popovers);
+                    let r = ui::marker_popup::show(ctx, m, &mut self.drawer);
                     let watch = r
                         .watch
                         .then(|| (m.name.clone(), m.video_url.trim().to_string()));

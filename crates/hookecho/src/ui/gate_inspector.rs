@@ -84,7 +84,7 @@ pub fn show(
     popup: &GateInspectorPopup,
     tz: Option<wxdata::tz::Tz>,
     udp_products: &[wxdata::udp::ProductDef],
-    popovers: &mut crate::ui::popover::Popovers,
+    drawer: &mut crate::ui::drawer::Drawer,
 ) -> (bool, Option<wxdata::feature_track::FeatureKind>) {
     let mut open = true;
     let mut follow = None;
@@ -126,25 +126,27 @@ pub fn show(
         ],
         _ => &[],
     };
-    popovers
-        .card(
-            ctx,
-            "gate_inspector",
-            egui::Window::new("Gate inspector").id(egui::Id::new("gate_inspector")),
-        )
-        .open(&mut open)
-        .default_width((ctx.content_rect().width() - 48.0).clamp(320.0, 560.0))
-        .max_height((ctx.content_rect().height() - 160.0).max(260.0))
-        .vscroll(true)
-        .resizable(false)
-        .collapsible(false)
-        .frame(
-            egui::Frame::window(&ctx.style_of(ctx.theme()))
-                .fill(egui::Color32::from_rgb(17, 23, 31))
-                .corner_radius(16)
-                .inner_margin(18),
-        )
-        .show(ctx, |ui| {
+    if let Some(window) = drawer.page_sized(
+        ctx,
+        "Gate inspector",
+        &mut open,
+        false,
+        440.0,
+        egui::Window::new("Gate inspector")
+            .id(egui::Id::new("gate_inspector"))
+            .default_width((ctx.content_rect().width() - 48.0).clamp(320.0, 560.0))
+            .max_height((ctx.content_rect().height() - 160.0).max(260.0))
+            .vscroll(true)
+            .resizable(false)
+            .collapsible(false)
+            .frame(
+                egui::Frame::window(&ctx.style_of(ctx.theme()))
+                    .fill(egui::Color32::from_rgb(17, 23, 31))
+                    .corner_radius(16)
+                    .inner_margin(18),
+            ),
+    ) {
+        window.show(ctx, |ui| {
             if !followable.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     for (kind, what, why) in followable {
@@ -164,6 +166,7 @@ pub fn show(
             }
             attributes(ui, popup, tz, udp_products)
         });
+    }
     (open, follow)
 }
 

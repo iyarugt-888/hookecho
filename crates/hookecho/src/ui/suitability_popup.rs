@@ -21,32 +21,35 @@ pub fn show(
     ctx: &egui::Context,
     popup: &SuitabilityPopup,
     current_site: Option<&str>,
-    popovers: &mut crate::ui::popover::Popovers,
+    drawer: &mut crate::ui::drawer::Drawer,
 ) -> (bool, Option<&'static str>, Option<&'static str>) {
     let mut open = true;
     let mut switch_to = None;
     let mut compare_with = None;
-    popovers
-        .card(
-            ctx,
-            "suitability_popup",
-            egui::Window::new("Radar suitability").id(egui::Id::new("suitability_popup")),
-        )
-        .open(&mut open)
-        .default_width(400.0)
-        .max_height((ctx.content_rect().height() - 160.0).max(260.0))
-        .vscroll(true)
-        .resizable(true)
-        .collapsible(false)
-        .frame(
-            egui::Frame::window(&ctx.style_of(ctx.theme()))
-                .fill(egui::Color32::from_rgb(17, 23, 31))
-                .corner_radius(16)
-                .inner_margin(18),
-        )
-        .show(ctx, |ui| {
+    if let Some(window) = drawer.page_sized(
+        ctx,
+        "Radar suitability",
+        &mut open,
+        false,
+        400.0,
+        egui::Window::new("Radar suitability")
+            .id(egui::Id::new("suitability_popup"))
+            .default_width(400.0)
+            .max_height((ctx.content_rect().height() - 160.0).max(260.0))
+            .vscroll(true)
+            .resizable(true)
+            .collapsible(false)
+            .frame(
+                egui::Frame::window(&ctx.style_of(ctx.theme()))
+                    .fill(egui::Color32::from_rgb(17, 23, 31))
+                    .corner_radius(16)
+                    .inner_margin(18),
+            ),
+    ) {
+        window.show(ctx, |ui| {
             (switch_to, compare_with) = body(ui, popup, current_site);
         });
+    }
     (open, switch_to, compare_with)
 }
 

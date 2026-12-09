@@ -40,13 +40,19 @@ impl HookEchoApp {
         };
         let mut open = true;
         let mut chosen = None;
-        egui::Window::new("What's here")
-            .id(egui::Id::new("feature_chooser"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(300.0)
-            .show(ctx, |ui| {
+        if let Some(window) = self.drawer.page_sized(
+            ctx,
+            "What's here",
+            &mut open,
+            false,
+            300.0,
+            egui::Window::new("What's here")
+                .id(egui::Id::new("feature_chooser"))
+                .collapsible(false)
+                .resizable(false)
+                .default_width(300.0),
+        ) {
+            window.show(ctx, |ui| {
                 ui.weak(format!("{} features under that spot", items.len()));
                 egui::ScrollArea::vertical()
                     .max_height(320.0)
@@ -78,6 +84,7 @@ impl HookEchoApp {
                         }
                     });
             });
+        }
         match chosen {
             Some(i) => {
                 if let Some(item) = items.into_iter().nth(i) {

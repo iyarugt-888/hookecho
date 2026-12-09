@@ -8,8 +8,12 @@
 //! Two window idioms exist and both are fine:
 //! - **Floating chrome** — `egui::Area` + [`glass`], anchored to a `LANE_*` offset. Map-first, no
 //!   title bar, no drag. Everything in the always-on-screen layer uses this.
-//! - **Tool window** — `crate::ui::phone_surface(egui::Window::new(..))`, titled, draggable, closable.
-//!   Everything summoned on demand (soundings, settings, palette editor) uses this.
+//! - **Tool window** — a page of the drawer (`crate::ui::drawer::Drawer::page_sized`), titled and
+//!   closable. Everything summoned on demand (verification, markers, cards, the palette editor)
+//!   uses this: in the workstation and on a phone it is a tiling window (the dock's Page window,
+//!   `app/chrome/dock/page.rs`), docked, tabbed or floated with the rest; a bare `egui::Window`
+//!   would float over the map and its bars outside the tiling. Only modal dialogs (first run, a
+//!   crash report) and map HUDs are their own surfaces.
 
 use egui::{vec2, Color32, Frame, Margin, RichText, Stroke};
 

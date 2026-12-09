@@ -335,6 +335,7 @@ impl HookEchoApp {
     pub(crate) fn phone_layout(&mut self, root: &mut egui::Ui, ctx: &egui::Context) {
         self.dock.phone = true;
         ws::set_touch(ctx, true);
+        self.dock_page_frame(ctx);
         // Every window is a tab of the one sheet: none floats or folds here. (The arrangement a
         // desktop saved is not touched: the phone never writes it back.)
         for w in DockWin::ALL {

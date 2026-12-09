@@ -114,12 +114,19 @@ impl HookEchoApp {
         };
         let mut open = true;
         let mut action = None;
-        egui::Window::new("Import shapefile bundle")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(true)
-            .default_width(380.0)
-            .show(ctx, |ui| action = picker_body(ui, pick));
+        if let Some(window) = self.drawer.page_sized(
+            ctx,
+            "Import shapefile bundle",
+            &mut open,
+            false,
+            380.0,
+            egui::Window::new("Import shapefile bundle")
+                .collapsible(false)
+                .resizable(true)
+                .default_width(380.0),
+        ) {
+            window.show(ctx, |ui| action = picker_body(ui, pick));
+        }
         if !open {
             self.gis_bundle = None;
             return;

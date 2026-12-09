@@ -211,7 +211,12 @@ impl Layer {
     /// Draw every open card, upload any new video frames, and drop the ones the user closed.
     /// Returns true while at least one card is showing live video, so the caller can keep the
     /// frame loop awake.
-    pub fn show_cards(&mut self, ctx: &egui::Context, tz: Option<wxdata::tz::Tz>) -> bool {
+    pub fn show_cards(
+        &mut self,
+        ctx: &egui::Context,
+        tz: Option<wxdata::tz::Tz>,
+        drawer: &mut crate::ui::drawer::Drawer,
+    ) -> bool {
         // Land any still images that arrived since the last frame.
         if let Some((_, rx)) = &self.stills {
             let landed: Vec<_> = rx.try_iter().collect();
@@ -255,7 +260,7 @@ impl Layer {
                 }
                 animating = true;
             }
-            crate::ui::station_card::show(ctx, card, tz, i);
+            crate::ui::station_card::show(ctx, card, tz, i, drawer);
         }
         // Dropping a closed card stops its download and kills its ffmpeg (see `cam::Stream`).
         self.cards.retain(|c| c.open);

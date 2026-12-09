@@ -42,6 +42,8 @@ pub struct Drawer {
     /// Is the top page's quick-settings row expanded? Per-page state would outlive the page it
     /// belongs to; a single flag reset on every page change is the honest scope.
     pub gear: bool,
+    /// A page the workstation's Page window was closed on: it closes the next time it draws.
+    closing: Option<String>,
 }
 
 impl Drawer {
@@ -75,6 +77,12 @@ impl Drawer {
     /// which is a history, not an arrangement.
     pub fn top(&self) -> Option<&str> {
         self.stack.last().map(String::as_str)
+    }
+
+    /// Close the page on top: the workstation's Page window, which shows it, was closed. The
+    /// page beneath it, if any, comes back.
+    pub fn close_top(&mut self) {
+        self.closing = self.stack.last().cloned();
     }
 
     /// Claim the drawer for `title`, drawing its header. Returns the window to render the page
@@ -125,6 +133,36 @@ impl Drawer {
         }
         if self.stack.last().map(String::as_str) != Some(title) {
             return None;
+        }
+        if self.closing.as_deref() == Some(title) {
+            self.closing = None;
+            *open = false;
+            return None;
+        }
+        // In the workstation the page is a tiling window: drawn into the Page window's body,
+        // whose own header (tabs, dock, close) replaces the drawer's.
+        match slot(ctx) {
+            Slot::Free => {}
+            Slot::Hidden => {
+                // Not shown this frame (another tab is in front, or the Page window is about to
+                // open for it): stays open, and comes back when it is.
+                ctx.request_repaint();
+                return None;
+            }
+            Slot::At(body) => {
+                let frame = egui::Frame::NONE
+                    .fill(ctx.style_of(ctx.theme()).visuals.panel_fill)
+                    .inner_margin(egui::Margin::same(8));
+                return Some(
+                    w.title_bar(false)
+                        .fixed_rect(body)
+                        .resizable(false)
+                        .collapsible(false)
+                        .vscroll(true)
+                        .order(egui::Order::Foreground)
+                        .frame(frame),
+                );
+            }
         }
 
         let (head, body) = rects(ctx, width);
@@ -228,6 +266,39 @@ impl Drawer {
             head.translate(vec2(-off, 0.0)),
             body.translate(vec2(-off, 0.0)),
         )
+    }
+}
+
+/// Where this frame's page goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Slot {
+    /// The drawer's own surface, with its own header (the classic layouts).
+    Free,
+    /// Nowhere: the workstation's Page window is not showing it this frame.
+    Hidden,
+    /// Into the workstation's Page window, at this rect.
+    At(Rect),
+}
+
+fn slot_id() -> egui::Id {
+    egui::Id::new("drawer_slot")
+}
+
+/// Say where pages go this frame: the workstation sets [`Slot::Hidden`] before its docks are
+/// laid out, and its Page window sets [`Slot::At`] when it draws.
+///
+/// Only for the frame it is set in: a layout that stops setting it (the classic ones) gets the
+/// drawer's own surface back.
+pub fn set_slot(ctx: &egui::Context, slot: Slot) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(slot_id(), (pass, slot)));
+}
+
+fn slot(ctx: &egui::Context) -> Slot {
+    let pass = ctx.cumulative_pass_nr();
+    match ctx.data(|d| d.get_temp::<(u64, Slot)>(slot_id())) {
+        Some((p, s)) if p == pass => s,
+        _ => Slot::Free,
     }
 }
 

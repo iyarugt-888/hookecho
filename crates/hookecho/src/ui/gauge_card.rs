@@ -337,6 +337,7 @@ impl Cards {
         tz: Option<Tz>,
         spawner: &crate::rt::Spawner,
         http: &reqwest::Client,
+        drawer: &mut crate::ui::drawer::Drawer,
     ) -> Vec<Action> {
         for lid in std::mem::take(&mut self.queued) {
             self.open(&lid, "", (0.0, 0.0), spawner, http, ctx);
@@ -347,7 +348,7 @@ impl Cards {
         let mut refetch = Vec::new();
         let mut map = None;
         for (i, card) in self.cards.iter_mut().enumerate() {
-            if let Some(req) = show_card(ctx, card, &self.impact, tz, i, &mut actions) {
+            if let Some(req) = show_card(ctx, card, &self.impact, tz, i, &mut actions, drawer) {
                 match req {
                     Request::Refresh => refetch.push(card.lid.clone()),
                     Request::Open(lid) => neighbors.push(lid),
@@ -496,22 +497,25 @@ fn show_card(
     tz: Option<Tz>,
     index: usize,
     actions: &mut Vec<Action>,
+    drawer: &mut crate::ui::drawer::Drawer,
 ) -> Option<Request> {
     let mut open = card.open;
     let mut request = None;
     let title = format!("{} ({})", card.name, card.lid);
     let offset = 24.0 * (index % 8) as f32;
-    let w = crate::ui::phone_surface(
+    let Some(w) = drawer.page_sized(
         ctx,
+        &title,
+        &mut open,
+        false,
+        470.0,
         egui::Window::new(RichText::new(&title).size(13.0))
             .id(window_id(&card.lid))
-            .open(&mut open)
-            .default_pos([120.0 + offset, 110.0 + offset]),
-    );
-    let w = if crate::platform::phone_layout() {
-        w
-    } else {
-        w.default_size([470.0, 640.0]).resizable(true)
+            .default_pos([120.0 + offset, 110.0 + offset])
+            .default_size([470.0, 640.0]),
+    ) else {
+        card.open = open;
+        return None;
     };
     w.show(ctx, |ui| {
         egui::ScrollArea::vertical()

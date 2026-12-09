@@ -656,10 +656,15 @@ impl HookEchoApp {
             .field_browser
             .model
             .lead(&self.views[self.active].models);
-        egui::Window::new("Model fields")
-            .open(&mut open)
-            .default_width(420.0)
-            .show(ctx, |ui| {
+        if let Some(window) = self.drawer.page_sized(
+            ctx,
+            "Model fields",
+            &mut open,
+            false,
+            420.0,
+            egui::Window::new("Model fields").default_width(420.0),
+        ) {
+            window.show(ctx, |ui| {
                 let b = &mut self.field_browser;
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Model");
@@ -842,6 +847,7 @@ impl HookEchoApp {
                             });
                     });
             });
+        }
         self.field_browser.open = open;
         self.views[self.active].models.field_contours = contours;
         if particles != self.model_particles.on {

@@ -235,6 +235,10 @@ pub struct WorkstationChrome {
     /// The Tornado ID log. Closed until asked for; docks right when opened.
     #[serde(default = "storms_default")]
     pub tornado_log: WindowChrome,
+    /// Where the tool pages (verification, markers, surveys and the rest) open: docked right
+    /// unless moved. Whether it is open follows the pages themselves.
+    #[serde(default = "storms_default")]
+    pub page: WindowChrome,
     #[serde(default = "yes")]
     pub timeline_open: bool,
     /// The status footer under the timeline (roadmap Q2). Off unless asked for.
@@ -1419,6 +1423,7 @@ mod tests {
                     gauges: WindowChrome::at(true, Place::Left),
                     tornado_history: WindowChrome::at(true, Place::Bottom),
                     tornado_log: WindowChrome::at(false, Place::Float),
+                    page: WindowChrome::at(false, Place::Right),
                     timeline_open: false,
                     footer_open: false,
                 }),

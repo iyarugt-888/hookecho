@@ -22,21 +22,26 @@ pub struct MarkerPopupResult {
 pub fn show(
     ctx: &egui::Context,
     m: &mut Marker,
-    popovers: &mut crate::ui::popover::Popovers,
+    drawer: &mut crate::ui::drawer::Drawer,
 ) -> MarkerPopupResult {
     let mut r = MarkerPopupResult {
         open: true,
         ..Default::default()
     };
-    popovers
-        .card(ctx, "marker", egui::Window::new("Marker"))
-        .open(&mut r.open)
-        .resizable(false)
-        // Three fixed rows: nothing to scroll, and `phone_surface`'s vscroll would otherwise stretch
-        // the frame to its 80%-of-screen cap and leave most of it empty on a phone.
-        .vscroll(false)
-        .default_width(260.0)
-        .show(ctx, |ui| {
+    if let Some(window) = drawer.page_sized(
+        ctx,
+        "Marker",
+        &mut r.open,
+        false,
+        300.0,
+        egui::Window::new("Marker")
+            .resizable(false)
+            // Three fixed rows: nothing to scroll, and `phone_surface`'s vscroll would otherwise stretch
+            // the frame to its 80%-of-screen cap and leave most of it empty on a phone.
+            .vscroll(false)
+            .default_width(260.0),
+    ) {
+        window.show(ctx, |ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut m.name)
                     .hint_text("Name")
@@ -65,5 +70,6 @@ pub fn show(
                 }
             });
         });
+    }
     r
 }

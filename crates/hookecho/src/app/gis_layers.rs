@@ -1041,11 +1041,17 @@ impl HookEchoApp {
         let rows = feature_table(layer, &keys, &st.query, st.sort);
         let mut open = true;
         let (mut zoom, mut copy, mut export) = (None, None, None);
-        egui::Window::new(format!("{name} \u{2014} features"))
-            .id(egui::Id::new("gis_feature_table"))
-            .open(&mut open)
-            .default_size([560.0, 360.0])
-            .show(ctx, |ui| {
+        if let Some(window) = self.drawer.page_sized(
+            ctx,
+            &format!("{name} \u{2014} features"),
+            &mut open,
+            false,
+            560.0,
+            egui::Window::new(format!("{name} \u{2014} features"))
+                .id(egui::Id::new("gis_feature_table"))
+                .default_size([560.0, 360.0]),
+        ) {
+            window.show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label("Search");
                     ui.add(egui::TextEdit::singleline(&mut st.query).desired_width(180.0));
@@ -1133,6 +1139,7 @@ impl HookEchoApp {
                     }
                 });
             });
+        }
         match export {
             Some(ExportRows::Listed) => {
                 let srcs: Vec<usize> = rows.iter().map(|r| r.src).collect();
