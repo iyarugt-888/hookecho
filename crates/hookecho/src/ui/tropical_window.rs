@@ -558,7 +558,10 @@ fn intensity_chart(ui: &mut egui::Ui, g: &Guidance, sp: &Spaghetti, tz: Option<T
                 (h <= x_max).then(|| (Pos2::new(xs(h), ys(f64::from(v))), p))
             })
             .collect();
-        let width = if matches!(i.group, Group::Official | Group::Consensus) {
+        let width = if matches!(
+            i.group,
+            Group::Official | Group::JtwcOfficial | Group::Consensus
+        ) {
             2.2
         } else {
             1.4

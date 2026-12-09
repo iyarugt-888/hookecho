@@ -131,9 +131,28 @@ impl Spaghetti {
         self.last_fetch = Some(Instant::now());
         let (http, ctx) = (http.clone(), ctx.clone());
         spawner.spawn(async move {
-            let r = wxdata::atcf::fetch_active(&http)
-                .await
-                .map_err(|e| format!("model guidance: {e}"));
+            // NHC's ATCF storms and JTWC's warnings (west Pacific, Indian Ocean, southern
+            // hemisphere). Either one failing leaves the other's storms on the map.
+            let (nhc, jtwc) = futures_util::future::join(
+                wxdata::atcf::fetch_active(&http),
+                wxdata::jtwc::fetch_active(&http),
+            )
+            .await;
+            let r = match (nhc, jtwc) {
+                (Ok(mut a), Ok(b)) => {
+                    a.extend(b);
+                    Ok(a)
+                }
+                (Ok(a), Err(e)) => {
+                    log::warn!("JTWC warnings: {e}");
+                    Ok(a)
+                }
+                (Err(e), Ok(b)) => {
+                    log::warn!("NHC guidance: {e}");
+                    Ok(b)
+                }
+                (Err(e), Err(j)) => Err(format!("model guidance: {e}; JTWC: {j}")),
+            };
             let _ = tx.send(r);
             ctx.request_repaint();
         });
@@ -187,7 +206,7 @@ fn style(a: &Aid) -> (f32, Color32) {
     let c = Color32::from_rgb(i.rgb[0], i.rgb[1], i.rgb[2]);
     match i.group {
         Group::EnsembleMember => (1.0, c.gamma_multiply(0.55)),
-        Group::Official => (2.6, c),
+        Group::Official | Group::JtwcOfficial => (2.6, c),
         Group::Consensus | Group::EnsembleMean => (2.2, c),
         Group::Statistical => (1.2, c.gamma_multiply(0.8)),
         _ => (1.7, c),
@@ -203,7 +222,7 @@ fn rank(g: Group) -> u8 {
         Group::Global | Group::Hurricane => 2,
         Group::EnsembleMean => 3,
         Group::Consensus => 4,
-        Group::Official => 5,
+        Group::Official | Group::JtwcOfficial => 5,
     }
 }
 

@@ -20,7 +20,8 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | 67977924 | Linked map/section/3D replay proven | Item 3 below |
 | 978cd1c9 | Per-tilt rain rate as a pane product | Item 4 below |
 | 90adedd7 | Attenuation correction as a pane product | Item 4 below |
-| this change | Dual-PRF velocity correction as a pane product; pane products share one module | Item 4 below |
+| ebf44014 | Dual-PRF velocity correction as a pane product; pane products share one module | Item 4 below |
+| this change | JTWC warnings in the tropical tools; MRMS precipitation type on all five domains; Nadocast audit | Item 4 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
@@ -77,9 +78,9 @@ Status: **first import-to-export slice complete on the Linux container**; platfo
 | Per-tilt rain rate | **done (Linux)**: `wxdata::rainrate`, `app::rain_pane` | stated Z–R (three relations), hail cap at 53 dBZ, optional R(KDP) with thresholds and clipped KDP refused. The original value is read beside the rate; reflectivity bytes are unchanged. [evidence](../docs/certification/workstation/README.md#per-tilt-rain-rate). Not validated against gauges |
 | Attenuation correction | **done (Linux)**: `wxdata::attenuation`, `app::attn_pane` | linear ΔZ = α(ΦDP − Φ₀) at a stated band (from Level II, file attributes, network, or set by hand; refused when unknown). Per-ray QC (ρhv, 10 dBZ, circular Φ₀, unwrapping, texture, running max). Original read beside it; negative controls in tests. [evidence](../docs/certification/workstation/README.md#attenuation-correction). Not validated against a reference |
 | Dual-PRF velocity correction | **done (Linux)**: `wxdata::dualprf`, `app::dprf_pane` | PRF pair from the file (refused when single-PRF or not stated). Median-reference unfolding by 2k·Vh or 2k·Vl, re-decided each pass from the original; changed gates marked; original read beside it. Real DWD Isen 800/600 Hz fixture plus negative controls. [evidence](../docs/certification/workstation/README.md#dual-prf-velocity-correction). Not validated against a reference |
-| Precipitation-type source coverage | audit | MRMS precipitation flag is consumed (`mrms_cache`); coverage outside CONUS unknown |
-| Nadocast | audit → implementation | no source in the code |
-| JTWC | audit → implementation | ATCF parsing exists (`atcf`); JTWC feed not wired |
+| Precipitation-type source coverage | **done (Linux)**: `mrms::PRECIP_TYPE_DOMAINS` | MRMS PrecipFlag now follows the pane's centre across all five MRMS domains: CONUS, Alaska, Hawaii, Caribbean and Guam (grid edges from the files, 2026-12-09). Domain choice and catalog mapping are regression-tested; a live test decodes all five. [audit](../docs/certification/workstation/README.md#item-4-source-audits). No source outside the US domains |
+| Nadocast | **audited: blocked** | No code. nadocast.com and data.nadocast.com could not be reached from the build container (2026-12-09), so the product format is unverified. Needs runtime proof from a machine that reaches the site before any implementation. [audit](../docs/certification/workstation/README.md#item-4-source-audits) |
+| JTWC | **done (Linux)**: `wxdata::jtwc` | Active warnings from the JTWC RSS feed (`.tcw`, JMV 3.0) become an official forecast track ("JTWC official", on by default) beside the ATCF aids; past track as best track. NHC's ATCF directory does not cover these basins. Either feed failing keeps the other's storms. Two real warnings as fixtures; live feed checked 2026-12-09 (06B KAANI, 05S BERTRAND). [audit](../docs/certification/workstation/README.md#item-4-source-audits). Wind radii parsed but not drawn |
 | Rotation/debris detection changes | gated | only with independent reference cases and negative controls (detector owner lane) |
 
 ## 5. Live reliability as a release gate

@@ -83,6 +83,59 @@ pub const QPE_24H: &str = "CONUS/MultiSensor_QPE_24H_Pass2_00.00";
 pub const PRECIP_RATE: &str = "CONUS/PrecipRate_00.00";
 /// Surface precipitation type flag (categorical: rain/snow/hail/convective).
 pub const PRECIP_TYPE: &str = "CONUS/PrecipFlag_00.00";
+/// Every domain MRMS publishes PrecipFlag on, CONUS first. The boxes are the decoded grid edges
+/// of each product as listed on 2026-12-09, except CONUS, which uses the shared CONUS box so the
+/// Caribbean grid wins south of 20° N.
+pub const PRECIP_TYPE_DOMAINS: [(&str, crate::field::GeographicBounds); 5] = {
+    use crate::field::GeographicBounds as B;
+    [
+        (PRECIP_TYPE, B::CONUS),
+        (
+            "ALASKA/PrecipFlag_00.00",
+            B {
+                west: -176.0,
+                south: 50.0,
+                east: -126.0,
+                north: 72.0,
+            },
+        ),
+        (
+            "HAWAII/PrecipFlag_00.00",
+            B {
+                west: -164.0,
+                south: 15.0,
+                east: -151.0,
+                north: 26.0,
+            },
+        ),
+        (
+            "CARIB/PrecipFlag_00.00",
+            B {
+                west: -90.0,
+                south: 10.0,
+                east: -60.0,
+                north: 25.0,
+            },
+        ),
+        (
+            "GUAM/PrecipFlag_00.00",
+            B {
+                west: 140.0,
+                south: 9.0,
+                east: 150.0,
+                north: 18.0,
+            },
+        ),
+    ]
+};
+
+/// The PrecipFlag product covering a point, or CONUS when none does.
+pub fn precip_type_at(lon: f64, lat: f64) -> &'static str {
+    PRECIP_TYPE_DOMAINS
+        .iter()
+        .find(|(_, b)| b.contains(lon, lat))
+        .map_or(PRECIP_TYPE, |(path, _)| path)
+}
 /// FLASH QPE average recurrence interval over the 30-minute window (years).
 pub const FLASH_ARI30: &str = "CONUS/FLASH_QPE_ARI30M_00.00";
 /// FLASH QPE average recurrence interval over the 1-hour window (years).
@@ -897,6 +950,51 @@ fn last_key(xml: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn precip_type_follows_the_mrms_domain() {
+        for (lon, lat, want) in [
+            (-97.5, 35.4, "CONUS/"),   // Oklahoma City
+            (-149.9, 61.2, "ALASKA/"), // Anchorage
+            (-157.9, 21.3, "HAWAII/"), // Honolulu
+            (-66.1, 18.4, "CARIB/"),   // San Juan
+            (144.8, 13.4, "GUAM/"),    // Hagatna
+            (-0.1, 51.5, "CONUS/"),    // London: no domain, CONUS by default
+            (-80.2, 25.8, "CONUS/"),   // Miami sits in both; CONUS wins
+        ] {
+            let path = precip_type_at(lon, lat);
+            assert!(path.starts_with(want), "{lon},{lat} -> {path}");
+            assert_eq!(
+                catalog::find_by_path(path).unwrap().field.id.0,
+                "preciptype",
+                "{path}"
+            );
+        }
+        assert!(catalog::find_by_path("ALASKA/PrecipRate_00.00").is_none());
+    }
+
+    /// Every PrecipFlag domain decodes and its grid sits inside the box used to choose it.
+    #[test]
+    #[ignore = "network"]
+    fn precip_type_domains_live() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let http = reqwest::Client::new();
+        for (path, b) in PRECIP_TYPE_DOMAINS {
+            let f = rt.block_on(fetch_latest_stamped(&http, path)).unwrap();
+            let g = &f.data;
+            println!(
+                "{path}: {}x{} lon {:.2}..{:.2} lat {:.2}..{:.2} valid {}",
+                g.nx, g.ny, g.lon_west, g.lon_east, g.lat_south, g.lat_north, f.stamp.valid_time
+            );
+            let mid = ((b.west + b.east) / 2.0, (b.south + b.north) / 2.0);
+            assert!(g.lon_west <= mid.0 && mid.0 <= g.lon_east, "{path}");
+            assert!(g.lat_south <= mid.1 && mid.1 <= g.lat_north, "{path}");
+            assert_eq!(f.stamp.product_id, path);
+        }
+    }
+
     use super::*;
 
     /// A listing and a newest key kept for no signal read back as kept, and nothing is

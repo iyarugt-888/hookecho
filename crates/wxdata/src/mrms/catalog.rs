@@ -9,6 +9,8 @@ pub enum FetchMapping {
     RotationMidLevel,
     Lightning,
     Hail,
+    /// One product per MRMS domain; `path` gives CONUS and the app picks by location.
+    PrecipType,
 }
 
 #[derive(Debug)]
@@ -27,6 +29,7 @@ impl Product {
     ) -> &'static str {
         match self.fetch {
             FetchMapping::Fixed(path) => path,
+            FetchMapping::PrecipType => super::PRECIP_TYPE,
             FetchMapping::Rotation => super::rotation_track(rotation_minutes),
             FetchMapping::RotationMidLevel => super::rotation_track_midlevel(rotation_minutes),
             FetchMapping::Lightning => super::lightning_density(lightning_minutes),
@@ -43,6 +46,7 @@ pub fn find(id: &str) -> Option<&'static Product> {
 pub fn find_by_path(path: &str) -> Option<&'static Product> {
     PRODUCTS.iter().find(|product| match product.fetch {
         FetchMapping::Fixed(fixed) => path == fixed,
+        FetchMapping::PrecipType => super::PRECIP_TYPE_DOMAINS.iter().any(|(p, _)| *p == path),
         FetchMapping::Rotation => super::ROTATION_WINDOWS
             .into_iter()
             .any(|minutes| path == super::rotation_track(minutes)),
@@ -289,11 +293,12 @@ pub static PRODUCTS: &[Product] = &[
             aliases: "precipitation flag rain snow hail",
             default_palette: PaletteId::PrecipitationType,
             default_contour_interval: None,
-            valid_domain: Some(crate::field::GeographicBounds::CONUS),
+            // Five separate domains (`PRECIP_TYPE_DOMAINS`); the decoded grid bounds the sample.
+            valid_domain: None,
             missing_values: &[-1.0, -3.0],
         },
         common: false,
-        fetch: FetchMapping::Fixed(super::PRECIP_TYPE),
+        fetch: FetchMapping::PrecipType,
     },
     Product {
         field: FieldDescriptor {
@@ -718,6 +723,10 @@ mod tests {
         for product in PRODUCTS {
             let paths: Vec<&'static str> = match product.fetch {
                 FetchMapping::Fixed(p) => vec![p],
+                FetchMapping::PrecipType => super::super::PRECIP_TYPE_DOMAINS
+                    .iter()
+                    .map(|(p, _)| *p)
+                    .collect(),
                 FetchMapping::Rotation => super::super::ROTATION_WINDOWS
                     .iter()
                     .map(|&m| super::super::rotation_track(m))
@@ -765,7 +774,10 @@ mod tests {
             assert!(!product.field.name.is_empty());
             assert!(!product.field.description.is_empty());
             assert!(product.field.supports_location(-97.0, 35.0));
-            assert!(!product.field.supports_location(-150.0, 60.0));
+            assert_eq!(
+                !product.field.supports_location(-150.0, 60.0),
+                product.field.id.0 != "preciptype"
+            );
             let path = product.path(30, 5, 1440);
             assert!(path.starts_with("CONUS/"));
             assert!(paths.insert(path));

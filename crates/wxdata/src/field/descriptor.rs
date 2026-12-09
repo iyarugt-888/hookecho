@@ -272,7 +272,9 @@ impl FieldDescriptor {
     /// Sample an existing regular grid, with categorical/mask fields never interpolated.
     /// This reads the supplied grid; callers must supply native data for raw-value inspection.
     pub fn sample(&self, grid: &crate::mrms::MrmsField, lon: f64, lat: f64) -> Option<f32> {
-        if !self.supports_location(lon, lat)
+        if !lon.is_finite()
+            || !lat.is_finite()
+            || !self.supports_location(lon, lat)
             || grid.nx == 0
             || grid.ny == 0
             || grid.nx.checked_mul(grid.ny)? != grid.values.len()

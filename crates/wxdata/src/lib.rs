@@ -14,6 +14,7 @@ pub mod beam_geometry;
 pub mod attenuation;
 pub mod cappi;
 pub mod dualprf;
+pub mod jtwc;
 pub mod rainrate;
 pub mod cellscore;
 pub mod celltrack;

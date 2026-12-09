@@ -2167,7 +2167,12 @@ pub fn run_field(slug: &str, out_path: &str) -> anyhow::Result<()> {
         "qpe6h" => (wxdata::mrms::QPE_06H.to_string(), FL::Qpe6h),
         "qpe12h" => (wxdata::mrms::QPE_12H.to_string(), FL::Qpe12h),
         "qpe24h" => (wxdata::mrms::QPE_24H.to_string(), FL::Qpe24h),
-        "preciptype" => (wxdata::mrms::PRECIP_TYPE.to_string(), FL::PrecipType),
+        "preciptype" => {
+            // Same rule as the app: the domain under the view's centre.
+            let c = cam_or_env(-97.0, 38.0, 4.0).center;
+            let (lon, lat) = crate::render::mercator::world_to_lonlat(c.0, c.1);
+            (wxdata::mrms::precip_type_at(lon, lat).to_string(), FL::PrecipType)
+        }
         "flashflood" => (wxdata::mrms::FLASH_ARI30.to_string(), FL::FlashFlood),
         "flashflood-1h" => (wxdata::mrms::FLASH_ARI01H.to_string(), FL::FlashFlood1h),
         "flashflood-3h" => (wxdata::mrms::FLASH_ARI03H.to_string(), FL::FlashFlood3h),
@@ -2200,7 +2205,7 @@ pub fn run_field(slug: &str, out_path: &str) -> anyhow::Result<()> {
         |value| format!("{value:.4}"),
     );
     println!(
-        "{slug} grid {}x{}  valid: {}  nonzero: {}  max: {}  time {}",
+        "{slug} {product} grid {}x{}  valid: {}  nonzero: {}  max: {}  time {}",
         field.nx, field.ny, valid, nonzero, max_label, field.time
     );
 

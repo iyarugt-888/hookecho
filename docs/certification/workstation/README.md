@@ -247,3 +247,46 @@ animated camera flight to a radar half a world away would never leave its start.
 **Not yet validated** against a reference such as a single-PRF scan or a wind profiler. The
 per-ray PRF is not in these files, so both candidates are tried. Altube et al. (2017) use the
 per-ray PRF and would be more exact.
+
+## Item 4 source audits
+
+Checked 2026-12-09 on Linux, at the commit that adds this section.
+
+**Precipitation type.** HookEcho read one source: MRMS `CONUS/PrecipFlag_00.00`.
+The MRMS bucket also publishes `ALASKA`, `HAWAII`, `CARIB` and `GUAM` PrecipFlag.
+All five now decode with the existing reader. The pane picks the domain under its
+centre (`wxdata::mrms::precip_type_at`; CONUS wins where the boxes overlap), and so
+do the precipitation tint and the headless renderer. Outside the US domains there
+is still no source.
+
+- Regression: `mrms::tests::precip_type_follows_the_mrms_domain` (Oklahoma City,
+  Anchorage, Honolulu, San Juan, Hagatna, Miami, London).
+- Live: `mrms::tests::precip_type_domains_live` decoded all five grids
+  (Alaska 5000×2200, −176…−126° E, 50…72° N; Guam 2000×1800, 140…150° E).
+- Render: `HOOKECHO_CAM=-150,61,4.5 hookecho --headless-field preciptype ak.png`
+  read `ALASKA/PrecipFlag_00.00` (139 447 non-zero cells, 20:10 UTC).
+  The basemap tiles were not reachable from the build container.
+
+![Precipitation type over Alaska](precip-type-alaska.jpg)
+
+**Nadocast.** There is no Nadocast code. `nadocast.com` and `data.nadocast.com`
+could not be reached from the build container, so the file format and update
+times are unverified. Status: blocked on a runtime check from a network that
+reaches the site; nothing is implemented against a guessed format.
+
+**JTWC.** NHC's ATCF directory, which `wxdata::atcf` already reads, has no
+West Pacific, Indian Ocean or Southern Hemisphere storms. JTWC publishes an
+RSS feed (`metoc.navy.mil/jtwc/rss/jtwc.rss`) that links each active warning
+as a `.tcw` text file (JMV 3.0). `wxdata::jtwc` parses those warnings into the
+same guidance model: the forecast becomes a "JTWC official" track, the past
+positions become the best track, and wind radii are kept. The site answers 403
+to requests without a User-Agent, so the app's own User-Agent is sent.
+
+- Regression: `jtwc::tests::{north_indian_warning, southern_warning_with_past_track, rss_links_and_rejects}`
+  on two real warnings (`crates/wxdata/tests/data/jtwc/`).
+- Live: `cargo test -p wxdata --lib jtwc -- --include-ignored` returned
+  06B KAANI (7 forecast points) and 05S BERTRAND (9 forecast, 50 past).
+- The tropical tools fetch ATCF and JTWC together. If either fails, the other's
+  storms still show.
+- Not done: wind radii are not drawn, and there is no GPU render of a JTWC
+  track yet.

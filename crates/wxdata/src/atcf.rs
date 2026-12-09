@@ -32,6 +32,9 @@ pub const RUN_MAX_AGE_HOURS: i64 = 18;
 pub enum Group {
     /// NHC's own forecast.
     Official,
+    /// JTWC's warning track (west Pacific, Indian Ocean, southern hemisphere). On by default:
+    /// unlike NHC's, no other layer draws it.
+    JtwcOfficial,
     /// Averages of several models (TVCN, HCCA): historically the best single track.
     Consensus,
     /// Global models: GFS, ECMWF, UKMET, Canadian, NAVGEM, JMA.
@@ -50,8 +53,9 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 8] = [
+    pub const ALL: [Group; 9] = [
         Group::Official,
+        Group::JtwcOfficial,
         Group::Consensus,
         Group::Global,
         Group::Hurricane,
@@ -64,6 +68,7 @@ impl Group {
     pub fn label(self) -> &'static str {
         match self {
             Group::Official => "NHC official",
+            Group::JtwcOfficial => "JTWC official",
             Group::Consensus => "Consensus",
             Group::Global => "Global models",
             Group::Hurricane => "Hurricane models",
@@ -80,7 +85,11 @@ impl Group {
     pub fn default_on(self) -> bool {
         matches!(
             self,
-            Group::Consensus | Group::Global | Group::Hurricane | Group::EnsembleMean
+            Group::JtwcOfficial
+                | Group::Consensus
+                | Group::Global
+                | Group::Hurricane
+                | Group::EnsembleMean
         )
     }
 }
@@ -126,6 +135,7 @@ pub fn model(tech: &str) -> ModelInfo {
     match t {
         "OFCL" => info("NHC official", Official, [255, 255, 255], false),
         "OFCI" => info("NHC official (interp.)", Official, [255, 255, 255], true),
+        "JTWC" => info("JTWC official", JtwcOfficial, [255, 210, 80], false),
         "TVCN" => info("TVCN consensus", Consensus, [255, 105, 180], false),
         "TVCA" => info("TVCA consensus", Consensus, [255, 105, 180], false),
         "TVCE" => info("TVCE consensus", Consensus, [255, 105, 180], false),

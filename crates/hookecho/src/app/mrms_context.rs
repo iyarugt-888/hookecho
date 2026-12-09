@@ -106,7 +106,19 @@ impl HookEchoApp {
             target,
             self.settings.time_mismatch_minutes,
         )
-        .map(|c| c.blended(self.settings.blend_frames))
+        .map(|c| {
+            let c = c.blended(self.settings.blend_frames);
+            if layer != crate::render::FieldLayer::PrecipType {
+                return c;
+            }
+            // MRMS publishes precipitation type per domain; follow the pane's centre.
+            let (x, y) = self.views[idx].camera.center;
+            let (lon, lat) = crate::render::mercator::world_to_lonlat(x, y);
+            MrmsContext {
+                product: wxdata::mrms::precip_type_at(lon, lat),
+                ..c
+            }
+        })
     }
     pub(super) fn mrms_context_wanted_by(&self, idx: usize, request: MrmsContext) -> bool {
         self.views.get(idx).is_some_and(|view| {
