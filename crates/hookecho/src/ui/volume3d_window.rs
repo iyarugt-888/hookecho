@@ -56,6 +56,9 @@ pub struct Volume3dState {
     pub fuse_status: Option<String>,
     /// Where the orbit view was last laid out, so a scripted drag can aim at it.
     pub view_rect: Option<egui::Rect>,
+    /// Turntable: the camera orbits on its own, for presenting and screen capture. A drag
+    /// still orbits by hand; letting go resumes the turn from there.
+    pub turntable: bool,
 }
 
 /// The three quality rungs, coarsest first. 256 is what the window shipped with.
@@ -87,6 +90,7 @@ impl Default for Volume3dState {
             fuse: false,
             fuse_status: None,
             view_rect: None,
+            turntable: false,
         }
     }
 }
@@ -641,6 +645,20 @@ pub(crate) fn plane_controls(
 /// its own separate 2D tool but nothing showed *where* until now. Shares the CAPPI window's own
 /// altitude (`alt_km`) rather than keeping a second value here, so dragging its slider moves this
 /// marker live. Shared with the main map's own "3D map" Slice section, same as `plane_controls`.
+/// How fast the turntable turns: one revolution in 45 s, slow enough to read the storm.
+pub(crate) const TURNTABLE_DEG_PER_S: f32 = 8.0;
+
+/// The turntable's next azimuth after `dt` seconds, kept in [0, 360). A long stall (a hidden
+/// window, a debugger) turns at most a tenth of a second's worth, so the view never jumps.
+pub(crate) fn turntable(az: f32, dt: f32) -> f32 {
+    let dt = if dt.is_finite() {
+        dt.clamp(0.0, 0.1)
+    } else {
+        0.0
+    };
+    (az - TURNTABLE_DEG_PER_S * dt).rem_euclid(360.0)
+}
+
 /// MIP / Translucent / Lit, shared by the 3D window and the 3D map (ROADMAP_PARITY M3.5).
 pub(crate) fn render_mode_row(ui: &mut egui::Ui, render: &mut crate::render3d::VolumeRender) {
     ui.horizontal(|ui| {
@@ -730,6 +748,11 @@ pub fn body(
         let _ = source_status(ui, st);
         ui.weak("Drag to orbit · scroll to zoom");
         render_mode_row(ui, &mut st.render);
+        ui.checkbox(&mut st.turntable, "Turntable")
+            .on_hover_text(format!(
+            "Orbit slowly on its own ({TURNTABLE_DEG_PER_S:.0}°/s) for presenting or recording; \
+                 drag to take over"
+        ));
         ui.horizontal(|ui| {
             let mut on = st.threshold_dbz.is_finite();
             if ui
@@ -828,6 +851,9 @@ pub fn body(
             let d = resp.drag_delta();
             st.az -= d.x * 0.4;
             st.el = (st.el + d.y * 0.3).clamp(2.0, 88.0);
+        } else if st.turntable {
+            st.az = turntable(st.az, ctx.input(|i| i.stable_dt));
+            ctx.request_repaint();
         }
         // Wheel dollies the orbit camera; a trackpad pinch arrives as `zoom_delta` instead
         // (scale factor, >1 is fingers apart = closer) and has to move `dist` the other way.
@@ -1020,6 +1046,22 @@ fn effective_steps(chosen: u32, degraded: bool) -> u32 {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_turntable_turns_steadily_and_never_jumps() {
+        // A second at 60 fps is 8 degrees, the same direction a leftward drag turns.
+        let mut az = 30.0;
+        for _ in 0..60 {
+            az = turntable(az, 1.0 / 60.0);
+        }
+        assert!((az - 22.0).abs() < 1e-3, "{az}");
+        // Wraps, and a stall or a bad dt moves it a tenth of a second at most.
+        assert!((turntable(0.5, 0.1) - 359.7).abs() < 1e-3);
+        assert!((turntable(100.0, 5.0) - 99.2).abs() < 1e-3);
+        assert_eq!(turntable(100.0, f32::NAN), 100.0);
+        assert_eq!(turntable(100.0, -1.0), 100.0);
+    }
+
     use super::*;
     use crate::render3d::threshold_index;
 

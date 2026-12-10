@@ -25,7 +25,8 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | 2131a78f | Running-app failover, recovery, archive hold and receipt→GPU record | Item 5 below |
 | 20281a5e | Native RHI data and view type | Item 2 below |
 | 334b1007 | Level II real-time chunk files join into volumes on import | Item 2 below |
-| this change | 3D view of a file volume orbited by a real drag | Item 1 below |
+| d465b3a2 | 3D view of a file volume orbited by a real drag | Item 1 below |
+| this change | 3D turntable presentation effect | Item 3 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
@@ -74,7 +75,7 @@ Status: **first import-to-export slice complete on the Linux container**; platfo
 | Linked map/section/3D replay | **done (Linux)** | scrub and play keep the map, the section and the 3D grid on one scan, each labelled with its own scan. At 4 fps on a CPU renderer the 3D trails by one labelled frame and lines up on pause; [evidence](../docs/certification/workstation/README.md#linked-map-section-and-3d-replay) |
 | Stamped export | done for file panes | source stamp painted on the pane; live panes carry the network credit only |
 | Publication figure presets on the capture path | **done (Linux, desktop)** | single/double column and slide; clean frame, crop to pane, size down only, `pHYs` + source/provenance in the PNG. [evidence](../docs/certification/workstation/README.md) |
-| Optional 3D presentation effects | parked | after the rows above |
+| Optional 3D presentation effects | **turntable done (Linux)**; the rest unscoped | Started now that the rows above are closed on Linux. The 3D window already had MIP, Translucent and Lit rendering; it gains a **Turntable** (8°/s orbit with no input, a drag takes over, stalls never jump), unit-tested and seen turning in the acceptance run. Further effects need a scope from the maintainer. [evidence](../docs/certification/open-volume/README.md#3d-view-of-a-file-volume-orbited-by-hand) |
 
 ## 4. Science and weather layers
 

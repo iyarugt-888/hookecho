@@ -87,6 +87,11 @@ window still names the pane's file scan. Platform: Linux container, Mesa llvmpip
 
 ![3D of the file volume after the drag](3d-orbit.jpg)
 
+**Turntable** (3D window › *Turntable*, a presentation effect): the camera orbits on its own at
+8°/s for presenting or recording; a drag takes over and letting go resumes. In the same run,
+with no input, one capture turned it from 342.0° to 341.5° on the file scan
+(`the_turntable_turns_steadily_and_never_jumps` covers rate, wrap and stalls).
+
 Seen in this capture and not caused by it: a thin blue ring and line centred on the live KTLX
 pane run past that pane's edges, over the toolbar and the timeline. They are already in the
 linked-replay image (`docs/certification/workstation/linked-replay.jpg`) and in the capture

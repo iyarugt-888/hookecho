@@ -998,6 +998,20 @@ mod acceptance {
             app.views[1].volume.as_ref().map(|v| v.name.clone()),
             "the orbited 3D still shows the pane's file scan"
         );
+        // Turntable (a presentation effect): the camera keeps turning with no input.
+        app.vol3d.turntable = true;
+        let az1 = app.vol3d.az;
+        shoot("-3d-turntable", &mut app, false);
+        assert!(
+            app.vol3d.az != az1,
+            "turntable did not turn: {az1} → {}",
+            app.vol3d.az
+        );
+        eprintln!(
+            "turntable: az {az1:.2} → {:.2} over one capture",
+            app.vol3d.az
+        );
+        app.vol3d.turntable = false;
         // Each capture is a fresh egui context whose windows fade in: give this one long
         // enough to settle, for a clear picture of the orbited view.
         *pending.borrow_mut() = vec![vec![]; 20];
