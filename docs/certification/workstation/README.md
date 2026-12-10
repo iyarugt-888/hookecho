@@ -346,6 +346,16 @@ unchanged. Any PNG reader that lists text chunks shows it, for example `exiftool
   Py-ART's CF/Radial RHI. It checks the size, the stamp read back as JSON against the file's
   record, that the panel has data, and the chunk CRC against the standard check value. Set
   `HOOKECHO_RHI_EXPORT_DIR` to keep the PNG.
-- Not built yet: a line on the map along the RHI azimuth.
+### The RHI on the map
+
+While the RHI view is open, every map pane draws the shown sweep as an orange line labelled
+"RHI". It starts at the radar, or for a horizon-to-horizon sweep at its far end, and runs along
+the measured azimuth to the last gate. Changing the sweep in the view moves the line.
+
+- Regression: `ui::rhi_window::tests::the_map_line_runs_from_the_radar_along_the_measured_azimuth`
+  checks the line's length against the sweep's reach and its bearing against the measured
+  azimuth, and checks the far-side start.
+- Runtime proof open: the app test above keeps the map on KTLX, but Py-ART's RHI radars are
+  elsewhere, so the line is not in that render yet.
 
 ![Saved RHI panel](rhi-export.png)

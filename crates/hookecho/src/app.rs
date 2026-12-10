@@ -7,7 +7,6 @@ mod acquisition;
 mod actions;
 mod boundaries;
 mod case;
-mod figure;
 mod cell_core;
 /// Touch-first Android chrome (top bar, bottom dock, slide-up sheets), replacing the desktop
 /// drawer / pills / alert dock. Only the chrome differs; the map,
@@ -15,6 +14,7 @@ mod cell_core;
 mod chrome;
 mod column_product;
 mod column_trail;
+mod figure;
 mod trail;
 mod xsection_edit;
 #[cfg(test)]
@@ -125,29 +125,29 @@ pub(crate) use gis_layers::paint_symbol as paint_gis_symbol;
 mod loop_capture;
 use loop_capture::LoopExport;
 mod android_frame;
+mod attn_pane;
+mod cappi_pane;
+mod dprf_pane;
 mod map_click;
 mod map_volume;
 mod measure;
 pub(crate) mod memory_trim;
 mod pane_3d_overlays;
 mod pane_feeds;
-mod attn_pane;
-mod cappi_pane;
-mod dprf_pane;
-mod pane_products;
-mod rain_pane;
 mod pane_layout;
-mod pane_swipe;
 mod pane_legends;
 mod pane_marks;
 mod pane_overlays;
 mod pane_places;
 mod pane_points;
+mod pane_products;
 mod pane_stations;
+mod pane_swipe;
 mod radar_feed;
 mod radar_hint;
 mod radar_probe;
 mod radar_products;
+mod rain_pane;
 mod rules;
 mod scenes;
 mod settings_bundle;
@@ -6757,6 +6757,30 @@ impl HookEchoApp {
                 );
             }
             self.paint_xsection_handles(&painter, screen);
+        }
+
+        // The open native RHI's sweep on the map: radar (or the far horizon) out along the
+        // measured azimuth to the last gate, in the RHI view's own orange.
+        if let Some((a, b)) = self
+            .rhi_view
+            .as_ref()
+            .and_then(crate::ui::rhi_window::map_line)
+        {
+            let screen = |ll: [f64; 2]| {
+                let w = crate::render::mercator::lonlat_to_world(ll[0], ll[1]);
+                let (sx, sy) = cam.world_to_screen(w, vp);
+                egui::pos2(prect.left() + sx, prect.top() + sy)
+            };
+            let col = egui::Color32::from_rgb(255, 170, 60);
+            let (a, b) = (screen(a), screen(b));
+            painter.line_segment([a, b], egui::Stroke::new(2.0, col));
+            painter.text(
+                b,
+                egui::Align2::LEFT_BOTTOM,
+                "RHI",
+                egui::FontId::proportional(12.0),
+                col,
+            );
         }
 
         // The 3D map's own vertical clip plane (H4's "cross-section line visible in map pane"):

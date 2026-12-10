@@ -297,6 +297,23 @@ pub fn show(ctx: &egui::Context, v: &mut RhiView, drawer: &mut crate::ui::drawer
     open
 }
 
+/// Where the shown sweep lies on the map, `[lon, lat]` end to end: from the far end of a
+/// horizon-to-horizon sweep (or the radar) out along the measured azimuth to the last gate.
+pub fn map_line(v: &RhiView) -> Option<([f64; 2], [f64; 2])> {
+    let s = v.opened.sweeps.get(v.sweep)?;
+    let r = &v.opened.record;
+    let site = [r.lon, r.lat];
+    let reach = s.max_range_km();
+    let az = f64::from(s.azimuth_deg());
+    let near = s.panel_start_km(reach);
+    let from = if near < 0.0 {
+        crate::geo::destination_point(site, (az + 180.0).rem_euclid(360.0), -near)
+    } else {
+        site
+    };
+    Some((from, crate::geo::destination_point(site, az, reach)))
+}
+
 /// Pixel size of a saved panel: two and a half times the window's own grid.
 const EXPORT_COLS: usize = 1200;
 const EXPORT_ROWS: usize = 500;
@@ -468,6 +485,27 @@ mod tests {
         assert!(line.contains("gate 11"), "{line}");
         assert!(readout(s, 0, 300.0, 1.0).contains("no measured ray or gate"));
         assert_eq!(slot_moment(s.sweep.fields[0].slot), Moment::Reflectivity);
+    }
+
+    #[test]
+    fn the_map_line_runs_from_the_radar_along_the_measured_azimuth() {
+        let o = Arc::new(opened("tests/data/pyart/example_cfradial_rhi.nc"));
+        let v = RhiView::new("f".into(), o.clone());
+        let (a, b) = map_line(&v).unwrap();
+        let s = &o.sweeps[0];
+        let site = [o.record.lon, o.record.lat];
+        let reach = s.max_range_km();
+        let (out_km, out_brg) = crate::geo::great_circle(site, b);
+        assert!((out_km - reach).abs() < 0.05, "{out_km} vs {reach}");
+        let d = (out_brg - f64::from(s.azimuth_deg())).rem_euclid(360.0);
+        assert!(d.min(360.0 - d) < 0.1, "{out_brg}");
+        // A horizon-to-horizon sweep starts on the far side, as far as it reaches there.
+        if s.crosses_zenith() {
+            let back = crate::geo::great_circle(site, a).0;
+            assert!((back + s.panel_start_km(reach)).abs() < 0.05);
+        } else {
+            assert_eq!(a, site);
+        }
     }
 
     #[test]
