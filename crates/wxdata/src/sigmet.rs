@@ -359,6 +359,7 @@ pub fn read(b: &[u8]) -> anyhow::Result<Volume> {
             first_gate_m: first_cm as f32 / 100.0,
             gate_m,
             fields,
+            positions: Vec::new(),
             mode: mode.map(str::to_string),
         });
     }

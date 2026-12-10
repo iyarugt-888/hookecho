@@ -246,6 +246,7 @@ pub fn read(f: &dyn Source) -> anyhow::Result<Volume> {
             first_gate_m: (step / 2.0) as f32,
             gate_m: step as f32,
             fields,
+            positions: Vec::new(),
             mode: Some(if rhi { "rhi" } else { "ppi" }.into()),
         });
     }

@@ -53,6 +53,9 @@ pub struct PolarSweep {
     pub fields: Vec<Field>,
     /// The scan mode the file declares (`ppi`, `rhi`, `vertical_pointing`…), if it does.
     pub mode: Option<String>,
+    /// A moving platform's position at each ray, `(lat, lon, metres above sea level)`, parallel
+    /// to `rays`; empty for a fixed radar.
+    pub positions: Vec<(f64, f64, f64)>,
 }
 
 /// What a sweep is: the mode the file declares when it declares one, else its pointing.
@@ -509,6 +512,16 @@ pub fn assemble(mut v: Volume) -> anyhow::Result<Decoded> {
             }
         );
     }
+    let track = crate::platform::summary(&v.sweeps, (v.lat, v.lon));
+    if let Some(worst) = track.iter().map(|t| t.off_drawn_km).reduce(f64::max) {
+        v.notes.push(format!(
+            "Moving platform: every sweep is drawn from one position ({:.4}, {:.4}); the rays \
+             were measured up to {worst:.2} km from it. Each sweep's track is listed with the \
+             file's metadata.",
+            v.lat, v.lon
+        ));
+        v.attributes.extend(crate::platform::lines(&track));
+    }
     if !skipped.is_empty() {
         v.notes.push(format!(
             "Not drawn (plan-position views only): {}.",
@@ -597,6 +610,7 @@ mod tests {
                     .map(|k| if k % 7 == 0 { f32::NAN } else { k as f32 * 0.5 })
                     .collect(),
             }],
+            positions: Vec::new(),
             mode: None,
         };
         assert_eq!(kind(&s.rays), Kind::Ppi);

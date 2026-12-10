@@ -106,6 +106,7 @@ pub mod opera;
 pub mod outages;
 pub mod overlay;
 pub mod placefile;
+pub mod platform;
 pub mod polar_build;
 pub mod profiler;
 pub mod probsevere;

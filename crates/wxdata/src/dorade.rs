@@ -629,6 +629,7 @@ pub fn read(bytes: &[u8]) -> anyhow::Result<Volume> {
     let mode = SCAN_MODES
         .get(scan_mode.max(0) as usize)
         .map(|m| m.to_string());
+    let moving = radar_type != 0 && moving_seen;
     let out: Vec<PolarSweep> = sweeps
         .iter()
         .map(|s| PolarSweep {
@@ -663,6 +664,14 @@ pub fn read(bytes: &[u8]) -> anyhow::Result<Volume> {
                 })
                 .collect(),
             // "airborne" and "surveillance" are turning scans; let the pointing decide those.
+            positions: if moving {
+                s.rays
+                    .iter()
+                    .map(|r| r.at.unwrap_or((f64::NAN, f64::NAN, 0.0)))
+                    .collect()
+            } else {
+                Vec::new()
+            },
             mode: mode
                 .clone()
                 .filter(|m| m != "airborne" && m != "surveillance" && m != "calibration"),
@@ -681,7 +690,6 @@ pub fn read(bytes: &[u8]) -> anyhow::Result<Volume> {
         .iter()
         .flat_map(|s| s.rays.iter().filter_map(|r| r.at))
         .collect();
-    let moving = radar_type != 0 && moving_seen;
     let (plat, plon, palt) = match (moving, track.first()) {
         (true, Some(&p)) => p,
         _ => (lat, lon, alt_km * 1000.0),
@@ -1159,6 +1167,18 @@ mod tests {
             v.notes
         );
         assert_eq!(v.sweeps[0].mode, None);
+        assert_eq!(v.sweeps[0].positions.len(), 36);
+        // Through the common path, the source record lists the sweep's track.
+        let o = crate::radar_file::open(file(&s), "swp.air").unwrap();
+        let track = o
+            .record
+            .attributes
+            .iter()
+            .find(|(k, _)| k == "Platform track, sweep 1")
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default();
+        assert!(track.contains("heading 90°"), "{track}");
+        assert!(track.contains("drawn up to 31.7"), "{track}");
     }
 
     #[test]

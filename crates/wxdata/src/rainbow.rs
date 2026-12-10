@@ -435,6 +435,7 @@ pub fn read(bytes: &[u8]) -> anyhow::Result<Volume> {
                     name: moment_name(&moment).to_string(),
                     values,
                 }],
+                positions: Vec::new(),
                 mode: Some(if rhi { "rhi" } else { "ppi" }.into()),
             },
         ));

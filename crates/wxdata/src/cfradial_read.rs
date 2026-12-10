@@ -121,6 +121,13 @@ pub fn read(nc: &Nc) -> anyhow::Result<Volume> {
         ));
     }
     let height = first(&alt).unwrap_or(0.0);
+    // Per-ray positions go with each sweep when there is one per ray (altitude may be scalar).
+    let moving = lat.len() > 1 && lat.len() == lon.len();
+    let alt: Vec<f64> = if alt.len() == lat.len() {
+        alt
+    } else {
+        vec![height; lat.len()]
+    };
 
     let mut sweeps = Vec::new();
     let mut fields_seen: Vec<String> = Vec::new();
@@ -154,6 +161,7 @@ pub fn read(nc: &Nc) -> anyhow::Result<Volume> {
                 &fields,
                 ragged.as_ref(),
                 &mut fields_seen,
+                moving.then_some((&lat[..], &lon[..], &alt[..])),
             )?);
         }
     } else {
@@ -180,6 +188,7 @@ pub fn read(nc: &Nc) -> anyhow::Result<Volume> {
                 &fields,
                 None,
                 &mut fields_seen,
+                None,
             )?);
         }
     }
@@ -375,6 +384,7 @@ fn build(
     fields: &[Source],
     ragged: Option<&Vec<(usize, usize)>>,
     seen: &mut Vec<String>,
+    platform: Option<(&[f64], &[f64], &[f64])>,
 ) -> anyhow::Result<PolarSweep> {
     let gates = range.len();
     if gates == 0 {
@@ -387,6 +397,7 @@ fn build(
     };
     let base_ms = base.timestamp_millis();
     let mut out_rays = Vec::with_capacity(rays.len());
+    let mut positions = Vec::new();
     let mut kept = Vec::with_capacity(rays.len());
     for &i in rays {
         let (Some(&a), Some(&e)) = (az.get(i), el.get(i)) else {
@@ -401,6 +412,13 @@ fn build(
             azimuth: a as f32,
             elevation: e as f32,
         });
+        if let Some((la, lo, al)) = platform {
+            positions.push((
+                la.get(i).copied().unwrap_or(f64::NAN),
+                lo.get(i).copied().unwrap_or(f64::NAN),
+                al.get(i).copied().unwrap_or(0.0),
+            ));
+        }
         kept.push(i);
     }
     let mut out_fields = Vec::new();
@@ -437,6 +455,7 @@ fn build(
         first_gate_m: range[0] as f32,
         gate_m,
         fields: out_fields,
+        positions,
         mode: mode.map(str::to_string),
     })
 }

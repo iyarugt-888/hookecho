@@ -226,6 +226,7 @@ mod tests {
                 name: "DBZ".into(),
                 values,
             }],
+            positions: Vec::new(),
             mode: Some("vertical_pointing".into()),
         }
     }

@@ -265,6 +265,7 @@ mod tests {
                     name: "DBZ".into(),
                     values: (0..40).map(|v| v as f32).collect(),
                 }],
+                positions: Vec::new(),
                 mode: Some("vertical_pointing".into()),
             },
         );

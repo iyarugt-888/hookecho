@@ -233,6 +233,7 @@ pub fn read(bytes: &[u8]) -> anyhow::Result<Volume> {
             first_gate_m: f0.first_gate_m,
             gate_m: f0.gate_m,
             fields,
+            positions: Vec::new(),
             mode: MODES.get(sr[0].mode.max(0) as usize).map(|m| m.to_string()),
         });
     }
