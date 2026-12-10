@@ -46,7 +46,8 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | `c7d3dea4` | RHI Show on map, with the line seen in the GPU app test | Item 2 below |
 | `b488bad8`, `77ab3edd` | Running-app failover with the real NWS TGFTP mirror as the independent fallback | Item 5 below |
 | `17c22802`, `7c051ac6` | Failover and recovery with both upstreams real on the real clock | Item 5 below |
-| `02a3b302` + this change | Live stream retries a fresh loss streak at 5 s/15 s/60 s; real-feed failover 114.7 s → 16.1 s; two suite failures fixed | Item 5 below |
+| `02a3b302`, `98d732ac` | Live stream retries a fresh loss streak at 5 s/15 s/60 s; real-feed failover 114.7 s → 16.1 s; two suite failures fixed | Item 5 below |
+| this change | Run sheet for the owed Windows, real-GPU browser and physical Android records ([operator-runs](../docs/certification/operator-runs/README.md)) | Items 1 and 5, platform extensions |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
