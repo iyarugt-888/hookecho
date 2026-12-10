@@ -80,6 +80,12 @@ pub struct RevisionTrace {
     pub gpu_observation: &'static str,
     pub first_byte_unix_ms: Option<i64>,
     pub first_byte_unavailable_reason: &'static str,
+    /// Receipt → the same pane prepared its next frame. In a window that happens only after the
+    /// swap-chain present call for the frame that drew this revision returned, so this bounds
+    /// "present returned" from above (idle time before the next frame included); without a
+    /// window (headless harnesses) there is no present call and it bounds only the next frame.
+    /// It says nothing about scan-out; null when the next frame came too late to bound it.
+    pub receipt_to_present_returned_us: Option<u64>,
     pub receipt_to_visible_presentation_us: Option<u64>,
     pub presentation_unavailable_reason: &'static str,
 }
@@ -118,6 +124,7 @@ impl RevisionTraces {
             first_byte_unix_ms: None,
             first_byte_unavailable_reason:
                 "provider receipt does not expose a first-byte UTC clock",
+            receipt_to_present_returned_us: None,
             receipt_to_visible_presentation_us: None,
             presentation_unavailable_reason: "no compositor or external display observer attached",
         });
@@ -162,6 +169,18 @@ impl RevisionTraces {
             {
                 row.receipt_to_gpu_callback_us = Some(micros(elapsed));
                 row.gpu_observation = "callback_observed_not_presentation";
+            }
+        });
+    }
+
+    /// The pane prepared its next frame: the present call for the frame that drew `revision` has
+    /// returned. Only for a revision whose writes were queued, and only the first time.
+    pub(super) fn present_returned(&self, revision: Option<u64>, elapsed: Duration) {
+        self.update(revision, |row| {
+            if row.receipt_to_queue_writes_us.is_some()
+                && row.receipt_to_present_returned_us.is_none()
+            {
+                row.receipt_to_present_returned_us = Some(micros(elapsed));
             }
         });
     }
@@ -236,7 +255,13 @@ mod tests {
         trace.gpu_done(Some(3), Duration::from_micros(50));
         trace.gpu_done(Some(1), Duration::from_micros(70));
         trace.gpu_done(Some(1), Duration::from_micros(90)); // repeated observation keeps the first
+        trace.present_returned(Some(2), Duration::from_micros(40)); // never queued: ignored
+        trace.present_returned(Some(3), Duration::from_micros(45));
+        trace.present_returned(Some(3), Duration::from_micros(99)); // the first bound stands
         let rows = trace.snapshot();
+        assert_eq!(rows[1].receipt_to_present_returned_us, None);
+        assert_eq!(rows[2].receipt_to_present_returned_us, Some(45));
+        assert_eq!(rows[0].receipt_to_present_returned_us, None);
         assert_eq!(rows[0].receipt_to_gpu_callback_us, Some(70));
         assert_eq!(rows[2].receipt_to_gpu_callback_us, Some(50));
         assert_eq!(rows[1].receipt_to_queue_writes_us, None);

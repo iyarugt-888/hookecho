@@ -58,7 +58,23 @@ revision has no transport receipt, so it has no rows; it is not given a zero.
 - Receipt → accept includes the test's 40 ms pump cadence, not the app's frame loop.
 - The GPU callback is registered on the pane's next repaint, which the test issues straight away
   as the app does; a later registration is recorded as "too late", never as a time.
+Re-run with the next-frame stage (`receipt_to_present_returned_us`), same platform, same build
+kind:
+
+| Revision | → accept | → queue writes | → next frame of the pane prepared | → GPU completion callback |
+| --- | --- | --- | --- | --- |
+| N+1 sweep 1 | 106 405 | 139 061 | 141 187 | 150 153 |
+| N+1 sweep 2 | 90 060 | 116 589 | 117 677 | 122 602 |
+| N+1 sweep 3 | 109 449 | 128 455 | 130 066 | 135 169 |
+| N+1 sweep 4 | 83 319 | 98 075 | 99 159 | 102 726 |
+| N+2 sweep 3 | 188 566 | 206 696 | 207 778 | 212 060 |
+
+- The next-frame stage is stamped when the pane prepares its next frame. In a window, eframe does
+  that only after the swap-chain `present()` for the drawing frame has returned, so there it is an
+  upper bound on "present returned". This harness has no window and no present call, so here it
+  bounds only the next frame. It reads before the GPU callback because the device reports
+  completion at a later poll. The test asserts it never precedes the queue writes it bounds.
 - **Visible presentation is not observed**: no window, compositor or display. Each row carries
   "no compositor or external display observer attached". L4 (presentation distributions) stays open.
 
-Raw record: [`observations.json`](observations.json).
+Raw records: [`observations.json`](observations.json); with the next-frame stage, [`observations-next-frame.json`](observations-next-frame.json).

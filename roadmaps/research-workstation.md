@@ -37,8 +37,9 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | `db3dafb7` | Moving platforms: per-ray positions per sweep and a per-sweep track | Item 2 below |
 | `0dea5c68` | Correlation coefficient (N0C) on the watch, the car and the lite page | Platform extensions below |
 | `3fae5889` | Storm cell tracks (NST) on the watch map and tile and in the car | Platform extensions below |
-| `16e0bca2` | Storm cell tracks on the lite page; lite page checked in headless Chromium |
-| this change | Rotation detections (NMD: TVS, mesocyclone) on the watch, the car and the lite page | Platform extensions below |
+| `16e0bca2` | Storm cell tracks on the lite page; lite page checked in headless Chromium | Platform extensions below |
+| `ce426cde` | Rotation detections (NMD: TVS, mesocyclone) on the watch, the car and the lite page | Platform extensions below |
+| this change | Receipt → next frame prepared (present-returned bound), kept apart from GPU completion and scan-out | Item 5 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
@@ -110,7 +111,7 @@ Carried from [live radar](live-radar/README.md) L2–L4. Running-app record: [li
 | Configurable Level II polling | backlog | only where it fills a verified provider gap |
 | Primary-feed interruption mid-volume, independent fallback and recovery | **proven in the running app (Linux), scripted primary** | Real app loop, monitor, arbiter and TGFTP adapter over loopback HTTP with real KTLX volumes: cut after sweep 4 → three lost subscriptions → completed-volume fallback; an older fallback volume is refused; N+1 delivered complete; primary returns with N+2 ("preferred source recovered"). The primary chunk feed and source clock are scripted, and real TGFTP was unreachable from here, so a live independent upstream is still open (L2) |
 | Late data cannot overwrite an archive selection | **proven in the running app (Linux)** | After recovery the analyst selects archive N; two more primary sweeps arrive and the pane keeps N with an identical frame hash; the sibling pane is unchanged throughout. The delivery-fault control (intake-before-retirement race) also passes on Linux |
-| Receipt→GPU and visible-presentation latency, separately | **receipt→GPU observed (Linux, CPU renderer); presentation open** | Five revisions with receipt→accept, →queue writes and →GPU completion callback (98–284 ms, debug build, llvmpipe). Presentation has no observer here and stays null with its reason (L4) |
+| Receipt→GPU and visible-presentation latency, separately | **receipt→GPU observed (Linux, CPU renderer); present-returned bound added; scan-out open** | Five revisions with receipt→accept, →queue writes and →GPU completion callback (98–284 ms, debug build, llvmpipe). A separate next-frame stage (this change) bounds the swap-chain present returning in a window; in the windowless harness it read 99–208 ms. Scan-out (visible presentation) has no observer here and stays null with its reason (L4); it needs a run on a real display |
 
 ## Platform extensions (asked for alongside the goal)
 

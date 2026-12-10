@@ -588,6 +588,24 @@ fn app_primary_cut_mid_volume_falls_back_recovers_and_respects_archive() {
         "GPU completion observed for {} revisions",
         observed.len()
     );
+    // The next-frame bound follows the queue writes it bounds; scan-out stays unobserved.
+    let bounded: Vec<(u64, u64)> = traces
+        .iter()
+        .filter_map(|t| {
+            Some((
+                t["receipt_to_queue_writes_us"].as_u64()?,
+                t["receipt_to_present_returned_us"].as_u64()?,
+            ))
+        })
+        .collect();
+    assert!(!bounded.is_empty(), "a next frame bounded some revision");
+    assert!(
+        bounded.iter().all(|(queued, next)| next >= queued),
+        "{bounded:?}"
+    );
+    assert!(traces
+        .iter()
+        .all(|t| t["receipt_to_visible_presentation_us"].is_null()));
     std::fs::write(
         dir.join("observations.json"),
         serde_json::to_vec_pretty(&serde_json::json!({

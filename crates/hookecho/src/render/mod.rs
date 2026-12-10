@@ -2446,6 +2446,11 @@ impl RenderResources {
                 timings.revision_traces.unobserved(revision);
                 continue;
             }
+            // The window loop prepares a frame only after the last one's present call returned,
+            // so this is an upper bound on receipt → present returned (not scan-out).
+            timings
+                .revision_traces
+                .present_returned(revision, started.elapsed());
             queue.on_submitted_work_done(move || {
                 let elapsed = started.elapsed();
                 timings.record_gpu_done(elapsed);
