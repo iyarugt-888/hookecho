@@ -90,6 +90,13 @@ impl Viewer {
     }
 }
 
+/// The storm cells of an NST product as [`storms::encode`]'s text (the watch's format), or
+/// `undefined` for bytes that are not a Level 3 product.
+#[wasm_bindgen]
+pub fn storm_text(bytes: &[u8]) -> Option<String> {
+    storms::storms(bytes).map(|(time, cells)| storms::encode(time, &cells))
+}
+
 impl Default for Viewer {
     fn default() -> Self {
         Self::new()

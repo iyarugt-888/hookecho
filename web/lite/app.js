@@ -47,6 +47,7 @@ const state = {
   playing: true,
   loading: false,
   warnings: [], // [{ event, rings }] already filtered to the current view
+  storms: [], // [{ id, lat, lon, toward, kt, track: [{ min, lat, lon }] }] from the site's NST
 };
 
 // The bytes behind `state.keys`. A new scan lands every four to six minutes and the loop
@@ -55,6 +56,7 @@ const state = {
 const held = new Map(); // key -> Uint8Array
 
 let allSites = [];
+let glue = null;
 let viewer = null;
 let ctx = null;
 
@@ -151,7 +153,7 @@ async function goToSite(site) {
   el("site").value = site.id;
   applyView();
   permalink();
-  await Promise.all([loadLoop(), loadWarnings()]);
+  await Promise.all([loadLoop(), loadWarnings(), loadStorms()]);
 }
 
 function applyView() {
@@ -389,11 +391,108 @@ function drawWarnings() {
       g.stroke();
     }
   }
+  drawStorms(g, left, top);
   const counts = new Map();
   for (const wrn of state.warnings) counts.set(wrn.event, (counts.get(wrn.event) ?? 0) + 1);
   el("warns").innerHTML = [...counts]
     .map(([event, n]) => `<b style="color:${WARN_COLOR[event] ?? "#fff"}">${n}</b> ${event.replace(" Warning", "")}`)
     .join(" · ");
+}
+
+// --- Storm cells -------------------------------------------------------------------------------
+
+// The radar's SCIT cells from its NST product (a few kB per volume), decoded by the same Rust as
+// the watch and the car: each cell, the bearing it moves toward and its 15-60 minute forecast.
+const STORM_COLOR = "#ff4fd8";
+
+async function loadStorms() {
+  if (!glue) return;
+  const site = l3Site(state.site.id);
+  const now = new Date();
+  let key = null;
+  for (const d of [now, new Date(now - 864e5)]) {
+    const after = new Date(d.getTime() - 3 * 3600e3);
+    const url = `${S3}/?list-type=2&prefix=${site}_NST_${dayPrefix(d)}&start-after=${site}_NST_${dayPrefix(after)}_${pad(after.getUTCHours())}`;
+    const xml = await fetch(url)
+      .then((r) => (r.ok ? r.text() : ""))
+      .catch(() => "");
+    const keys = [...xml.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1]);
+    if (keys.length) {
+      key = keys[keys.length - 1];
+      break;
+    }
+  }
+  const forSite = state.site.id;
+  const bytes = key
+    ? await fetch(`${S3}/${key}`)
+        .then((r) => (r.ok ? r.arrayBuffer() : null))
+        .catch(() => null)
+    : null;
+  if (state.site.id !== forSite) return; // the site changed while this was in flight
+  const text = bytes ? glue.storm_text(new Uint8Array(bytes)) : null;
+  state.storms = text ? parseStorms(text) : [];
+  drawWarnings();
+}
+
+// The Rust text: a `T <unix|->` line, then `id lat lon toward kt track` (tab-separated) per cell,
+// the track as `min:lat:lon` items joined by `;`.
+function parseStorms(text) {
+  const out = [];
+  for (const line of text.split("\n")) {
+    const f = line.split("\t");
+    if (f.length < 6) continue;
+    const track = f[5]
+      .split(";")
+      .filter(Boolean)
+      .map((p) => p.split(":").map(Number))
+      .map(([min, lat, lon]) => ({ min, lat, lon }));
+    out.push({ id: f[0], lat: +f[1], lon: +f[2], toward: f[3] === "-" ? null : +f[3], kt: f[4] === "-" ? null : +f[4], track });
+  }
+  return out;
+}
+
+function drawStorms(g, left, top) {
+  const z = state.zoom;
+  const px = (lat, lon) => [lonToX(lon, z) - left, latToY(lat, z) - top];
+  g.save();
+  for (const c of state.storms) {
+    const [x, y] = px(c.lat, c.lon);
+    if (c.track.length) {
+      g.setLineDash([6, 4]);
+      for (const [color, width] of [["#000", 4], [STORM_COLOR, 2]]) {
+        g.strokeStyle = color;
+        g.lineWidth = width;
+        g.beginPath();
+        g.moveTo(x, y);
+        for (const t of c.track) g.lineTo(...px(t.lat, t.lon));
+        g.stroke();
+      }
+      g.setLineDash([]);
+      g.fillStyle = STORM_COLOR;
+      for (const t of c.track) {
+        const [tx, ty] = px(t.lat, t.lon);
+        g.beginPath();
+        g.arc(tx, ty, 2.5, 0, 2 * Math.PI);
+        g.fill();
+      }
+    }
+    g.fillStyle = "#000";
+    g.beginPath();
+    g.arc(x, y, 6, 0, 2 * Math.PI);
+    g.fill();
+    g.fillStyle = STORM_COLOR;
+    g.beginPath();
+    g.arc(x, y, 4.5, 0, 2 * Math.PI);
+    g.fill();
+    g.font = "11px system-ui, sans-serif";
+    g.fillStyle = "#fff";
+    g.strokeStyle = "#000";
+    g.lineWidth = 3;
+    const label = c.kt == null ? c.id : `${c.id} ${Math.round(c.kt)} kt`;
+    g.strokeText(label, x + 8, y - 6);
+    g.fillText(label, x + 8, y - 6);
+  }
+  g.restore();
 }
 
 // --- The loop ---------------------------------------------------------------------------------
@@ -468,7 +567,7 @@ async function main() {
   allSites = sites;
   fillPicker(sites);
 
-  const glue = await import(globalThis.__liteGlue);
+  glue = await import(globalThis.__liteGlue);
   await glue.default();
   viewer = new glue.Viewer();
   viewer.set_product(state.product);
@@ -485,7 +584,7 @@ async function main() {
   applyView();
   permalink();
   tick();
-  await Promise.all([loadLoop(), loadWarnings()]);
+  await Promise.all([loadLoop(), loadWarnings(), loadStorms()]);
 
   if (hero) {
     // No chrome to wire up, and the wheel and keyboard belong to the page around the iframe.
@@ -556,6 +655,9 @@ function heroRefreshers() {
   setInterval(() => {
     if (document.visibilityState === "visible") loadWarnings();
   }, WARN_MS);
+  setInterval(() => {
+    if (document.visibilityState === "visible") loadStorms();
+  }, REFRESH_MS);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
     loadLoop();
