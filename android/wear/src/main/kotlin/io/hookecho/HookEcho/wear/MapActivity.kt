@@ -397,6 +397,14 @@ private fun MapScreen(
                             val q = MapMath.toScreen(view, it.lat, it.lon, size.width, size.height)
                             Math.hypot(q[0] - p.x, q[1] - p.y) <= 14.dp.toPx()
                         }
+                        val spin = sc?.rotations?.firstOrNull {
+                            val q = MapMath.toScreen(view, it.lat, it.lon, size.width, size.height)
+                            Math.hypot(q[0] - p.x, q[1] - p.y) <= 14.dp.toPx()
+                        }
+                        if (spin != null) {
+                            reading = p to "${spin.label}\n${whereText(doubleArrayOf(spin.lat, spin.lon), here, site)}"
+                            return@detectTapGestures
+                        }
                         if (sc != null && hit != null) {
                             reading = p to stormText(hit, sc, here, settings.speedUnit)
                             return@detectTapGestures
@@ -538,6 +546,25 @@ fun MapFace(
                         }
                         drawCircle(Color.Black, 5.dp.toPx(), o)
                         drawCircle(STORM, 3.5.dp.toPx(), o)
+                    }
+                    // Rotation: a red triangle for a TVS, a yellow ring for a mesocyclone.
+                    for (r in sc.rotations) {
+                        val at = MapMath.toScreen(view, r.lat, r.lon, w, h)
+                        val o = Offset(at[0].toFloat(), at[1].toFloat())
+                        if (r.tornadic) {
+                            val k = 8.dp.toPx()
+                            val tri = Path().apply {
+                                moveTo(o.x - k, o.y - k * 0.6f)
+                                lineTo(o.x + k, o.y - k * 0.6f)
+                                lineTo(o.x, o.y + k)
+                                close()
+                            }
+                            drawPath(tri, Color(0xFFFF1744))
+                            drawPath(tri, Color.White, style = Stroke(1.5.dp.toPx()))
+                        } else {
+                            drawCircle(Color.Black, 7.dp.toPx(), o, style = Stroke(4.dp.toPx()))
+                            drawCircle(Color(0xFFFFEA00), 7.dp.toPx(), o, style = Stroke(2.dp.toPx()))
+                        }
                     }
                 }
                 val s = MapMath.toScreen(view, site.lat, site.lon, w, h)

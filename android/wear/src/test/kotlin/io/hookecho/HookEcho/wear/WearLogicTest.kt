@@ -1,6 +1,7 @@
 package io.hookecho.HookEcho.wear
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -238,5 +239,27 @@ class WearLogicTest {
         assertEquals(m, Snapshot.Meta.parse(m.toJson()))
         val old = """{"site":"KATX","product":"Reflectivity","scan":"2026-12-10T18:00:00Z","strongest":null,"homeLat":47.61,"homeLon":-122.33,"alert":null}"""
         assertNull(Snapshot.Meta.parse(old)!!.storm)
+    }
+
+    @Test
+    fun rotationsFromARealNmdProductParseAndATvsNearHomeLeadsTheTile() {
+        // `--example storm_text` over KTLX NMD from the same volume: one MDA detection.
+        val nmd = StormCells.parse(javaClass.getResource("/nmd_tlx_rotations.txt")!!.readText())
+        assertTrue(nmd.cells.isEmpty())
+        assertEquals(1, nmd.rotations.size)
+        val mda = nmd.rotations[0]
+        assertEquals("MDA", mda.kind)
+        assertFalse(mda.tornadic)
+        assertEquals("Mesocyclone (MDA)", mda.label)
+        val cells = StormCells.parse(javaClass.getResource("/nst_tlx_storms.txt")!!.readText())
+        val both = cells.copy(rotations = nmd.rotations)
+        val t3at30 = cells.cells.first { it.id == "T3" }.track[1]
+        // A mesocyclone is not named on the tile; the cell heading home is.
+        assertEquals("Storm T3 in 30 min", tileStormLine(both, t3at30.lat, t3at30.lon))
+        // A TVS 0.1° north of home is named first, with distance and direction.
+        val tvs = both.copy(rotations = listOf(Rotation("TVS", t3at30.lat + 0.1, t3at30.lon)))
+        assertTrue(tvs.rotations[0].tornadic)
+        assertEquals("TVS 11 km N", tileStormLine(tvs, t3at30.lat, t3at30.lon))
+        assertNull(tileStormLine(tvs, 47.6, -122.3))
     }
 }

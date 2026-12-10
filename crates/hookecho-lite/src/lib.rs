@@ -90,11 +90,11 @@ impl Viewer {
     }
 }
 
-/// The storm cells of an NST product as [`storms::encode`]'s text (the watch's format), or
+/// The storm cells (NST) or rotation detections (NMD) of a product as [`storms::encode`]'s text (the watch's format), or
 /// `undefined` for bytes that are not a Level 3 product.
 #[wasm_bindgen]
 pub fn storm_text(bytes: &[u8]) -> Option<String> {
-    storms::storms(bytes).map(|(time, cells)| storms::encode(time, &cells))
+    storms::detections(bytes).map(|d| storms::encode(&d))
 }
 
 impl Default for Viewer {

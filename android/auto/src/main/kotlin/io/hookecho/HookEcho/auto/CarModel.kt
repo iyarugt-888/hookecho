@@ -2,10 +2,11 @@ package io.hookecho.HookEcho.auto
 
 import io.hookecho.HookEcho.wear.MapMath
 import io.hookecho.HookEcho.wear.Product
-import io.hookecho.HookEcho.wear.StormCells
-import io.hookecho.HookEcho.wear.compassName
 import io.hookecho.HookEcho.wear.Site
+import io.hookecho.HookEcho.wear.StormCells
 import io.hookecho.HookEcho.wear.View
+import io.hookecho.HookEcho.wear.compass
+import io.hookecho.HookEcho.wear.compassName
 import java.time.Duration
 import java.time.Instant
 import kotlin.math.ln
@@ -80,11 +81,17 @@ data class CarModel(
     }
 
     /**
-     * "Storm T3 reaches you in about 30 min, moving NE 38 kt" when a tracked cell's forecast
-     * passes within [STORM_KM] of the car; null otherwise, or with no position.
+     * "Tornado vortex signature 12 km SW" for a TVS within [TVS_KM] of the car, else "Storm T3
+     * reaches you in about 30 min, moving NE 38 kt" when a tracked cell's forecast passes within
+     * [STORM_KM]; null otherwise, or with no position.
      */
     fun stormText(): String? {
         val p = position ?: return null
+        storms?.rotations?.filter { it.tornadic }
+            ?.map { it to MapMath.km(p[0], p[1], it.lat, it.lon) }
+            ?.filter { it.second <= TVS_KM }
+            ?.minByOrNull { it.second }
+            ?.let { (r, km) -> return "Tornado vortex signature %.0f km %s".format(km, compass(p[0], p[1], r.lat, r.lon)) }
         val a = storms?.heading(p[0], p[1], STORM_KM) ?: return null
         val c = a.cell
         val motion = c.towardDeg?.let { d -> c.speedKt?.let { ", moving ${compassName(d)} %.0f kt".format(it) } } ?: ""
@@ -112,6 +119,7 @@ data class CarModel(
     companion object {
         const val NEAR_KM = 15.0
         const val STORM_KM = 10.0
+        const val TVS_KM = 40.0
         const val STALE_MIN = 15L
         const val DEFAULT_ZOOM = 8.0
 

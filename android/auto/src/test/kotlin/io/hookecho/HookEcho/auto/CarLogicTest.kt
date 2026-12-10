@@ -2,6 +2,7 @@ package io.hookecho.HookEcho.auto
 
 import io.hookecho.HookEcho.wear.MapMath
 import io.hookecho.HookEcho.wear.Product
+import io.hookecho.HookEcho.wear.Rotation
 import io.hookecho.HookEcho.wear.Site
 import io.hookecho.HookEcho.wear.StormCell
 import io.hookecho.HookEcho.wear.StormCells
@@ -143,5 +144,9 @@ class CarLogicTest {
         assertEquals("Storm T3 is at your location, moving NE 38 kt", m.copy(position = doubleArrayOf(35.1777, -97.0662)).stormText())
         assertNull("a new cell heads nowhere", m.copy(position = doubleArrayOf(35.2682, -96.6143)).stormText())
         assertNotEquals(m, m.copy(storms = null))
+        // A TVS within 40 km outranks the cell's track; a mesocyclone does not.
+        val here = doubleArrayOf(35.3877, -96.7925)
+        val spun = m.copy(position = here, storms = sc.copy(rotations = listOf(Rotation("MDA", 35.39, -96.79), Rotation("TVS", 35.4877, -96.7925))))
+        assertEquals("Tornado vortex signature 11 km N", spun.stormText())
     }
 }

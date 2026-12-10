@@ -48,6 +48,7 @@ const state = {
   loading: false,
   warnings: [], // [{ event, rings }] already filtered to the current view
   storms: [], // [{ id, lat, lon, toward, kt, track: [{ min, lat, lon }] }] from the site's NST
+  rotations: [], // [{ kind, lat, lon }] from the site's NMD
 };
 
 // The bytes behind `state.keys`. A new scan lands every four to six minutes and the loop
@@ -407,12 +408,22 @@ const STORM_COLOR = "#ff4fd8";
 
 async function loadStorms() {
   if (!glue) return;
+  const forSite = state.site.id;
+  const [nst, nmd] = await Promise.all([latestText("NST"), latestText("NMD")]);
+  if (state.site.id !== forSite) return; // the site changed while this was in flight
+  state.storms = nst ? parseStorms(nst).cells : [];
+  state.rotations = nmd ? parseStorms(nmd).rotations : [];
+  drawWarnings();
+}
+
+// The newest product `code` for the current site, as the Rust text, or null.
+async function latestText(code) {
   const site = l3Site(state.site.id);
   const now = new Date();
   let key = null;
   for (const d of [now, new Date(now - 864e5)]) {
     const after = new Date(d.getTime() - 3 * 3600e3);
-    const url = `${S3}/?list-type=2&prefix=${site}_NST_${dayPrefix(d)}&start-after=${site}_NST_${dayPrefix(after)}_${pad(after.getUTCHours())}`;
+    const url = `${S3}/?list-type=2&prefix=${site}_${code}_${dayPrefix(d)}&start-after=${site}_${code}_${dayPrefix(after)}_${pad(after.getUTCHours())}`;
     const xml = await fetch(url)
       .then((r) => (r.ok ? r.text() : ""))
       .catch(() => "");
@@ -422,33 +433,34 @@ async function loadStorms() {
       break;
     }
   }
-  const forSite = state.site.id;
   const bytes = key
     ? await fetch(`${S3}/${key}`)
         .then((r) => (r.ok ? r.arrayBuffer() : null))
         .catch(() => null)
     : null;
-  if (state.site.id !== forSite) return; // the site changed while this was in flight
-  const text = bytes ? glue.storm_text(new Uint8Array(bytes)) : null;
-  state.storms = text ? parseStorms(text) : [];
-  drawWarnings();
+  return bytes ? glue.storm_text(new Uint8Array(bytes)) ?? null : null;
 }
 
 // The Rust text: a `T <unix|->` line, then `id lat lon toward kt track` (tab-separated) per cell,
-// the track as `min:lat:lon` items joined by `;`.
+// the track as `min:lat:lon` items joined by `;`, then `R kind lat lon` per rotation detection.
 function parseStorms(text) {
-  const out = [];
+  const cells = [];
+  const rotations = [];
   for (const line of text.split("\n")) {
     const f = line.split("\t");
+    if (f[0] === "R" && f.length >= 4) {
+      rotations.push({ kind: f[1], lat: +f[2], lon: +f[3] });
+      continue;
+    }
     if (f.length < 6) continue;
     const track = f[5]
       .split(";")
       .filter(Boolean)
       .map((p) => p.split(":").map(Number))
       .map(([min, lat, lon]) => ({ min, lat, lon }));
-    out.push({ id: f[0], lat: +f[1], lon: +f[2], toward: f[3] === "-" ? null : +f[3], kt: f[4] === "-" ? null : +f[4], track });
+    cells.push({ id: f[0], lat: +f[1], lon: +f[2], toward: f[3] === "-" ? null : +f[3], kt: f[4] === "-" ? null : +f[4], track });
   }
-  return out;
+  return { cells, rotations };
 }
 
 function drawStorms(g, left, top) {
@@ -491,6 +503,30 @@ function drawStorms(g, left, top) {
     const label = c.kt == null ? c.id : `${c.id} ${Math.round(c.kt)} kt`;
     g.strokeText(label, x + 8, y - 6);
     g.fillText(label, x + 8, y - 6);
+  }
+  // Rotation: a red triangle for a TVS, a yellow ring for a mesocyclone.
+  for (const r of state.rotations) {
+    const [x, y] = px(r.lat, r.lon);
+    g.beginPath();
+    if (r.kind.includes("TVS")) {
+      g.moveTo(x - 9, y - 5);
+      g.lineTo(x + 9, y - 5);
+      g.lineTo(x, y + 9);
+      g.closePath();
+      g.fillStyle = "#ff1744";
+      g.fill();
+      g.strokeStyle = "#fff";
+      g.lineWidth = 1.5;
+      g.stroke();
+    } else {
+      g.arc(x, y, 8, 0, 2 * Math.PI);
+      g.strokeStyle = "#000";
+      g.lineWidth = 4;
+      g.stroke();
+      g.strokeStyle = "#ffea00";
+      g.lineWidth = 2;
+      g.stroke();
+    }
   }
   g.restore();
 }

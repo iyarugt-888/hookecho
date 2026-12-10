@@ -19,10 +19,28 @@ data class StormCell(
 )
 
 /**
- * The radar's tracked storm cells, decoded by the Rust core (`crates/hookecho-lite/src/storms.rs`,
- * the same table parser as the desktop) from the small NST product in the public bucket.
+ * A rotation detection from the radar's NMD product: [kind] is "TVS", "ETVS", "Mesocyclone",
+ * "MDA" and so on, as the product names it.
  */
-data class StormCells(val time: Instant?, val cells: List<StormCell>) {
+data class Rotation(val kind: String, val lat: Double, val lon: Double) {
+    /** A tornado vortex signature (TVS or ETVS), the strongest rotation the radar reports. */
+    val tornadic: Boolean get() = kind.contains("TVS")
+
+    /** What a tap says: "Tornado vortex signature (TVS)", "Mesocyclone (MDA)". */
+    val label: String get() = if (tornadic) "Tornado vortex signature ($kind)" else "Mesocyclone ($kind)"
+}
+
+/**
+ * The radar's tracked storm cells, decoded by the Rust core (`crates/hookecho-lite/src/storms.rs`,
+ * the same table parser as the desktop) from the small NST product in the public bucket, with the
+ * rotation detections of its NMD product.
+ */
+data class StormCells(
+    val time: Instant?,
+    val cells: List<StormCell>,
+    /** Rotation detections (NMD), fetched beside the cells. */
+    val rotations: List<Rotation> = emptyList(),
+) {
     /**
      * The cell whose forecast track passes nearest [lat]/[lon] within [km] (its current position
      * counts too), with when it gets there (minutes) and how close (km); null when none does.
@@ -49,7 +67,14 @@ data class StormCells(val time: Instant?, val cells: List<StormCell>) {
         fun parse(text: String): StormCells {
             var time: Instant? = null
             val cells = ArrayList<StormCell>()
+            val rotations = ArrayList<Rotation>()
             for (line in text.lines()) {
+                if (line.startsWith("R\t")) {
+                    val f = line.split('\t')
+                    if (f.size < 4) continue
+                    rotations += Rotation(f[1], f[2].toDoubleOrNull() ?: continue, f[3].toDoubleOrNull() ?: continue)
+                    continue
+                }
                 if (line.startsWith("T ")) {
                     time = line.substring(2).trim().toLongOrNull()?.let(Instant::ofEpochSecond)
                     continue
@@ -65,12 +90,21 @@ data class StormCells(val time: Instant?, val cells: List<StormCell>) {
                 }
                 cells += StormCell(f[0], lat, lon, f[3].toFloatOrNull(), f[4].toFloatOrNull(), track)
             }
-            return StormCells(time, cells)
+            return StormCells(time, cells, rotations)
         }
 
-        /** The newest NST product for [site], or null when offline or there is none. Blocking. */
+        /**
+         * The newest NST product for [site] with the rotation detections of its newest NMD, or
+         * null when offline or there is no NST. A missing NMD just means no rotations. Blocking.
+         */
         fun fetch(site: String): StormCells? {
-            val key = Level3.latestKeys(site, "NST", 1).lastOrNull() ?: return null
+            val cells = latest(site, "NST") ?: return null
+            val nmd = latest(site, "NMD")
+            return cells.copy(rotations = nmd?.rotations.orEmpty())
+        }
+
+        private fun latest(site: String, code: String): StormCells? {
+            val key = Level3.latestKeys(site, code, 1).lastOrNull() ?: return null
             val bytes = Level3.fetch(key) ?: return null
             return runCatching { LiteRaster.storms(bytes) }.getOrNull()?.let(::parse)
         }

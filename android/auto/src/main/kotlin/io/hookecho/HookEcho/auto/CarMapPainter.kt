@@ -107,7 +107,10 @@ object CarMapPainter {
         label(canvas, caption, area.right - w - 12 * density, area.bottom - 12 * density, density)
     }
 
-    /** Each storm cell as a magenta dot, with its forecast track dashed and a dot every 15 min. */
+    /**
+     * Each storm cell as a magenta dot, with its forecast track dashed and a dot every 15 min,
+     * then the rotation detections.
+     */
     private fun drawStorms(canvas: Canvas, sc: StormCells, sv: View, width: Int, height: Int, density: Float) {
         val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -139,6 +142,34 @@ object CarMapPainter {
             canvas.drawCircle(at[0].toFloat(), at[1].toFloat(), 6f * density, dot)
             dot.color = STORM
             canvas.drawCircle(at[0].toFloat(), at[1].toFloat(), 4.5f * density, dot)
+        }
+        // Rotation: a red triangle for a TVS, a yellow ring for a mesocyclone.
+        val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        for (r in sc.rotations) {
+            val at = MapMath.toScreen(sv, r.lat, r.lon, width, height)
+            val x = at[0].toFloat()
+            val y = at[1].toFloat()
+            if (r.tornadic) {
+                val k = 10f * density
+                val tri = Path().apply {
+                    moveTo(x - k, y - k * 0.6f)
+                    lineTo(x + k, y - k * 0.6f)
+                    lineTo(x, y + k)
+                    close()
+                }
+                dot.color = 0xFFFF1744.toInt()
+                canvas.drawPath(tri, dot)
+                ring.color = Color.WHITE
+                ring.strokeWidth = 2f * density
+                canvas.drawPath(tri, ring)
+            } else {
+                ring.color = Color.BLACK
+                ring.strokeWidth = 5f * density
+                canvas.drawCircle(x, y, 9f * density, ring)
+                ring.color = 0xFFFFEA00.toInt()
+                ring.strokeWidth = 2.5f * density
+                canvas.drawCircle(x, y, 9f * density, ring)
+            }
         }
     }
 

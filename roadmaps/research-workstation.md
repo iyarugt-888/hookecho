@@ -37,7 +37,8 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | `db3dafb7` | Moving platforms: per-ray positions per sweep and a per-sweep track | Item 2 below |
 | `0dea5c68` | Correlation coefficient (N0C) on the watch, the car and the lite page | Platform extensions below |
 | `3fae5889` | Storm cell tracks (NST) on the watch map and tile and in the car | Platform extensions below |
-| this change | Storm cell tracks on the lite page; lite page checked in headless Chromium | Platform extensions below |
+| `16e0bca2` | Storm cell tracks on the lite page; lite page checked in headless Chromium |
+| this change | Rotation detections (NMD: TVS, mesocyclone) on the watch, the car and the lite page | Platform extensions below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the

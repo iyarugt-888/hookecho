@@ -88,7 +88,7 @@ object Snapshot {
             // The alert at the home point (zone-based ones included); offline just means none shown.
             val alert = NwsAlerts.fetch(NwsAlerts.pointUrl(home[0], home[1]))
                 ?.let { NwsAlerts.rank(it).firstOrNull()?.event }
-            val storm = if (settings.storms) StormCells.fetch(site.id)?.heading(home[0], home[1])?.let(::approachText) else null
+            val storm = if (settings.storms) StormCells.fetch(site.id)?.let { sc -> tileStormLine(sc, home[0], home[1]) } else null
             val out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
             canvas.drawColor(android.graphics.Color.BLACK)
@@ -147,3 +147,19 @@ fun strongestUnit(meta: Snapshot.Meta, unit: SpeedUnit): String = if (meta.produ
 /** "Storm G9 here now" / "Storm G9 in 30 min": the tile's line for a cell heading home. */
 fun approachText(a: StormCells.Approach): String =
     if (a.minutes == 0) "Storm ${a.cell.id} here now" else "Storm ${a.cell.id} in ${a.minutes} min"
+
+/**
+ * The tile's storm line: a tornado vortex signature within [TVS_KM] of home comes first
+ * ("TVS 12 km SW"), then a cell whose track reaches home.
+ */
+fun tileStormLine(sc: StormCells, lat: Double, lon: Double): String? {
+    val tvs = sc.rotations.filter { it.tornadic }
+        .map { it to MapMath.km(lat, lon, it.lat, it.lon) }
+        .filter { it.second <= TVS_KM }
+        .minByOrNull { it.second }
+    if (tvs != null) return "TVS %.0f km %s".format(tvs.second, compass(lat, lon, tvs.first.lat, tvs.first.lon))
+    return sc.heading(lat, lon)?.let(::approachText)
+}
+
+/** How far a tornado vortex signature may be from home and still be named on the tile, km. */
+const val TVS_KM = 40.0

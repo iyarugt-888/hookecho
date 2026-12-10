@@ -193,7 +193,7 @@ fn argb(rgba: &[u8]) -> Vec<i32> {
         .collect()
 }
 
-/// The storm cells of an NST product as [`crate::storms::encode`]'s text, or null for bytes
+/// The storm cells (NST) or rotation detections (NMD) of a product as [`crate::storms::encode`]'s text, or null for bytes
 /// that are not a Level 3 product. Needs no raster handle.
 #[no_mangle]
 pub extern "system" fn Java_io_hookecho_HookEcho_wear_LiteRaster_nativeStorms<'l>(
@@ -204,8 +204,8 @@ pub extern "system" fn Java_io_hookecho_HookEcho_wear_LiteRaster_nativeStorms<'l
     let text = env
         .convert_byte_array(&bytes)
         .ok()
-        .and_then(|b| crate::storms::storms(&b))
-        .map(|(time, cells)| crate::storms::encode(time, &cells));
+        .and_then(|b| crate::storms::detections(&b))
+        .map(|d| crate::storms::encode(&d));
     match text.and_then(|t| env.new_string(t).ok()) {
         Some(s) => s,
         None => JString::from(JObject::null()),
