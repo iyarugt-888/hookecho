@@ -514,6 +514,24 @@ pub struct View3d {
     /// MIP or translucent compositing (M3.5). With translucent rendering the opacity from the
     /// ramp, CC ramp or `tf` is read as opacity per kilometre of path.
     pub render: VolumeRender,
+    /// Depth cue, a presentation effect: how much echo at the far side of the box is darkened
+    /// relative to the near side (0 = off, at most [`MAX_DEPTH_CUE`]). Colour only: which
+    /// voxels are kept, their values and every readout are unchanged.
+    pub depth_cue: f32,
+}
+
+/// Strongest depth cue: the far side keeps at least this much of its colour's complement.
+pub const MAX_DEPTH_CUE: f32 = 0.8;
+
+/// The colour factor the depth cue gives a sample at fraction `f` (0 near, 1 far) of the ray's
+/// path through the box. The CPU mirror of `raymarch.wgsl`'s `depth_shade`.
+pub fn depth_shade(cue: f32, f: f32) -> f32 {
+    let cue = if cue.is_finite() {
+        cue.clamp(0.0, MAX_DEPTH_CUE)
+    } else {
+        0.0
+    };
+    1.0 - cue * f.clamp(0.0, 1.0)
 }
 
 impl Default for View3d {
@@ -527,6 +545,7 @@ impl Default for View3d {
             cappi_km: None,
             tf: None,
             render: VolumeRender::Mip,
+            depth_cue: 0.0,
         }
     }
 }
@@ -556,12 +575,18 @@ fn plane_uniform(plane: Option<VerticalPlane>, box_min: Vec3, box_max: Vec3) -> 
 /// when there is no plane at all or its `thickness` is `None` (the shader then falls back to
 /// `plane`'s old half-space clip). Scaled by the same `half_extent` as `plane`'s own `offset`, so
 /// a `thickness` of `0.1` means the same real width regardless of which box it applies to.
-fn plane_slab_uniform(plane: Option<VerticalPlane>, box_min: Vec3, box_max: Vec3) -> [f32; 4] {
+/// `y` carries the depth cue (0 = off), clamped as [`depth_shade`] clamps it.
+fn plane_slab_uniform(
+    plane: Option<VerticalPlane>,
+    depth_cue: f32,
+    box_min: Vec3,
+    box_max: Vec3,
+) -> [f32; 4] {
     let half_thickness = plane
         .and_then(|p| p.thickness)
         .map(|t| t * half_extent(box_min, box_max))
         .unwrap_or(0.0);
-    [half_thickness, 0.0, 0.0, 0.0]
+    [half_thickness, 1.0 - depth_shade(depth_cue, 1.0), 0.0, 0.0]
 }
 
 /// The `cappi_marker` uniform field for a box spanning `box_min..box_max`: world-space z of the
@@ -655,7 +680,7 @@ pub fn orbit_uniform(
         clip_min: [v3.clip[0], v3.clip[2], v3.clip[4], 0.0],
         clip_max: [v3.clip[1], v3.clip[3], v3.clip[5], 0.0],
         plane: plane_uniform(v3.plane, BOX_MIN, BOX_MAX),
-        plane_slab: plane_slab_uniform(v3.plane, BOX_MIN, BOX_MAX),
+        plane_slab: plane_slab_uniform(v3.plane, v3.depth_cue, BOX_MIN, BOX_MAX),
         cc: v3.cc,
         cappi_marker: cappi_marker_uniform(v3.cappi_km, top_km, BOX_MIN, BOX_MAX),
         tf_x: tf_uniform(v3.tf)[0],
@@ -737,7 +762,7 @@ pub fn map_uniform(
         clip_min: [view.clip[0], view.clip[2], view.clip[4], 0.0],
         clip_max: [view.clip[1], view.clip[3], view.clip[5], 0.0],
         plane: plane_uniform(view.plane, box_min, box_max),
-        plane_slab: plane_slab_uniform(view.plane, box_min, box_max),
+        plane_slab: plane_slab_uniform(view.plane, view.depth_cue, box_min, box_max),
         cc: view.cc,
         cappi_marker: cappi_marker_uniform(view.cappi_km, upload.top_km, box_min, box_max),
         tf_x: tf_uniform(view.tf)[0],
@@ -2611,11 +2636,11 @@ mod plane_tests {
             thickness: None,
         };
         assert_eq!(
-            super::plane_slab_uniform(Some(p), BOX_MIN, BOX_MAX),
+            super::plane_slab_uniform(Some(p), 0.0, BOX_MIN, BOX_MAX),
             [0.0; 4]
         );
         // A disabled plane has no slab either, same as it has no normal.
-        assert_eq!(super::plane_slab_uniform(None, BOX_MIN, BOX_MAX), [0.0; 4]);
+        assert_eq!(super::plane_slab_uniform(None, 0.0, BOX_MIN, BOX_MAX), [0.0; 4]);
     }
 
     #[test]
@@ -2628,7 +2653,7 @@ mod plane_tests {
             offset: 0.0,
             thickness: Some(0.25),
         };
-        let [half_thickness, ..] = super::plane_slab_uniform(Some(p), BOX_MIN, BOX_MAX);
+        let [half_thickness, ..] = super::plane_slab_uniform(Some(p), 0.0, BOX_MIN, BOX_MAX);
         assert!(
             (half_thickness - 0.25).abs() < 1e-5,
             "half_thickness: {half_thickness}"
@@ -2636,7 +2661,7 @@ mod plane_tests {
 
         let wide_min = Vec3::new(-2.0, -2.0, 0.0);
         let wide_max = Vec3::new(2.0, 2.0, 1.0);
-        let [half_thickness_wide, ..] = super::plane_slab_uniform(Some(p), wide_min, wide_max);
+        let [half_thickness_wide, ..] = super::plane_slab_uniform(Some(p), 0.0, wide_min, wide_max);
         assert!(
             (half_thickness_wide - 0.5).abs() < 1e-5,
             "half_thickness_wide: {half_thickness_wide}"

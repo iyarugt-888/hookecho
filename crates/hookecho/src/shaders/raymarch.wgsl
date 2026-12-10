@@ -30,7 +30,8 @@ struct Uniforms {
     plane: vec4<f32>,
     // x: half-width (world units) of an optional slab straddling `plane`. 0.0 means no slab —
     // `plane` cuts the volume in half as before. > 0.0 keeps only a band of that half-width
-    // centered on the plane instead of clipping one whole side away.
+    // centered on the plane instead of clipping one whole side away. y: depth cue, how much the
+    // far side of the marched path is darkened (0 = off) — colour only, never what is kept.
     plane_slab: vec4<f32>,
     // CC-anomaly opacity ramp: x the index that draws faintest, y the index that draws solid,
     // z that faintest multiplier, w whether this is active at all. x and y are already in this
@@ -144,6 +145,13 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
     return o;
 }
 
+// The depth cue's colour factor at ray parameter `t` of a march from `t0` to `t1`: 1 at the near
+// side, 1 - cue at the far side. The GPU twin of `render3d::depth_shade`.
+fn depth_shade(cue: f32, t: f32, t0: f32, t1: f32) -> f32 {
+    let f = clamp((t - t0) / max(t1 - t0, 1e-6), 0.0, 1.0);
+    return 1.0 - cue * f;
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Reconstruct the world-space ray from the inverse view-projection.
@@ -215,6 +223,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // side of a core falls into shade, which is what shows its shape.
     let light = normalize(-rd + vec3<f32>(0.0, 0.0, 0.6));
     var max_idx: u32 = 0u;
+    var max_t = tmin;
+    let depth_cue = clamp(u.plane_slab.y, 0.0, 0.8);
     var acc_rgb = vec3<f32>(0.0);
     var acc_a = 0.0;
     for (var s = 0; s < steps; s = s + 1) {
@@ -244,6 +254,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let kept = idx >= floor_idx && idx <= ceil_idx;
             if (kept && idx > max_idx) {
                 max_idx = idx;
+                max_t = t;
             }
             if (translucent && kept) {
                 let a = step_alpha(voxel_alpha(idx, floor_idx, ceil_idx), dt_km);
@@ -267,6 +278,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                             rgb = rgb * (0.45 + 0.55 * abs(dot(nrm, light)));
                         }
                     }
+                    rgb = rgb * depth_shade(depth_cue, t, tmin, tmax);
                     acc_rgb = acc_rgb + (1.0 - acc_a) * a * rgb;
                     acc_a = acc_a + (1.0 - acc_a) * a;
                     // Early ray termination: nothing behind this point can still show.
@@ -304,7 +316,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let color = textureLoad(lut, vec2<i32>(i32(max_idx), 0), 0);
         let alpha = voxel_alpha(max_idx, floor_idx, ceil_idx);
         if (alpha > 0.0) {
-            out_rgb = color.rgb * alpha + out_rgb * (1.0 - alpha);
+            let shaded = color.rgb * depth_shade(depth_cue, max_t, tmin, tmax);
+            out_rgb = shaded * alpha + out_rgb * (1.0 - alpha);
             out_a = alpha + out_a * (1.0 - alpha);
         }
     }

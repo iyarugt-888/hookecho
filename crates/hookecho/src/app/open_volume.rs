@@ -1046,7 +1046,26 @@ mod acceptance {
         // Each capture is a fresh egui context whose windows fade in: give this one long
         // enough to settle, for a clear picture of the orbited view.
         *pending.borrow_mut() = vec![vec![]; 20];
-        shoot("-3d-orbited", &mut app, false);
+        let orbited = shoot("-3d-orbited", &mut app, false);
+        // Depth cue (a presentation effect): the same settled view, the far side darker.
+        app.vol3d.depth_cue = true;
+        *pending.borrow_mut() = vec![vec![]; 20];
+        let cued = shoot("-3d-depth-cue", &mut app, false);
+        app.vol3d.depth_cue = false;
+        let light = |p: &std::path::Path| -> u64 {
+            image::open(p)
+                .unwrap()
+                .to_rgba8()
+                .pixels()
+                .map(|px| u64::from(px[0]) + u64::from(px[1]) + u64::from(px[2]))
+                .sum()
+        };
+        let (plain, darker) = (light(&orbited), light(&cued));
+        assert!(
+            darker < plain,
+            "the depth cue did not darken anything: {plain} → {darker}"
+        );
+        eprintln!("depth cue: total light {plain} → {darker}");
         eprintln!(
             "3D orbit on {:?}: az {az0:.1} → {:.1}, el {el0:.1} → {:.1}",
             app.views[1].volume.as_ref().map(|v| v.name.clone()),

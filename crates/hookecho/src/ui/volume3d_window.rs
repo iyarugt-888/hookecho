@@ -59,6 +59,8 @@ pub struct Volume3dState {
     /// Turntable: the camera orbits on its own, for presenting and screen capture. A drag
     /// still orbits by hand; letting go resumes the turn from there.
     pub turntable: bool,
+    /// Depth cue presentation effect: the far side of the storm drawn darker (colour only).
+    pub depth_cue: bool,
 }
 
 /// The three quality rungs, coarsest first. 256 is what the window shipped with.
@@ -91,6 +93,7 @@ impl Default for Volume3dState {
             fuse_status: None,
             view_rect: None,
             turntable: false,
+            depth_cue: false,
         }
     }
 }
@@ -645,6 +648,9 @@ pub(crate) fn plane_controls(
 /// its own separate 2D tool but nothing showed *where* until now. Shares the CAPPI window's own
 /// altitude (`alt_km`) rather than keeping a second value here, so dragging its slider moves this
 /// marker live. Shared with the main map's own "3D map" Slice section, same as `plane_controls`.
+/// The depth cue the checkbox applies: the far side keeps 45% of its colour.
+pub(crate) const DEPTH_CUE: f32 = 0.55;
+
 /// How fast the turntable turns: one revolution in 45 s, slow enough to read the storm.
 pub(crate) const TURNTABLE_DEG_PER_S: f32 = 8.0;
 
@@ -753,6 +759,10 @@ pub fn body(
             "Orbit slowly on its own ({TURNTABLE_DEG_PER_S:.0}°/s) for presenting or recording; \
                  drag to take over"
         ));
+        ui.checkbox(&mut st.depth_cue, "Depth cue").on_hover_text(
+            "Draw the far side of the storm darker so its depth reads at a glance. Colour only: \
+             the values, thresholds and readouts are unchanged",
+        );
         ui.horizontal(|ui| {
             let mut on = st.threshold_dbz.is_finite();
             if ui
@@ -872,6 +882,7 @@ pub fn body(
         let view = View3d {
             tf: None,
             render: st.render,
+            depth_cue: if st.depth_cue { DEPTH_CUE } else { 0.0 },
             threshold_idx: if st.threshold_dbz.is_finite() {
                 threshold_index(st.threshold_dbz, range)
             } else {
@@ -1046,6 +1057,18 @@ fn effective_steps(chosen: u32, degraded: bool) -> u32 {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_depth_cue_darkens_only_the_far_side_and_is_bounded() {
+        use crate::render3d::{depth_shade, MAX_DEPTH_CUE};
+        assert_eq!(depth_shade(DEPTH_CUE, 0.0), 1.0);
+        assert!((depth_shade(DEPTH_CUE, 1.0) - 0.45).abs() < 1e-6);
+        assert!(depth_shade(DEPTH_CUE, 0.3) > depth_shade(DEPTH_CUE, 0.6));
+        assert_eq!(depth_shade(0.0, 0.9), 1.0);
+        assert!((depth_shade(5.0, 1.0) - (1.0 - MAX_DEPTH_CUE)).abs() < 1e-6);
+        assert_eq!(depth_shade(f32::NAN, 1.0), 1.0);
+        assert_eq!(depth_shade(DEPTH_CUE, 2.0), depth_shade(DEPTH_CUE, 1.0));
+    }
 
     #[test]
     fn the_turntable_turns_steadily_and_never_jumps() {

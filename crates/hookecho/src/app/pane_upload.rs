@@ -477,6 +477,7 @@ impl HookEchoApp {
             plane: state.plane,
             cc,
             cappi_km: state.cappi_marker.then_some(self.cappi_alt_km),
+            depth_cue: 0.0,
         };
         // Same visual-guard clamp as the standalone 3D Reflectivity window: a phone under thermal
         // or battery pressure gets the coarsest march regardless of what quality was chosen.

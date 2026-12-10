@@ -92,6 +92,16 @@ window still names the pane's file scan. Platform: Linux container, Mesa llvmpip
 with no input, one capture turned it from 342.0° to 341.5° on the file scan
 (`the_turntable_turns_steadily_and_never_jumps` covers rate, wrap and stalls).
 
+**Depth cue** (3D window › *Depth cue*, a presentation effect): echo at the far side of the
+ray's path through the box is drawn darker (down to 45% of its colour), in Maximum, Translucent
+and Lit modes alike. Colour only: what is kept, the values and every readout are unchanged.
+The acceptance run captures the same settled view with and without it and asserts the picture
+darkens (total light 124,779,520 → 124,671,944 on Linux, llvmpipe);
+`the_depth_cue_darkens_only_the_far_side_and_is_bounded` covers the CPU mirror of the shader's
+factor, and `every_shader_parses_and_validates` the shader.
+
+![3D view with the depth cue on](3d-depth-cue.jpg)
+
 The thin blue ring and fading lines centred on the map area in this and other headless captures
 are the app's cold-start intro sweep (`ui::motion::intro`): it plays during the first 1.4 s after
 launch and never again. Each headless capture is a fresh egui context whose clock starts at zero,
