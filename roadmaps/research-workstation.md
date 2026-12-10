@@ -26,7 +26,8 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | 20281a5e | Native RHI data and view type | Item 2 below |
 | 334b1007 | Level II real-time chunk files join into volumes on import | Item 2 below |
 | d465b3a2 | 3D view of a file volume orbited by a real drag | Item 1 below |
-| this change | 3D turntable presentation effect | Item 3 below |
+| `664790f7` | 3D turntable presentation effect | Item 3 below |
+| this change | DORADE sweep-file reader from the specification; sweep files join into a volume | Item 2 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
@@ -55,7 +56,7 @@ Status: **first import-to-export slice complete on the Linux container**; platfo
 | CF/Radial 1.x import | **done (Linux)** | `ncread` (classic + NetCDF-4) and `cfradial_read`; Py-ART XSAPR fixture and the app's own export round-trip |
 | CF/Radial 2.0 import | runtime proof | group-per-sweep layout read; no CF/Radial 2 file from another tool available offline (installing a writer was not permitted here) |
 | SIGMET/IRIS RAW, UF | **done (Linux)** | `wxdata::sigmet`, `wxdata::uf`; Py-ART XSAPR fixtures, values checked against Py-ART's own tests |
-| DORADE | implementation | **Blocked on a real fixture.** Not started. Searched 2026-12-10: the public DORADE sets (NCAR/EOL P-3 ELDORA, CP3/CP4, S-Pol WISP04, UMass W-band) are delivered by order or FTP as multi-GB archives, with no directly downloadable sweep; the Py-ART wheel has none. Needs one real `swp.*` file, from EOL data support or a user, before a decoder is written |
+| DORADE | runtime proof | **Implemented from the specification** (this change, `wxdata::dorade`): SSWB/VOLD/RADD/PARM/CELV/CSFD/SWIB/RYIB/ASIB/RDAT/QDAT, either byte order, 8/16/24-bit, f32 and f16 fields, HRD run-length coding, RHI and airborne scan modes, per-ray platform position; sweep files of one volume join in time order on import. Covered by synthetic round-trip tests only. Still needs one real `swp.*` file (EOL data support or a user) to prove values, times and geometry against another reader; public DORADE sets are order/FTP only (searched 2026-12-10) |
 | Folder import | done (desktop) | `open_volume::folder`, not recursive, 2,000-file cap |
 | URL import | **done (Linux)** | page field → `open_volume::fetch`, size-capped; loopback-server test. Browser builds are subject to the server's CORS headers (runtime proof open) |
 | Sweep grouping | **done (Linux)** for ODIM single-sweep `SCAN` files and NEXRAD Level II real-time chunks | Chunk files (`YYYYMMDD-HHMMSS-NNN-S/I/E`) from one folder, drop or zip join into one volume in sequence order, read part by part on demand; gaps and a missing end chunk are named in the notes, no start chunk is refused once with the reason. A real 55-chunk KTLX volume joins byte-identical to NOAA's archive file of it. [evidence](../docs/certification/open-volume/README.md#real-time-chunks) |
@@ -110,6 +111,6 @@ Carried from [live radar](live-radar/README.md) L2–L4. Running-app record: [li
 ## Order
 
 Item 1's platform proofs remain open. Item 2's CF/Radial 1, SIGMET/IRIS and UF import landed
-with real fixtures; CF/Radial 2 and DORADE wait for real files, and RHI/profiler view types,
+with real fixtures; CF/Radial 2 and DORADE (read from the specification) wait for real files to prove them, and RHI/profiler view types,
 URL and archive import come next. Items 3–5 proceed as their rows say, each closed only
 with a reproducible workflow, regression coverage and evidence tied to a commit and platform.

@@ -48,6 +48,8 @@ pub struct Source {
     pub parts: Vec<Source>,
     /// What joining [`Self::parts`] found (range, gaps, end), for the record's notes.
     pub join: Option<radar_file::ChunkJoin>,
+    /// Other notes on how [`Self::parts`] were joined (DORADE sweep files of one volume).
+    pub joined: Vec<String>,
 }
 
 impl Source {
@@ -62,6 +64,7 @@ impl Source {
             member: None,
             parts: Vec::new(),
             join: None,
+            joined: Vec::new(),
         }
     }
 
@@ -73,6 +76,7 @@ impl Source {
             member: None,
             parts: Vec::new(),
             join: None,
+            joined: Vec::new(),
         }
     }
 
@@ -83,7 +87,7 @@ impl Source {
                 out.extend(p.read().map_err(|e| anyhow::anyhow!("{}: {e}", p.name))?);
                 if out.len() as u64 > MAX_FILE_BYTES {
                     anyhow::bail!(
-                        "the joined chunks pass {} MB",
+                        "the joined parts pass {} MB",
                         MAX_FILE_BYTES / (1024 * 1024)
                     );
                 }
@@ -557,6 +561,67 @@ async fn run_async(job: &Job, sources: Vec<Source>, ctx: &egui::Context) {
     ctx.request_repaint();
 }
 
+/// DORADE writes one sweep per file. Files named as one radar's sweeps of one volume
+/// (`swp.<time>.<radar>.<ms>.<angle>_<mode>_v<N>`, same folder) become one source whose parts
+/// are read end to end in time order, which the reader takes as a multi-sweep volume.
+fn join_sweep_files(sources: Vec<Source>) -> Vec<Source> {
+    type Key = (String, String, String);
+    let mut out = Vec::new();
+    let mut groups: Vec<(Key, Vec<(wxdata::dorade::SweepFileName, Source)>)> = Vec::new();
+    for s in sources {
+        let parsed = (s.parts.is_empty())
+            .then(|| wxdata::dorade::sweep_file_name(&s.name))
+            .flatten()
+            .and_then(|n| n.volume.clone().map(|v| (n, v)));
+        let Some((n, vol)) = parsed else {
+            out.push(s);
+            continue;
+        };
+        let dir = match (&s.path, &s.member) {
+            (Some(p), None) => p
+                .parent()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default(),
+            (_, Some(m)) => m
+                .rsplit_once('/')
+                .map(|d| d.0.to_string())
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
+        let key = (dir, n.radar.clone(), vol);
+        match groups.iter_mut().find(|g| g.0 == key) {
+            Some(g) => g.1.push((n, s)),
+            None => groups.push((key, vec![(n, s)])),
+        }
+    }
+    for ((_, radar, vol), mut files) in groups {
+        if files.len() == 1 {
+            out.extend(files.into_iter().map(|f| f.1));
+            continue;
+        }
+        files.sort_by(|a, b| a.0.time.cmp(&b.0.time));
+        let n = files.len();
+        out.push(Source {
+            name: format!("{radar} {vol} ({n} DORADE sweep files)"),
+            path: None,
+            bytes: None,
+            member: None,
+            joined: vec![format!(
+                "joined from {n} DORADE sweep files of {radar} volume {vol}, in the time order \
+                 their names give: {}",
+                files
+                    .iter()
+                    .map(|f| f.1.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )],
+            parts: files.into_iter().map(|f| f.1).collect(),
+            join: None,
+        });
+    }
+    out
+}
+
 /// Run an import to completion on this thread. Public for tests and the headless harness.
 pub fn run(job: &Job, sources: Vec<Source>, repaint: &dyn Fn()) {
     let mut state = Run::default();
@@ -662,6 +727,7 @@ impl Run {
                         member: None,
                         parts,
                         join: Some(join),
+                        joined: Vec::new(),
                     });
                 }
                 Err(e) => self
@@ -669,7 +735,7 @@ impl Run {
                     .push((format!("{shown} ({} chunks)", chunks.len()), e.to_string())),
             }
         }
-        out
+        join_sweep_files(out)
     }
 
     fn one(&mut self, job: &Job, s: Source) {
@@ -773,6 +839,7 @@ impl Run {
                     if let Some(j) = &s.join {
                         o.record.notes.extend(j.notes());
                     }
+                    o.record.notes.extend(s.joined.iter().cloned());
                     self.opened.push((s, o.record));
                 }
                 Err(e)
@@ -1043,6 +1110,23 @@ mod tests {
             "{out:?}"
         );
         assert_eq!(job.done.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn dorade_sweep_files_of_one_volume_join_in_time_order() {
+        let f = |n: &str| Source::bytes(n.into(), vec![0; 4]);
+        let out = join_sweep_files(vec![
+            f("swp.1261210020412.SPOL.0.1.5_SUR_v41"),
+            f("swp.1261210020300.SPOL.0.0.5_SUR_v41"),
+            f("swp.1261210020300.SPOL.0.0.5_SUR_v42"),
+            f("KTLX20261210_020300_V06"),
+        ]);
+        assert_eq!(out.len(), 3);
+        let j = out.iter().find(|s| !s.parts.is_empty()).unwrap();
+        assert_eq!(j.name, "SPOL v41 (2 DORADE sweep files)");
+        assert_eq!(j.parts[0].name, "swp.1261210020300.SPOL.0.0.5_SUR_v41");
+        assert!(j.joined[0].contains("2 DORADE sweep files"));
+        assert_eq!(j.read().unwrap().len(), 8);
     }
 
     #[test]

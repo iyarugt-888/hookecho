@@ -24,10 +24,10 @@ the provenance of an analysis export.
 | CF/Radial ragged (`n_gates_vary`) | reads | `cfradial_read` | none (code path only) | short rays padded with missing gates |
 | Vaisala SIGMET/IRIS RAW | **reads** | `wxdata::sigmet` | Py-ART `example_sigmet_ppi.sigmet` (ARM XSAPR) | 1-byte VEL/WIDTH scaled by the Nyquist from wavelength and PRF; ray angle = mean of start/end; whole-second ray times |
 | Universal Format (UF) | **reads** | `wxdata::uf` | Py-ART `example_uf_ppi.uf` (ARM XSAPR) | gate start → gate centre; whole-second ray times |
-| Native RHI (CF/Radial, SIGMET/IRIS, UF) | **opens in the native RHI view (Linux)** | `wxdata::rhi`, `ui::rhi_window` | Py-ART `example_cfradial_rhi.nc`, `example_sigmet_rhi.sigmet` | rays kept as measured; each panel cell reads the nearest ray within half the ray spacing and the gate under it; horizon-to-horizon sweeps draw the far side to the left. Mixed files keep their PPI sweeps on the timeline. Level II and ODIM RHI objects are not read |
+| Native RHI (CF/Radial, SIGMET/IRIS, UF, DORADE) | **opens in the native RHI view (Linux)** | `wxdata::rhi`, `ui::rhi_window` | Py-ART `example_cfradial_rhi.nc`, `example_sigmet_rhi.sigmet` | rays kept as measured; each panel cell reads the nearest ray within half the ray spacing and the gate under it; horizon-to-horizon sweeps draw the far side to the left. Mixed files keep their PPI sweeps on the timeline. Level II and ODIM RHI objects are not read |
 | Vertically pointing / fixed beam | refused with the reason | — | none | no profiler view type yet |
-| Moving platform (per-ray position) | reads, drawn from the first ray's position | `cfradial_read` | none | the movement in km is stated in the notes |
-| DORADE (sweep files) | **not read** | — | none available offline; needs a real file first | — |
+| Moving platform (per-ray position) | reads, drawn from the first ray's position | `cfradial_read`, `dorade` (ASIB) | none | the movement in km is stated in the notes |
+| DORADE (sweep files) | **reads from the specification; not proven on a real file** | `wxdata::dorade` | synthetic round-trip files only (big- and little-endian, HRD 8- and 16-bit run-length coding, CELV and CSFD cells, RHI, airborne ASIB) | value = stored/scale − bias; `bad_data` → below threshold; uneven CELV cells resampled to the median spacing (noted); CFAC corrections recorded, not applied; a moving platform is drawn from its first ray's ASIB position (noted). Sweep files named `swp.<time>.<radar>.<ms>.<angle>_<mode>_v<N>` in one folder are joined into one volume in time order |
 | NEXRAD Level III products | live feed only, not file import | `wxdata::level3` | — | — |
 | Gematronik Rainbow 5 | not read | — | none | — |
 | GAMIC HDF5 | not read (refused as not ODIM) | — | none | — |

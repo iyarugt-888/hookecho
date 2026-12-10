@@ -37,6 +37,7 @@ pub mod detverify;
 pub mod doppler_wind;
 pub mod dotcams;
 pub mod dualpol;
+pub mod dorade;
 pub mod dwd;
 pub mod eccc;
 pub mod efield;
