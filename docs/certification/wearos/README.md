@@ -10,6 +10,9 @@ The app and how to use it: [`android/wear/README.md`](../../../android/wear/READ
 | Watch screens | Paparazzi / layoutlib, 456 px round at 2× | this change | **rendered**: map, settings and site picker (below). The map is a real KATX N0B scan (2026-12-09 17:27:21Z, strongest 42.5 dBZ in view) over real USGS topo tiles |
 | Release APK | Gradle `:wear:assembleRelease` | this change | **built**: 3.6 MB after R8, both ABIs' `.so`, the site registry in assets; JNI class and method names kept |
 | Bucket site codes | live Unidata bucket | this change | **checked**: every four-letter site drops its first letter (TLX, HMO, GUA, JUA have keys; PHKI, TJUA as written have none). This fixed the lite web page too, which showed nothing for Alaska, Hawaii, Guam or Puerto Rico |
+| Reported on a watch (2026-12-10): blank after zooming, no radar until a site change, settings ignore the crown | user's watch, CI build before this change | — | **fixed in code, not yet re-run on the watch**. Causes: (1) the map's "new data" counter lived in the map screen, so coming back from the settings found the scans already held, `load()` said "nothing changed" and nothing was drawn; a first load that found the link still waking waited two minutes. Now the screen renders whatever is held on entry and retries every 15 s until the first scans arrive. (2) Every re-render after a zoom decoded every scan again (seconds on a watch); decoding now happens once per new scan and a zoom only re-rasterises. A new zoom level's tiles were black until fetched; the nearest held coarser tile now stands in. (3) The scaling list had no rotary handler; it now takes the crown and focus |
+| Watch logic | JVM | this change | **passed**: `WearLogicTest`, 13 tests: location modes, real WA NWS alerts with polygon, direction text, tile fallback, snapshot with alert |
+| Watch screens | Paparazzi | this change | **rendered**: location rows, warning polygon (real Mason County Flood Warning, 2026-12-10), alerts list (below) |
 | Pixel Watch 4 (45 mm), physical | — | — | **not run**: no watch available to this session |
 | Wear OS emulator | — | — | **not run**: no KVM in this container |
 | Tile and complication on a watch face | — | — | **not run**: they need a watch or an emulator |
@@ -23,6 +26,11 @@ renders use the same rows in a plain column, because a single layoutlib frame ne
 scaling list's first scroll:
 
 ![settings](settings.png) ![sites](sites.png)
+
+Location (Automatic / Set by hand / Off, map centre, fresh fix), a warning polygon with the
+alert button filled in its colour because it covers "you", and the alerts list:
+
+![location](location.jpg) ![warning polygon](warning-polygon.jpg) ![alerts](alerts.jpg)
 
 The tile picker's preview, made from the same scan and tiles. Its number is illustrative:
 

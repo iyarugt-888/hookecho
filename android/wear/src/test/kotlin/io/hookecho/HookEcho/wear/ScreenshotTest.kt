@@ -74,12 +74,13 @@ class ScreenshotTest {
                 frame = 0,
                 tile = { _, z, x, y -> res("/tiles/${z}_${x}_$y.jpg") },
                 tilesVersion = 0,
-                reading = Offset(330f, 300f) to "37.5 dBZ\n61 km from KATX",
+                reading = Offset(330f, 300f) to "37.5 dBZ\n${whereText(MapMath.fromScreen(view, 330.0, 300.0, 456, 456), doubleArrayOf(47.61, -122.33), katx)}",
                 status = "",
                 onSettings = {},
                 onToggleLoop = {},
                 now = Instant.parse("2026-12-09T17:38:21Z"),
                 clockText = "5:38",
+                alerts = WatchAlerts(area = alerts),
             )
         }
     }
@@ -87,8 +88,49 @@ class ScreenshotTest {
     @Test
     fun radarSettings() {
         round {
-            WatchList(settingsRows(WatchSettings(), katx, {}, {}, {}, {}), static = true)
+            WatchList(settingsRows(WatchSettings(), katx, {}, {}, LocationActions(), {}, here = doubleArrayOf(47.61, -122.33)), static = true)
         }
+    }
+
+    // Real NWS alerts for Washington (2026-12-10): the Mason County Flood Warning polygon and twelve
+    // zone-based alerts.
+    private val alerts = NwsAlerts.parse(java.io.File("src/test/resources/nws_alerts_wa_20261210.json").readText())
+
+    @Test
+    fun locationSettings() {
+        val manual = WatchSettings(locationMode = LocationMode.Manual, homeLat = 47.61, homeLon = -122.33)
+        round {
+            WatchList(settingsRows(manual, katx, {}, {}, LocationActions(), {}, alertCount = 13).drop(9).take(5), static = true)
+        }
+    }
+
+    @Test
+    fun mapWithWarningPolygon() {
+        // Centred on the Mason County Flood Warning, radar off screen, no basemap: the polygon alone.
+        round {
+            MapFace(
+                settings = WatchSettings(basemap = Basemap.None),
+                site = katx,
+                here = doubleArrayOf(47.31, -123.18),
+                view = View(47.31, -123.2, 10.5),
+                loop = null,
+                frame = 0,
+                tile = { _, _, _, _ -> null },
+                tilesVersion = 0,
+                reading = null,
+                status = "",
+                onSettings = {},
+                onToggleLoop = {},
+                now = Instant.parse("2026-12-10T18:00:00Z"),
+                clockText = "10:00",
+                alerts = WatchAlerts(here = alerts.filter { NwsAlerts.contains(it, 47.31, -123.18) }, area = alerts),
+            )
+        }
+    }
+
+    @Test
+    fun alertsList() {
+        round { WatchList(alertRows(WatchAlerts(area = alerts), Instant.parse("2026-12-10T18:00:00Z")) {}, static = true) }
     }
 
     @Test

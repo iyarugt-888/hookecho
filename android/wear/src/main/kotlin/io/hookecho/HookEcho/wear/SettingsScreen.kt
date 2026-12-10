@@ -5,7 +5,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -22,6 +30,7 @@ import androidx.wear.compose.material.SwipeToDismissBox
 import androidx.wear.compose.material.Switch
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.ToggleChip
+import kotlinx.coroutines.launch
 
 /** Next value in [choices] after [current] (wrapping), for the tap-to-cycle chips. */
 fun <T> cycle(choices: List<T>, current: T): T =
@@ -46,8 +55,23 @@ fun WatchList(rows: List<Row>, static: Boolean = false) {
         return
     }
     val list = rememberScalingLazyListState()
+    // The scaling list takes no crown input by itself: route rotary scrolls to it, and hold focus
+    // so the crown reaches this screen rather than the map underneath.
+    val scope = rememberCoroutineScope()
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
     Scaffold(positionIndicator = { PositionIndicator(list) }) {
-        ScalingLazyColumn(state = list, modifier = Modifier.fillMaxWidth()) {
+        ScalingLazyColumn(
+            state = list,
+            modifier = Modifier
+                .fillMaxWidth()
+                .onRotaryScrollEvent {
+                    scope.launch { list.scrollBy(it.verticalScrollPixels) }
+                    true
+                }
+                .focusRequester(focus)
+                .focusable(),
+        ) {
             rows.forEach { row -> item { row() } }
         }
     }
@@ -76,7 +100,8 @@ private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit)
 }
 
 /**
- * The radar settings: product, site, loop, frames, speed, opacity, basemap, units, position and
+ * The radar settings: product, site, loop, frames, speed, opacity, basemap, units, location
+ * (automatic, set by hand, or off), warning polygons, alerts and
  * how often the tile and complication refresh. Every chip changes one thing and shows its value;
  * swipe right to go back to the map.
  */
@@ -86,15 +111,32 @@ fun SettingsScreen(
     site: Site,
     onChange: (WatchSettings) -> Unit,
     onSites: () -> Unit,
-    onLocation: (Boolean) -> Unit,
+    onLocation: LocationActions,
+    onAlerts: () -> Unit,
+    alertCount: Int,
+    here: DoubleArray?,
     onRefreshNow: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
-        WatchList(settingsRows(settings, site, onChange, onSites, onLocation, onRefreshNow))
+        WatchList(settingsRows(settings, site, onChange, onSites, onLocation, onRefreshNow, onAlerts, alertCount, here))
     }
 }
+
+/** What the location rows can do; the activity wires them to permissions and the OS. */
+class LocationActions(
+    /** Switch mode; Automatic asks for permission and a fresh fix. */
+    val setMode: (LocationMode) -> Unit = {},
+    /** Use the map's centre as the point set by hand (and switch to Manual). */
+    val setToMapCentre: () -> Unit = {},
+    /** Get a fresh fix now (Automatic). */
+    val locateNow: () -> Unit = {},
+)
+
+/** "47.61, -122.33" or "not set". */
+fun formatPoint(lat: Double, lon: Double): String =
+    if (lat.isNaN() || lon.isNaN()) "not set" else "%.2f, %.2f".format(lat, lon)
 
 /** The settings rows, in order. */
 fun settingsRows(
@@ -102,8 +144,11 @@ fun settingsRows(
     site: Site,
     onChange: (WatchSettings) -> Unit,
     onSites: () -> Unit,
-    onLocation: (Boolean) -> Unit,
+    onLocation: LocationActions,
     onRefreshNow: () -> Unit,
+    onAlerts: () -> Unit = {},
+    alertCount: Int = 0,
+    here: DoubleArray? = null,
 ): List<Row> = listOf(
     { ListHeader { Text("Radar settings") } },
     {
@@ -144,7 +189,38 @@ fun settingsRows(
             onChange(settings.copy(speedUnit = cycle(SpeedUnit.entries, settings.speedUnit)))
         }
     },
-    { Toggle("Use my location", settings.useLocation, onLocation) },
+    {
+        ValueChip(
+            "My location",
+            when (settings.locationMode) {
+                LocationMode.Auto -> "Automatic · " + (here?.let { formatPoint(it[0], it[1]) } ?: "no fix yet")
+                LocationMode.Manual -> "Set by hand · " + formatPoint(settings.homeLat, settings.homeLon)
+                LocationMode.Off -> "Off"
+            },
+        ) { onLocation.setMode(cycle(LocationMode.entries, settings.locationMode)) }
+    },
+    {
+        Chip(
+            onClick = onLocation.setToMapCentre,
+            label = { Text("Set location here") },
+            secondaryLabel = { Text("the map's centre · or long-press the map") },
+            colors = ChipDefaults.secondaryChipColors(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    },
+    {
+        Chip(
+            onClick = onLocation.locateNow,
+            label = { Text("Locate me now") },
+            secondaryLabel = { Text("fresh fix · switches to Automatic") },
+            colors = ChipDefaults.secondaryChipColors(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    },
+    { Toggle("Warning polygons", settings.warnings) { onChange(settings.copy(warnings = it)) } },
+    {
+        ValueChip("NWS alerts", if (alertCount == 0) "none in force" else "$alertCount in force", onAlerts)
+    },
     {
         ValueChip("Tile refresh", "every ${settings.refreshMin} min") {
             onChange(settings.copy(refreshMin = cycle(WatchSettings.REFRESH_CHOICES, settings.refreshMin)))
@@ -160,7 +236,7 @@ fun settingsRows(
     },
     {
         Text(
-            "Radar: NOAA NEXRAD Level 3 (Unidata bucket). Map: USGS. No account; " +
+            "Radar: NOAA NEXRAD Level 3 (Unidata bucket). Alerts: NWS. Map: USGS. No account; " +
                 "nothing leaves the watch but the data requests.",
             fontSize = 10.sp,
             textAlign = TextAlign.Center,

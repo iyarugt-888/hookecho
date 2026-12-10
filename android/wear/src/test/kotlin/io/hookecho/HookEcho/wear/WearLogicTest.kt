@@ -101,4 +101,85 @@ class WearLogicTest {
         assertEquals("—", strongestText(none, SpeedUnit.Knots))
         assertEquals("KTLX · REF · 4 min ago", tileCaption(m, Instant.parse("2026-12-09T17:10:00Z")))
     }
+
+    // A real api.weather.gov area=WA response (2026-12-10), trimmed of zone lists: one Flood
+    // Warning with its own polygon over Mason County, twelve zone-based watches and advisories.
+    private val wa = NwsAlerts.parse(File("src/test/resources/nws_alerts_wa_20261210.json").readText())
+
+    @Test
+    fun locationIsAutomaticByHandOrOff() {
+        val fix = doubleArrayOf(47.61, -122.33)
+        val auto = WatchSettings()
+        assertEquals(LocationMode.Auto, auto.locationMode)
+        assertTrue(auto.home(fix)!!.contentEquals(fix))
+        assertNull("no fix yet", auto.home(null))
+        // By hand: the set point, whatever the watch thinks; nothing until one is set.
+        val manual = auto.copy(locationMode = LocationMode.Manual, homeLat = 35.33, homeLon = -97.28)
+        assertTrue(manual.home(fix)!!.contentEquals(doubleArrayOf(35.33, -97.28)))
+        assertNull(auto.copy(locationMode = LocationMode.Manual).home(fix))
+        assertTrue(manual.useLocation)
+        // Off: never "me", even with a fix.
+        val off = auto.copy(locationMode = LocationMode.Off)
+        assertNull(off.home(fix))
+        assertTrue(!off.useLocation)
+        // The settings chip cycles through all three.
+        assertEquals(LocationMode.Manual, cycle(LocationMode.entries, LocationMode.Auto))
+        assertEquals(LocationMode.Auto, cycle(LocationMode.entries, LocationMode.Off))
+        assertEquals("47.61, -122.33", formatPoint(47.61, -122.33))
+        assertEquals("not set", formatPoint(Double.NaN, Double.NaN))
+    }
+
+    @Test
+    fun realAlertsKeepTheirPolygonsAndRankWarningsFirst() {
+        assertEquals(13, wa.size)
+        val flood = wa.single { it.polygons.isNotEmpty() }
+        assertEquals("Flood Warning", flood.event)
+        assertEquals(7, flood.polygons.single().size)
+        // [lat, lon] order, not GeoJSON's [lon, lat].
+        assertEquals(47.33, flood.polygons.single()[0][0], 1e-9)
+        assertEquals(-123.1, flood.polygons.single()[0][1], 1e-9)
+        assertTrue("inside the warning", NwsAlerts.contains(flood, 47.31, -123.18))
+        assertTrue("Seattle is outside it", !NwsAlerts.contains(flood, 47.61, -122.33))
+        // Most serious first: the Severe warnings, then the Moderate advisories, Minor last.
+        val ranked = NwsAlerts.rank(wa)
+        assertEquals("Severe", ranked.first().severity)
+        assertEquals("Coastal Flood Advisory", ranked.last().event)
+        // Only the polygon is drawn; "here" alerts come first and are not listed twice.
+        val alerts = WatchAlerts(here = listOf(wa[9]), area = wa)
+        assertEquals(listOf(flood), alerts.drawn)
+        assertEquals(13, alerts.all.size)
+        assertEquals(wa[9].id, alerts.all.first().id)
+        assertEquals(0xFF00FF00.toInt(), NwsAlerts.color(flood.event))
+    }
+
+    @Test
+    fun aReadingSaysHowFarAndWhichWayFromYou() {
+        assertEquals("N", compass(47.0, -122.0, 48.0, -122.0))
+        assertEquals("SW", compass(47.0, -122.0, 46.5, -122.7))
+        assertEquals("E", compass(47.0, -122.0, 47.0, -121.0))
+        val katx = Site("KATX", "Seattle", "WA", 48.1946, -122.4957)
+        // 0.5 deg of latitude north of Seattle is about 56 km.
+        assertEquals("56 km N of you", whereText(doubleArrayOf(48.11, -122.33), doubleArrayOf(47.61, -122.33), katx))
+        assertEquals("at your location", whereText(doubleArrayOf(47.61, -122.33), doubleArrayOf(47.61, -122.33), katx))
+        assertTrue(whereText(doubleArrayOf(47.61, -122.33), null, katx).endsWith("km from KATX"))
+    }
+
+    @Test
+    fun aMissingTileFallsBackToTheNearestHeldAncestor() {
+        val held = setOf(Triple(6, 10, 22))
+        // z8 tile 42,89 is the (2, 1) cell of a 4 × 4 split of z6 tile 10,22.
+        val got = MapMath.ancestor(8, 42, 89, 4) { z, x, y -> if (Triple(z, x, y) in held) "z$z" else null }!!
+        assertEquals("z6", got.first)
+        assertEquals(MapMath.Part(4, 2, 1), got.second)
+        assertNull(MapMath.ancestor(8, 42, 89, 1) { z, x, y -> if (Triple(z, x, y) in held) "z$z" else null })
+        assertNull(MapMath.ancestor(0, 0, 0, 4) { _, _, _ -> "never asked" })
+    }
+
+    @Test
+    fun theSnapshotCarriesTheAlertAndOldOnesStillRead() {
+        val m = Snapshot.Meta("KATX", false, Instant.parse("2026-12-10T18:00:00Z"), 31f, 47.61, -122.33, "Flood Warning")
+        assertEquals(m, Snapshot.Meta.parse(m.toJson()))
+        val old = """{"site":"KATX","velocity":false,"scan":"2026-12-10T18:00:00Z","strongest":null,"homeLat":47.61,"homeLon":-122.33}"""
+        assertNull(Snapshot.Meta.parse(old)!!.alert)
+    }
 }

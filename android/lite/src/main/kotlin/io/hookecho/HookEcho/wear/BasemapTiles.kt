@@ -19,14 +19,9 @@ class BasemapTiles(private val onLoaded: () -> Unit) {
     private val pending = ConcurrentHashMap.newKeySet<String>()
     private val pool = Executors.newFixedThreadPool(2)
 
+    /** A tile, from the cache or (fetched in the background) null for now. */
     fun get(style: Basemap, z: Int, x: Int, y: Int): Bitmap? {
-        val service = when (style) {
-            Basemap.Topo -> "USGSTopo"
-            Basemap.Relief -> "USGSShadedReliefOnly"
-            Basemap.None -> return null
-        }
-        // ArcGIS tile URLs are z/y/x, not z/x/y.
-        val url = "https://basemap.nationalmap.gov/arcgis/rest/services/$service/MapServer/tile/$z/$y/$x"
+        val url = url(style, z, x, y) ?: return null
         cache.get(url)?.let { return it }
         if (pending.add(url)) {
             pool.execute {
@@ -40,6 +35,19 @@ class BasemapTiles(private val onLoaded: () -> Unit) {
             }
         }
         return null
+    }
+
+    /** A tile only if it is already held; never fetches (the stand-in while a new zoom loads). */
+    fun cached(style: Basemap, z: Int, x: Int, y: Int): Bitmap? = url(style, z, x, y)?.let { cache.get(it) }
+
+    private fun url(style: Basemap, z: Int, x: Int, y: Int): String? {
+        val service = when (style) {
+            Basemap.Topo -> "USGSTopo"
+            Basemap.Relief -> "USGSShadedReliefOnly"
+            Basemap.None -> return null
+        }
+        // ArcGIS tile URLs are z/y/x, not z/x/y.
+        return "https://basemap.nationalmap.gov/arcgis/rest/services/$service/MapServer/tile/$z/$y/$x"
     }
 
     fun close() = pool.shutdownNow()

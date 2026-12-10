@@ -30,6 +30,9 @@ class Radar : AutoCloseable {
     private var velocity = false
     private var keys: List<String> = emptyList()
     private val held = LinkedHashMap<String, ByteArray>()
+    private var decodedKeys: List<String> = emptyList()
+    private var decodedVelocity = false
+    private var decodedTimes: List<Instant> = emptyList()
 
     /** Why the last load came back empty, for the screen; null when it worked. */
     @Volatile var problem: String? = null
@@ -68,14 +71,7 @@ class Radar : AutoCloseable {
     @Synchronized
     fun render(view: View, w: Int, h: Int, scale: Int = 1): Loop? {
         val s = site ?: return null
-        raster.clear()
-        raster.setVelocity(velocity)
-        val times = ArrayList<Instant>()
-        for (k in keys) {
-            val bytes = held[k] ?: continue
-            val t = Level3.timeOf(k) ?: continue
-            if (raster.addFrame(bytes)) times += t
-        }
+        val times = ensureDecoded()
         if (raster.frameCount == 0) return null
         val zoom = view.zoom - Math.log(scale.toDouble()) / Math.log(2.0)
         raster.setView(s, view.copy(zoom = zoom), w / scale, h / scale)
@@ -86,6 +82,27 @@ class Radar : AutoCloseable {
     /** When the newest held scan was taken, or null before a load. */
     @Synchronized
     fun newestScan(): Instant? = keys.mapNotNull { Level3.timeOf(it) }.maxOrNull()
+
+    /**
+     * Decode the held scans into the raster, unless they already are. Decoding is the expensive
+     * part (a scan is hundreds of kB of runs); a pan or zoom only needs a new view, so this runs
+     * again only when the held scans or the product changed. Returns the scan times decoded.
+     */
+    private fun ensureDecoded(): List<Instant> {
+        val wanted = keys.filter { held[it] != null && Level3.timeOf(it) != null }
+        if (wanted != decodedKeys || velocity != decodedVelocity) {
+            raster.clear()
+            raster.setVelocity(velocity)
+            val times = ArrayList<Instant>()
+            for (k in wanted) {
+                if (raster.addFrame(held[k]!!)) times += Level3.timeOf(k)!!
+            }
+            decodedKeys = wanted
+            decodedVelocity = velocity
+            decodedTimes = times
+        }
+        return decodedTimes
+    }
 
     /** The raw reading of frame [idx] at pixel x, y of the last rendered view. */
     @Synchronized
@@ -98,6 +115,7 @@ class Radar : AutoCloseable {
     @Synchronized
     fun strongestNear(lat: Double, lon: Double, radiusKm: Double): Float? {
         val s = site ?: return null
+        ensureDecoded()
         val n = 64
         // Zoom so the 64-pixel box spans the circle's diameter.
         val mpp = radiusKm * 2000.0 / n

@@ -67,6 +67,9 @@ class RadarTileService : TileService() {
                                     .setPadding(ModifiersBuilders.Padding.Builder().setBottom(dp(18f)).build())
                                     .build(),
                             )
+                            .apply {
+                                meta.alert?.let { addContent(text("⚠ $it", 13f, NwsAlerts.color(it))) }
+                            }
                             .addContent(
                                 text(
                                     "${strongestText(meta, settings.speedUnit)} ${strongestUnit(meta, settings.speedUnit)} near you",

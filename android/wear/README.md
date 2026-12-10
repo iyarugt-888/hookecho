@@ -15,14 +15,25 @@ same `.pal` tables as the desktop and phone app. The screens are Compose for Wea
 
 | Surface | What it shows | How to use it |
 | --- | --- | --- |
-| **Map** (app) | The newest 4–10 scans of the chosen site, looping over a dimmed topo map, plus the site (white dot), your position (blue dot) and the scan time and age | **Drag** to pan, **turn the crown** to zoom, **double tap** to zoom in, **tap** to read the gate under your finger (`37.5 dBZ`, `-39 kt inbound`, `Range folded`, `Below threshold`, `No data`, plus the distance from the radar). **❚❚/▶** pauses the loop and **⚙** opens the settings. The crown press leaves. Swipe-to-close is off on the map because a drag pans |
-| **Radar settings** | Product (reflectivity / velocity), site (nearest, or pick one from the 30 nearest), loop on/off, frames (4/6/10), loop speed, radar opacity, basemap (topo / shaded relief / none), velocity unit (kt / m/s / mph), use my location, tile refresh interval, refresh now | Tap a chip to change it; swipe right to go back |
-| **Radar tile** | The newest scan around you over the map, the strongest echo within 15 km ("38 dBZ near you") and the site, product and age | Add it from the tile picker; tap to open the map |
+| **Map** (app) | The newest 4–10 scans of the chosen site, looping over a dimmed topo map, plus the site (white dot), your position (blue dot), NWS warning polygons in the NWS's colours, and the scan time and age | **Drag** to pan, **turn the crown** to zoom, **double tap** to zoom in, **tap** to read the gate under your finger (`37.5 dBZ`, `-39 kt inbound`, `Range folded`, `Below threshold`, `No data`, plus how far and which way it is from you: `36 km E of you`), **long-press** to set your location there. **❚❚/▶** pauses the loop, **⚠13** (shown when alerts are in force; filled in the alert's colour when one covers you) opens the alerts, and **⚙** opens the settings. The crown press leaves. Swipe-to-close is off on the map because a drag pans |
+| **Radar settings** | Product (reflectivity / velocity), site (nearest, or pick one from the 30 nearest), loop on/off, frames (4/6/10), loop speed, radar opacity, basemap (topo / shaded relief / none), velocity unit (kt / m/s / mph), my location (Automatic / Set by hand / Off), set location to the map's centre, locate me now, warning polygons on/off, NWS alerts, tile refresh interval, refresh now | Tap a chip to change it; **turn the crown** or swipe up to scroll; swipe right to go back |
+| **Alerts** | NWS alerts in force at your location first (from the point query, so zone-based ones count), then the rest of the site's state, most serious first, with time left; tap one for the full text and instructions | Crown or swipe to scroll; swipe right to go back |
+| **Radar tile** | The newest scan around you over the map, the most serious NWS alert at your location (`⚠ Tornado Warning`), the strongest echo within 15 km ("38 dBZ near you") and the site, product and age | Add it from the tile picker; tap to open the map |
 | **Complication** "Radar near you" | Short text: the strongest echo within 15 km (`38` / `dBZ`). Long text: the site, value and age. Small image: the radar picture | Add it to a watch face; tap to open the map |
+
+**Your location.** *Automatic* uses the watch's own position: the last one the OS has at once,
+then a fresh fix (fused, network or GPS, at most 20 s), saved so the tile has it too.
+*Set by hand* uses a point you choose: long-press the map, or "Set location here" for the map's
+centre (switching to it with no point yet starts from the map's centre). *Off* never uses a
+position: "nearest" falls back to KTLX and the tile centres on the site. Location never leaves the
+watch except as the point of the NWS alerts query.
 
 The tile and complication read a snapshot that a WorkManager job writes every 15, 30 or 60
 minutes (your choice), and only when online. A glance at the wrist costs no network and no
-decode. The map refreshes the loop every two minutes while it is open.
+decode. The map refreshes the loop every two minutes while it is open (every 15 s until the
+first scans arrive, so a watch whose link is still waking does not sit blank), and the alerts
+every five. While a new zoom level's map tiles load, the nearest coarser tile already held is
+stretched in their place, so zooming never flashes to black.
 
 ## Build and install
 
@@ -39,8 +50,12 @@ The release APK is shrunk with R8 (about 3.6 MB). CI builds it next to the phone
 
 - `WearLogicTest` (JVM) covers the map maths (pan follows the finger, crown zoom clamps, tiles
   cover the round screen at fractional zoom), bucket keys and the bucket's site codes, the site
-  registry, reading text, settings cycling and the snapshot record.
-- `ScreenshotTest` (Paparazzi, no emulator) renders the map, the settings and the site picker on a
+  registry, reading text, settings cycling and the snapshot record; the three location modes;
+  real NWS alerts (Washington, 2026-12-10) keeping their polygon in `[lat, lon]` order, a point
+  inside and outside it, and the ranking; distance-and-direction text; the coarser-tile fallback;
+  and a snapshot record with and without an alert.
+- `ScreenshotTest` (Paparazzi, no emulator) renders the map, the settings, the location rows, a warning polygon, the alerts list and the
+  site picker on a
   456 px round screen. The map uses a real KATX scan from 2026-12-09 17:27:21Z, rasterised by the
   Rust code with `cargo run -p hookecho-lite --example watch_frame`, over real USGS tiles.
   `./gradlew :wear:recordPaparazziRelease` writes the images.

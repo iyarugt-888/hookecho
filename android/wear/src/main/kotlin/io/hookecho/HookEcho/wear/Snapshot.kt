@@ -34,11 +34,14 @@ object Snapshot {
         val strongest: Float?,
         val homeLat: Double,
         val homeLon: Double,
+        /** The most serious NWS alert in force at the home point ("Tornado Warning"), if any. */
+        val alert: String? = null,
     ) {
         fun toJson(): String = JSONObject()
             .put("site", site).put("velocity", velocity).put("scan", scan.toString())
             .put("strongest", strongest?.toDouble() ?: JSONObject.NULL)
             .put("homeLat", homeLat).put("homeLon", homeLon)
+            .put("alert", alert ?: JSONObject.NULL)
             .toString()
 
         companion object {
@@ -51,6 +54,7 @@ object Snapshot {
                     if (o.isNull("strongest")) null else o.getDouble("strongest").toFloat(),
                     o.getDouble("homeLat"),
                     o.getDouble("homeLon"),
+                    if (o.isNull("alert")) null else o.optString("alert").ifEmpty { null },
                 )
             }.getOrNull()
         }
@@ -73,6 +77,9 @@ object Snapshot {
             val loop = radar.render(view, SIZE, SIZE) ?: return false
             val scan = loop.times.lastOrNull() ?: return false
             val strongest = radar.strongestNear(home[0], home[1], NEAR_KM)
+            // The alert at the home point (zone-based ones included); offline just means none shown.
+            val alert = NwsAlerts.fetch(NwsAlerts.pointUrl(home[0], home[1]))
+                ?.let { NwsAlerts.rank(it).firstOrNull()?.event }
             val out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
             canvas.drawColor(android.graphics.Color.BLACK)
@@ -95,7 +102,7 @@ object Snapshot {
             tmp.outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
             tmp.renameTo(File(context.filesDir, PNG))
             File(context.filesDir, META).writeText(
-                Meta(site.id, settings.velocity, scan, strongest, home[0], home[1]).toJson(),
+                Meta(site.id, settings.velocity, scan, strongest, home[0], home[1], alert).toJson(),
             )
             return true
         }

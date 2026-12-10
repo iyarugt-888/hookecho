@@ -88,6 +88,22 @@ object MapMath {
         return out
     }
 
+    /** Which part of an ancestor tile covers a tile: a [span] × [span] grid, cell [col], [row]. */
+    data class Part(val span: Int, val col: Int, val row: Int)
+
+    /**
+     * The nearest of up to [levels] coarser tiles that [have] returns, with the part of it that
+     * covers tile [z]/[x]/[y]; null when none is held.
+     */
+    fun <T> ancestor(z: Int, x: Int, y: Int, levels: Int, have: (Int, Int, Int) -> T?): Pair<T, Part>? {
+        for (up in 1..minOf(levels, z)) {
+            val span = 1 shl up
+            val got = have(z - up, x shr up, y shr up) ?: continue
+            return got to Part(span, x and (span - 1), y and (span - 1))
+        }
+        return null
+    }
+
     /** Great-circle distance in km. */
     fun km(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
         val p1 = Math.toRadians(lat1)

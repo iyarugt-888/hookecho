@@ -2,6 +2,13 @@ package io.hookecho.HookEcho.wear
 
 import android.content.Context
 
+/** Where "me" comes from: the watch's own fix, a point set by hand, or nowhere. */
+enum class LocationMode(val label: String) {
+    Auto("Automatic"),
+    Manual("Set by hand"),
+    Off("Off"),
+}
+
 /** Velocity units shown in a gate reading. */
 enum class SpeedUnit(val label: String) { Knots("kt"), MetresPerSecond("m/s"), MilesPerHour("mph") }
 
@@ -23,13 +30,31 @@ data class WatchSettings(
     val speedUnit: SpeedUnit = SpeedUnit.Knots,
     /** Minutes between background refreshes of the tile and complication. */
     val refreshMin: Int = 15,
-    /** Whether the watch may use its own (coarse) position for nearest site and "near me". */
-    val useLocation: Boolean = true,
+    /** Where "me" is for nearest site, "near me" and alerts here: see [home]. */
+    val locationMode: LocationMode = LocationMode.Auto,
+    /** The point set by hand, used when [locationMode] is Manual; NaN until one is set. */
+    val homeLat: Double = Double.NaN,
+    val homeLon: Double = Double.NaN,
+    /** Draw NWS warning polygons on the map. */
+    val warnings: Boolean = true,
     /** The last map view, restored on open. */
     val lat: Double = Double.NaN,
     val lon: Double = Double.NaN,
     val zoom: Double = 7.0,
 ) {
+    /** Whether a position (by hand or the watch's own) may stand for "me". */
+    val useLocation: Boolean get() = locationMode != LocationMode.Off
+
+    /**
+     * Where "me" is: the watch's [fix] when Automatic, the point set by hand when Manual (or
+     * none, before one is set), and nowhere when Off.
+     */
+    fun home(fix: DoubleArray?): DoubleArray? = when (locationMode) {
+        LocationMode.Auto -> fix
+        LocationMode.Manual -> if (homeLat.isNaN() || homeLon.isNaN()) null else doubleArrayOf(homeLat, homeLon)
+        LocationMode.Off -> null
+    }
+
     companion object {
         val FRAME_CHOICES = listOf(4, 6, 10)
         val SPEED_CHOICES = listOf(300, 500, 800)
@@ -52,7 +77,13 @@ data class WatchSettings(
                 speedUnit = runCatching { SpeedUnit.valueOf(p.getString("speedUnit", null)!!) }
                     .getOrDefault(d.speedUnit),
                 refreshMin = p.getInt("refreshMin", d.refreshMin).coerceIn(15, 240),
-                useLocation = p.getBoolean("useLocation", d.useLocation),
+                // Before the three modes there was one switch: on meant automatic.
+                locationMode = p.getString("locationMode", null)
+                    ?.let { runCatching { LocationMode.valueOf(it) }.getOrNull() }
+                    ?: if (p.getBoolean("useLocation", true)) LocationMode.Auto else LocationMode.Off,
+                homeLat = p.getFloat("homeLat", Float.NaN).toDouble(),
+                homeLon = p.getFloat("homeLon", Float.NaN).toDouble(),
+                warnings = p.getBoolean("warnings", d.warnings),
                 lat = p.getFloat("lat", Float.NaN).toDouble(),
                 lon = p.getFloat("lon", Float.NaN).toDouble(),
                 zoom = p.getFloat("zoom", d.zoom.toFloat()).toDouble()
@@ -71,7 +102,10 @@ data class WatchSettings(
                 .putString("basemap", s.basemap.name)
                 .putString("speedUnit", s.speedUnit.name)
                 .putInt("refreshMin", s.refreshMin)
-                .putBoolean("useLocation", s.useLocation)
+                .putString("locationMode", s.locationMode.name)
+                .putFloat("homeLat", s.homeLat.toFloat())
+                .putFloat("homeLon", s.homeLon.toFloat())
+                .putBoolean("warnings", s.warnings)
                 .putFloat("lat", s.lat.toFloat())
                 .putFloat("lon", s.lon.toFloat())
                 .putFloat("zoom", s.zoom.toFloat())

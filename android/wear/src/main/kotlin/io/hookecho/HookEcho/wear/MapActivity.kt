@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -58,6 +60,7 @@ import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
@@ -69,19 +72,25 @@ import kotlin.math.pow
  * The watch's radar: a round, pannable map with the latest loop on it.
  *
  * Drag pans, the crown zooms (double tap zooms in), a tap reads the gate under the finger in the
- * product's own units. The two buttons at the bottom pause the loop and open the radar settings.
+ * product's own units and how far it is from you, a long press sets your location there. NWS
+ * warning polygons are drawn over the radar. The buttons at the bottom pause the loop, open the
+ * alerts (when any are in force) and open the radar settings.
  * Swipe-to-dismiss is off for this activity (a pan would close it); the crown press leaves, and
  * the settings screens swipe away as usual.
  */
 class MapActivity : ComponentActivity() {
     private val radar by lazy { Radar() }
+    /** Bumped when the permission dialog is answered, so Automatic tries for a fix again. */
+    private val locationAnswered = mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val sites = loadSites(this)
         // The tile and complication stay fresh from first launch, not only after a settings change.
         RefreshWorker.schedule(this, WatchSettings.load(this).refreshMin, replace = false)
-        val askLocation = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+        val askLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            locationAnswered.value++
+        }
         setContent {
             MaterialTheme {
                 WatchApp(
@@ -92,9 +101,15 @@ class MapActivity : ComponentActivity() {
                         WatchSettings.save(this, s)
                         RefreshWorker.schedule(this, s.refreshMin)
                     },
-                    position = { lastPosition(this) },
-                    askLocation = { askLocation.launch(Manifest.permission.ACCESS_COARSE_LOCATION) },
+                    position = { autoPosition(this) },
+                    fresh = { freshFix(this) },
+                    askLocation = {
+                        askLocation.launch(
+                            arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION),
+                        )
+                    },
                     refreshNow = { RefreshWorker.runNow(this) },
+                    locationAnswered = locationAnswered.intValue,
                 )
             }
         }
@@ -106,7 +121,7 @@ class MapActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { Map, Settings, Sites }
+private enum class Screen { Map, Settings, Sites, Alerts, Alert }
 
 @Composable
 private fun WatchApp(
@@ -115,8 +130,10 @@ private fun WatchApp(
     load: () -> WatchSettings,
     save: (WatchSettings) -> Unit,
     position: () -> DoubleArray?,
+    fresh: suspend () -> DoubleArray?,
     askLocation: () -> Unit,
     refreshNow: () -> Unit,
+    locationAnswered: Int,
 ) {
     var settings by remember { mutableStateOf(load()) }
     val update: (WatchSettings) -> Unit = { s ->
@@ -124,11 +141,33 @@ private fun WatchApp(
         save(s)
     }
     var screen by remember { mutableStateOf(Screen.Map) }
-    val here = remember(settings.useLocation) { if (settings.useLocation) position() else null }
+    // The watch's own position (Automatic): the last known one at once, then a fresh fix.
+    var fix by remember { mutableStateOf(position()) }
+    var locating by remember { mutableIntStateOf(0) }
+    LaunchedEffect(settings.locationMode, locating, locationAnswered) {
+        if (settings.locationMode != LocationMode.Auto) return@LaunchedEffect
+        fresh()?.let { fix = it }
+    }
+    val here = settings.home(fix)
+    var alerts by remember { mutableStateOf(WatchAlerts()) }
+    var opened by remember { mutableStateOf<Alert?>(null) }
+    val scope = rememberCoroutineScope()
     val site = remember(settings.site, here, sites) {
         sites.firstOrNull { it.id == settings.site }
             ?: here?.let { Sites.nearest(sites, it[0], it[1], 1).firstOrNull() }
             ?: sites.firstOrNull { it.id == "KTLX" } ?: sites.first()
+    }
+    // NWS alerts: at "me" and across the site's state, every five minutes while the app is open.
+    LaunchedEffect(site.state, here?.let { "%.2f,%.2f".format(it[0], it[1]) }) {
+        while (true) {
+            val got = withContext(Dispatchers.IO) {
+                val area = NwsAlerts.fetch(NwsAlerts.areaUrl(site.state))
+                val atHome = here?.let { NwsAlerts.fetch(NwsAlerts.pointUrl(it[0], it[1])) }
+                if (area == null && atHome == null) null else WatchAlerts(atHome.orEmpty(), area.orEmpty())
+            }
+            if (got != null) alerts = got
+            delay(if (got == null) 60_000 else 300_000)
+        }
     }
     var view by remember(site.id) {
         mutableStateOf(
@@ -138,7 +177,14 @@ private fun WatchApp(
     }
 
     BackHandler(enabled = screen != Screen.Map) {
-        screen = if (screen == Screen.Sites) Screen.Settings else Screen.Map
+        screen = when (screen) {
+            Screen.Sites -> Screen.Settings
+            Screen.Alert -> Screen.Alerts
+            else -> Screen.Map
+        }
+    }
+    val setHome: (Double, Double) -> Unit = { lat, lon ->
+        update(settings.copy(locationMode = LocationMode.Manual, homeLat = lat, homeLon = lon))
     }
     when (screen) {
         Screen.Map -> MapScreen(
@@ -147,6 +193,9 @@ private fun WatchApp(
             here = here,
             radar = radar,
             view = view,
+            alerts = alerts,
+            onAlerts = { screen = Screen.Alerts },
+            onSetHome = setHome,
             onPan = { dx, dy -> view = MapMath.pan(view, dx, dy) },
             onZoom = { dz -> view = MapMath.zoomBy(view, dz) },
             onViewSettled = { update(settings.copy(lat = it.lat, lon = it.lon, zoom = it.zoom, site = settings.site)) },
@@ -158,10 +207,26 @@ private fun WatchApp(
             site = site,
             onChange = update,
             onSites = { screen = Screen.Sites },
-            onLocation = { on ->
-                if (on) askLocation()
-                update(settings.copy(useLocation = on))
-            },
+            onLocation = LocationActions(
+                setMode = { mode ->
+                    if (mode == LocationMode.Auto) askLocation()
+                    // Manual with no point yet starts from the map's centre, so it is never empty.
+                    if (mode == LocationMode.Manual && (settings.homeLat.isNaN() || settings.homeLon.isNaN())) {
+                        update(settings.copy(locationMode = mode, homeLat = view.lat, homeLon = view.lon))
+                    } else {
+                        update(settings.copy(locationMode = mode))
+                    }
+                },
+                setToMapCentre = { setHome(view.lat, view.lon) },
+                locateNow = {
+                    askLocation()
+                    update(settings.copy(locationMode = LocationMode.Auto))
+                    scope.launch { locating++ }
+                },
+            ),
+            onAlerts = { screen = Screen.Alerts },
+            alertCount = alerts.all.size,
+            here = here,
             onRefreshNow = refreshNow,
             onDismiss = { screen = Screen.Map },
         )
@@ -176,6 +241,19 @@ private fun WatchApp(
             },
             onDismiss = { screen = Screen.Settings },
         )
+        Screen.Alerts -> AlertsScreen(
+            alerts = alerts,
+            onOpen = {
+                opened = it
+                screen = Screen.Alert
+            },
+            onDismiss = { screen = Screen.Map },
+        )
+        Screen.Alert -> {
+            val a = opened
+            if (a != null) AlertScreen(a, onDismiss = { screen = Screen.Alerts })
+            else LaunchedEffect(Unit) { screen = Screen.Alerts }
+        }
     }
 }
 
@@ -189,6 +267,9 @@ private fun MapScreen(
     here: DoubleArray?,
     radar: Radar,
     view: View,
+    alerts: WatchAlerts,
+    onAlerts: () -> Unit,
+    onSetHome: (Double, Double) -> Unit,
     onPan: (Double, Double) -> Unit,
     onZoom: (Double) -> Unit,
     onViewSettled: (View) -> Unit,
@@ -209,14 +290,25 @@ private fun MapScreen(
 
     // Fetch, then keep the loop fresh while the map is open (a super-res scan lands every few
     // minutes; checking every two costs one listing request).
+    // The radar outlives this screen (it belongs to the activity), so on coming back from the
+    // settings the scans may already be held and load() reports "nothing changed": render what is
+    // held then, not only on a change. With nothing yet (watch offline, link still waking) try
+    // again soon rather than in two minutes.
     LaunchedEffect(site.id, settings.velocity, settings.frames) {
         loop = null
         status = "Loading ${site.id}…"
+        var first = true
         while (true) {
-            val changed = withContext(Dispatchers.IO) { radar.load(site, settings.velocity, settings.frames) }
-            if (changed) dataVersion++
+            val changed = withContext(Dispatchers.IO) {
+                runCatching { radar.load(site, settings.velocity, settings.frames) }.getOrDefault(false)
+            }
+            val held = withContext(Dispatchers.IO) { radar.newestScan() } != null
+            if (changed || (first && held)) {
+                dataVersion++
+                first = false
+            }
             radar.problem?.let { status = it }
-            delay(120_000)
+            delay(if (held) 120_000 else 15_000)
         }
     }
     // Re-rasterise once the view has been still for a moment; until then the last loop is drawn
@@ -225,7 +317,7 @@ private fun MapScreen(
         if (size.width == 0 || dataVersion == 0) return@LaunchedEffect
         delay(150)
         val l = withContext(Dispatchers.Default) {
-            radar.render(view, size.width, size.height, RASTER_SCALE)
+            runCatching { radar.render(view, size.width, size.height, RASTER_SCALE) }.getOrNull()
         }
         if (l != null) {
             loop = l
@@ -269,9 +361,14 @@ private fun MapScreen(
                     onPan(drag.x.toDouble(), drag.y.toDouble())
                 }
             }
-            .pointerInput(loop, frame, view, settings.velocity, settings.speedUnit) {
+            .pointerInput(loop, frame, view, settings.velocity, settings.speedUnit, here) {
                 detectTapGestures(
                     onDoubleTap = { onZoom(1.0) },
+                    onLongPress = { p ->
+                        val ll = MapMath.fromScreen(view, p.x.toDouble(), p.y.toDouble(), size.width, size.height)
+                        onSetHome(ll[0], ll[1])
+                        reading = p to "Your location set here\n${formatPoint(ll[0], ll[1])}"
+                    },
                     onTap = { p ->
                         val l = loop ?: return@detectTapGestures
                         val ll = MapMath.fromScreen(view, p.x.toDouble(), p.y.toDouble(), size.width, size.height)
@@ -281,13 +378,16 @@ private fun MapScreen(
                             (at[0] / RASTER_SCALE).toInt(),
                             (at[1] / RASTER_SCALE).toInt(),
                         )
-                        val km = MapMath.km(site.lat, site.lon, ll[0], ll[1])
-                        reading = p to "${formatReading(raw, l.velocity, settings.speedUnit)}\n%.0f km from ${site.id}".format(km)
+                        reading = p to "${formatReading(raw, l.velocity, settings.speedUnit)}\n${whereText(ll, here, site)}"
                     },
                 )
             },
     ) {
-        MapFace(settings, site, here, view, loop, frame, { s, z, x, y -> tiles.get(s, z, x, y) }, tilesVersion, reading, status, onSettings, onToggleLoop)
+        MapFace(
+            settings, site, here, view, loop, frame, { s, z, x, y -> tiles.get(s, z, x, y) }, tilesVersion,
+            reading, status, onSettings, onToggleLoop,
+            alerts = alerts, onAlerts = onAlerts, cachedTile = { s, z, x, y -> tiles.cached(s, z, x, y) },
+        )
     }
 }
 
@@ -313,6 +413,10 @@ fun MapFace(
     // Fixed only by the screenshot test, so its image does not depend on the wall clock.
     now: Instant? = null,
     clockText: String? = null,
+    alerts: WatchAlerts = WatchAlerts(),
+    onAlerts: () -> Unit = {},
+    /** A tile already held, without fetching it: the coarser stand-in while a new zoom loads. */
+    cachedTile: (Basemap, Int, Int, Int) -> Bitmap? = { _, _, _, _ -> null },
 ) {
     Box(Modifier.fillMaxSize()) {
             Canvas(Modifier.fillMaxSize()) {
@@ -326,11 +430,24 @@ fun MapFace(
                     ColorFilter.colorMatrix(ColorMatrix().apply { setToScale(0.6f, 0.6f, 0.6f, 1f) })
                 }
                 for (t in MapMath.tiles(view, w, h)) {
-                    val bmp = tile(settings.basemap, t.z, t.x, t.y) ?: continue
+                    val dstOffset = IntOffset(t.left.toInt(), t.top.toInt())
+                    val dstSize = IntSize(Math.ceil(t.size).toInt() + 1, Math.ceil(t.size).toInt() + 1)
+                    val bmp = tile(settings.basemap, t.z, t.x, t.y)
+                    if (bmp != null) {
+                        drawImage(bmp.asImageBitmap(), dstOffset = dstOffset, dstSize = dstSize, colorFilter = dim, filterQuality = FilterQuality.Low)
+                        continue
+                    }
+                    // Not here yet (a new zoom level): stretch the part of a held coarser tile that
+                    // covers this one, so the map never flashes to black while it loads.
+                    val parent = MapMath.ancestor(t.z, t.x, t.y, 4) { z, x, y -> cachedTile(settings.basemap, z, x, y) } ?: continue
+                    val (src, part) = parent
+                    val side = src.width / part.span
                     drawImage(
-                        bmp.asImageBitmap(),
-                        dstOffset = IntOffset(t.left.toInt(), t.top.toInt()),
-                        dstSize = IntSize(Math.ceil(t.size).toInt() + 1, Math.ceil(t.size).toInt() + 1),
+                        src.asImageBitmap(),
+                        srcOffset = IntOffset(part.col * side, part.row * side),
+                        srcSize = IntSize(side, side),
+                        dstOffset = dstOffset,
+                        dstSize = dstSize,
                         colorFilter = dim,
                         filterQuality = FilterQuality.Low,
                     )
@@ -348,6 +465,24 @@ fun MapFace(
                         alpha = settings.opacity,
                         filterQuality = FilterQuality.Low,
                     )
+                }
+                // Warning polygons, in the NWS's colours, over the radar.
+                if (settings.warnings) {
+                    for (a in alerts.drawn) {
+                        val color = Color(NwsAlerts.color(a.event))
+                        for (ring in a.polygons) {
+                            if (ring.size < 3) continue
+                            val path = Path()
+                            ring.forEachIndexed { i, p ->
+                                val q = MapMath.toScreen(view, p[0], p[1], w, h)
+                                if (i == 0) path.moveTo(q[0].toFloat(), q[1].toFloat()) else path.lineTo(q[0].toFloat(), q[1].toFloat())
+                            }
+                            path.close()
+                            drawPath(path, color.copy(alpha = 0.18f))
+                            drawPath(path, Color.Black, style = Stroke(3.5.dp.toPx()))
+                            drawPath(path, color, style = Stroke(2.dp.toPx()))
+                        }
+                    }
                 }
                 val s = MapMath.toScreen(view, site.lat, site.lon, w, h)
                 drawCircle(Color.White, 4.dp.toPx(), Offset(s[0].toFloat(), s[1].toFloat()))
@@ -404,6 +539,18 @@ fun MapFace(
                         modifier = Modifier.size(ButtonDefaults.ExtraSmallButtonSize),
                         colors = ButtonDefaults.secondaryButtonColors(),
                     ) { Text(if (settings.loop) "❚❚" else "▶", fontSize = 12.sp) }
+                    if (alerts.all.isNotEmpty()) {
+                        val top = alerts.all.first()
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = onAlerts,
+                            modifier = Modifier.size(ButtonDefaults.ExtraSmallButtonSize),
+                            colors = ButtonDefaults.buttonColors(
+                                backgroundColor = if (alerts.here.isNotEmpty()) Color(NwsAlerts.color(top.event)) else Color(0xFF424242),
+                                contentColor = if (alerts.here.isNotEmpty()) Color.Black else Color.White,
+                            ),
+                        ) { Text("⚠${alerts.all.size}", fontSize = 10.sp) }
+                    }
                     Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = onSettings,
@@ -424,3 +571,12 @@ fun caption(site: Site, velocity: Boolean, time: Instant?, now: Instant = Instan
     val age = Duration.between(time, now).toMinutes().coerceAtLeast(0)
     return "${site.id} · $product · ${hhmm.format(time)} · ${age} min"
 }
+
+/** "12 km SW of you", or "40 km from KTLX" when there is no "you". */
+fun whereText(at: DoubleArray, here: DoubleArray?, site: Site): String =
+    if (here != null) {
+        val km = MapMath.km(here[0], here[1], at[0], at[1])
+        if (km < 1) "at your location" else "%.0f km %s of you".format(km, compass(here[0], here[1], at[0], at[1]))
+    } else {
+        "%.0f km from %s".format(MapMath.km(site.lat, site.lon, at[0], at[1]), site.id)
+    }
