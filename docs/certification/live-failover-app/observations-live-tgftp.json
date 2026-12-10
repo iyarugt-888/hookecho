@@ -1,0 +1,301 @@
+{
+  "events": [
+    {
+      "step": "seeded from the real mirror",
+      "sweeps": 12,
+      "volume": "KTLX_20261210_090649.bz2"
+    },
+    {
+      "step": "primary mid-volume",
+      "sweeps": 4,
+      "volume": "KTLX20261210_091337_V06"
+    },
+    {
+      "real_ms_after_cut": 8304,
+      "reason": "stale source data",
+      "shown": "KTLX_20261210_091337.bz2",
+      "source_mode": "completed volumes only",
+      "step": "real mirror delivered after the cut",
+      "sweeps": 12
+    },
+    {
+      "real_s_waited": 368,
+      "shown": "KTLX_20261210_092021.bz2",
+      "step": "next real volume through the mirror",
+      "sweeps": 12,
+      "wall_clock_utc": "2026-12-10T09:27:16.804989075+00:00"
+    }
+  ],
+  "frames": [
+    {
+      "display_failures": [
+        0,
+        0,
+        0
+      ],
+      "following": true,
+      "frame": "live-primary-sweep-4",
+      "live_revision": 4,
+      "pane": 0,
+      "playing": false,
+      "revision_traces": [
+        {
+          "decode_work_unavailable_reason": "adapter does not observe decode work",
+          "decode_work_us": null,
+          "first_2d_upload": null,
+          "first_byte_unavailable_reason": "provider receipt does not expose a first-byte UTC clock",
+          "first_byte_unix_ms": null,
+          "gpu_observation": "no_observed_2d_upload",
+          "identity": {
+            "accepted_revision": 1,
+            "provider": "Unidata Level II (AWS S3)",
+            "raw_acquisition": {
+              "elevation_number": 1,
+              "known_interval_unix_ms": [
+                1796894017479,
+                1796894088833
+              ],
+              "observed_radials": 720,
+              "unknown_clock_radials": 0
+            },
+            "receiver_pane": 0,
+            "site": "KTLX",
+            "volume": "KTLX20261210_091337_V06-01",
+            "volume_start_unix_ms": 1796894017000
+          },
+          "presentation_unavailable_reason": "no compositor or external display observer attached",
+          "receipt_to_accept_us": 85766,
+          "receipt_to_gpu_callback_us": null,
+          "receipt_to_present_returned_us": null,
+          "receipt_to_queue_writes_us": null,
+          "receipt_to_visible_presentation_us": null
+        },
+        {
+          "decode_work_unavailable_reason": "adapter does not observe decode work",
+          "decode_work_us": null,
+          "first_2d_upload": null,
+          "first_byte_unavailable_reason": "provider receipt does not expose a first-byte UTC clock",
+          "first_byte_unix_ms": null,
+          "gpu_observation": "no_observed_2d_upload",
+          "identity": {
+            "accepted_revision": 2,
+            "provider": "Unidata Level II (AWS S3)",
+            "raw_acquisition": {
+              "elevation_number": 2,
+              "known_interval_unix_ms": [
+                1796894090557,
+                1796894107758
+              ],
+              "observed_radials": 720,
+              "unknown_clock_radials": 0
+            },
+            "receiver_pane": 0,
+            "site": "KTLX",
+            "volume": "KTLX20261210_091337_V06-02",
+            "volume_start_unix_ms": 1796894017000
+          },
+          "presentation_unavailable_reason": "no compositor or external display observer attached",
+          "receipt_to_accept_us": 65903,
+          "receipt_to_gpu_callback_us": null,
+          "receipt_to_present_returned_us": null,
+          "receipt_to_queue_writes_us": null,
+          "receipt_to_visible_presentation_us": null
+        },
+        {
+          "decode_work_unavailable_reason": "adapter does not observe decode work",
+          "decode_work_us": null,
+          "first_2d_upload": null,
+          "first_byte_unavailable_reason": "provider receipt does not expose a first-byte UTC clock",
+          "first_byte_unix_ms": null,
+          "gpu_observation": "no_observed_2d_upload",
+          "identity": {
+            "accepted_revision": 3,
+            "provider": "Unidata Level II (AWS S3)",
+            "raw_acquisition": {
+              "elevation_number": 3,
+              "known_interval_unix_ms": [
+                1796894109757,
+                1796894181113
+              ],
+              "observed_radials": 720,
+              "unknown_clock_radials": 0
+            },
+            "receiver_pane": 0,
+            "site": "KTLX",
+            "volume": "KTLX20261210_091337_V06-03",
+            "volume_start_unix_ms": 1796894017000
+          },
+          "presentation_unavailable_reason": "no compositor or external display observer attached",
+          "receipt_to_accept_us": 37732,
+          "receipt_to_gpu_callback_us": null,
+          "receipt_to_present_returned_us": null,
+          "receipt_to_queue_writes_us": null,
+          "receipt_to_visible_presentation_us": null
+        },
+        {
+          "decode_work_unavailable_reason": "adapter does not observe decode work",
+          "decode_work_us": null,
+          "first_2d_upload": {
+            "clean_reflectivity": false,
+            "column_max": false,
+            "moment": "REF",
+            "pane": 0,
+            "previous_visit": null,
+            "product_key": null,
+            "tilt": 0
+          },
+          "first_byte_unavailable_reason": "provider receipt does not expose a first-byte UTC clock",
+          "first_byte_unix_ms": null,
+          "gpu_observation": "callback_observed_not_presentation",
+          "identity": {
+            "accepted_revision": 4,
+            "provider": "Unidata Level II (AWS S3)",
+            "raw_acquisition": {
+              "elevation_number": 4,
+              "known_interval_unix_ms": [
+                1796894182763,
+                1796894199961
+              ],
+              "observed_radials": 720,
+              "unknown_clock_radials": 0
+            },
+            "receiver_pane": 0,
+            "site": "KTLX",
+            "volume": "KTLX20261210_091337_V06-04",
+            "volume_start_unix_ms": 1796894017000
+          },
+          "presentation_unavailable_reason": "no compositor or external display observer attached",
+          "receipt_to_accept_us": 74003,
+          "receipt_to_gpu_callback_us": 127344,
+          "receipt_to_present_returned_us": 113307,
+          "receipt_to_queue_writes_us": 110926,
+          "receipt_to_visible_presentation_us": null
+        }
+      ],
+      "sha256_rgba": "0a4c644db753e19a07fb9d3ab5f3cc06546ddfbf38c70f55a796868b9fc1d837",
+      "source_clock": "2026-12-10T09:13:37Z",
+      "source_phase_at_host_clock": "Stale",
+      "source_radials": 6480,
+      "uploaded": false,
+      "volume": "KTLX20261210_091337_V06-04",
+      "volume_clock": "2026-12-10T09:13:37Z",
+      "volume_revision": 4
+    },
+    {
+      "display_failures": [
+        0,
+        0,
+        0
+      ],
+      "following": true,
+      "frame": "live-fallback-volume-n",
+      "live_revision": 5,
+      "pane": 0,
+      "playing": false,
+      "revision_traces": [
+        {
+          "decode_work_unavailable_reason": "adapter does not observe decode work",
+          "decode_work_us": null,
+          "first_2d_upload": null,
+          "first_byte_unavailable_reason": "provider receipt does not expose a first-byte UTC clock",
+          "first_byte_unix_ms": null,
+          "gpu_observation": "no_observed_2d_upload",
+          "identity": {
+            "accepted_revision": 5,
+            "provider": "NOAA TGFTP (degraded)",
+            "raw_acquisition": null,
+            "receiver_pane": 0,
+            "site": "KTLX",
+            "volume": "KTLX_20261210_091337.bz2",
+            "volume_start_unix_ms": 1796894017000
+          },
+          "presentation_unavailable_reason": "no compositor or external display observer attached",
+          "receipt_to_accept_us": null,
+          "receipt_to_gpu_callback_us": null,
+          "receipt_to_present_returned_us": null,
+          "receipt_to_queue_writes_us": null,
+          "receipt_to_visible_presentation_us": null
+        }
+      ],
+      "sha256_rgba": "0a4c644db753e19a07fb9d3ab5f3cc06546ddfbf38c70f55a796868b9fc1d837",
+      "source_clock": "2026-12-10T09:13:37Z",
+      "source_phase_at_host_clock": "Stale",
+      "source_radials": 6480,
+      "uploaded": false,
+      "volume": "KTLX_20261210_091337.bz2",
+      "volume_clock": "2026-12-10T09:13:37Z",
+      "volume_revision": 5
+    },
+    {
+      "display_failures": [
+        0,
+        0,
+        0
+      ],
+      "following": true,
+      "frame": "live-fallback-next-volume",
+      "live_revision": 6,
+      "pane": 0,
+      "playing": false,
+      "revision_traces": [
+        {
+          "decode_work_unavailable_reason": "adapter does not observe decode work",
+          "decode_work_us": null,
+          "first_2d_upload": null,
+          "first_byte_unavailable_reason": "provider receipt does not expose a first-byte UTC clock",
+          "first_byte_unix_ms": null,
+          "gpu_observation": "no_observed_2d_upload",
+          "identity": {
+            "accepted_revision": 5,
+            "provider": "NOAA TGFTP (degraded)",
+            "raw_acquisition": null,
+            "receiver_pane": 0,
+            "site": "KTLX",
+            "volume": "KTLX_20261210_091337.bz2",
+            "volume_start_unix_ms": 1796894017000
+          },
+          "presentation_unavailable_reason": "no compositor or external display observer attached",
+          "receipt_to_accept_us": null,
+          "receipt_to_gpu_callback_us": null,
+          "receipt_to_present_returned_us": null,
+          "receipt_to_queue_writes_us": null,
+          "receipt_to_visible_presentation_us": null
+        },
+        {
+          "decode_work_unavailable_reason": "adapter does not observe decode work",
+          "decode_work_us": null,
+          "first_2d_upload": null,
+          "first_byte_unavailable_reason": "provider receipt does not expose a first-byte UTC clock",
+          "first_byte_unix_ms": null,
+          "gpu_observation": "no_observed_2d_upload",
+          "identity": {
+            "accepted_revision": 6,
+            "provider": "NOAA TGFTP (degraded)",
+            "raw_acquisition": null,
+            "receiver_pane": 0,
+            "site": "KTLX",
+            "volume": "KTLX_20261210_092021.bz2",
+            "volume_start_unix_ms": 1796894421000
+          },
+          "presentation_unavailable_reason": "no compositor or external display observer attached",
+          "receipt_to_accept_us": null,
+          "receipt_to_gpu_callback_us": null,
+          "receipt_to_present_returned_us": null,
+          "receipt_to_queue_writes_us": null,
+          "receipt_to_visible_presentation_us": null
+        }
+      ],
+      "sha256_rgba": "b1b6eb41fc4f8258cf85eb3e2aee763f7032b337b2731f10069827ce48751d6b",
+      "source_clock": "2026-12-10T09:20:21Z",
+      "source_phase_at_host_clock": "Stale",
+      "source_radials": 6480,
+      "uploaded": false,
+      "volume": "KTLX_20261210_092021.bz2",
+      "volume_clock": "2026-12-10T09:20:21Z",
+      "volume_revision": 6
+    }
+  ],
+  "gpu": "llvmpipe (LLVM 20.1.2, 256 bits) (Vulkan, Cpu)",
+  "scope": "real app loop, failover manager, monitor, TGFTP adapter against the real NWS mirror, real current KTLX volumes, GPU upload; scripted primary (real volume N's sweeps) and, until the cut is served, the source clock; no window, compositor or scan-out",
+  "upstream": "https://tgftp.nws.noaa.gov/data/radar/nexrad_level2/KTLX (real, over the network)"
+}

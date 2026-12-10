@@ -623,3 +623,281 @@ fn app_primary_cut_mid_volume_falls_back_recovers_and_respects_archive() {
     *test_seam::FACTORY.lock().unwrap() = None;
     *test_seam::NOW.lock().unwrap() = None;
 }
+
+/// The newest `n` decodable volumes on the real TGFTP mirror for [`SITE`], oldest first:
+/// `(tgftp file name, bytes, scan)`. A file still being written (fewer sweeps than its VCP
+/// has cuts, or no decode) is skipped.
+fn live_tgftp_volumes(rt: &tokio::runtime::Runtime, n: usize) -> Vec<(String, Vec<u8>, Arc<Scan>)> {
+    let base = format!("https://tgftp.nws.noaa.gov/data/radar/nexrad_level2/{SITE}");
+    rt.block_on(async {
+        let client = reqwest::Client::new();
+        let list = client
+            .get(format!("{base}/dir.list"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let mut names: Vec<String> = list
+            .lines()
+            .filter_map(|l| l.split_whitespace().nth(1))
+            .filter(|f| f.starts_with(SITE) && f.ends_with(".bz2"))
+            .map(String::from)
+            .collect();
+        names.sort();
+        names.dedup();
+        let mut out = Vec::new();
+        for name in names.iter().rev() {
+            let bytes = client
+                .get(format!("{base}/{name}"))
+                .send()
+                .await
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap()
+                .to_vec();
+            if let Ok(scan) = wxdata::level2::decode_volume(bytes.clone()) {
+                // A file still being written decodes too, with fewer sweeps than its VCP has
+                // cuts: only whole volumes are used.
+                if scan.sweeps().len() > 4
+                    && scan.sweeps().len() >= scan.coverage_pattern().elevation_cuts().len()
+                {
+                    out.push((name.clone(), bytes, Arc::new(scan)));
+                }
+            }
+            if out.len() == n {
+                break;
+            }
+        }
+        out.reverse();
+        out
+    })
+}
+
+/// `KTLX_20261210_090649.bz2` → `KTLX20261210_090649_V06`, the primary feed's naming.
+fn primary_name(tgftp: &str) -> String {
+    format!("{}{}_{}_V06", &tgftp[..4], &tgftp[5..13], &tgftp[14..20])
+}
+
+/// The same failover, with the **real** TGFTP mirror as the independent fallback over the real
+/// network, and real current KTLX volumes: the pane starts on volume N−1, the scripted primary
+/// publishes four sweeps of volume N and is cut, the TGFTP adapter must deliver N complete, and
+/// then — with the clock seam off — the next real volume as the radar finishes it.
+/// Writes `target/parity-review/live-failover/observations-live-tgftp.json`.
+#[test]
+#[ignore = "GPU + real network (tgftp.nws.noaa.gov) + up to 15 minutes: run alone"]
+fn app_primary_cut_falls_back_to_the_real_tgftp_mirror_and_follows_it() {
+    assert_eq!(
+        std::env::var("HOOKECHO_LIVE_UPSTREAM").as_deref(),
+        Ok("1"),
+        "set HOOKECHO_LIVE_UPSTREAM=1 to run against the real mirror"
+    );
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let dir = workspace.join("target/parity-review/live-failover");
+    let storage = dir.join(format!("storage-live-{}", std::process::id()));
+    std::fs::create_dir_all(&storage).unwrap();
+    crate::paths::set_base(storage.canonicalize().unwrap());
+    let config = crate::paths::config_dir().unwrap();
+    std::fs::create_dir_all(&config).unwrap();
+    let settings = Settings {
+        default_site: SITE.into(),
+        setup_done: true,
+        scan_chime: false,
+        overlays_on: Some(Vec::new()),
+        ..Settings::default()
+    };
+    std::fs::write(
+        config.join("settings.json"),
+        serde_json::to_vec(&settings).unwrap(),
+    )
+    .unwrap();
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let live = live_tgftp_volumes(&rt, 2);
+    assert_eq!(live.len(), 2, "two decodable volumes on the real mirror");
+    let (seed_name, _, seed) = &live[0];
+    let (n_name, _, n_scan) = &live[1];
+    let n_primary = primary_name(n_name);
+
+    let script = Arc::new(StdMutex::new(Script {
+        cut: false,
+        volume: None,
+        sweeps: 0,
+    }));
+    let degraded: Arc<dyn crate::volume::Level2LiveProvider + Send + Sync> =
+        Arc::new(crate::tgftp_provider::NoaaTgftpLevel2Provider::for_test(
+            "https://tgftp.nws.noaa.gov/data/radar/nexrad_level2",
+            std::time::Duration::from_secs(15),
+        ));
+    let primary: Arc<dyn crate::volume::Level2LiveProvider + Send + Sync> =
+        Arc::new(ScriptedPrimary {
+            script: script.clone(),
+        });
+    *test_seam::FACTORY.lock().unwrap() = Some(Arc::new(move |tier| match tier {
+        SelectedTier::Primary => primary.clone(),
+        SelectedTier::Degraded => degraded.clone(),
+        SelectedTier::Backup => unreachable!("no relay is configured"),
+    }));
+
+    let (device, queue, adapter) = crate::headless::init_gpu(&rt).unwrap();
+    let gpu = adapter.get_info();
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let renderer = eframe::egui_wgpu::Renderer::new(
+        &device,
+        format,
+        eframe::egui_wgpu::RendererOptions::PREDICTABLE,
+    );
+    let state = eframe::egui_wgpu::RenderState {
+        available_adapters: vec![adapter.clone()],
+        adapter,
+        device,
+        queue,
+        target_format: format,
+        renderer: Arc::new(egui::mutex::RwLock::new(renderer)),
+        surface_config: eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY,
+    };
+    let mut cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+    cc.wgpu_render_state = Some(state.clone());
+    let mut app = HookEchoApp::new(&cc);
+    let camera = crate::render::mercator::Camera::at_lonlat(-97.28, 35.33, 6.5);
+    app.views = vec![MapView::new(Some(SITE.into()), camera)];
+    let seed_time = start_time(&primary_name(seed_name));
+    app.views[0].live_scan.reset(Some(SITE.into()));
+    app.views[0].timeline.date = seed_time.date_naive();
+    app.views[0].show_volume(seed.clone(), seed_name.clone(), seed_time);
+    app.active = 0;
+    let mut frames = Vec::new();
+    let mut events = vec![serde_json::json!({"step": "seeded from the real mirror",
+        "volume": seed_name, "sweeps": seed.sweeps().len()})];
+    let mut clock = Instant::now();
+    let real = std::time::Duration::from_secs(180);
+    let none = std::time::Duration::ZERO;
+
+    // 1. The primary publishes the first four sweeps of real volume N.
+    script.lock().unwrap().volume = Some((n_primary.clone(), n_scan.clone()));
+    for k in 1..=4 {
+        script.lock().unwrap().sweeps = k;
+        set_now(sweeps_clock(n_scan, k) + chrono::Duration::seconds(2));
+        let want = format!("{n_primary}-{k:02}");
+        assert!(
+            pump(&mut app, &mut clock, none, real, |app| app.views[0]
+                .volume
+                .as_ref()
+                .is_some_and(|v| v.name == want)),
+            "primary sweep {k} never reached the pane"
+        );
+    }
+    repaint_then_capture(
+        &mut app,
+        &state,
+        n_scan,
+        "live-primary-sweep-4",
+        &dir,
+        &mut frames,
+    );
+    events
+        .push(serde_json::json!({"step": "primary mid-volume", "volume": n_primary, "sweeps": 4}));
+
+    // 2. Cut it. The real mirror already lists N complete; the clock stands just past its end.
+    script.lock().unwrap().cut = true;
+    set_now(sweeps_clock(n_scan, n_scan.sweeps().len()) + chrono::Duration::seconds(30));
+    let cut_at = Instant::now();
+    let delivered = pump(
+        &mut app,
+        &mut clock,
+        std::time::Duration::from_secs(5),
+        real,
+        |app| {
+            app.views[0].live_scan.provider.as_deref() == Some(DEGRADED_LABEL)
+                && app.views[0]
+                    .volume
+                    .as_ref()
+                    .is_some_and(|v| v.name.as_str() >= n_name.as_str() && v.name.ends_with(".bz2"))
+        },
+    );
+    assert!(
+        delivered,
+        "the real mirror never delivered volume N ({n_name}) after the cut: provider {:?}, \
+         tier {:?}, shown {:?}, revision {}",
+        app.views[0].live_scan.provider,
+        tier(&app),
+        app.views[0].volume.as_ref().map(|v| v.name.clone()),
+        app.views[0].live_scan_revision
+    );
+    let shown = app.views[0].volume.as_ref().unwrap().name.clone();
+    let snapshot = app.views[0].radar_providers.as_ref().unwrap().snapshot();
+    assert_eq!(snapshot.selected, SelectedTier::Degraded);
+    let shown_scan = app.views[0].volume.as_ref().unwrap().scan.clone();
+    repaint_then_capture(
+        &mut app,
+        &state,
+        &shown_scan,
+        "live-fallback-volume-n",
+        &dir,
+        &mut frames,
+    );
+    events.push(serde_json::json!({"step": "real mirror delivered after the cut",
+        "real_ms_after_cut": cut_at.elapsed().as_millis() as u64,
+        "shown": shown, "sweeps": shown_scan.sweeps().len(),
+        "reason": snapshot.last_transition.map(|t| crate::radar_provider_manager::label_for_reason(t.1)),
+        "source_mode": app.views[0].live_scan.source_mode.map(|m| m.label())}));
+
+    // 3. Clock seam off: the next volume the radar finishes arrives through the mirror alone.
+    *test_seam::NOW.lock().unwrap() = None;
+    let waited = Instant::now();
+    let next = pump(
+        &mut app,
+        &mut clock,
+        none,
+        std::time::Duration::from_secs(15 * 60),
+        |app| {
+            app.views[0]
+                .volume
+                .as_ref()
+                .is_some_and(|v| v.name.ends_with(".bz2") && v.name > shown)
+        },
+    );
+    assert!(
+        next,
+        "no newer real volume arrived through the mirror in 15 minutes"
+    );
+    let newer = app.views[0].volume.as_ref().unwrap().name.clone();
+    let newer_scan = app.views[0].volume.as_ref().unwrap().scan.clone();
+    assert_eq!(
+        app.views[0].live_scan.provider.as_deref(),
+        Some(DEGRADED_LABEL)
+    );
+    repaint_then_capture(
+        &mut app,
+        &state,
+        &newer_scan,
+        "live-fallback-next-volume",
+        &dir,
+        &mut frames,
+    );
+    events.push(
+        serde_json::json!({"step": "next real volume through the mirror",
+        "shown": newer, "sweeps": newer_scan.sweeps().len(),
+        "real_s_waited": waited.elapsed().as_secs(),
+        "wall_clock_utc": Utc::now().to_rfc3339()}),
+    );
+
+    std::fs::write(
+        dir.join("observations-live-tgftp.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "gpu": format!("{} ({:?}, {:?})", gpu.name, gpu.backend, gpu.device_type),
+            "upstream": "https://tgftp.nws.noaa.gov/data/radar/nexrad_level2/KTLX (real, over the network)",
+            "events": events,
+            "frames": frames,
+            "scope": "real app loop, failover manager, monitor, TGFTP adapter against the real NWS mirror, real current KTLX volumes, GPU upload; scripted primary (real volume N's sweeps) and, until the cut is served, the source clock; no window, compositor or scan-out",
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    *test_seam::FACTORY.lock().unwrap() = None;
+}
