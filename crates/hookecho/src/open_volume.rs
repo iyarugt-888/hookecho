@@ -43,6 +43,11 @@ pub struct Source {
     pub bytes: Option<Arc<Vec<u8>>>,
     /// A file inside the zip archive that `path` or `bytes` holds, read from it on demand.
     pub member: Option<String>,
+    /// NEXRAD real-time chunks of one volume, in sequence order: this source is their
+    /// concatenation, read part by part on demand (nothing joined is held).
+    pub parts: Vec<Source>,
+    /// What joining [`Self::parts`] found (range, gaps, end), for the record's notes.
+    pub join: Option<radar_file::ChunkJoin>,
 }
 
 impl Source {
@@ -55,6 +60,8 @@ impl Source {
             path: Some(path),
             bytes: None,
             member: None,
+            parts: Vec::new(),
+            join: None,
         }
     }
 
@@ -64,10 +71,25 @@ impl Source {
             path: None,
             bytes: Some(Arc::new(bytes)),
             member: None,
+            parts: Vec::new(),
+            join: None,
         }
     }
 
     fn read(&self) -> anyhow::Result<Vec<u8>> {
+        if !self.parts.is_empty() {
+            let mut out = Vec::new();
+            for p in &self.parts {
+                out.extend(p.read().map_err(|e| anyhow::anyhow!("{}: {e}", p.name))?);
+                if out.len() as u64 > MAX_FILE_BYTES {
+                    anyhow::bail!(
+                        "the joined chunks pass {} MB",
+                        MAX_FILE_BYTES / (1024 * 1024)
+                    );
+                }
+            }
+            return Ok(out);
+        }
         let Some(member) = &self.member else {
             return self.read_container();
         };
@@ -80,6 +102,34 @@ impl Source {
             .find(|e| &e.name == member)
             .ok_or_else(|| anyhow::anyhow!("{member} is no longer in the archive"))?;
         wxdata::zip::read(&zip, &e, MAX_FILE_BYTES)
+    }
+
+    /// Content held for this source (its own, or its parts') when it has no path.
+    fn held(&self) -> usize {
+        if self.member.is_some() {
+            return 0;
+        }
+        self.bytes.as_ref().map_or(0, |b| b.len())
+            + self.parts.iter().map(Source::held).sum::<usize>()
+    }
+
+    /// The first bytes, enough to tell a chunk's kind (a member is inflated to get them).
+    fn head(&self) -> anyhow::Result<Vec<u8>> {
+        if self.member.is_some() {
+            return self.read().map(|b| b[..b.len().min(8)].to_vec());
+        }
+        if let Some(b) = &self.bytes {
+            return Ok(b[..b.len().min(8)].to_vec());
+        }
+        let path = self
+            .path
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("nothing to read"))?;
+        let mut f = std::fs::File::open(path).map_err(|e| anyhow::anyhow!("cannot read: {e}"))?;
+        let mut head = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(&mut f, 8), &mut head)
+            .map_err(|e| anyhow::anyhow!("cannot read: {e}"))?;
+        Ok(head)
     }
 
     /// The file itself (for a member, the archive).
@@ -510,6 +560,11 @@ async fn run_async(job: &Job, sources: Vec<Source>, ctx: &egui::Context) {
 /// Run an import to completion on this thread. Public for tests and the headless harness.
 pub fn run(job: &Job, sources: Vec<Source>, repaint: &dyn Fn()) {
     let mut state = Run::default();
+    let given = sources.len();
+    let sources = state.join_chunks(sources);
+    // A volume's chunks count as read once joined, so progress still ends at the total.
+    job.done
+        .fetch_add(given.saturating_sub(sources.len()), Ordering::Relaxed);
     for s in sources {
         if job.cancel.load(Ordering::Relaxed) {
             state.not_read.push(s.name.clone());
@@ -521,6 +576,9 @@ pub fn run(job: &Job, sources: Vec<Source>, repaint: &dyn Fn()) {
     state.finish(job);
     repaint();
 }
+
+/// A volume of real-time chunks: the folder they came from and the volume's start.
+type ChunkVolume = (String, String);
 
 #[derive(Default)]
 struct Run {
@@ -548,6 +606,72 @@ fn is_archive(s: &Source) -> bool {
 }
 
 impl Run {
+    /// Gather NEXRAD real-time chunk files (`YYYYMMDD-HHMMSS-NNN-S|I|E`, as the Unidata chunks
+    /// bucket names them) into one source per volume: same folder (or archive folder), same
+    /// volume start. A volume whose chunks cannot be joined is reported once, with the reason;
+    /// every other source passes through unchanged and in order.
+    fn join_chunks(&mut self, sources: Vec<Source>) -> Vec<Source> {
+        let mut out = Vec::new();
+        let mut volumes: Vec<(ChunkVolume, Vec<(radar_file::ChunkName, Source)>)> = Vec::new();
+        for s in sources {
+            let Some(c) = radar_file::chunk_name(&s.name) else {
+                out.push(s);
+                continue;
+            };
+            let dir = match (&s.path, &s.member) {
+                (Some(p), None) => p
+                    .parent()
+                    .map(|d| d.display().to_string())
+                    .unwrap_or_default(),
+                _ => s.name[..s.name.len() - 21].to_string(),
+            };
+            let key = (dir, c.volume.clone());
+            match volumes.iter_mut().find(|v| v.0 == key) {
+                Some(v) => v.1.push((c, s)),
+                None => volumes.push((key, vec![(c, s)])),
+            }
+        }
+        for ((dir, volume), chunks) in volumes {
+            let shown = if dir.is_empty() {
+                volume.clone()
+            } else {
+                format!("{}/{volume}", dir.trim_end_matches(['/', '\\']))
+            };
+            let heads: anyhow::Result<Vec<Vec<u8>>> =
+                chunks.iter().map(|(_, s)| s.head()).collect();
+            let planned = heads.and_then(|heads| {
+                let parts: Vec<(radar_file::ChunkName, &[u8])> = chunks
+                    .iter()
+                    .zip(&heads)
+                    .map(|((c, _), h)| (c.clone(), h.as_slice()))
+                    .collect();
+                radar_file::plan_chunks(&parts)
+            });
+            match planned {
+                Ok((order, join)) => {
+                    let mut by_place: Vec<Option<Source>> =
+                        chunks.into_iter().map(|(_, s)| Some(s)).collect();
+                    let parts = order
+                        .into_iter()
+                        .filter_map(|i| by_place[i].take())
+                        .collect();
+                    out.push(Source {
+                        name: format!("{shown} ({} chunks)", join.count),
+                        path: None,
+                        bytes: None,
+                        member: None,
+                        parts,
+                        join: Some(join),
+                    });
+                }
+                Err(e) => self
+                    .failed
+                    .push((format!("{shown} ({} chunks)", chunks.len()), e.to_string())),
+            }
+        }
+        out
+    }
+
     fn one(&mut self, job: &Job, s: Source) {
         *job.current.lock().unwrap_or_else(|e| e.into_inner()) = s.name.clone();
         if is_archive(&s) {
@@ -608,16 +732,19 @@ impl Run {
                 .push((s.name.clone(), "the archive holds no files".into()));
             return;
         }
-        for e in files {
-            if job.cancel.load(Ordering::Relaxed) {
-                self.not_read.push(format!("{}/{}", s.name, e.name));
-                continue;
-            }
-            let m = Source {
+        let members: Vec<Source> = files
+            .into_iter()
+            .map(|e| Source {
                 name: format!("{}/{}", s.name, e.name),
                 member: Some(e.name.clone()),
                 ..s.clone()
-            };
+            })
+            .collect();
+        for m in self.join_chunks(members) {
+            if job.cancel.load(Ordering::Relaxed) {
+                self.not_read.push(m.name.clone());
+                continue;
+            }
             *job.current.lock().unwrap_or_else(|e| e.into_inner()) = m.name.clone();
             self.open(m);
         }
@@ -630,11 +757,7 @@ impl Run {
                 s.name.clone(),
                 format!("past the {MAX_FILES}-file limit of one import"),
             ));
-        } else if s.member.is_none()
-            && s.bytes
-                .as_ref()
-                .is_some_and(|b| self.held + held_bytes() + b.len() > MAX_HELD_BYTES)
-        {
+        } else if s.held() > 0 && self.held + held_bytes() + s.held() > MAX_HELD_BYTES {
             self.failed.push((
                 s.name.clone(),
                 format!(
@@ -645,9 +768,10 @@ impl Run {
         } else {
             match s.read().and_then(|b| guarded_open(b, &s.name)) {
                 // Only the record is kept; the scan is decoded again when it is shown.
-                Ok(o) => {
-                    if s.member.is_none() {
-                        self.held += s.bytes.as_ref().map_or(0, |b| b.len());
+                Ok(mut o) => {
+                    self.held += s.held();
+                    if let Some(j) = &s.join {
+                        o.record.notes.extend(j.notes());
                     }
                     self.opened.push((s, o.record));
                 }
@@ -1223,6 +1347,137 @@ mod tests {
         assert!(
             set_position(back, Some((95.0, 0.0, 0.0))).is_none(),
             "not a place"
+        );
+    }
+
+    /// Real KTLX real-time chunks (volume 370, 2026-12-08 02:03:20Z: the start chunk and
+    /// 049–055) open as one volume, from a folder or as dropped content in any order; without
+    /// the start chunk they are one clear failure, not eight.
+    #[test]
+    fn real_time_chunks_open_as_one_volume_with_their_gaps_noted() {
+        let dir = fixture("wxdata/tests/data/chunks/KTLX-370");
+        let src = folder(&dir);
+        assert_eq!(src.len(), 8);
+        let job = Job {
+            total: src.len(),
+            ..Default::default()
+        };
+        run(&job, src.clone(), &|| {});
+        assert_eq!(job.done.load(Ordering::Relaxed), 8);
+        let out = job.outcomes();
+        assert_eq!(out.len(), 1, "{out:#?}");
+        let Outcome::Opened { file, frame, .. } = &out[0] else {
+            panic!("{out:#?}")
+        };
+        assert!(
+            file.ends_with("KTLX-370/20261208-020320 (8 chunks)"),
+            "{file}"
+        );
+        let f = super::frame(frame).unwrap();
+        assert_eq!(
+            f.time.format("%Y%m%d-%H%M%S").to_string(),
+            "20261208-020320"
+        );
+        let notes = &f.records[0].notes;
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.contains("joined from 8 NEXRAD real-time chunks (001–055)")),
+            "{notes:?}"
+        );
+        assert!(
+            notes.iter().any(|n| n.contains("chunks missing: 002–048")),
+            "{notes:?}"
+        );
+        assert!(!decode(frame).unwrap().unwrap().sweeps().is_empty());
+
+        // Dropped in a browser: content without paths, shuffled.
+        let mut dropped: Vec<Source> = src
+            .iter()
+            .map(|s| {
+                Source::bytes(
+                    s.name.clone(),
+                    std::fs::read(s.path.as_ref().unwrap()).unwrap(),
+                )
+            })
+            .collect();
+        dropped.reverse();
+        dropped.swap(2, 5);
+        let job = Job {
+            total: dropped.len(),
+            ..Default::default()
+        };
+        run(&job, dropped, &|| {});
+        let out = job.outcomes();
+        assert_eq!(out.len(), 1, "{out:#?}");
+        assert!(
+            matches!(&out[0], Outcome::Opened { file, .. } if file == "20261208-020320 (8 chunks)")
+        );
+
+        // No start chunk: one failure naming the volume and why.
+        let job = Job {
+            total: 7,
+            ..Default::default()
+        };
+        run(&job, src[1..].to_vec(), &|| {});
+        let out = job.outcomes();
+        assert_eq!(out.len(), 1, "{out:#?}");
+        match &out[0] {
+            Outcome::Failed { file, reason } => {
+                assert!(file.ends_with("20261208-020320 (7 chunks)"), "{file}");
+                assert!(reason.contains("no start chunk"), "{reason}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A whole real volume of chunks against the archive file NOAA made of the same volume:
+    /// the joined source is that file byte for byte and decodes to the same sweeps.
+    /// `HOOKECHO_CHUNKS_DIR` holds the chunks, `HOOKECHO_CHUNKS_ARCHIVE` the `_V06` file.
+    #[test]
+    #[ignore = "needs a full chunk volume and its archive file (HOOKECHO_CHUNKS_DIR, HOOKECHO_CHUNKS_ARCHIVE)"]
+    fn a_whole_chunk_volume_is_the_archive_file() {
+        let (Ok(dir), Ok(archive)) = (
+            std::env::var("HOOKECHO_CHUNKS_DIR"),
+            std::env::var("HOOKECHO_CHUNKS_ARCHIVE"),
+        ) else {
+            return;
+        };
+        let src = folder(std::path::Path::new(&dir));
+        let n = src.len();
+        let job = Job {
+            total: n,
+            ..Default::default()
+        };
+        run(&job, src, &|| {});
+        let out = job.outcomes();
+        assert_eq!(out.len(), 1, "{out:#?}");
+        let Outcome::Opened { frame, .. } = &out[0] else {
+            panic!("{out:#?}")
+        };
+        let f = super::frame(frame).unwrap();
+        let joined = f.sources[0].read().unwrap();
+        let file = std::fs::read(&archive).unwrap();
+        assert!(
+            joined == file,
+            "joined {} bytes, archive {} bytes",
+            joined.len(),
+            file.len()
+        );
+        let notes = &f.records[0].notes;
+        assert!(
+            !notes
+                .iter()
+                .any(|n| n.contains("missing") || n.contains("no end chunk")),
+            "{notes:?}"
+        );
+        let a = decode(frame).unwrap().unwrap();
+        let b = radar_file::open(file, "archive").unwrap().scan;
+        assert_eq!(a.sweeps().len(), b.sweeps().len());
+        eprintln!(
+            "{n} chunks → {} bytes, {} sweeps, identical to {archive}",
+            joined.len(),
+            a.sweeps().len()
         );
     }
 }

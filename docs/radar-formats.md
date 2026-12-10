@@ -16,6 +16,7 @@ the provenance of an analysis export.
 | Format | Status | Decoder | Fixture and test | What the model changes |
 | --- | --- | --- | --- | --- |
 | NEXRAD Level II (Archive II, raw/gzip/bzip2 blocks) | **reads** | `wxdata::level2` via `radar_file` | `corpus/mayfield-2021-first-records.ar2`; KTLX Moore set (acceptance demo) | nothing; below-threshold and range-folded kept apart |
+| NEXRAD Level II real-time chunks (`YYYYMMDD-HHMMSS-NNN-S/I/E`, Unidata chunks bucket) | **reads (Linux)**: a folder, a drop or a zip of one or more volumes' chunks | `radar_file::plan_chunks`, `open_volume` | `chunks/KTLX-370` (start + 049–055, real); full 55-chunk volume checked byte-identical to NOAA's `KTLX20261208_020320_V06` | missing chunks and a missing end chunk are named in the notes; no start chunk is refused with the reason |
 | ODIM_H5 `PVOL`, `SCAN`, `AZIM` | **reads** | `wxdata::odim` | `bewid.h5` (KNMI/RMI), DWD single-tilt files | `undetect` and `nodata` drawn alike (counts kept); KDP in the PHI slot when no PHIDP |
 | CF/Radial 1.x, NetCDF classic (CDF-1/CDF-2) | **reads** | `wxdata::ncread` + `cfradial_read` | HookEcho's own CF/Radial export, round-tripped | 16-bit repacking (step ≤ 0.01 unit, reported) |
 | CF/Radial 1.x, NetCDF-4 | **reads** | `hdf5lite` + `cfradial_read` | Py-ART `example_cfradial_ppi.nc` (ARM XSAPR) | as above |

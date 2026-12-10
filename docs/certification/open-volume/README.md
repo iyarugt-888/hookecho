@@ -77,6 +77,24 @@ to 768 MB per session; beyond that a file is refused with that reason. One file 
 - ODIM root and first-dataset `what`/`where`/`how` attributes (task, software, dual-PRF settings
   where present) and Level II volume header and VCP are shown as written.
 
+## Real-time chunks
+
+NEXRAD real-time chunk files, as the Unidata chunks bucket names them
+(`YYYYMMDD-HHMMSS-NNN-S|I|E`: volume start, place in the volume, start/intermediate/end), open
+like any other file: pick them, drop them, open their folder or a zip of them. Chunks from one
+folder with one volume start become **one** source, joined in sequence order and read part by
+part when shown; the file list shows it as `<folder>/<volume start> (N chunks)`. Its notes say
+which chunks it was made from, which are missing (their sweeps are absent or cut short) and
+whether the end chunk came. Without the start chunk (the volume header and the radar's identity)
+the volume is one failure with that reason, not one per chunk.
+
+| Check | Platform | Result |
+| --- | --- | --- |
+| Whole volume against NOAA's own file: KTLX volume 370, 2026-12-08 02:03:20Z, 55 chunks from `unidata-nexrad-level2-chunks`, and `KTLX20261208_020320_V06` from `unidata-nexrad-level2` | Linux container | **identical**: 3,618,442 bytes, SHA-256 `81812e89…d3466c75` both; 12 sweeps either way (`open_volume::tests::a_whole_chunk_volume_is_the_archive_file`, run with `HOOKECHO_CHUNKS_DIR`/`HOOKECHO_CHUNKS_ARCHIVE`) |
+| Partial volume, committed fixture (start + 049–055, 168 KB) | Linux container | **opens**: one frame at 02:03:20Z, notes `chunks missing: 002–048`, only the upper tilts present; same result from paths and from shuffled dropped content (`real_time_chunks_open_as_one_volume_with_their_gaps_noted`) |
+| No start chunk; a chunk given twice; bytes that are not a chunk under a chunk's name | Linux container | **refused** with the reason (`chunks_without_a_start_or_twice_over_are_refused`) |
+| Browser drop and Windows folder of chunks | — | **not run** |
+
 ## Not established here
 
 Windows desktop walkthrough (native picker and OS drag-and-drop), browser/WASM runtime (multi-file

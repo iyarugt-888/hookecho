@@ -81,6 +81,150 @@ pub fn sniff(head: &[u8]) -> Option<Format> {
     None
 }
 
+/// A NEXRAD real-time chunk as the Unidata chunks bucket names it: `YYYYMMDD-HHMMSS-NNN-T`, where
+/// the date and time are the volume's start, `NNN` the chunk's place in it and `T` its kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChunkName {
+    /// `YYYYMMDD-HHMMSS`: the same for every chunk of one volume.
+    pub volume: String,
+    pub sequence: u16,
+    /// `S` (start, with the Archive II header), `I` (intermediate) or `E` (end).
+    pub kind: char,
+}
+
+/// Read a chunk's name (the last path part of `name`); `None` for any other file.
+pub fn chunk_name(name: &str) -> Option<ChunkName> {
+    let leaf = name.rsplit(['/', '\\']).next()?;
+    let b = leaf.as_bytes();
+    if b.len() != 21 || b[8] != b'-' || b[15] != b'-' || b[19] != b'-' {
+        return None;
+    }
+    let digits = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
+    if !(digits(0..8) && digits(9..15) && digits(16..19)) {
+        return None;
+    }
+    let kind = b[20] as char;
+    if !matches!(kind, 'S' | 'I' | 'E') {
+        return None;
+    }
+    Some(ChunkName {
+        volume: leaf[..15].to_string(),
+        sequence: leaf[16..19].parse().ok()?,
+        kind,
+    })
+}
+
+/// Whether bytes begin like an intermediate or end chunk: an LDM record's size, then bzip2.
+pub fn is_level2_record(head: &[u8]) -> bool {
+    head.len() >= 7 && &head[4..7] == b"BZh"
+}
+
+/// What joining one volume's chunks found, for the file's notes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChunkJoin {
+    pub first: u16,
+    pub last: u16,
+    pub count: usize,
+    /// Sequence numbers between the first and last that were not given.
+    pub missing: Vec<u16>,
+    /// Whether the end chunk was among them.
+    pub ended: bool,
+}
+
+impl ChunkJoin {
+    /// The note a joined volume carries: what it was made from, and what is absent.
+    pub fn notes(&self) -> Vec<String> {
+        let mut out = vec![format!(
+            "joined from {} NEXRAD real-time chunks ({:03}–{:03}) in sequence order; \
+             concatenated chunks are the Archive II volume byte for byte",
+            self.count, self.first, self.last
+        )];
+        if !self.missing.is_empty() {
+            out.push(format!(
+                "chunks missing: {} — the sweeps they carried are absent or cut short",
+                runs(&self.missing)
+            ));
+        }
+        if !self.ended {
+            out.push(
+                "no end chunk: the volume was still being written, or the rest was not given"
+                    .into(),
+            );
+        }
+        out
+    }
+}
+
+/// "2, 5–9": sequence numbers as runs.
+fn runs(n: &[u16]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < n.len() {
+        let mut j = i;
+        while j + 1 < n.len() && n[j + 1] == n[j] + 1 {
+            j += 1;
+        }
+        out.push(if i == j {
+            format!("{:03}", n[i])
+        } else {
+            format!("{:03}–{:03}", n[i], n[j])
+        });
+        i = j + 1;
+    }
+    out.join(", ")
+}
+
+/// Check one volume's chunks (`(name, head)` in any order) and say in which order to join them.
+/// Refused when there is no start chunk (it carries the volume header and site), when two
+/// chunks claim one place, or when one is not shaped like its kind.
+pub fn plan_chunks(parts: &[(ChunkName, &[u8])]) -> anyhow::Result<(Vec<usize>, ChunkJoin)> {
+    let mut order: Vec<usize> = (0..parts.len()).collect();
+    order.sort_by_key(|&i| parts[i].0.sequence);
+    for w in order.windows(2) {
+        if parts[w[0]].0.sequence == parts[w[1]].0.sequence {
+            anyhow::bail!("chunk {:03} given twice", parts[w[0]].0.sequence);
+        }
+    }
+    let first = *order.first().ok_or_else(|| anyhow::anyhow!("no chunks"))?;
+    if parts[first].0.kind != 'S' {
+        anyhow::bail!(
+            "no start chunk ({:03}-S): it holds the volume header and the radar's identity, so \
+             the other {} chunk(s) cannot be placed",
+            1,
+            parts.len()
+        );
+    }
+    for &i in &order {
+        let (n, head) = &parts[i];
+        let ok = if n.kind == 'S' {
+            head.starts_with(b"AR2")
+        } else {
+            is_level2_record(head)
+        };
+        if !ok {
+            anyhow::bail!(
+                "chunk {:03}-{} is not a NEXRAD real-time chunk inside",
+                n.sequence,
+                n.kind
+            );
+        }
+    }
+    let seqs: Vec<u16> = order.iter().map(|&i| parts[i].0.sequence).collect();
+    let (lo, hi) = (seqs[0], *seqs.last().expect("one"));
+    let missing = (lo..=hi).filter(|s| !seqs.contains(s)).collect();
+    let ended = order.iter().any(|&i| parts[i].0.kind == 'E');
+    Ok((
+        order,
+        ChunkJoin {
+            first: lo,
+            last: hi,
+            count: seqs.len(),
+            missing,
+            ended,
+        },
+    ))
+}
+
 /// One sweep as the file describes it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SweepRecord {
@@ -1074,5 +1218,114 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(e.contains("SIGMET"), "{e}");
+    }
+
+    fn chunks() -> Vec<(String, Vec<u8>)> {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/chunks/KTLX-370");
+        let mut v: Vec<_> = std::fs::read_dir(dir)
+            .expect("chunks")
+            .map(|e| e.expect("entry").path())
+            .map(|p| {
+                (
+                    p.file_name().unwrap().to_string_lossy().into_owned(),
+                    std::fs::read(p).unwrap(),
+                )
+            })
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn chunk_names_are_read_and_others_are_not() {
+        assert_eq!(
+            chunk_name("KTLX/370/20261208-020320-001-S"),
+            Some(ChunkName {
+                volume: "20261208-020320".into(),
+                sequence: 1,
+                kind: 'S'
+            })
+        );
+        assert_eq!(
+            chunk_name("C:\\x\\20261208-020320-055-E").map(|c| c.sequence),
+            Some(55)
+        );
+        assert_eq!(chunk_name("20261208-020320-055-X"), None);
+        assert_eq!(chunk_name("KTLX20261208_020320_V06"), None);
+        assert_eq!(chunk_name("20261208-020320-55-E"), None);
+    }
+
+    /// Real KTLX chunks of volume 370 (2026-12-08 02:03:20Z, Unidata chunks bucket): the start
+    /// chunk and 049–055. Joined, they are an Archive II file with the start's header and the
+    /// top sweeps; the missing middle and its meaning are in the notes.
+    #[test]
+    fn real_chunks_join_into_a_volume_and_say_what_is_missing() {
+        let all = chunks();
+        assert_eq!(all.len(), 8);
+        // Given in reverse, still planned in sequence order.
+        let parts: Vec<(ChunkName, &[u8])> = all
+            .iter()
+            .rev()
+            .map(|(n, b)| (chunk_name(n).unwrap(), b.as_slice()))
+            .collect();
+        let (order, join) = plan_chunks(&parts).expect("plan");
+        assert_eq!(parts[order[0]].0.kind, 'S');
+        assert_eq!(join.first, 1);
+        assert_eq!(join.last, 55);
+        assert_eq!(join.count, 8);
+        assert_eq!(join.missing, (2..=48).collect::<Vec<u16>>());
+        assert!(join.ended);
+        let notes = join.notes();
+        assert!(notes[1].contains("002–048"), "{notes:?}");
+        let joined: Vec<u8> = order.iter().flat_map(|&i| parts[i].1.to_vec()).collect();
+        let o = open(joined, "KTLX 20261208-020320").expect("joined volume opens");
+        assert_eq!(o.record.format, Format::NexradLevel2);
+        assert_eq!(o.record.site_code, "KTLX");
+        assert_eq!(
+            o.record.time.format("%Y%m%d-%H%M%S").to_string(),
+            "20261208-020320"
+        );
+        assert!(!o.scan.sweeps().is_empty());
+        // Only the top of the volume came: the 0.5–3 degree tilts are in the missing chunks.
+        let lowest = o
+            .scan
+            .sweeps()
+            .iter()
+            .filter_map(|s| s.elevation_angle_degrees())
+            .fold(f32::MAX, f32::min);
+        assert!(lowest > 3.0, "lowest {lowest}");
+    }
+
+    #[test]
+    fn chunks_without_a_start_or_twice_over_are_refused() {
+        let all = chunks();
+        let no_start: Vec<(ChunkName, &[u8])> = all[1..]
+            .iter()
+            .map(|(n, b)| (chunk_name(n).unwrap(), b.as_slice()))
+            .collect();
+        let e = plan_chunks(&no_start).unwrap_err().to_string();
+        assert!(e.contains("no start chunk"), "{e}");
+        let twice: Vec<(ChunkName, &[u8])> = [&all[0], &all[1], &all[1]]
+            .iter()
+            .map(|(n, b)| (chunk_name(n).unwrap(), b.as_slice()))
+            .collect();
+        assert!(plan_chunks(&twice)
+            .unwrap_err()
+            .to_string()
+            .contains("given twice"));
+        // An intermediate chunk's name on bytes that are not one.
+        let fake: Vec<(ChunkName, &[u8])> = vec![
+            (chunk_name(&all[0].0).unwrap(), all[0].1.as_slice()),
+            (
+                chunk_name("20261208-020320-002-I").unwrap(),
+                b"not bzip2 at all".as_slice(),
+            ),
+        ];
+        assert!(plan_chunks(&fake)
+            .unwrap_err()
+            .to_string()
+            .contains("not a NEXRAD real-time chunk"));
+        assert_eq!(runs(&[2, 3, 4, 7, 9, 10]), "002–004, 007, 009–010");
     }
 }

@@ -23,7 +23,8 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | ebf44014 | Dual-PRF velocity correction as a pane product; pane products share one module | Item 4 below |
 | e13471b5 | JTWC warnings in the tropical tools; MRMS precipitation type on all five domains; Nadocast audit | Item 4 below |
 | 2131a78f | Running-app failover, recovery, archive hold and receipt→GPU record | Item 5 below |
-| this change | Native RHI data and view type | Item 2 below |
+| 20281a5e | Native RHI data and view type | Item 2 below |
+| this change | Level II real-time chunk files join into volumes on import | Item 2 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
@@ -55,7 +56,7 @@ Status: **first import-to-export slice complete on the Linux container**; platfo
 | DORADE | implementation | no real fixture available; not started |
 | Folder import | done (desktop) | `open_volume::folder`, not recursive, 2,000-file cap |
 | URL import | **done (Linux)** | page field → `open_volume::fetch`, size-capped; loopback-server test. Browser builds are subject to the server's CORS headers (runtime proof open) |
-| Sweep grouping | done for ODIM single-sweep `SCAN` files | Level II partial/chunk files are not merged |
+| Sweep grouping | **done (Linux)** for ODIM single-sweep `SCAN` files and NEXRAD Level II real-time chunks | Chunk files (`YYYYMMDD-HHMMSS-NNN-S/I/E`) from one folder, drop or zip join into one volume in sequence order, read part by part on demand; gaps and a missing end chunk are named in the notes, no start chunk is refused once with the reason. A real 55-chunk KTLX volume joins byte-identical to NOAA's archive file of it. [evidence](../docs/certification/open-volume/README.md#real-time-chunks) |
 | Bounded archive handling (zip of volumes) | **done (Linux)** | members read on demand with per-file caps; held bytes counted once per archive. tar is not read |
 | Support matrix of the guide's remaining formats | done | [`docs/radar-formats.md`](../docs/radar-formats.md) |
 | Native RHI as a data and view type | **done (Linux)**: `wxdata::rhi`, `radar_file::open_rhi`, `ui::rhi_window` | An RHI-only CF/Radial, SIGMET/IRIS or UF file opens as native RHI sweeps (rays as measured, values unpacked) in its own range–height view: nearest measured ray within half the ray spacing, no interpolation, far side of a horizon-to-horizon sweep to the left, hover names the native gate, source page beside it. Two real Py-ART files; GPU app test drops both. [evidence](../docs/certification/workstation/README.md#native-rhi). Map line of the RHI azimuth and export not built |
