@@ -382,4 +382,35 @@ mod tests {
         r.set_product(Product::Reflectivity);
         assert_eq!(r.frame_count(), 0, "a product change drops its frames");
     }
+
+    #[test]
+    fn a_real_correlation_product_reads_values_in_the_physical_range() {
+        // KTLX N0C, 2026-12-10 07:30:23Z, clear air: low, noisy CC around the radar.
+        let n0c = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../nexrad-level3/tests/data/n0c_tlx.l3"
+        ))
+        .unwrap();
+        let mut r = Raster::new();
+        r.set_product(Product::Correlation);
+        assert!(r.add_frame(&n0c));
+        r.set_view(35.333, -97.278, 35.333, -97.278, 240, 240, 7.5);
+        let painted = r.render(0).unwrap().chunks(4).filter(|p| p[3] > 0).count();
+        assert!(painted > 1000, "the scan paints pixels: {painted}");
+        let (mut values, mut low) = (0, 0);
+        for y in 0..240 {
+            for x in 0..240 {
+                if let Reading::Value(v) = r.reading(0, x, y) {
+                    assert!((0.2..=1.06).contains(&v), "CC in range: {v}");
+                    values += 1;
+                    low += usize::from(v < 0.8);
+                }
+            }
+        }
+        assert!(values > 1000, "gates read as values: {values}");
+        assert!(
+            low > values / 4,
+            "clear-air echo has plenty of low CC: {low} of {values}"
+        );
+    }
 }

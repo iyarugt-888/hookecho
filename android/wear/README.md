@@ -60,7 +60,8 @@ The release APK is shrunk with R8 (about 3.6 MB). CI builds it next to the phone
   456 px round screen. The map uses a real KATX scan from 2026-12-09 17:27:21Z, rasterised by the
   Rust code with `cargo run -p hookecho-lite --example watch_frame`, over real USGS tiles.
   `./gradlew :wear:recordPaparazziRelease` writes the images.
-- `crates/hookecho-lite` (`cargo test -p hookecho-lite`) covers the raster: an off-centre view, a
+- `crates/hookecho-lite` (`cargo test -p hookecho-lite`) covers the raster: an off-centre view, a real
+  N0C scan (KTLX 2026-12-10 07:30:23Z) reading CC within 0.2–1.06, a
   real N0G product's values, folds and gaps, refusing junk, and the N0C scale and offset decoded
   from the product's own threshold halfwords (`nexrad-level3::scaled_value`).
 
