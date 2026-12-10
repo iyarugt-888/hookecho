@@ -115,3 +115,34 @@ Observations: [observations-live-tgftp.json](observations-live-tgftp.json).
   - the primary's S3 client, which cannot be pointed at a fault injector;
   - scan-out.
 
+## Both upstreams real, real clock
+
+`app::data_poll::live_failover_tests::app_real_primary_cut_mid_volume_falls_back_to_real_mirror_and_recovers`
+uses both real feeds over the network:
+
+- **Primary:** the real Unidata Level II chunk feed on AWS S3. It sits behind a switch that
+  ends its subscriptions with an injected connection reset, at the provider boundary the app
+  calls. Nothing else about the feed is changed.
+- **Fallback:** the real NWS TGFTP mirror.
+
+The real clock is used throughout; there is no clock seam.
+
+Run on 2026-12-10, 09:38–09:42Z (Linux container, llvmpipe) at `17c22802`:
+
+| Step | Result |
+|---|---|
+| Seeded | `KTLX20261210_092714_V06`, from the primary's own archive path |
+| Real primary streaming | chunk `20261210-093403-036-I` of the 09:34:03Z volume, mid-volume |
+| Cut → mirror selected | **114.7 s** after the cut, after 3 delivery failures; reason "transport error"; mode "completed volumes only" |
+| On the mirror | the pane keeps the primary's newer partial volume: the mirror's newest whole volume (09:27:14Z) is older and is not shown |
+| Cut lifted → primary back | **23.2 s** later; reason "preferred source recovered" |
+
+Observations: [observations-live-both.json](observations-live-both.json).
+
+**Finding:** on the real clock, switching to the fallback takes about two minutes. The
+monitor needs three lost subscriptions, with the stream's retry waits between them. The
+loopback test advances a virtual clock 5 s per pass, which skips those waits, so it never
+showed this. Whether two minutes is acceptable for a release gate is a maintainer decision.
+Shortening it means changing the monitor's thresholds or retry backoff. Both are covered by
+`radar_provider_manager` tests that would need revisiting.
+
