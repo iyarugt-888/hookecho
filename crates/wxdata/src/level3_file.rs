@@ -21,7 +21,7 @@ struct Product {
     decode: fn(u8, &[i16; 16]) -> Option<f32>,
 }
 
-const PRODUCTS: [Product; 7] = [
+const PRODUCTS: [Product; 10] = [
     Product {
         code: 94,
         name: "DR (N0Q)",
@@ -77,6 +77,31 @@ const PRODUCTS: [Product; 7] = [
         moment: "specific differential phase (°/km)",
         gate_m: 250.0,
         decode: nexrad_level3::scaled_value,
+    },
+    // TDWR terminal radars: the same tenths layout as N0B/N0G, 150 m bins (300 m long-range).
+    Product {
+        code: 180,
+        name: "TDWR reflectivity (TZ0)",
+        slot: 0,
+        moment: "reflectivity (dBZ)",
+        gate_m: 150.0,
+        decode: nexrad_level3::n0b_value,
+    },
+    Product {
+        code: 182,
+        name: "TDWR velocity (TV0)",
+        slot: 1,
+        moment: "radial velocity (m/s)",
+        gate_m: 150.0,
+        decode: nexrad_level3::n0g_value,
+    },
+    Product {
+        code: 186,
+        name: "TDWR long-range reflectivity (TZL)",
+        slot: 0,
+        moment: "reflectivity (dBZ)",
+        gate_m: 300.0,
+        decode: nexrad_level3::n0b_value,
     },
 ];
 
@@ -144,7 +169,7 @@ pub fn read(bytes: &[u8]) -> anyhow::Result<Volume> {
             _ => "a product this build does not read as radar data",
         };
         bail!(
-            "Level III product {} is {kind}; the radial products read are 94, 99, 153, 154, 159, 161 and 163",
+            "Level III product {} is {kind}; the radial products read are 94, 99, 153, 154, 159, 161, 163 and TDWR 180, 182 and 186",
             p.code
         );
     };
@@ -333,6 +358,22 @@ mod tests {
             "volume start {} vs key {key}",
             v.time
         );
+    }
+
+    #[test]
+    fn a_real_tdwr_tz0_reads_at_the_terminal_radar_with_its_own_gate() {
+        let v = read(&data("tz0_okc.l3")).unwrap();
+        assert_eq!(v.source_id, "TOKC");
+        assert!((v.lat - 35.276).abs() < 0.01 && (v.lon + 97.51).abs() < 0.01);
+        let s = &v.sweeps[0];
+        assert_eq!((s.gates, s.gate_m), (592, 150.0));
+        assert_eq!(s.rays.len(), 360);
+        let f = &s.fields[0];
+        assert_eq!((f.slot, f.name.as_str()), (0, "TZ0"));
+        // The golden gate: radial 221, bin 1 reads level 144 → 39 dBZ.
+        assert_eq!(f.values[221 * 592 + 1], 39.0);
+        let vals: Vec<f32> = f.values.iter().copied().filter(|v| !v.is_nan()).collect();
+        assert!(vals.iter().all(|v| (-32.0..=95.0).contains(v)));
     }
 
     #[test]

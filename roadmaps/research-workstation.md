@@ -40,7 +40,7 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | `16e0bca2` | Storm cell tracks on the lite page; lite page checked in headless Chromium | Platform extensions below |
 | `ce426cde` | Rotation detections (NMD: TVS, mesocyclone) on the watch, the car and the lite page | Platform extensions below |
 | `f95faa28` | Receipt → next frame prepared (present-returned bound), kept apart from GPU completion and scan-out | Item 5 below |
-| this change | Local NEXRAD Level III radial products in Open Radar Volume (real KTLX N0G/N0C; storm and multi-tilt products refused with a reason) | Item 2 below |
+| this change | Local NEXRAD Level III radial products in Open Radar Volume (real KTLX N0G/N0C and TDWR TOKC TZ0; storm and multi-tilt products refused with a reason) | Item 2 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
