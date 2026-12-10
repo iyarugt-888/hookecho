@@ -1,0 +1,190 @@
+{
+  "events": [
+    {
+      "step": "seeded from the primary's archive",
+      "sweeps": 12,
+      "volume": "KTLX20261210_094805_V06",
+      "wall_clock_utc": "2026-12-10T10:00:54.578039634+00:00"
+    },
+    {
+      "revision": 2,
+      "shown": "20261210-095456-048-I",
+      "step": "real primary streaming",
+      "sweeps": 12,
+      "wall_clock_utc": "2026-12-10T10:00:58.877085022+00:00"
+    },
+    {
+      "delivery_failures": [
+        3,
+        0,
+        0
+      ],
+      "real_ms_after_cut": 16093,
+      "reason": "transport error",
+      "shown": [
+        "20261210-095456-048-I",
+        12
+      ],
+      "source_mode": "completed volumes only",
+      "step": "fallback selected"
+    },
+    {
+      "provider": "NOAA TGFTP (degraded)",
+      "shown": [
+        "20261210-095456-048-I",
+        12
+      ],
+      "step": "on the mirror"
+    },
+    {
+      "real_ms_after_restore": 40534,
+      "reason": "preferred source recovered",
+      "shown": [
+        "20261210-095456-048-I",
+        12
+      ],
+      "step": "primary recovered",
+      "wall_clock_utc": "2026-12-10T10:02:35.604291184+00:00"
+    }
+  ],
+  "fallback": "https://tgftp.nws.noaa.gov/data/radar/nexrad_level2/KTLX (real, over the network)",
+  "frames": [
+    {
+      "display_failures": [
+        0,
+        0,
+        0
+      ],
+      "following": true,
+      "frame": "both-primary-live",
+      "live_revision": 2,
+      "pane": 0,
+      "playing": false,
+      "revision_traces": [
+        {
+          "decode_work_unavailable_reason": null,
+          "decode_work_us": 684896,
+          "first_2d_upload": null,
+          "first_byte_unavailable_reason": "provider receipt does not expose a first-byte UTC clock",
+          "first_byte_unix_ms": null,
+          "gpu_observation": "no_observed_2d_upload",
+          "identity": {
+            "accepted_revision": 1,
+            "provider": "Unidata Level II (AWS S3)",
+            "raw_acquisition": {
+              "elevation_number": 10,
+              "known_interval_unix_ms": [
+                1796896844117,
+                1796896850431
+              ],
+              "observed_radials": 120,
+              "unknown_clock_radials": 0
+            },
+            "receiver_pane": 0,
+            "site": "KTLX",
+            "volume": "20261210-095456-047-I",
+            "volume_start_unix_ms": 1796896852000
+          },
+          "presentation_unavailable_reason": "no compositor or external display observer attached",
+          "receipt_to_accept_us": 724432,
+          "receipt_to_gpu_callback_us": null,
+          "receipt_to_present_returned_us": null,
+          "receipt_to_queue_writes_us": null,
+          "receipt_to_visible_presentation_us": null
+        },
+        {
+          "decode_work_unavailable_reason": null,
+          "decode_work_us": 24727,
+          "first_2d_upload": {
+            "clean_reflectivity": false,
+            "column_max": false,
+            "moment": "REF",
+            "pane": 0,
+            "previous_visit": null,
+            "product_key": null,
+            "tilt": 0
+          },
+          "first_byte_unavailable_reason": "provider receipt does not expose a first-byte UTC clock",
+          "first_byte_unix_ms": null,
+          "gpu_observation": "callback_observed_not_presentation",
+          "identity": {
+            "accepted_revision": 2,
+            "provider": "Unidata Level II (AWS S3)",
+            "raw_acquisition": {
+              "elevation_number": 10,
+              "known_interval_unix_ms": [
+                1796896850484,
+                1796896856793
+              ],
+              "observed_radials": 120,
+              "unknown_clock_radials": 0
+            },
+            "receiver_pane": 0,
+            "site": "KTLX",
+            "volume": "20261210-095456-048-I",
+            "volume_start_unix_ms": 1796896859000
+          },
+          "presentation_unavailable_reason": "no compositor or external display observer attached",
+          "receipt_to_accept_us": 55198,
+          "receipt_to_gpu_callback_us": 105063,
+          "receipt_to_present_returned_us": 78352,
+          "receipt_to_queue_writes_us": 77262,
+          "receipt_to_visible_presentation_us": null
+        }
+      ],
+      "sha256_rgba": "fc2d9d8951b1f853f7d5c7ff7ef777168afb1256ae57c1722749d7f5e5927451",
+      "source_clock": "2026-12-10T10:00:59Z",
+      "source_phase_at_host_clock": "Acquiring sweep",
+      "source_radials": 6480,
+      "uploaded": false,
+      "volume": "20261210-095456-048-I",
+      "volume_clock": "2026-12-10T10:00:59Z",
+      "volume_revision": 2
+    },
+    {
+      "display_failures": [
+        3,
+        0,
+        0
+      ],
+      "following": true,
+      "frame": "both-fallback",
+      "live_revision": 2,
+      "pane": 0,
+      "playing": false,
+      "revision_traces": [],
+      "sha256_rgba": "fc2d9d8951b1f853f7d5c7ff7ef777168afb1256ae57c1722749d7f5e5927451",
+      "source_clock": "2026-12-10T10:00:59Z",
+      "source_phase_at_host_clock": "Fallback source",
+      "source_radials": 6480,
+      "uploaded": false,
+      "volume": "20261210-095456-048-I",
+      "volume_clock": "2026-12-10T10:00:59Z",
+      "volume_revision": 2
+    },
+    {
+      "display_failures": [
+        0,
+        0,
+        0
+      ],
+      "following": true,
+      "frame": "both-primary-recovered",
+      "live_revision": 2,
+      "pane": 0,
+      "playing": false,
+      "revision_traces": [],
+      "sha256_rgba": "fc2d9d8951b1f853f7d5c7ff7ef777168afb1256ae57c1722749d7f5e5927451",
+      "source_clock": "2026-12-10T10:00:59Z",
+      "source_phase_at_host_clock": "Stale",
+      "source_radials": 6480,
+      "uploaded": false,
+      "volume": "20261210-095456-048-I",
+      "volume_clock": "2026-12-10T10:00:59Z",
+      "volume_revision": 2
+    }
+  ],
+  "gpu": "llvmpipe (LLVM 20.1.2, 256 bits) (Vulkan, Cpu)",
+  "primary": "Unidata Level II chunks on AWS S3 (real, over the network), behind a cut switch at the provider boundary",
+  "scope": "real app loop, failover manager, monitor, both real upstreams, real clock, GPU upload; the cut is injected at the provider boundary; no window, compositor or scan-out"
+}

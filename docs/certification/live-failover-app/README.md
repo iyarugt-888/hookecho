@@ -139,10 +139,22 @@ Run on 2026-12-10, 09:38–09:42Z (Linux container, llvmpipe) at `17c22802`:
 
 Observations: [observations-live-both.json](observations-live-both.json).
 
-**Finding:** on the real clock, switching to the fallback takes about two minutes. The
-monitor needs three lost subscriptions, with the stream's retry waits between them. The
+**Finding (fixed in `02a3b302`):** on the real clock, switching to the fallback took about
+two minutes. The monitor needs three lost subscriptions, and each retry waited 60 s. The
 loopback test advances a virtual clock 5 s per pass, which skips those waits, so it never
-showed this. Whether two minutes is acceptable for a release gate is a maintainer decision.
-Shortening it means changing the monitor's thresholds or retry backoff. Both are covered by
-`radar_provider_manager` tests that would need revisiting.
+showed this.
 
+**Fix:** the first two retries of a loss streak now come after 5 s and then 15 s; from the
+third on, the wait is 60 s again. An advancing delivery, a pause or a change of source resets
+the streak. Covered by `app::live_session::tests::a_loss_streak_retries_at_5_then_15_then_60_seconds_and_resets`.
+
+Rerun at `02a3b302`, 2026-12-10, 10:00–10:03Z:
+
+| Step | Before (`17c22802`) | After (`02a3b302`) |
+|---|---|---|
+| Cut → mirror selected | 114.7 s | **16.1 s** (3 delivery failures, "transport error") |
+| Cut lifted → primary back | 23.2 s | 40.5 s ("preferred source recovered") |
+
+Observations: [before](observations-live-both.json), [after](observations-live-both-staged.json).
+Recovery time depends on when the primary's monitor next sees advancing data, so it varies
+with the radar's chunk cadence. One run each is not a distribution.
