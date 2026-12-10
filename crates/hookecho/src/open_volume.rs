@@ -1245,6 +1245,47 @@ mod tests {
     }
 
     #[test]
+    fn level_iii_files_import_in_time_order_and_a_storm_product_is_refused() {
+        // Two real KTLX products months apart, given newest first, and a storm-tracking product.
+        let src = sources(&[
+            "nexrad-level3/tests/data/n0c_tlx.l3",
+            "nexrad-level3/tests/data/nst_tlx.l3",
+            "nexrad-level3/tests/data/n0g_tlx.l3",
+        ]);
+        let job = Job {
+            total: src.len(),
+            ..Default::default()
+        };
+        run(&job, src, &|| {});
+        let out = job.outcomes();
+        assert_eq!(out.len(), 3, "{out:#?}");
+        let failed: Vec<(&str, &str)> = out
+            .iter()
+            .filter_map(|o| match o {
+                Outcome::Failed { file, reason } => Some((file.as_str(), reason.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(failed.len(), 1, "{out:#?}");
+        assert_eq!(failed[0].0, "nst_tlx.l3");
+        assert!(failed[0].1.contains("storm-attribute"), "{}", failed[0].1);
+        let site = out
+            .iter()
+            .find_map(|o| match o {
+                Outcome::Opened { site, .. } => Some(*site),
+                _ => None,
+            })
+            .expect("opened");
+        assert!(site.starts_with("KTLX"), "{site}");
+        let ids = identifiers(site);
+        assert_eq!(ids.len(), 2, "one frame per product");
+        let t: Vec<_> = ids.iter().map(|i| i.date_time().unwrap()).collect();
+        assert!(t[0] < t[1], "observation-time order: {t:?}");
+        let label = stamp(ids[0].name()).unwrap();
+        assert!(label.contains("NEXRAD Level III"), "{label}");
+    }
+
+    #[test]
     fn a_cancelled_import_reads_nothing_more_and_says_so() {
         let src = sources(&[
             "hdf5lite/tests/data/bewid.h5",

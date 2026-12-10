@@ -38,6 +38,8 @@ pub enum Format {
     Rainbow,
     /// GAMIC HDF5 (MURAN / ENIGMA).
     Gamic,
+    /// A NEXRAD Level III digital radial product (one tilt of one moment).
+    NexradLevel3,
 }
 
 impl Format {
@@ -51,6 +53,7 @@ impl Format {
             Format::Dorade => "DORADE",
             Format::Rainbow => "Rainbow 5",
             Format::Gamic => "GAMIC HDF5",
+            Format::NexradLevel3 => "NEXRAD Level III",
         }
     }
 }
@@ -82,6 +85,9 @@ pub fn sniff(head: &[u8]) -> Option<Format> {
     }
     if crate::rainbow::sniff(head) {
         return Some(Format::Rainbow);
+    }
+    if crate::level3_file::sniff(head) {
+        return Some(Format::NexradLevel3);
     }
     if head.starts_with(&[0x1f, 0x8b]) {
         // A gzip member: look inside for the Archive II header.
@@ -307,7 +313,7 @@ pub fn open(bytes: Vec<u8>, file_name: &str) -> anyhow::Result<Opened> {
     let size = bytes.len() as u64;
     let format = sniff(&bytes[..bytes.len().min(4096)]).ok_or_else(|| {
         anyhow::anyhow!(
-            "not a radar file this build reads (looked for NEXRAD Level II, ODIM_H5, CF/Radial, SIGMET/IRIS, UF, DORADE, Rainbow 5 and GAMIC HDF5){}",
+            "not a radar file this build reads (looked for NEXRAD Level II and Level III, ODIM_H5, CF/Radial, SIGMET/IRIS, UF, DORADE, Rainbow 5 and GAMIC HDF5){}",
             if bytes.is_empty() {
                 " — the file is empty"
             } else {
@@ -340,6 +346,12 @@ pub fn open(bytes: Vec<u8>, file_name: &str) -> anyhow::Result<Opened> {
             let v = crate::dorade::read(&bytes).map_err(|e| anyhow::anyhow!("DORADE: {e:#}"))?;
             drop(bytes);
             polar(Format::Dorade, v, file_name, size)
+        }
+        Format::NexradLevel3 => {
+            let v = crate::level3_file::read(&bytes)
+                .map_err(|e| anyhow::anyhow!("NEXRAD Level III: {e:#}"))?;
+            drop(bytes);
+            polar(Format::NexradLevel3, v, file_name, size)
         }
         Format::Rainbow => {
             let v =
@@ -444,7 +456,7 @@ pub fn open_rhi(bytes: Vec<u8>, file_name: &str) -> anyhow::Result<OpenedRhi> {
             Format::Rainbow,
             crate::rainbow::read(&bytes).map_err(|e| anyhow::anyhow!("Rainbow 5: {e:#}"))?,
         ),
-        Format::NexradLevel2 | Format::OdimH5 | Format::Gamic => anyhow::bail!(
+        Format::NexradLevel2 | Format::NexradLevel3 | Format::OdimH5 | Format::Gamic => anyhow::bail!(
             "{}: RHI sweeps are read from CF/Radial, SIGMET/IRIS, UF, DORADE, Rainbow 5 and GAMIC files",
             format.label()
         ),
@@ -1480,5 +1492,35 @@ mod tests {
             .to_string()
             .contains("not a NEXRAD real-time chunk"));
         assert_eq!(runs(&[2, 3, 4, 7, 9, 10]), "002–004, 007, 009–010");
+    }
+
+    #[test]
+    fn a_level_iii_file_opens_as_a_one_tilt_volume_with_its_record() {
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../nexrad-level3/tests/data/n0g_tlx.l3"
+        ))
+        .unwrap();
+        let o = open(bytes, "TLX_N0G_2026_08_27_18_30_40").unwrap();
+        assert_eq!(o.record.format, Format::NexradLevel3);
+        assert_eq!(o.record.site_code, "KTLX");
+        assert_eq!(o.record.sweeps.len(), 1);
+        assert!(o
+            .record
+            .notes
+            .iter()
+            .any(|n| n.contains("no per-radial time")));
+        assert!(o.record.missing.iter().any(|m| m.contains("range folded")));
+        assert_eq!(o.scan.sweeps().len(), 1);
+        let nst = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../nexrad-level3/tests/data/nst_tlx.l3"
+        ))
+        .unwrap();
+        let e = open(nst, "nst").err().unwrap().to_string();
+        assert!(
+            e.starts_with("NEXRAD Level III:") && e.contains("storm-attribute"),
+            "{e}"
+        );
     }
 }

@@ -7,16 +7,12 @@ pub mod alerts;
 pub mod archive_mds;
 pub mod archive_warnings;
 pub mod atcf;
+pub mod attenuation;
 pub mod aviation;
 pub mod azshear;
 pub mod banding;
 pub mod beam_geometry;
-pub mod attenuation;
 pub mod cappi;
-pub mod dualprf;
-pub mod rhi;
-pub mod jtwc;
-pub mod rainrate;
 pub mod cellscore;
 pub mod celltrack;
 pub mod census;
@@ -35,18 +31,19 @@ pub mod detbaseline;
 pub mod detection_lineage;
 pub mod detverify;
 pub mod doppler_wind;
+pub mod dorade;
 pub mod dotcams;
 pub mod dualpol;
-pub mod dorade;
+pub mod dualprf;
 pub mod dwd;
 pub mod eccc;
 pub mod efield;
 pub mod ensemble;
 pub mod ensemble_sounding;
-pub mod feature_track;
 pub mod ero;
 pub mod evidence;
 pub mod extrema;
+pub mod feature_track;
 pub mod field;
 pub mod firewx;
 pub mod flood_fim;
@@ -61,24 +58,26 @@ pub mod global;
 pub mod goes_abi;
 pub mod goes_rgb;
 pub mod grib_split;
+pub mod gribcache;
 pub mod grid;
 pub mod grid_winds;
-pub mod gribcache;
 pub mod gridverify;
 pub mod hrrr;
 pub mod isosurface;
+pub mod jtwc;
 pub mod kdp;
 pub mod kml;
 pub mod level2;
 pub mod level3;
+pub mod level3_file;
 pub mod live;
-pub mod low_scan;
 pub mod live_beam;
 pub mod live_block;
 pub mod live_pass;
 pub mod live_sequence;
 pub mod llsd_analyst;
 pub mod low_passes;
+pub mod low_scan;
 pub mod lsr;
 pub mod metar;
 pub mod meteoalarm;
@@ -89,15 +88,15 @@ pub mod mping;
 pub mod mrms;
 /// One storm seen by several radars, as one volume (ROADMAP_NEW R1).
 pub mod multiradar;
+pub mod ncread;
 pub mod ndbc;
 pub mod ndfd;
 pub mod near_flow;
 pub mod near_storm;
 pub mod net;
-pub mod nwws;
-pub mod ncread;
 pub mod netcdf;
 pub mod nohrsc;
+pub mod nwws;
 pub mod objcache;
 pub mod obs;
 pub mod odim;
@@ -108,17 +107,19 @@ pub mod overlay;
 pub mod placefile;
 pub mod platform;
 pub mod polar_build;
-pub mod profiler;
 pub mod probsevere;
+pub mod profiler;
 pub mod projection;
 pub mod provider_topology;
 pub mod radar_file;
-pub mod rainbow;
 pub mod radar_status;
+pub mod rainbow;
+pub mod rainrate;
 pub mod raob;
 pub mod recon;
 pub mod regionstats;
 pub mod relay_wire;
+pub mod rhi;
 pub mod river;
 pub mod rotation;
 pub mod rotation_columns;
@@ -126,14 +127,14 @@ pub mod rotation_objects;
 pub mod rotation_tracks;
 pub mod route;
 pub mod rtma;
-pub mod source_lineage;
 pub mod scan_age;
 pub mod scoretrack;
 pub mod severe;
-pub mod size_sorting;
 pub mod shapefile;
 pub mod sigmet;
+pub mod size_sorting;
 pub mod sounding;
+pub mod source_lineage;
 pub mod spc;
 pub mod spoken;
 pub mod spotters;
@@ -157,11 +158,11 @@ pub mod tornado_id;
 pub mod towers;
 pub mod tropical;
 pub mod tz;
-pub mod uf;
 pub mod udp;
 pub mod udp_column;
 pub mod udp_file;
 pub mod udp_volume;
+pub mod uf;
 pub mod ugc;
 pub mod verify;
 pub mod volume3d;
@@ -248,7 +249,10 @@ pub mod sites {
     }
 
     fn local_by_id(id: &str) -> Option<&'static SiteEntry> {
-        local().iter().copied().find(|s| s.id.eq_ignore_ascii_case(id))
+        local()
+            .iter()
+            .copied()
+            .find(|s| s.id.eq_ignore_ascii_case(id))
     }
 
     /// Whether `id` names a radar registered from an opened file.
@@ -263,14 +267,24 @@ pub mod sites {
     /// Register a radar seen in an opened file and return its id: `code` plus [`LOCAL_SUFFIX`],
     /// numbered when another radar already holds that code at a different position. The same
     /// code at the same position (to ~100 m) and height is the same radar and returns its id.
-    pub fn register_local(code: &str, name: &str, lat: f64, lon: f64, height_m: f64) -> &'static str {
+    pub fn register_local(
+        code: &str,
+        name: &str,
+        lat: f64,
+        lon: f64,
+        height_m: f64,
+    ) -> &'static str {
         let code: String = code
             .chars()
             .filter(|c| c.is_ascii_alphanumeric())
             .take(8)
             .collect::<String>()
             .to_ascii_uppercase();
-        let code = if code.is_empty() { "RADR".to_string() } else { code };
+        let code = if code.is_empty() {
+            "RADR".to_string()
+        } else {
+            code
+        };
         let mut reg = local();
         let near = |s: &SiteEntry| {
             (s.latitude as f64 - lat).abs() < 1e-3

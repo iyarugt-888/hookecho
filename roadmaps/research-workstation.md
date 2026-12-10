@@ -23,6 +23,7 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | ebf44014 | Dual-PRF velocity correction as a pane product; pane products share one module | Item 4 below |
 | e13471b5 | JTWC warnings in the tropical tools; MRMS precipitation type on all five domains; Nadocast audit | Item 4 below |
 | 2131a78f | Running-app failover, recovery, archive hold and receipt→GPU record | Item 5 below |
+| this change | Local NEXRAD Level III radial products in Open Radar Volume (real KTLX N0G/N0C; storm and multi-tilt products refused with a reason) | Item 2 below |
 | 20281a5e | Native RHI data and view type | Item 2 below |
 | 334b1007 | Level II real-time chunk files join into volumes on import | Item 2 below |
 | d465b3a2 | 3D view of a file volume orbited by a real drag | Item 1 below |
@@ -39,7 +40,7 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | `3fae5889` | Storm cell tracks (NST) on the watch map and tile and in the car | Platform extensions below |
 | `16e0bca2` | Storm cell tracks on the lite page; lite page checked in headless Chromium | Platform extensions below |
 | `ce426cde` | Rotation detections (NMD: TVS, mesocyclone) on the watch, the car and the lite page | Platform extensions below |
-| this change | Receipt → next frame prepared (present-returned bound), kept apart from GPU completion and scan-out | Item 5 below |
+| `f95faa28` | Receipt → next frame prepared (present-returned bound), kept apart from GPU completion and scan-out | Item 5 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the

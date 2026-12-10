@@ -19,7 +19,7 @@ pub(crate) const PAGE: &str = "Open radar volume";
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 const EXTENSIONS: &[&str] = &[
     "ar2v", "gz", "bz2", "h5", "hdf", "hdf5", "odim", "V06", "V03", "nc", "cdf", "netcdf", "uf",
-    "RAW", "raw", "sigmet", "vol", "azi", "ele", "zip", "tar", "tgz",
+    "RAW", "raw", "sigmet", "vol", "azi", "ele", "zip", "tar", "tgz", "l3", "nids",
 ];
 
 pub(crate) fn open_page() {
