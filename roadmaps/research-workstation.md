@@ -43,7 +43,8 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | `4a306b12`, `20dc496f` | Local NEXRAD Level III radial products in Open Radar Volume (real KTLX N0G/N0C and TDWR TOKC TZ0; storm and multi-tilt products refused with a reason) | Item 2 below |
 | `e6f09802` | Native RHI panel export with its source stamp; Level III in the picker filters | Item 2 below |
 | `374d90bf` | Native RHI sweep drawn on the map | Item 2 below |
-| this change | RHI Show on map, with the line seen in the GPU app test | Item 2 below |
+| `c7d3dea4` | RHI Show on map, with the line seen in the GPU app test | Item 2 below |
+| `b488bad8` + this change | Running-app failover with the real NWS TGFTP mirror as the independent fallback | Item 5 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
@@ -113,7 +114,7 @@ Carried from [live radar](live-radar/README.md) L2–L4. Running-app record: [li
 | Part | Class | Notes |
 | --- | --- | --- |
 | Configurable Level II polling | backlog | only where it fills a verified provider gap |
-| Primary-feed interruption mid-volume, independent fallback and recovery | **proven in the running app (Linux), scripted primary** | Real app loop, monitor, arbiter and TGFTP adapter over loopback HTTP with real KTLX volumes: cut after sweep 4 → three lost subscriptions → completed-volume fallback; an older fallback volume is refused; N+1 delivered complete; primary returns with N+2 ("preferred source recovered"). The primary chunk feed and source clock are scripted, and real TGFTP was unreachable from here, so a live independent upstream is still open (L2) |
+| Primary-feed interruption mid-volume, independent fallback and recovery | **proven in the running app (Linux), scripted primary** | Real app loop, monitor, arbiter and TGFTP adapter over loopback HTTP with real KTLX volumes: cut after sweep 4 → three lost subscriptions → completed-volume fallback; an older fallback volume is refused; N+1 delivered complete; primary returns with N+2 ("preferred source recovered"). The primary chunk feed and source clock are scripted. **Live independent upstream observed** (2026-12-10, `b488bad8`): with the real NWS TGFTP mirror as the fallback over the network and real current KTLX volumes, the cut primary is replaced by the mirror's complete volume N in 3.1 s. With the clock seam off, the next real volume follows through the mirror alone 333 s later ([evidence](../docs/certification/live-failover-app/README.md#against-the-real-nws-mirror-live-independent-upstream)). Recovery to a real primary chunk feed is still scripted |
 | Late data cannot overwrite an archive selection | **proven in the running app (Linux)** | After recovery the analyst selects archive N; two more primary sweeps arrive and the pane keeps N with an identical frame hash; the sibling pane is unchanged throughout. The delivery-fault control (intake-before-retirement race) also passes on Linux |
 | Receipt→GPU and visible-presentation latency, separately | **receipt→GPU observed (Linux, CPU renderer); present-returned bound added; scan-out open** | Five revisions with receipt→accept, →queue writes and →GPU completion callback (98–284 ms, debug build, llvmpipe). A separate next-frame stage (this change) bounds the swap-chain present returning in a window; in the windowless harness it read 99–208 ms. Scan-out (visible presentation) has no observer here and stays null with its reason (L4); it needs a run on a real display |
 

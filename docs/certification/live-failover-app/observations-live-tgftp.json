@@ -3,27 +3,27 @@
     {
       "step": "seeded from the real mirror",
       "sweeps": 12,
-      "volume": "KTLX_20261210_090649.bz2"
+      "volume": "KTLX_20261210_091337.bz2"
     },
     {
       "step": "primary mid-volume",
       "sweeps": 4,
-      "volume": "KTLX20261210_091337_V06"
+      "volume": "KTLX20261210_092021_V06"
     },
     {
-      "real_ms_after_cut": 8304,
+      "real_ms_after_cut": 3058,
       "reason": "stale source data",
-      "shown": "KTLX_20261210_091337.bz2",
+      "shown": "KTLX_20261210_092021.bz2",
       "source_mode": "completed volumes only",
       "step": "real mirror delivered after the cut",
       "sweeps": 12
     },
     {
-      "real_s_waited": 368,
-      "shown": "KTLX_20261210_092021.bz2",
+      "real_s_waited": 333,
+      "shown": "KTLX_20261210_092714.bz2",
       "step": "next real volume through the mirror",
       "sweeps": 12,
-      "wall_clock_utc": "2026-12-10T09:27:16.804989075+00:00"
+      "wall_clock_utc": "2026-12-10T09:34:15.972317966+00:00"
     }
   ],
   "frames": [
@@ -52,19 +52,19 @@
             "raw_acquisition": {
               "elevation_number": 1,
               "known_interval_unix_ms": [
-                1796894017479,
-                1796894088833
+                1796894421974,
+                1796894493309
               ],
               "observed_radials": 720,
               "unknown_clock_radials": 0
             },
             "receiver_pane": 0,
             "site": "KTLX",
-            "volume": "KTLX20261210_091337_V06-01",
-            "volume_start_unix_ms": 1796894017000
+            "volume": "KTLX20261210_092021_V06-01",
+            "volume_start_unix_ms": 1796894421000
           },
           "presentation_unavailable_reason": "no compositor or external display observer attached",
-          "receipt_to_accept_us": 85766,
+          "receipt_to_accept_us": 67119,
           "receipt_to_gpu_callback_us": null,
           "receipt_to_present_returned_us": null,
           "receipt_to_queue_writes_us": null,
@@ -83,19 +83,19 @@
             "raw_acquisition": {
               "elevation_number": 2,
               "known_interval_unix_ms": [
-                1796894090557,
-                1796894107758
+                1796894494839,
+                1796894515089
               ],
               "observed_radials": 720,
               "unknown_clock_radials": 0
             },
             "receiver_pane": 0,
             "site": "KTLX",
-            "volume": "KTLX20261210_091337_V06-02",
-            "volume_start_unix_ms": 1796894017000
+            "volume": "KTLX20261210_092021_V06-02",
+            "volume_start_unix_ms": 1796894421000
           },
           "presentation_unavailable_reason": "no compositor or external display observer attached",
-          "receipt_to_accept_us": 65903,
+          "receipt_to_accept_us": 47035,
           "receipt_to_gpu_callback_us": null,
           "receipt_to_present_returned_us": null,
           "receipt_to_queue_writes_us": null,
@@ -114,19 +114,19 @@
             "raw_acquisition": {
               "elevation_number": 3,
               "known_interval_unix_ms": [
-                1796894109757,
-                1796894181113
+                1796894516633,
+                1796894587990
               ],
               "observed_radials": 720,
               "unknown_clock_radials": 0
             },
             "receiver_pane": 0,
             "site": "KTLX",
-            "volume": "KTLX20261210_091337_V06-03",
-            "volume_start_unix_ms": 1796894017000
+            "volume": "KTLX20261210_092021_V06-03",
+            "volume_start_unix_ms": 1796894421000
           },
           "presentation_unavailable_reason": "no compositor or external display observer attached",
-          "receipt_to_accept_us": 37732,
+          "receipt_to_accept_us": 64769,
           "receipt_to_gpu_callback_us": null,
           "receipt_to_present_returned_us": null,
           "receipt_to_queue_writes_us": null,
@@ -153,32 +153,32 @@
             "raw_acquisition": {
               "elevation_number": 4,
               "known_interval_unix_ms": [
-                1796894182763,
-                1796894199961
+                1796894589514,
+                1796894609769
               ],
               "observed_radials": 720,
               "unknown_clock_radials": 0
             },
             "receiver_pane": 0,
             "site": "KTLX",
-            "volume": "KTLX20261210_091337_V06-04",
-            "volume_start_unix_ms": 1796894017000
+            "volume": "KTLX20261210_092021_V06-04",
+            "volume_start_unix_ms": 1796894421000
           },
           "presentation_unavailable_reason": "no compositor or external display observer attached",
-          "receipt_to_accept_us": 74003,
-          "receipt_to_gpu_callback_us": 127344,
-          "receipt_to_present_returned_us": 113307,
-          "receipt_to_queue_writes_us": 110926,
+          "receipt_to_accept_us": 47093,
+          "receipt_to_gpu_callback_us": 94045,
+          "receipt_to_present_returned_us": 80522,
+          "receipt_to_queue_writes_us": 79113,
           "receipt_to_visible_presentation_us": null
         }
       ],
-      "sha256_rgba": "0a4c644db753e19a07fb9d3ab5f3cc06546ddfbf38c70f55a796868b9fc1d837",
-      "source_clock": "2026-12-10T09:13:37Z",
+      "sha256_rgba": "b1b6eb41fc4f8258cf85eb3e2aee763f7032b337b2731f10069827ce48751d6b",
+      "source_clock": "2026-12-10T09:20:21Z",
       "source_phase_at_host_clock": "Stale",
       "source_radials": 6480,
       "uploaded": false,
-      "volume": "KTLX20261210_091337_V06-04",
-      "volume_clock": "2026-12-10T09:13:37Z",
+      "volume": "KTLX20261210_092021_V06-04",
+      "volume_clock": "2026-12-10T09:20:21Z",
       "volume_revision": 4
     },
     {
@@ -206,8 +206,8 @@
             "raw_acquisition": null,
             "receiver_pane": 0,
             "site": "KTLX",
-            "volume": "KTLX_20261210_091337.bz2",
-            "volume_start_unix_ms": 1796894017000
+            "volume": "KTLX_20261210_092021.bz2",
+            "volume_start_unix_ms": 1796894421000
           },
           "presentation_unavailable_reason": "no compositor or external display observer attached",
           "receipt_to_accept_us": null,
@@ -217,13 +217,13 @@
           "receipt_to_visible_presentation_us": null
         }
       ],
-      "sha256_rgba": "0a4c644db753e19a07fb9d3ab5f3cc06546ddfbf38c70f55a796868b9fc1d837",
-      "source_clock": "2026-12-10T09:13:37Z",
+      "sha256_rgba": "b1b6eb41fc4f8258cf85eb3e2aee763f7032b337b2731f10069827ce48751d6b",
+      "source_clock": "2026-12-10T09:20:21Z",
       "source_phase_at_host_clock": "Stale",
       "source_radials": 6480,
       "uploaded": false,
-      "volume": "KTLX_20261210_091337.bz2",
-      "volume_clock": "2026-12-10T09:13:37Z",
+      "volume": "KTLX_20261210_092021.bz2",
+      "volume_clock": "2026-12-10T09:20:21Z",
       "volume_revision": 5
     },
     {
@@ -251,8 +251,8 @@
             "raw_acquisition": null,
             "receiver_pane": 0,
             "site": "KTLX",
-            "volume": "KTLX_20261210_091337.bz2",
-            "volume_start_unix_ms": 1796894017000
+            "volume": "KTLX_20261210_092021.bz2",
+            "volume_start_unix_ms": 1796894421000
           },
           "presentation_unavailable_reason": "no compositor or external display observer attached",
           "receipt_to_accept_us": null,
@@ -274,8 +274,8 @@
             "raw_acquisition": null,
             "receiver_pane": 0,
             "site": "KTLX",
-            "volume": "KTLX_20261210_092021.bz2",
-            "volume_start_unix_ms": 1796894421000
+            "volume": "KTLX_20261210_092714.bz2",
+            "volume_start_unix_ms": 1796894834000
           },
           "presentation_unavailable_reason": "no compositor or external display observer attached",
           "receipt_to_accept_us": null,
@@ -285,13 +285,13 @@
           "receipt_to_visible_presentation_us": null
         }
       ],
-      "sha256_rgba": "b1b6eb41fc4f8258cf85eb3e2aee763f7032b337b2731f10069827ce48751d6b",
-      "source_clock": "2026-12-10T09:20:21Z",
+      "sha256_rgba": "f49b8c210d3d7c0b009498214c175df304802e23dec5d96384a27148cc8fb9ad",
+      "source_clock": "2026-12-10T09:27:14Z",
       "source_phase_at_host_clock": "Stale",
       "source_radials": 6480,
       "uploaded": false,
-      "volume": "KTLX_20261210_092021.bz2",
-      "volume_clock": "2026-12-10T09:20:21Z",
+      "volume": "KTLX_20261210_092714.bz2",
+      "volume_clock": "2026-12-10T09:27:14Z",
       "volume_revision": 6
     }
   ],

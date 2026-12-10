@@ -78,3 +78,40 @@ kind:
   "no compositor or external display observer attached". L4 (presentation distributions) stays open.
 
 Raw records: [`observations.json`](observations.json); with the next-frame stage, [`observations-next-frame.json`](observations-next-frame.json).
+
+## Against the real NWS mirror (live independent upstream)
+
+`app::data_poll::live_failover_tests::app_primary_cut_falls_back_to_the_real_tgftp_mirror_and_follows_it`
+runs the same failover with the real TGFTP mirror (`tgftp.nws.noaa.gov`) as the fallback, over
+the real network. The volumes are real current KTLX scans. The primary chunk feed is still
+scripted, but it publishes real volume N's own sweeps. The source clock is held only until the
+cut is served; after that it is off.
+
+Run on 2026-12-10 (Linux container, llvmpipe) at `b488bad8` plus the docs commit:
+
+| Step | Result |
+|---|---|
+| Seeded from the mirror | `KTLX_20261210_091337.bz2`, 12 sweeps |
+| Primary mid-volume | `KTLX20261210_092021_V06`, 4 sweeps, then cut |
+| Mirror after the cut | `KTLX_20261210_092021.bz2` complete (12 sweeps) on screen **3.1 s** after the cut; reason "stale source data"; mode "completed volumes only" |
+| Next real volume, clock seam off | `KTLX_20261210_092714.bz2` through the mirror alone, **333 s** later (09:34:16Z) |
+
+Command, with the container's own proxy (not the deny-all one the loopback test uses):
+
+```
+HOOKECHO_LIVE_UPSTREAM=1 cargo test -p hookecho --lib \
+  app_primary_cut_falls_back_to_the_real_tgftp_mirror_and_follows_it -- --include-ignored
+```
+
+Observations: [observations-live-tgftp.json](observations-live-tgftp.json).
+
+- An earlier run the same morning failed: volume N never reached the pane after the cut. The
+  likely cause is that the test took a file the mirror was still writing. That file decoded,
+  but with fewer sweeps than its VCP. The test now uses only whole volumes (sweeps ≥ VCP cuts).
+  The next two runs passed: 09:16–09:27Z (8.3 s to fallback, 368 s to the next volume) and the
+  run in the table.
+- Still scripted or unobserved:
+  - recovery back to a *real* primary chunk feed;
+  - the primary's S3 client, which cannot be pointed at a fault injector;
+  - scan-out.
+
