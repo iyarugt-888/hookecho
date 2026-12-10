@@ -355,7 +355,17 @@ the measured azimuth to the last gate. Changing the sweep in the view moves the 
 - Regression: `ui::rhi_window::tests::the_map_line_runs_from_the_radar_along_the_measured_azimuth`
   checks the line's length against the sweep's reach and its bearing against the measured
   azimuth, and checks the far-side start.
-- Runtime proof open: the app test above keeps the map on KTLX, but Py-ART's RHI radars are
-  elsewhere, so the line is not in that render yet.
+- **Show on map** in the view moves the active pane to the sweep. The camera is framed so the
+  whole line sits in the middle half of the pane, and it arrives by the usual camera flight
+  (at once with reduced motion).
+- `map_camera` is unit-tested in
+  `ui::rhi_window::tests::show_on_map_frames_the_whole_line`.
+- App, Linux container, llvmpipe:
+  `app::open_volume::acceptance::gpu_native_rhi_drop_opens_its_view` now presses Show on map.
+  It checks that the active pane lands on the middle of the sweep (xsapr-sgp, 36.49 N
+  97.59 W) and renders `native-rhi-map.png`. The basemap is empty there because the container
+  has no tile network.
+
+![The RHI sweep on the map](native-rhi-map.jpg)
 
 ![Saved RHI panel](rhi-export.png)

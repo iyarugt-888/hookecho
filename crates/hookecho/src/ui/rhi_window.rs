@@ -21,6 +21,8 @@ pub struct RhiView {
     pub raise: u8,
     /// What the last Save panel did, shown under the controls.
     pub saved: Option<String>,
+    /// Set by Show on map; the app recentres the active pane on the sweep and clears it.
+    pub show_on_map: bool,
     tex: Option<((usize, usize, u32), egui::TextureHandle)>,
 }
 
@@ -35,6 +37,7 @@ impl RhiView {
             top_km,
             raise: 3,
             saved: None,
+            show_on_map: false,
             tex: None,
         }
     }
@@ -158,6 +161,13 @@ pub fn show(ctx: &egui::Context, v: &mut RhiView, drawer: &mut crate::ui::drawer
                     .logarithmic(true)
                     .text("km top"),
             );
+            if ui
+                .button("Show on map")
+                .on_hover_text("Centre the active map pane on this sweep's line")
+                .clicked()
+            {
+                v.show_on_map = true;
+            }
             if ui
                 .button("Save panel…")
                 .on_hover_text(
@@ -312,6 +322,18 @@ pub fn map_line(v: &RhiView) -> Option<([f64; 2], [f64; 2])> {
         site
     };
     Some((from, crate::geo::destination_point(site, az, reach)))
+}
+
+/// A camera that puts the whole sweep line ([`map_line`]) in the middle half of a pane about
+/// `pane_px` across, at most zoom 12.
+pub fn map_camera(v: &RhiView, pane_px: f64) -> Option<crate::render::mercator::Camera> {
+    use crate::render::mercator::{lonlat_to_world, world_to_lonlat, Camera};
+    let (a, b) = map_line(v)?;
+    let (wa, wb) = (lonlat_to_world(a[0], a[1]), lonlat_to_world(b[0], b[1]));
+    let extent = (wa.0 - wb.0).abs().max((wa.1 - wb.1).abs()).max(1e-7);
+    let zoom = (pane_px * 0.5 / (256.0 * extent)).log2().clamp(2.0, 12.0);
+    let (lon, lat) = world_to_lonlat((wa.0 + wb.0) / 2.0, (wa.1 + wb.1) / 2.0);
+    Some(Camera::at_lonlat(lon, lat, zoom))
 }
 
 /// Pixel size of a saved panel: two and a half times the window's own grid.
@@ -506,6 +528,28 @@ mod tests {
         } else {
             assert_eq!(a, site);
         }
+    }
+
+    #[test]
+    fn show_on_map_frames_the_whole_line() {
+        let o = Arc::new(opened("tests/data/pyart/example_cfradial_rhi.nc"));
+        let v = RhiView::new("f".into(), o);
+        let (a, b) = map_line(&v).unwrap();
+        let cam = map_camera(&v, 800.0).unwrap();
+        let px = |ll: [f64; 2]| {
+            let w = crate::render::mercator::lonlat_to_world(ll[0], ll[1]);
+            let (sx, sy) = cam.world_to_screen(w, (800.0, 800.0));
+            (sx, sy)
+        };
+        for (x, y) in [px(a), px(b)] {
+            assert!(
+                (150.0..=650.0).contains(&x) && (150.0..=650.0).contains(&y),
+                "{x} {y}"
+            );
+        }
+        let (xa, ya) = px(a);
+        let (xb, yb) = px(b);
+        assert!((xa - xb).hypot(ya - yb) > 150.0, "the line is not a dot");
     }
 
     #[test]

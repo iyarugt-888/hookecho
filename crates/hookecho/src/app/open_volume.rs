@@ -625,6 +625,8 @@ mod acceptance {
             whats_new_seen: crate::ui::help_hub::newest_release()
                 .map(crate::ui::whats_new::key)
                 .unwrap_or_default(),
+            // Map moves land at once: the harness clock does not run a camera flight.
+            reduce_motion: true,
             ..Default::default()
         };
         std::fs::write(
@@ -703,6 +705,32 @@ mod acceptance {
         shoot("-cfradial", &mut app, false);
         let path = shoot("-cfradial", &mut app, false);
         assert!(app.rhi_view.as_ref().is_some_and(|v| v.has_panel()));
+        println!("{}", path.display());
+
+        // Show on map: the active pane moves to the file's radar and draws the sweep's line.
+        app.rhi_view.as_mut().unwrap().show_on_map = true;
+        let (a, b) = crate::ui::rhi_window::map_line(app.rhi_view.as_ref().unwrap()).unwrap();
+        let mid =
+            crate::render::mercator::lonlat_to_world((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0);
+        // With reduced motion the move lands at once; allow a few frames all the same.
+        let t0 = std::time::Instant::now();
+        shoot("-map", &mut app, false);
+        loop {
+            let cam = app.views[app.active].camera;
+            if (cam.center.0 - mid.0).abs() < 1e-5 && (cam.center.1 - mid.1).abs() < 1e-5 {
+                break;
+            }
+            assert!(
+                t0.elapsed().as_secs() < 30,
+                "the active pane never reached the sweep: at {:?} z{}, sweep middle {mid:?}",
+                cam.center,
+                cam.zoom
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            shoot("-map", &mut app, false);
+        }
+        let path = shoot("-map", &mut app, false);
+        assert!(app.rhi_view.as_ref().is_some_and(|v| !v.show_on_map));
         println!("{}", path.display());
 
         // The second file, from the import report.

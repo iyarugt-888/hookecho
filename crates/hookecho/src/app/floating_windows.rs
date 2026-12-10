@@ -27,6 +27,13 @@ impl HookEchoApp {
         if let Some(v) = self.rhi_view.as_mut() {
             if !ui::rhi_window::show(ctx, v, &mut self.drawer) {
                 self.rhi_view = None;
+            } else if std::mem::take(&mut v.show_on_map) {
+                let px = f64::from(ctx.content_rect().width().min(ctx.content_rect().height()));
+                if let Some(cam) = ui::rhi_window::map_camera(v, px) {
+                    self.follow_cell = None;
+                    let view = &mut self.views[self.active];
+                    view.camera = cam;
+                }
             }
         }
         if let Some(file) = crate::open_volume::take_grid_request() {
