@@ -150,6 +150,7 @@ pub mod style;
 pub mod suitability_popup;
 /// The optional spotlight tour of the live chrome.
 pub mod tour;
+pub mod grid_window;
 pub mod profile_window;
 pub mod rhi_window;
 pub mod tropical_window;

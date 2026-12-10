@@ -2258,6 +2258,8 @@ pub struct HookEchoApp {
     rhi_view: Option<crate::ui::rhi_window::RhiView>,
     /// Time × height view of a file's vertically pointing sweeps.
     profile_view: Option<crate::ui::profile_window::ProfileView>,
+    /// A projected grid file's level view.
+    grid_view: Option<crate::ui::grid_window::GridView>,
     /// A cross-section handle being dragged (`app::xsection_edit`).
     xsection_drag: Option<xsection_edit::SectionDrag>,
     /// Carry the section into the 3D view's vertical cut as it moves.

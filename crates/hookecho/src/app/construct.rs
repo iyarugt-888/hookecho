@@ -829,6 +829,7 @@ impl HookEchoApp {
             xsection_beam_rise: true,
             rhi_view: None,
             profile_view: None,
+            grid_view: None,
             marker_icon_tex: Default::default(),
             show_3d: false,
             vol3d: Default::default(),

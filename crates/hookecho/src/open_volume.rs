@@ -331,6 +331,52 @@ fn guarded_open_rhi(bytes: Vec<u8>, name: &str) -> anyhow::Result<radar_file::Op
     }
 }
 
+fn guarded_open_grid(bytes: Vec<u8>, name: &str) -> anyhow::Result<radar_file::OpenedGrid> {
+    match wxdata::task::guarded(|| radar_file::open_grid(bytes, name)) {
+        Ok(r) => r,
+        Err(_) => anyhow::bail!("the decoder could not make sense of this file"),
+    }
+}
+
+/// Projected grids opened this session, newest last; the oldest is dropped past
+/// [`MAX_GRID_FILES`] (a grid holds every cell of every field).
+static GRIDS: Mutex<Vec<(String, Arc<radar_file::OpenedGrid>)>> = Mutex::new(Vec::new());
+/// Grid files kept at once.
+pub const MAX_GRID_FILES: usize = 4;
+static GRID_REQUEST: Mutex<Option<String>> = Mutex::new(None);
+
+fn keep_grid(file: String, o: radar_file::OpenedGrid) {
+    let mut all = GRIDS.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(f, _)| *f != file);
+    all.push((file, Arc::new(o)));
+    let over = all.len().saturating_sub(MAX_GRID_FILES);
+    all.drain(..over);
+}
+
+/// The opened grid file called `file`.
+pub fn grid(file: &str) -> Option<Arc<radar_file::OpenedGrid>> {
+    GRIDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .rev()
+        .find(|(f, _)| f == file)
+        .map(|(_, o)| o.clone())
+}
+
+/// Ask the app to open `file`'s grid view.
+pub fn request_grid(file: &str) {
+    *GRID_REQUEST.lock().unwrap_or_else(|e| e.into_inner()) = Some(file.to_string());
+}
+
+/// The pending grid view request, taken.
+pub fn take_grid_request() -> Option<String> {
+    GRID_REQUEST
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+}
+
 /// RHI files opened this session, newest last. Bounded: the oldest is dropped past
 /// [`MAX_RHI_FILES`]; each holds only its sweeps' physical values.
 static RHI: Mutex<Vec<(String, Arc<radar_file::OpenedRhi>)>> = Mutex::new(Vec::new());
@@ -385,6 +431,12 @@ pub enum Outcome {
         sweeps: usize,
         profiles: usize,
     },
+    /// A projected grid: opened in the grid view, not on the timeline.
+    Grid {
+        file: String,
+        fields: usize,
+        dims: (usize, usize, usize),
+    },
     /// The same volume as a file already open.
     Duplicate { file: String, of: String },
     /// The import was cancelled before this file.
@@ -397,6 +449,7 @@ impl Outcome {
             Outcome::Opened { file, .. }
             | Outcome::Failed { file, .. }
             | Outcome::Rhi { file, .. }
+            | Outcome::Grid { file, .. }
             | Outcome::Duplicate { file, .. }
             | Outcome::NotRead { file } => file,
         }
@@ -654,6 +707,7 @@ type ChunkVolume = (String, String);
 struct Run {
     opened: Vec<(Source, SourceRecord)>,
     rhi: Vec<(String, radar_file::OpenedRhi)>,
+    grids: Vec<(String, radar_file::OpenedGrid)>,
     failed: Vec<(String, String)>,
     not_read: Vec<String>,
     held: usize,
@@ -857,6 +911,12 @@ impl Run {
                         Err(_) => self.failed.push((s.name.clone(), e.to_string())),
                     }
                 }
+                Err(e) if e.to_string().contains(radar_file::IS_GRID) => {
+                    match s.read().and_then(|b| guarded_open_grid(b, &s.name)) {
+                        Ok(o) => self.grids.push((s.name.clone(), o)),
+                        Err(g) => self.failed.push((s.name.clone(), g.to_string())),
+                    }
+                }
                 Err(e) => self.failed.push((s.name.clone(), e.to_string())),
             }
         }
@@ -932,10 +992,22 @@ impl Run {
             });
             keep_rhi(file, o);
         }
-        // An import of RHI files only opens the first one's view straight away.
+        let first_grid = self.grids.first().map(|(f, _)| f.clone());
+        for (file, o) in self.grids {
+            outcomes.push(Outcome::Grid {
+                file: file.clone(),
+                fields: o.grid.fields.len(),
+                dims: o.grid.dims(),
+            });
+            keep_grid(file, o);
+        }
+        // An import of RHI or grid files only opens the first one's view straight away.
         if counts.is_empty() {
             if let Some(f) = first_rhi {
                 request_rhi(&f);
+            }
+            if let Some(f) = first_grid {
+                request_grid(&f);
             }
         }
         for file in self.not_read {

@@ -29,6 +29,16 @@ impl HookEchoApp {
                 self.rhi_view = None;
             }
         }
+        if let Some(file) = crate::open_volume::take_grid_request() {
+            if let Some(o) = crate::open_volume::grid(&file) {
+                self.grid_view = Some(ui::grid_window::GridView::new(file, o));
+            }
+        }
+        if let Some(v) = self.grid_view.as_mut() {
+            if !ui::grid_window::show(ctx, v, &mut self.drawer) {
+                self.grid_view = None;
+            }
+        }
         if let Some(v) = self.profile_view.as_mut() {
             if !ui::profile_window::show(ctx, v, &mut self.drawer) {
                 self.profile_view = None;

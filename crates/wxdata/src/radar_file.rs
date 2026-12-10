@@ -329,6 +329,61 @@ pub fn open(bytes: Vec<u8>, file_name: &str) -> anyhow::Result<Opened> {
     }
 }
 
+/// The start of [`open`]'s refusal for a NetCDF projected grid, so a caller can offer
+/// [`open_grid`] instead.
+pub const IS_GRID: &str = "a projected radar grid";
+
+/// A projected grid beside what the file said.
+#[derive(Debug, Clone)]
+pub struct OpenedGrid {
+    pub record: SourceRecord,
+    pub grid: crate::grid::Grid,
+}
+
+/// Read a NetCDF (classic or NetCDF-4) projected radar grid: Py-ART `write_grid`, Radx2Grid
+/// and other CF gridded radar files. Refused, with the reason, for anything else.
+pub fn open_grid(bytes: Vec<u8>, file_name: &str) -> anyhow::Result<OpenedGrid> {
+    let size = bytes.len() as u64;
+    let nc = crate::ncread::Nc::open(bytes).map_err(|e| anyhow::anyhow!("NetCDF: {e}"))?;
+    let grid = crate::grid::read(&nc)?;
+    drop(nc);
+    let (nx, ny, nz) = grid.dims();
+    let mut notes = grid.notes.clone();
+    notes.push(format!(
+        "Heights (z) are measured from: {}{}.",
+        grid.z_datum,
+        grid.origin_alt_m
+            .map(|a| format!("; origin altitude {a:.0} m MSL"))
+            .unwrap_or_default()
+    ));
+
+    Ok(OpenedGrid {
+        record: SourceRecord {
+            format: Format::CfRadial,
+            file_name: file_name.to_string(),
+            size_bytes: size,
+            source_id: grid
+                .attributes
+                .iter()
+                .find(|(k, _)| k == "radar_name" || k == "instrument_name" || k == "title")
+                .map(|(_, v)| v.clone())
+                .unwrap_or_else(|| "grid".into()),
+            site_code: String::new(),
+            lat: grid.origin_lat,
+            lon: grid.origin_lon,
+            height_m: grid.origin_alt_m.unwrap_or(0.0),
+            time: grid.time,
+            end: None,
+            object: format!("GRID {nx} × {ny} × {nz}"),
+            sweeps: Vec::new(),
+            attributes: grid.attributes.clone(),
+            missing: vec!["NaN, _FillValue and missing_value cells → no value.".into()],
+            notes,
+        },
+        grid,
+    })
+}
+
 /// A file's native RHI and vertically pointing sweeps beside what the file said: the sweeps
 /// the plan-position views cannot show, each kept as measured in a type of its own.
 #[derive(Debug, Clone)]
@@ -465,8 +520,13 @@ fn is_odim(bytes: &[u8]) -> bool {
 fn cfradial(bytes: Vec<u8>, file_name: &str, size: u64) -> anyhow::Result<Opened> {
     let nc = crate::ncread::Nc::open(bytes).map_err(|e| anyhow::anyhow!("NetCDF: {e}"))?;
     if !crate::cfradial_read::is_cfradial(&nc) {
+        if crate::grid::is_grid(&nc) {
+            anyhow::bail!(
+                "{IS_GRID}: no rays to put on the timeline; it opens in the projected grid view"
+            );
+        }
         anyhow::bail!(
-            "a NetCDF file, but not CF/Radial (Conventions {:?}); gridded NetCDF is not a radar volume",
+            "a NetCDF file, but not CF/Radial (Conventions {:?}) nor a projected radar grid",
             nc.global_text("Conventions").unwrap_or_default()
         );
     }
@@ -1136,6 +1196,22 @@ mod tests {
         let bytes = crate::netcdf::write(&grid, "x", "x", None, "").unwrap();
         let e = open(bytes, "grid.nc").err().expect("not radar").to_string();
         assert!(e.contains("not CF/Radial"), "{e}");
+    }
+
+    #[test]
+    fn a_projected_grid_is_refused_from_the_timeline_and_opens_as_a_grid() {
+        let b = crate::grid::tests::pyart_grid();
+        let e = open(b.clone(), "grid.nc").err().unwrap().to_string();
+        assert!(e.contains(IS_GRID), "{e}");
+        let g = open_grid(b, "grid.nc").unwrap();
+        assert_eq!(g.record.object, "GRID 31 × 21 × 3");
+        assert_eq!(g.record.lat, 35.0);
+        assert!(g
+            .record
+            .notes
+            .iter()
+            .any(|n| n.contains("origin altitude 370 m")));
+        assert!(open_grid(read("tests/data/pyart/example_uf_ppi.uf"), "x.uf").is_err());
     }
 
     #[test]

@@ -172,7 +172,12 @@ impl HookEchoApp {
         let outcomes = job.outcomes();
         let opened = outcomes
             .iter()
-            .filter(|o| matches!(o, ov::Outcome::Opened { .. } | ov::Outcome::Rhi { .. }))
+            .filter(|o| {
+                matches!(
+                    o,
+                    ov::Outcome::Opened { .. } | ov::Outcome::Rhi { .. } | ov::Outcome::Grid { .. }
+                )
+            })
             .count();
         let failed = outcomes.len() - opened;
         if let Some(site) = job.primary() {
@@ -389,7 +394,12 @@ fn job_ui(ui: &mut egui::Ui, job: &ov::Job, active: Option<&str>, show: &mut Opt
     let outcomes = job.outcomes();
     let opened = outcomes
         .iter()
-        .filter(|o| matches!(o, ov::Outcome::Opened { .. } | ov::Outcome::Rhi { .. }))
+        .filter(|o| {
+            matches!(
+                o,
+                ov::Outcome::Opened { .. } | ov::Outcome::Rhi { .. } | ov::Outcome::Grid { .. }
+            )
+        })
         .count();
     ui.strong(format!("{opened} of {} file(s) opened", outcomes.len()));
     for o in &outcomes {
@@ -419,6 +429,17 @@ fn job_ui(ui: &mut egui::Ui, job: &ov::Job, active: Option<&str>, show: &mut Opt
                     });
                     if ui.small_button("Show").clicked() {
                         ov::request_rhi(file);
+                    }
+                });
+            }
+            ov::Outcome::Grid { file, fields, dims } => {
+                ui.horizontal(|ui| {
+                    ui.label(format!(
+                        "Projected grid: {file} — {fields} field(s), {} × {} × {} cells",
+                        dims.0, dims.1, dims.2
+                    ));
+                    if ui.small_button("Show").clicked() {
+                        ov::request_grid(file);
                     }
                 });
             }

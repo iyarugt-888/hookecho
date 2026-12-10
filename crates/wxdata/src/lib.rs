@@ -60,6 +60,7 @@ pub mod global;
 pub mod goes_abi;
 pub mod goes_rgb;
 pub mod grib_split;
+pub mod grid;
 pub mod grid_winds;
 pub mod gribcache;
 pub mod gridverify;
