@@ -501,7 +501,7 @@ pub fn assemble(mut v: Volume) -> anyhow::Result<Decoded> {
     if sweeps.is_empty() {
         anyhow::bail!(
             "{NO_PLAN_POSITION}: {}. The map, timeline and volume views are plan-position (PPI); \
-             an RHI sweep opens in the native RHI view, a vertically pointing one is not drawn yet",
+             an RHI sweep opens in the native RHI view, a vertically pointing one as time × height",
             if skipped.is_empty() {
                 "the file holds no sweeps".to_string()
             } else {

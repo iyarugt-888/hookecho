@@ -378,8 +378,13 @@ pub enum Outcome {
     },
     /// Not opened, and why.
     Failed { file: String, reason: String },
-    /// No plan-position sweep, but RHI sweeps: opened in the native RHI view.
-    Rhi { file: String, sweeps: usize },
+    /// No plan-position sweep, but RHI or vertically pointing sweeps: opened in the native RHI
+    /// view and the time × height view.
+    Rhi {
+        file: String,
+        sweeps: usize,
+        profiles: usize,
+    },
     /// The same volume as a file already open.
     Duplicate { file: String, of: String },
     /// The import was cancelled before this file.
@@ -923,6 +928,7 @@ impl Run {
             outcomes.push(Outcome::Rhi {
                 file: file.clone(),
                 sweeps: o.sweeps.len(),
+                profiles: o.profiles.len(),
             });
             keep_rhi(file, o);
         }
@@ -1215,7 +1221,7 @@ mod tests {
         for o in &out {
             match o {
                 Outcome::Opened { frame, .. } => opened.push(frame.clone()),
-                Outcome::Rhi { file, sweeps } => {
+                Outcome::Rhi { file, sweeps, .. } => {
                     assert!(file.contains("rhi"), "{file}");
                     assert!(*sweeps >= 1);
                     let o = rhi(file).expect("kept for the view");

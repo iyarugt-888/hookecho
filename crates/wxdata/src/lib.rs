@@ -105,6 +105,7 @@ pub mod outages;
 pub mod overlay;
 pub mod placefile;
 pub mod polar_build;
+pub mod profiler;
 pub mod probsevere;
 pub mod projection;
 pub mod provider_topology;

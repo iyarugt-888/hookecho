@@ -329,11 +329,14 @@ pub fn open(bytes: Vec<u8>, file_name: &str) -> anyhow::Result<Opened> {
     }
 }
 
-/// A file's native RHI sweeps beside what the file said.
+/// A file's native RHI and vertically pointing sweeps beside what the file said: the sweeps
+/// the plan-position views cannot show, each kept as measured in a type of its own.
 #[derive(Debug, Clone)]
 pub struct OpenedRhi {
     pub record: SourceRecord,
     pub sweeps: Vec<crate::rhi::RhiSweep>,
+    /// Vertically pointing (stare) sweeps, drawn as time × height.
+    pub profiles: Vec<crate::profiler::Profile>,
 }
 
 /// The RHI sweeps of a CF/Radial, SIGMET/IRIS or UF file, as measured. Refused, with the reason,
@@ -379,15 +382,36 @@ pub fn open_rhi(bytes: Vec<u8>, file_name: &str) -> anyhow::Result<OpenedRhi> {
             sweep: s.clone(),
         })
         .collect();
-    if sweeps.is_empty() {
-        anyhow::bail!("{}: the file holds no RHI sweep", format.label());
+    let profiles: Vec<crate::profiler::Profile> = volume
+        .sweeps
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| crate::polar_build::sweep_kind(s) == crate::polar_build::Kind::Stare)
+        .filter(|(_, s)| !s.rays.is_empty() && s.gates > 0)
+        .map(|(i, s)| crate::profiler::Profile::new(i + 1, s.clone()))
+        .collect();
+    if sweeps.is_empty() && profiles.is_empty() {
+        anyhow::bail!(
+            "{}: the file holds no RHI or vertically pointing sweep",
+            format.label()
+        );
     }
     let code = crate::polar_build::site_code(&volume.source_id);
     let mut notes = volume.notes;
-    notes.push(format!(
+    if !profiles.is_empty() {
+        notes.push(format!(
+            "{} vertically pointing sweep(s) shown as time × height: each column reads the ray \
+             nearest its time, each row the gate whose centre height is under it; gaps between \
+             rays stay empty.",
+            profiles.len()
+        ));
+    }
+    if !sweeps.is_empty() {
+        notes.push(format!(
         "{} RHI sweep(s) shown as measured: each panel cell reads the nearest ray within half          the ray spacing and the gate under it; nothing is interpolated or re-packed.",
         sweeps.len()
     ));
+    }
     Ok(OpenedRhi {
         record: SourceRecord {
             format,
@@ -407,6 +431,7 @@ pub fn open_rhi(bytes: Vec<u8>, file_name: &str) -> anyhow::Result<OpenedRhi> {
             notes,
         },
         sweeps,
+        profiles,
     })
 }
 
@@ -1093,7 +1118,7 @@ mod tests {
         )
         .unwrap_err()
         .to_string();
-        assert!(e.contains("no RHI sweep"), "{e}");
+        assert!(e.contains("no RHI or vertically pointing sweep"), "{e}");
     }
 
     #[test]

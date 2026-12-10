@@ -13,12 +13,25 @@ impl HookEchoApp {
         // Native RHI: a file with RHI sweeps opens its own view (see `open_volume::Outcome::Rhi`).
         if let Some(file) = crate::open_volume::take_rhi_request() {
             if let Some(o) = crate::open_volume::rhi(&file) {
-                self.rhi_view = Some(ui::rhi_window::RhiView::new(file, o));
+                if !o.profiles.is_empty() {
+                    self.profile_view = Some(ui::profile_window::ProfileView::new(
+                        file.clone(),
+                        o.clone(),
+                    ));
+                }
+                if !o.sweeps.is_empty() {
+                    self.rhi_view = Some(ui::rhi_window::RhiView::new(file, o));
+                }
             }
         }
         if let Some(v) = self.rhi_view.as_mut() {
             if !ui::rhi_window::show(ctx, v, &mut self.drawer) {
                 self.rhi_view = None;
+            }
+        }
+        if let Some(v) = self.profile_view.as_mut() {
+            if !ui::profile_window::show(ctx, v, &mut self.drawer) {
+                self.profile_view = None;
             }
         }
         // Floating windows.

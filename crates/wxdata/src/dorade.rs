@@ -968,6 +968,8 @@ mod tests {
         for r in 0..s.rays {
             let (az, el) = if s.scan_mode == 3 {
                 (90.0, r as f32 * 45.0 / s.rays as f32)
+            } else if s.scan_mode == 4 {
+                (0.0, 90.0)
             } else {
                 (r as f32 * 360.0 / s.rays as f32, 0.5)
             };
@@ -1200,6 +1202,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(o.sweeps.len(), 1);
+        assert!(o.profiles.is_empty());
+        // A vertically pointing file has no plan view and opens as time × height.
+        let ver = file(&Spec {
+            scan_mode: 4,
+            ..spec()
+        });
+        let e = crate::radar_file::open(ver.clone(), "swp.ver")
+            .err()
+            .unwrap();
+        assert!(
+            e.to_string().contains(crate::polar_build::NO_PLAN_POSITION),
+            "{e}"
+        );
+        let o = crate::radar_file::open_rhi(ver, "swp.ver").unwrap();
+        assert!(o.sweeps.is_empty());
+        assert_eq!(o.profiles.len(), 1);
+        assert_eq!(o.profiles[0].rays().len(), 36);
     }
 
     #[test]

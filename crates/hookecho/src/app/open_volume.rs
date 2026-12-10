@@ -404,9 +404,19 @@ fn job_ui(ui: &mut egui::Ui, job: &ov::Job, active: Option<&str>, show: &mut Opt
             ov::Outcome::Duplicate { file, of } => {
                 ui.weak(format!("Skipped: {file} — the same volume as {of}"));
             }
-            ov::Outcome::Rhi { file, sweeps } => {
+            ov::Outcome::Rhi {
+                file,
+                sweeps,
+                profiles,
+            } => {
                 ui.horizontal(|ui| {
-                    ui.label(format!("Native RHI: {file} — {sweeps} sweep(s)"));
+                    ui.label(match (*sweeps, *profiles) {
+                        (s, 0) => format!("Native RHI: {file} — {s} sweep(s)"),
+                        (0, p) => format!("Vertically pointing: {file} — {p} sweep(s)"),
+                        (s, p) => format!(
+                            "Native RHI and vertically pointing: {file} — {s} + {p} sweep(s)"
+                        ),
+                    });
                     if ui.small_button("Show").clicked() {
                         ov::request_rhi(file);
                     }
@@ -659,7 +669,7 @@ mod acceptance {
         let rhi: Vec<_> = outcomes
             .iter()
             .filter_map(|o| match o {
-                ov::Outcome::Rhi { file, sweeps } => Some((file.clone(), *sweeps)),
+                ov::Outcome::Rhi { file, sweeps, .. } => Some((file.clone(), *sweeps)),
                 _ => None,
             })
             .collect();

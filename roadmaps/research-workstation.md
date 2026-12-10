@@ -27,7 +27,8 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | 334b1007 | Level II real-time chunk files join into volumes on import | Item 2 below |
 | d465b3a2 | 3D view of a file volume orbited by a real drag | Item 1 below |
 | `664790f7` | 3D turntable presentation effect | Item 3 below |
-| this change | DORADE sweep-file reader from the specification; sweep files join into a volume | Item 2 below |
+| `03a6e000` | DORADE sweep-file reader from the specification; sweep files join into a volume | Item 2 below |
+| this change | Vertically pointing sweeps: profile data type and time × height view | Item 2 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
@@ -63,7 +64,7 @@ Status: **first import-to-export slice complete on the Linux container**; platfo
 | Bounded archive handling (zip of volumes) | **done (Linux)** | members read on demand with per-file caps; held bytes counted once per archive. tar is not read |
 | Support matrix of the guide's remaining formats | done | [`docs/radar-formats.md`](../docs/radar-formats.md) |
 | Native RHI as a data and view type | **done (Linux)**: `wxdata::rhi`, `radar_file::open_rhi`, `ui::rhi_window` | An RHI-only CF/Radial, SIGMET/IRIS or UF file opens as native RHI sweeps (rays as measured, values unpacked) in its own range–height view: nearest measured ray within half the ray spacing, no interpolation, far side of a horizon-to-horizon sweep to the left, hover names the native gate, source page beside it. Two real Py-ART files; GPU app test drops both. [evidence](../docs/certification/workstation/README.md#native-rhi). Map line of the RHI azimuth and export not built |
-| Moving radars, projected grids, profilers as data/view types | implementation | a moving platform is read with per-ray positions and drawn from the first (noted on the source page); no gridded or profiler type yet. **Blocked on real fixtures.** The Py-ART 2.3.0 wheel was checked on 2026-12-10 and has none that fit. `example_cfradial_cr_raster.nc` is a corner-reflector calibration raster, not a profiler. `example_mdv_grid.mdv` is a projected grid cut at 8,134 bytes, and its own script says data past that point is random, so it cannot check values. There is no moving-platform file. Needed: a CF/Radial or DORADE airborne or ship volume, a CF gridded radar file (Py-ART, LROSE or another tool), and a vertically pointing profiler file (for example ARM KAZR or a wind profiler) |
+| Moving radars, projected grids, profilers as data/view types | implementation | a moving platform is read with per-ray positions and drawn from the first (noted on the source page); vertically pointing sweeps now have their own data and view type (`wxdata::profiler::Profile`, the time × height window, this change), tested on synthetic stares only; no gridded type yet. **Blocked on real fixtures.** The Py-ART 2.3.0 wheel was checked on 2026-12-10 and has none that fit. `example_cfradial_cr_raster.nc` is a corner-reflector calibration raster, not a profiler. `example_mdv_grid.mdv` is a projected grid cut at 8,134 bytes, and its own script says data past that point is random, so it cannot check values. There is no moving-platform file. Needed: a CF/Radial or DORADE airborne or ship volume, a CF gridded radar file (Py-ART, LROSE or another tool), and a vertically pointing profiler file (for example ARM KAZR or a wind profiler) |
 | Original metadata beside manual position override / processing | **done (Linux)** | Position on the page; the file's position stays on the page, stamp and provenance; conversion notes list every applied change |
 
 ## 3. Analyst workflow gaps
