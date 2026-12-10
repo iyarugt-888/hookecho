@@ -901,3 +901,273 @@ fn app_primary_cut_falls_back_to_the_real_tgftp_mirror_and_follows_it() {
     .unwrap();
     *test_seam::FACTORY.lock().unwrap() = None;
 }
+
+/// The real Unidata chunk feed behind a switch: while `cut` is set every subscription ends with
+/// an injected connection reset and every completed-volume request fails, exactly at the provider
+/// boundary the app calls. Nothing else is changed.
+struct CuttablePrimary {
+    cut: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[async_trait::async_trait]
+impl crate::volume::Level2LiveProvider for CuttablePrimary {
+    fn label(&self) -> &'static str {
+        crate::volume::UnidataLevel2Provider.label()
+    }
+    fn capabilities(&self) -> wxdata::live_block::ProviderCapabilities {
+        crate::volume::UnidataLevel2Provider.capabilities()
+    }
+    async fn inspect_topology(&self) -> wxdata::provider_topology::ProviderTopology {
+        crate::volume::UnidataLevel2Provider
+            .inspect_topology()
+            .await
+    }
+    async fn subscribe(
+        &self,
+        site: String,
+        base: Arc<Scan>,
+        active: Box<dyn Fn() -> bool + Send + Sync>,
+        on_update: Box<dyn FnMut(wxdata::live::Update) + Send>,
+        on_progress: Box<dyn FnMut(wxdata::live::ScanProgress) + Send>,
+    ) -> anyhow::Result<()> {
+        use std::sync::atomic::Ordering;
+        let cut = self.cut.clone();
+        anyhow::ensure!(
+            !cut.load(Ordering::SeqCst),
+            "connection reset by peer (injected)"
+        );
+        let gate = cut.clone();
+        let result = crate::volume::UnidataLevel2Provider
+            .subscribe(
+                site,
+                base,
+                Box::new(move || active() && !gate.load(Ordering::SeqCst)),
+                on_update,
+                on_progress,
+            )
+            .await;
+        anyhow::ensure!(
+            !cut.load(Ordering::SeqCst),
+            "connection reset by peer (injected mid-volume)"
+        );
+        result
+    }
+    async fn latest_complete_volume(
+        &self,
+        site: &str,
+        current_name: Option<&str>,
+    ) -> anyhow::Result<crate::volume::LatestVolume> {
+        anyhow::ensure!(
+            !self.cut.load(std::sync::atomic::Ordering::SeqCst),
+            "connection reset by peer (injected)"
+        );
+        crate::volume::UnidataLevel2Provider
+            .latest_complete_volume(site, current_name)
+            .await
+    }
+}
+
+/// Fully live: the real Unidata chunk feed is the primary and the real NWS TGFTP mirror the
+/// fallback, both over the network, on the real clock (no seam). The primary streams the volume
+/// in progress, is cut at the provider boundary mid-volume, the mirror takes over, the cut is
+/// lifted, and the app must hand the pane back to the primary on its own.
+/// Writes `target/parity-review/live-failover/observations-live-both.json`.
+#[test]
+#[ignore = "GPU + real network (S3 chunks, TGFTP) + up to 25 minutes: run alone"]
+fn app_real_primary_cut_mid_volume_falls_back_to_real_mirror_and_recovers() {
+    use crate::volume::Level2LiveProvider;
+    use std::sync::atomic::Ordering;
+    assert_eq!(
+        std::env::var("HOOKECHO_LIVE_UPSTREAM").as_deref(),
+        Ok("1"),
+        "set HOOKECHO_LIVE_UPSTREAM=1 to run against the real feeds"
+    );
+    *test_seam::NOW.lock().unwrap() = None;
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let dir = workspace.join("target/parity-review/live-failover");
+    let storage = dir.join(format!("storage-both-{}", std::process::id()));
+    std::fs::create_dir_all(&storage).unwrap();
+    crate::paths::set_base(storage.canonicalize().unwrap());
+    let config = crate::paths::config_dir().unwrap();
+    std::fs::create_dir_all(&config).unwrap();
+    let settings = Settings {
+        default_site: SITE.into(),
+        setup_done: true,
+        scan_chime: false,
+        overlays_on: Some(Vec::new()),
+        ..Settings::default()
+    };
+    std::fs::write(
+        config.join("settings.json"),
+        serde_json::to_vec(&settings).unwrap(),
+    )
+    .unwrap();
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    // The newest whole volume, from the primary's own archive path.
+    let (seed_name, seed_time, seed) = match rt
+        .block_on(crate::volume::UnidataLevel2Provider.latest_complete_volume(SITE, None))
+        .unwrap()
+    {
+        crate::volume::LatestVolume::New { name, time, scan } => (name, time, Arc::new(scan)),
+        crate::volume::LatestVolume::UpToDate => unreachable!("first call"),
+    };
+
+    let cut = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let degraded: Arc<dyn crate::volume::Level2LiveProvider + Send + Sync> =
+        Arc::new(crate::tgftp_provider::NoaaTgftpLevel2Provider::for_test(
+            "https://tgftp.nws.noaa.gov/data/radar/nexrad_level2",
+            std::time::Duration::from_secs(15),
+        ));
+    let primary: Arc<dyn crate::volume::Level2LiveProvider + Send + Sync> =
+        Arc::new(CuttablePrimary { cut: cut.clone() });
+    *test_seam::FACTORY.lock().unwrap() = Some(Arc::new(move |tier| match tier {
+        SelectedTier::Primary => primary.clone(),
+        SelectedTier::Degraded => degraded.clone(),
+        SelectedTier::Backup => unreachable!("no relay is configured"),
+    }));
+
+    let (device, queue, adapter) = crate::headless::init_gpu(&rt).unwrap();
+    let gpu = adapter.get_info();
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let renderer = eframe::egui_wgpu::Renderer::new(
+        &device,
+        format,
+        eframe::egui_wgpu::RendererOptions::PREDICTABLE,
+    );
+    let state = eframe::egui_wgpu::RenderState {
+        available_adapters: vec![adapter.clone()],
+        adapter,
+        device,
+        queue,
+        target_format: format,
+        renderer: Arc::new(egui::mutex::RwLock::new(renderer)),
+        surface_config: eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY,
+    };
+    let mut cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+    cc.wgpu_render_state = Some(state.clone());
+    let mut app = HookEchoApp::new(&cc);
+    let camera = crate::render::mercator::Camera::at_lonlat(-97.28, 35.33, 6.5);
+    app.views = vec![MapView::new(Some(SITE.into()), camera)];
+    app.views[0].live_scan.reset(Some(SITE.into()));
+    app.views[0].timeline.date = seed_time.date_naive();
+    app.views[0].show_volume(seed.clone(), seed_name.clone(), seed_time);
+    app.active = 0;
+    let mut frames = Vec::new();
+    let mut events = vec![
+        serde_json::json!({"step": "seeded from the primary's archive",
+        "volume": seed_name, "sweeps": seed.sweeps().len(), "wall_clock_utc": Utc::now().to_rfc3339()}),
+    ];
+    let mut clock = Instant::now();
+    let none = std::time::Duration::ZERO;
+    let minutes = |m: u64| std::time::Duration::from_secs(m * 60);
+    let shown = |app: &HookEchoApp| {
+        app.views[0]
+            .volume
+            .as_ref()
+            .map(|v| (v.name.clone(), v.scan.sweeps().len()))
+    };
+
+    // 1. The real chunk feed delivers the volume in progress; wait for two primary revisions.
+    let first = app.views[0].live_scan_revision;
+    assert!(
+        pump(&mut app, &mut clock, none, minutes(8), |app| {
+            app.views[0].live_scan.provider.as_deref() == Some(PRIMARY_LABEL)
+                && app.views[0].live_scan_revision >= first + 2
+        }),
+        "the real chunk feed never updated the pane: provider {:?}, shown {:?}",
+        app.views[0].live_scan.provider,
+        shown(&app)
+    );
+    let (before_name, before_sweeps) = shown(&app).unwrap();
+    let scan = app.views[0].volume.as_ref().unwrap().scan.clone();
+    repaint_then_capture(
+        &mut app,
+        &state,
+        &scan,
+        "both-primary-live",
+        &dir,
+        &mut frames,
+    );
+    events.push(serde_json::json!({"step": "real primary streaming",
+        "shown": before_name, "sweeps": before_sweeps,
+        "revision": app.views[0].live_scan_revision, "wall_clock_utc": Utc::now().to_rfc3339()}));
+
+    // 2. Cut it at the provider boundary.
+    cut.store(true, Ordering::SeqCst);
+    let cut_at = Instant::now();
+    assert!(
+        pump(&mut app, &mut clock, none, minutes(8), |app| {
+            app.views[0].live_scan.provider.as_deref() == Some(DEGRADED_LABEL)
+        }),
+        "the pane never moved to the real mirror: tier {:?}",
+        tier(&app)
+    );
+    let snapshot = app.views[0].radar_providers.as_ref().unwrap().snapshot();
+    events.push(serde_json::json!({"step": "fallback selected",
+        "real_ms_after_cut": cut_at.elapsed().as_millis() as u64,
+        "delivery_failures": snapshot.delivery_failures,
+        "reason": snapshot.last_transition.map(|t| crate::radar_provider_manager::label_for_reason(t.1)),
+        "source_mode": app.views[0].live_scan.source_mode.map(|m| m.label()),
+        "shown": shown(&app)}));
+    assert_eq!(snapshot.selected, SelectedTier::Degraded);
+    // Give the mirror a poll, then note what it shows.
+    pump(
+        &mut app,
+        &mut clock,
+        none,
+        std::time::Duration::from_secs(40),
+        |_| false,
+    );
+    let scan = app.views[0].volume.as_ref().unwrap().scan.clone();
+    repaint_then_capture(&mut app, &state, &scan, "both-fallback", &dir, &mut frames);
+    events.push(
+        serde_json::json!({"step": "on the mirror", "shown": shown(&app),
+        "provider": app.views[0].live_scan.provider}),
+    );
+
+    // 3. Lift the cut. The app must hand the pane back to the primary by itself.
+    cut.store(false, Ordering::SeqCst);
+    let restored_at = Instant::now();
+    assert!(
+        pump(&mut app, &mut clock, none, minutes(12), |app| {
+            app.views[0].live_scan.provider.as_deref() == Some(PRIMARY_LABEL)
+                && tier(app) == Some(SelectedTier::Primary)
+        }),
+        "the primary never took the pane back: tier {:?}, provider {:?}",
+        tier(&app),
+        app.views[0].live_scan.provider
+    );
+    let snapshot = app.views[0].radar_providers.as_ref().unwrap().snapshot();
+    let scan = app.views[0].volume.as_ref().unwrap().scan.clone();
+    repaint_then_capture(
+        &mut app,
+        &state,
+        &scan,
+        "both-primary-recovered",
+        &dir,
+        &mut frames,
+    );
+    events.push(serde_json::json!({"step": "primary recovered",
+        "real_ms_after_restore": restored_at.elapsed().as_millis() as u64,
+        "reason": snapshot.last_transition.map(|t| crate::radar_provider_manager::label_for_reason(t.1)),
+        "shown": shown(&app), "wall_clock_utc": Utc::now().to_rfc3339()}));
+
+    std::fs::write(
+        dir.join("observations-live-both.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "gpu": format!("{} ({:?}, {:?})", gpu.name, gpu.backend, gpu.device_type),
+            "primary": "Unidata Level II chunks on AWS S3 (real, over the network), behind a cut switch at the provider boundary",
+            "fallback": "https://tgftp.nws.noaa.gov/data/radar/nexrad_level2/KTLX (real, over the network)",
+            "events": events,
+            "frames": frames,
+            "scope": "real app loop, failover manager, monitor, both real upstreams, real clock, GPU upload; the cut is injected at the provider boundary; no window, compositor or scan-out",
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    *test_seam::FACTORY.lock().unwrap() = None;
+}
