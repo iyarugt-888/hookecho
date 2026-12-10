@@ -92,10 +92,10 @@ window still names the pane's file scan. Platform: Linux container, Mesa llvmpip
 with no input, one capture turned it from 342.0° to 341.5° on the file scan
 (`the_turntable_turns_steadily_and_never_jumps` covers rate, wrap and stalls).
 
-Seen in this capture and not caused by it: a thin blue ring and line centred on the live KTLX
-pane run past that pane's edges, over the toolbar and the timeline. They are already in the
-linked-replay image (`docs/certification/workstation/linked-replay.jpg`) and in the capture
-before any file is opened. Their source is not found yet.
+The thin blue ring and fading lines centred on the map area in this and other headless captures
+are the app's cold-start intro sweep (`ui::motion::intro`): it plays during the first 1.4 s after
+launch and never again. Each headless capture is a fresh egui context whose clock starts at zero,
+so every capture shows it; it is not part of the panes and is skipped under reduced motion.
 
 ## Real-time chunks
 
