@@ -101,11 +101,7 @@ impl Source {
             Some(b) => b.clone(),
             None => Arc::new(self.read_container()?),
         };
-        let e = wxdata::zip::entries(&zip)?
-            .into_iter()
-            .find(|e| &e.name == member)
-            .ok_or_else(|| anyhow::anyhow!("{member} is no longer in the archive"))?;
-        wxdata::zip::read(&zip, &e, MAX_FILE_BYTES)
+        archive_member(&zip, member)
     }
 
     /// Content held for this source (its own, or its parts') when it has no path.
@@ -714,19 +710,96 @@ struct Run {
 }
 
 /// Whether a source is a zip archive (to be opened member by member), reading only its head.
+/// The archive forms an import opens member by member, told apart by content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Archive {
+    Zip,
+    Tar,
+    TarGz,
+}
+
+fn archive_kind(head: &[u8]) -> Option<Archive> {
+    if wxdata::zip::is_zip(head) {
+        Some(Archive::Zip)
+    } else if wxdata::tar::is_tar(head) {
+        Some(Archive::Tar)
+    } else if wxdata::tar::is_tar_gz(head) {
+        Some(Archive::TarGz)
+    } else {
+        None
+    }
+}
+
+/// Every member of an archive as `(name, is a directory)`, in archive order.
+fn archive_members(container: &[u8]) -> anyhow::Result<Vec<(String, bool)>> {
+    let head = &container[..container.len().min(4096)];
+    match archive_kind(head) {
+        Some(Archive::Zip) => Ok(wxdata::zip::entries(container)?
+            .into_iter()
+            .map(|e| {
+                let dir = e.is_dir();
+                (e.name, dir)
+            })
+            .collect()),
+        Some(Archive::Tar) => Ok(wxdata::tar::entries(container)?
+            .into_iter()
+            .map(|e| (e.name, false))
+            .collect()),
+        Some(Archive::TarGz) => Ok(wxdata::tar::entries(&wxdata::tar::gunzip(
+            container,
+            MAX_FILE_BYTES,
+        )?)?
+        .into_iter()
+        .map(|e| (e.name, false))
+        .collect()),
+        None => anyhow::bail!("not a zip or tar archive"),
+    }
+}
+
+/// One member's bytes, capped like a file. A `.tar.gz` is inflated again for each member, so
+/// nothing but the archive itself is held.
+fn archive_member(container: &[u8], member: &str) -> anyhow::Result<Vec<u8>> {
+    let gone = || anyhow::anyhow!("{member} is no longer in the archive");
+    let head = &container[..container.len().min(4096)];
+    match archive_kind(head) {
+        Some(Archive::Zip) => {
+            let e = wxdata::zip::entries(container)?
+                .into_iter()
+                .find(|e| e.name == member)
+                .ok_or_else(gone)?;
+            wxdata::zip::read(container, &e, MAX_FILE_BYTES)
+        }
+        Some(kind) => {
+            let inflated;
+            let tar = if kind == Archive::TarGz {
+                inflated = wxdata::tar::gunzip(container, MAX_FILE_BYTES)?;
+                inflated.as_slice()
+            } else {
+                container
+            };
+            let e = wxdata::tar::entries(tar)?
+                .into_iter()
+                .find(|e| e.name == member)
+                .ok_or_else(gone)?;
+            wxdata::tar::read(tar, &e, MAX_FILE_BYTES)
+        }
+        None => anyhow::bail!("not a zip or tar archive"),
+    }
+}
+
 fn is_archive(s: &Source) -> bool {
     if s.member.is_some() {
         return false;
     }
     if let Some(b) = &s.bytes {
-        return wxdata::zip::is_zip(b);
+        return archive_kind(&b[..b.len().min(4096)]).is_some();
     }
-    let mut head = [0u8; 4];
+    let mut head = Vec::with_capacity(4096);
     s.path
         .as_ref()
         .and_then(|p| std::fs::File::open(p).ok())
-        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head).ok())
-        .is_some_and(|_| wxdata::zip::is_zip(&head))
+        .and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 4096), &mut head).ok())
+        .is_some_and(|_| archive_kind(&head).is_some())
 }
 
 impl Run {
@@ -807,13 +880,13 @@ impl Run {
         job.done.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Open every file of a zip archive, each named `archive.zip/member`. The archive's index is
+    /// Open every file of a zip, tar or `.tar.gz` archive, each named `archive.zip/member`. The archive's index is
     /// read once; each member is inflated when opened (capped like a file) and again when shown,
     /// so no member is held. Directories, hidden files and macOS resource forks are skipped.
     fn archive(&mut self, job: &Job, s: Source) {
         let listed = s
             .read_container()
-            .and_then(|z| Ok((wxdata::zip::entries(&z)?, z.len())));
+            .and_then(|z| Ok((archive_members(&z)?, z.len())));
         let (entries, size) = match listed {
             Ok(v) => v,
             Err(e) => {
@@ -834,17 +907,18 @@ impl Run {
             }
             self.held += size;
         }
-        let files: Vec<_> = entries
+        let files: Vec<String> = entries
             .into_iter()
-            .filter(|e| !e.is_dir())
-            .filter(|e| {
-                let leaf = e.name.rsplit('/').next().unwrap_or_default();
-                !leaf.starts_with('.') && !e.name.starts_with("__MACOSX/")
+            .filter(|(_, dir)| !dir)
+            .map(|(name, _)| name)
+            .filter(|name| {
+                let leaf = name.rsplit('/').next().unwrap_or_default();
+                !leaf.starts_with('.') && !name.starts_with("__MACOSX/")
             })
             .collect();
         if files
             .iter()
-            .any(|e| e.name.to_ascii_lowercase().ends_with(".shp"))
+            .any(|name| name.to_ascii_lowercase().ends_with(".shp"))
         {
             self.failed.push((
                 s.name.clone(),
@@ -859,9 +933,9 @@ impl Run {
         }
         let members: Vec<Source> = files
             .into_iter()
-            .map(|e| Source {
-                name: format!("{}/{}", s.name, e.name),
-                member: Some(e.name.clone()),
+            .map(|name| Source {
+                name: format!("{}/{name}", s.name),
+                member: Some(name),
                 ..s.clone()
             })
             .collect();
@@ -1326,6 +1400,78 @@ mod tests {
                 .any(|l| l.contains("UF") || l.contains("CF/Radial")),
             "{labels:?}"
         );
+    }
+
+    /// A ustar archive of `(name, bytes)` files.
+    fn tar(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (name, b) in files {
+            let mut h = [0u8; 512];
+            h[..name.len()].copy_from_slice(name.as_bytes());
+            h[100..108].copy_from_slice(b"0000644\0");
+            h[124..136].copy_from_slice(format!("{:011o}\0", b.len()).as_bytes());
+            h[136..148].copy_from_slice(b"00000000000\0");
+            h[156] = b'0';
+            h[257..263].copy_from_slice(b"ustar\0");
+            h[263..265].copy_from_slice(b"00");
+            h[148..156].copy_from_slice(b"        ");
+            let sum: u32 = h.iter().map(|&c| u32::from(c)).sum();
+            h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+            out.extend(h);
+            out.extend(b);
+            out.resize(out.len().next_multiple_of(512), 0);
+        }
+        out.extend([0u8; 1024]);
+        out
+    }
+
+    #[test]
+    fn tar_and_tar_gz_archives_open_member_by_member() {
+        use std::io::Write;
+        let read = |p: &str| std::fs::read(fixture(p)).unwrap();
+        let t = tar(&[
+            (
+                "vols/uf.uf",
+                read("wxdata/tests/data/pyart/example_uf_ppi.uf"),
+            ),
+            ("vols/notes.txt", b"not radar".to_vec()),
+        ]);
+        let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        z.write_all(&t).unwrap();
+        let tgz = z.finish().unwrap();
+        let src = vec![
+            Source::bytes("vols.tar".into(), t),
+            Source::bytes("vols.tar.gz".into(), tgz),
+        ];
+        let job = Job {
+            total: src.len(),
+            ..Default::default()
+        };
+        run(&job, src, &|| {});
+        let out = job.outcomes();
+        assert!(
+            out.iter().any(|o| matches!(o,
+                Outcome::Opened { file, .. } if file == "vols.tar/vols/uf.uf")),
+            "{out:#?}"
+        );
+        assert!(out.iter().any(|o| matches!(o,
+            Outcome::Failed { file, reason } if file == "vols.tar/vols/notes.txt"
+                && reason.contains("not a radar file"))));
+        // The gzipped copy is the same volume, read through its own inflation.
+        assert!(
+            out.iter().any(|o| matches!(o,
+            Outcome::Duplicate { file, .. } if file == "vols.tar.gz/vols/uf.uf")),
+            "{out:#?}"
+        );
+        let opened = out.iter().find_map(|o| match o {
+            Outcome::Opened { frame, .. } => Some(frame.clone()),
+            _ => None,
+        });
+        assert!(!decode(&opened.unwrap())
+            .unwrap()
+            .unwrap()
+            .sweeps()
+            .is_empty());
     }
 
     #[test]

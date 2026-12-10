@@ -143,6 +143,7 @@ pub mod storm_history;
 pub mod storm_mode;
 pub mod suitability;
 pub mod synoptic;
+pub mod tar;
 pub mod task;
 pub mod tds;
 pub mod tdwr;

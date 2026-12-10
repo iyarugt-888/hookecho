@@ -36,7 +36,7 @@ the provenance of an analysis export.
 | NCAR MDV (polar) | not read | — | none | — |
 | CSU-CHILL | not read | — | none | — |
 | TDWR (Level II from NCEI) | not verified | Level II path | none | — |
-| Zip of any of the above | **reads** | `open_volume` (members read on demand, each capped like a file; `__MACOSX` and hidden files skipped; a zipped shapefile sent to GIS import) | `a_zip_of_volumes_opens_member_by_member_without_holding_them` | — |
+| Zip, tar or `.tar.gz` of any of the above | **reads** | `open_volume` + `wxdata::tar` (ustar, GNU long names, pax paths; members read on demand; a `.tar.gz` is inflated again per member, capped at 512 MB, each capped like a file; `__MACOSX` and hidden files skipped; a zipped shapefile sent to GIS import) | `a_zip_of_volumes_opens_member_by_member_without_holding_them`, `tar_and_tar_gz_archives_open_member_by_member` | — |
 | An http(s) URL to any of the above | **reads** | `open_volume::fetch` (512 MB cap before and after download) | loopback-server test `a_volume_downloaded_from_a_url_imports_and_an_error_status_is_reported` | — |
 
 All fixtures named here are in `crates/wxdata/tests/data/` (Py-ART's under `pyart/`, with its
