@@ -36,6 +36,8 @@ pub enum Format {
     Dorade,
     /// Gematronik / Leonardo Rainbow 5 (`.vol`, `.azi`, `.ele`).
     Rainbow,
+    /// GAMIC HDF5 (MURAN / ENIGMA).
+    Gamic,
 }
 
 impl Format {
@@ -48,6 +50,7 @@ impl Format {
             Format::Sigmet => "SIGMET/IRIS RAW",
             Format::Dorade => "DORADE",
             Format::Rainbow => "Rainbow 5",
+            Format::Gamic => "GAMIC HDF5",
         }
     }
 }
@@ -304,7 +307,7 @@ pub fn open(bytes: Vec<u8>, file_name: &str) -> anyhow::Result<Opened> {
     let size = bytes.len() as u64;
     let format = sniff(&bytes[..bytes.len().min(4096)]).ok_or_else(|| {
         anyhow::anyhow!(
-            "not a radar file this build reads (looked for NEXRAD Level II, ODIM_H5, CF/Radial, SIGMET/IRIS, UF, DORADE and Rainbow 5){}",
+            "not a radar file this build reads (looked for NEXRAD Level II, ODIM_H5, CF/Radial, SIGMET/IRIS, UF, DORADE, Rainbow 5 and GAMIC HDF5){}",
             if bytes.is_empty() {
                 " — the file is empty"
             } else {
@@ -314,8 +317,14 @@ pub fn open(bytes: Vec<u8>, file_name: &str) -> anyhow::Result<Opened> {
     })?;
     match format {
         Format::NexradLevel2 => level2(bytes, file_name, size),
+        // `sniff` reports every HDF5 file as ODIM; the content decides.
+        Format::Gamic | Format::OdimH5 if is_gamic(&bytes) => {
+            let v = gamic_volume(bytes)?;
+            polar(Format::Gamic, v, file_name, size)
+        }
         Format::OdimH5 if !is_odim(&bytes) => cfradial(bytes, file_name, size),
         Format::OdimH5 => odim(bytes, file_name, size),
+        Format::Gamic => anyhow::bail!("an HDF5 file, but not laid out as GAMIC"),
         Format::CfRadial => cfradial(bytes, file_name, size),
         Format::Uf => {
             let v = crate::uf::read(&bytes).map_err(|e| anyhow::anyhow!("UF: {e}"))?;
@@ -415,6 +424,9 @@ pub fn open_rhi(bytes: Vec<u8>, file_name: &str) -> anyhow::Result<OpenedRhi> {
         .ok_or_else(|| anyhow::anyhow!("not a radar file this build reads"))?;
     let (format, volume) = match format {
         Format::CfRadial => (Format::CfRadial, cfradial_volume(bytes)?),
+        Format::Gamic | Format::OdimH5 if is_gamic(&bytes) => {
+            (Format::Gamic, gamic_volume(bytes)?)
+        }
         Format::OdimH5 if !is_odim(&bytes) => (Format::CfRadial, cfradial_volume(bytes)?),
         Format::Uf => (
             Format::Uf,
@@ -432,8 +444,8 @@ pub fn open_rhi(bytes: Vec<u8>, file_name: &str) -> anyhow::Result<OpenedRhi> {
             Format::Rainbow,
             crate::rainbow::read(&bytes).map_err(|e| anyhow::anyhow!("Rainbow 5: {e:#}"))?,
         ),
-        Format::NexradLevel2 | Format::OdimH5 => anyhow::bail!(
-            "{}: RHI sweeps are read from CF/Radial, SIGMET/IRIS, UF, DORADE and Rainbow 5 files",
+        Format::NexradLevel2 | Format::OdimH5 | Format::Gamic => anyhow::bail!(
+            "{}: RHI sweeps are read from CF/Radial, SIGMET/IRIS, UF, DORADE, Rainbow 5 and GAMIC files",
             format.label()
         ),
     };
@@ -515,6 +527,15 @@ fn cfradial_volume(bytes: Vec<u8>) -> anyhow::Result<crate::polar_build::Volume>
 }
 
 /// An HDF5 file is ODIM unless its root says CF/Radial (or its layout does).
+fn is_gamic(bytes: &[u8]) -> bool {
+    hdf5lite::File::open(bytes.to_vec()).is_ok_and(|f| crate::gamic::is_gamic(&f))
+}
+
+fn gamic_volume(bytes: Vec<u8>) -> anyhow::Result<crate::polar_build::Volume> {
+    let f = hdf5lite::File::open(bytes).map_err(|e| anyhow::anyhow!("HDF5: {e}"))?;
+    crate::gamic::read(&f).map_err(|e| anyhow::anyhow!("GAMIC HDF5: {e:#}"))
+}
+
 fn is_odim(bytes: &[u8]) -> bool {
     let Ok(f) = hdf5lite::File::open(bytes.to_vec()) else {
         return true;

@@ -71,7 +71,7 @@ impl HookEchoApp {
             } else {
                 dialog
                     .add_filter(
-                        "Radar volumes (Level II, ODIM_H5, CF/Radial, SIGMET, UF, DORADE, Rainbow)",
+                        "Radar volumes (Level II, ODIM_H5, CF/Radial, SIGMET, UF, DORADE, Rainbow, GAMIC)",
                         EXTENSIONS,
                     )
                     .add_filter("All files", &["*"])
@@ -154,7 +154,7 @@ impl HookEchoApp {
             rect.center(),
             egui::Align2::CENTER_CENTER,
             format!(
-                "Drop to open {n} file{} — radar volumes (Level II, ODIM_H5, CF/Radial, SIGMET, UF, DORADE, Rainbow) go on the \
+                "Drop to open {n} file{} — radar volumes (Level II, ODIM_H5, CF/Radial, SIGMET, UF, DORADE, Rainbow, GAMIC) go on the \
                  active pane's timeline",
                 if n == 1 { "" } else { "s" }
             ),
@@ -287,7 +287,7 @@ impl HookEchoApp {
                 }
             });
             ui.weak(
-                "NEXRAD Level II, ODIM_H5, CF/Radial, SIGMET/IRIS RAW, UF, DORADE and Rainbow 5, any number at once, \
+                "NEXRAD Level II, ODIM_H5, CF/Radial, SIGMET/IRIS RAW, UF, DORADE, Rainbow 5 and GAMIC HDF5, any number at once, \
                  in any order, loose or in a zip: they play in observation order. You can also \
                  drop files on the window.",
             );

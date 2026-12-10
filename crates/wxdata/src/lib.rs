@@ -52,6 +52,7 @@ pub mod firewx;
 pub mod flood_fim;
 pub mod forecast;
 pub mod fronts;
+pub mod gamic;
 pub mod geocode;
 pub mod geotiff;
 pub mod gis;
