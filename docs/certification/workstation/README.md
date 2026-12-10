@@ -325,3 +325,27 @@ panes are not touched.
   clear. The test asserts those values, so the empty panel is the file's content, not a gap.
 
 ![CF/Radial and SIGMET RHI](native-rhi.jpg)
+
+### Saving an RHI panel
+
+**Save panel…** in the view writes the panel as a 1200 × 500 PNG. The same nearest-measured-ray
+sampling builds it at the export size, not a screen capture. It carries the source stamp as a
+PNG `tEXt` chunk named `HookEcho source`. The stamp is JSON holding:
+
+- the file, its format, source id, site position and time;
+- the sweep number, measured azimuth, file fixed angle, elevation span, rays and gates;
+- the field and its units;
+- the panel extent and beam model;
+- the file's notes, missing-value states and attributes.
+
+Characters outside Latin-1 are written as JSON `\uXXXX` escapes, so the stamp reads back
+unchanged. Any PNG reader that lists text chunks shows it, for example `exiftool` or
+`pngcheck -t`. The PNG has no visible caption: the stamp is metadata.
+
+- Regression: `ui::rhi_window::tests::a_saved_panel_is_a_png_that_carries_its_source`, using
+  Py-ART's CF/Radial RHI. It checks the size, the stamp read back as JSON against the file's
+  record, that the panel has data, and the chunk CRC against the standard check value. Set
+  `HOOKECHO_RHI_EXPORT_DIR` to keep the PNG.
+- Not built yet: a line on the map along the RHI azimuth.
+
+![Saved RHI panel](rhi-export.png)

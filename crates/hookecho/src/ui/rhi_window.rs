@@ -19,6 +19,8 @@ pub struct RhiView {
     /// Frames left to bring the page to the front: the import page raises itself when files
     /// are dropped, in the same frame this view first opens, so one try is not enough.
     pub raise: u8,
+    /// What the last Save panel did, shown under the controls.
+    pub saved: Option<String>,
     tex: Option<((usize, usize, u32), egui::TextureHandle)>,
 }
 
@@ -32,6 +34,7 @@ impl RhiView {
             field: 0,
             top_km,
             raise: 3,
+            saved: None,
             tex: None,
         }
     }
@@ -114,7 +117,8 @@ pub fn show(ctx: &egui::Context, v: &mut RhiView, drawer: &mut crate::ui::drawer
         return open;
     };
     window.show(ctx, |ui| {
-        let r = &v.opened.record;
+        let opened = v.opened.clone();
+        let r = &opened.record;
         ui.add(
             egui::Label::new(format!(
                 "{} · {} · {} ({:.4}, {:.4}, {:.0} m) · {}",
@@ -128,7 +132,7 @@ pub fn show(ctx: &egui::Context, v: &mut RhiView, drawer: &mut crate::ui::drawer
             ))
             .wrap(),
         );
-        let sweeps = &v.opened.sweeps;
+        let sweeps = &opened.sweeps;
         v.sweep = v.sweep.min(sweeps.len().saturating_sub(1));
         ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_id_salt("rhi_sweep")
@@ -148,11 +152,38 @@ pub fn show(ctx: &egui::Context, v: &mut RhiView, drawer: &mut crate::ui::drawer
                     }
                 });
         });
-        ui.add(
-            egui::Slider::new(&mut v.top_km, 0.2..=20.0)
-                .logarithmic(true)
-                .text("km top"),
-        );
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::Slider::new(&mut v.top_km, 0.2..=20.0)
+                    .logarithmic(true)
+                    .text("km top"),
+            );
+            if ui
+                .button("Save panel…")
+                .on_hover_text(
+                    "A PNG of this panel at 1200 × 500 with the file, sweep, field and what the \
+                     file said written into it (PNG text \"HookEcho source\")",
+                )
+                .clicked()
+            {
+                let name = format!(
+                    "{}-rhi-sweep{}.png",
+                    v.file.rsplit_once('.').map_or(v.file.as_str(), |(b, _)| b),
+                    v.opened.sweeps.get(v.sweep).map_or(0, |s| s.number)
+                );
+                v.saved = Some(match export_png(v) {
+                    Err(e) => format!("Not saved: {e}"),
+                    Ok(bytes) => match crate::dialog::save_bytes(&name, "png", &bytes) {
+                        crate::dialog::Saved::Cancelled => String::new(),
+                        crate::dialog::Saved::Where(w) => format!("Saved to {w}"),
+                        crate::dialog::Saved::Failed(e) => format!("Not saved: {e}"),
+                    },
+                });
+            }
+        });
+        if let Some(msg) = v.saved.as_ref().filter(|m| !m.is_empty()) {
+            ui.weak(msg);
+        }
         let s = &sweeps[v.sweep];
         let max_range = s.max_range_km();
         let start = s.panel_start_km(max_range);
@@ -266,6 +297,145 @@ pub fn show(ctx: &egui::Context, v: &mut RhiView, drawer: &mut crate::ui::drawer
     open
 }
 
+/// Pixel size of a saved panel: two and a half times the window's own grid.
+const EXPORT_COLS: usize = 1200;
+const EXPORT_ROWS: usize = 500;
+/// The PNG text keyword the source stamp is written under.
+pub const STAMP_KEY: &str = "HookEcho source";
+
+/// The source stamp of the panel `v` shows: the file and its record, the sweep and field as
+/// measured, the panel's extent, and what the file said (notes, missing values, attributes).
+pub fn stamp(v: &RhiView) -> serde_json::Value {
+    let r = &v.opened.record;
+    let s = &v.opened.sweeps[v.sweep.min(v.opened.sweeps.len().saturating_sub(1))];
+    let max_range = s.max_range_km();
+    let (lo, hi) = s.elevation_span();
+    let field = s.sweep.fields.get(v.field);
+    serde_json::json!({
+        "generator": format!("HookEcho {}", env!("CARGO_PKG_VERSION")),
+        "view": "native RHI (nearest measured ray within half the ray spacing, no interpolation)",
+        "file": v.file,
+        "format": r.format.label(),
+        "source_id": r.source_id,
+        "site": {"lat": r.lat, "lon": r.lon, "height_m": r.height_m},
+        "time": r.time.to_rfc3339(),
+        "sweep": {
+            "number": s.number,
+            "azimuth_deg": s.azimuth_deg(),
+            "file_fixed_angle_deg": s.fixed_azimuth_deg,
+            "elevation_span_deg": [lo, hi],
+            "rays": s.rays().len(),
+            "gates": s.sweep.gates,
+            "gate_m": s.sweep.gate_m,
+        },
+        "field": {
+            "name": s.field_names().get(v.field).copied().unwrap_or(""),
+            "units": field.map_or("", |f| slot_moment(f.slot).units()),
+        },
+        "panel": {
+            "ground_km": [s.panel_start_km(max_range), max_range],
+            "top_km_above_antenna": v.top_km,
+            "pixels": [EXPORT_COLS, EXPORT_ROWS],
+            "beam_model": "4/3 earth",
+        },
+        "notes": r.notes,
+        "missing": r.missing,
+        "attributes": r.attributes.iter().map(|(k, val)| [k, val]).collect::<Vec<_>>(),
+    })
+}
+
+/// The panel `v` shows as a PNG, with [`stamp`] in a `tEXt` chunk under [`STAMP_KEY`].
+pub fn export_png(v: &RhiView) -> anyhow::Result<Vec<u8>> {
+    let s = v
+        .opened
+        .sweeps
+        .get(v.sweep)
+        .ok_or_else(|| anyhow::anyhow!("no sweep to save"))?;
+    let max_range = s.max_range_km();
+    let cs = s
+        .section(v.field, EXPORT_COLS, EXPORT_ROWS, max_range, v.top_km)
+        .ok_or_else(|| anyhow::anyhow!("this field has nothing to draw"))?;
+    let slot = s.sweep.fields[v.field].slot;
+    let img = crate::ui::xsection_window::to_image(
+        &cs,
+        crate::colormap::default_table(slot_moment(slot)),
+    );
+    let mut png = Vec::new();
+    image::ImageEncoder::write_image(
+        image::codecs::png::PngEncoder::new(&mut png),
+        img.as_raw(),
+        EXPORT_COLS as u32,
+        EXPORT_ROWS as u32,
+        image::ExtendedColorType::Rgba8,
+    )?;
+    Ok(with_text(&png, STAMP_KEY, &stamp(v).to_string()))
+}
+
+/// `png` with a `tEXt` chunk `key` = `text` inserted right after the header. PNG text is
+/// Latin-1, so anything outside it is written as JSON's own `\uXXXX` escape, which the stamp
+/// (JSON, where such characters only occur inside strings) reads back unchanged.
+fn with_text(png: &[u8], key: &str, text: &str) -> Vec<u8> {
+    let latin1: Vec<u8> = text
+        .chars()
+        .flat_map(|c| match u8::try_from(u32::from(c)) {
+            Ok(b) if b != 0 => vec![b],
+            _ => c
+                .encode_utf16(&mut [0; 2])
+                .iter()
+                .flat_map(|u| format!("\\u{u:04x}").into_bytes())
+                .collect(),
+        })
+        .collect();
+    let mut data = key.as_bytes().to_vec();
+    data.push(0);
+    data.extend_from_slice(&latin1);
+    let mut chunk = (data.len() as u32).to_be_bytes().to_vec();
+    let mut body = b"tEXt".to_vec();
+    body.extend_from_slice(&data);
+    chunk.extend_from_slice(&body);
+    chunk.extend_from_slice(&crc32(&body).to_be_bytes());
+    // Signature (8) + IHDR (4 length + 4 type + 13 data + 4 CRC).
+    let at = 8 + 25;
+    let mut out = png[..at].to_vec();
+    out.extend_from_slice(&chunk);
+    out.extend_from_slice(&png[at..]);
+    out
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut c = 0xFFFF_FFFFu32;
+    for &b in bytes {
+        c ^= u32::from(b);
+        for _ in 0..8 {
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
+        }
+    }
+    !c
+}
+
+/// The `tEXt` chunk `key` of a PNG, if it has one.
+pub fn png_text(png: &[u8], key: &str) -> Option<String> {
+    let mut i = 8;
+    while i + 12 <= png.len() {
+        let len = u32::from_be_bytes(png[i..i + 4].try_into().ok()?) as usize;
+        let kind = &png[i + 4..i + 8];
+        let data = png.get(i + 8..i + 8 + len)?;
+        if kind == b"tEXt" {
+            if let Some(z) = data.iter().position(|&b| b == 0) {
+                if &data[..z] == key.as_bytes() {
+                    return Some(data[z + 1..].iter().map(|&b| b as char).collect());
+                }
+            }
+        }
+        i += 12 + len;
+    }
+    None
+}
+
 fn sweep_label(s: &wxdata::rhi::RhiSweep) -> String {
     format!(
         "Sweep {} · az {:.1}° (file {:.1}°)",
@@ -298,5 +468,31 @@ mod tests {
         assert!(line.contains("gate 11"), "{line}");
         assert!(readout(s, 0, 300.0, 1.0).contains("no measured ray or gate"));
         assert_eq!(slot_moment(s.sweep.fields[0].slot), Moment::Reflectivity);
+    }
+
+    #[test]
+    fn a_saved_panel_is_a_png_that_carries_its_source() {
+        let o = Arc::new(opened("tests/data/pyart/example_cfradial_rhi.nc"));
+        let v = RhiView::new("example_cfradial_rhi.nc".into(), o.clone());
+        let png = export_png(&v).unwrap();
+        let img = image::load_from_memory(&png).unwrap();
+        assert_eq!((img.width(), img.height()), (1200, 500));
+        let text = png_text(&png, STAMP_KEY).expect("stamp chunk");
+        let j: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(j["file"], "example_cfradial_rhi.nc");
+        assert_eq!(j["format"], o.record.format.label());
+        assert_eq!(j["source_id"], o.record.source_id.as_str());
+        assert_eq!(j["sweep"]["number"], o.sweeps[0].number);
+        assert_eq!(j["sweep"]["rays"], o.sweeps[0].rays().len());
+        assert!(j["view"].as_str().unwrap().contains("no interpolation"));
+        // Not every pixel is the empty colour: the panel has data in it.
+        let rgba = img.to_rgba8();
+        assert!(rgba.pixels().any(|p| p.0 != [18, 18, 18, 255]));
+        assert!(png_text(&png, "nope").is_none());
+        if let Ok(dir) = std::env::var("HOOKECHO_RHI_EXPORT_DIR") {
+            std::fs::write(std::path::Path::new(&dir).join("rhi-export.png"), &png).unwrap();
+        }
+        // The chunk CRC is the standard one (zlib's check value for "123456789").
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
     }
 }

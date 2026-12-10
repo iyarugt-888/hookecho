@@ -104,7 +104,7 @@ impl ImportKind {
             ImportKind::Case => "HookEcho case",
             ImportKind::UdpProducts => "User-defined products",
             ImportKind::RadarVolume => {
-                "Radar volume (NEXRAD Level II, ODIM_H5, CF/Radial, SIGMET/IRIS, UF)"
+                "Radar volume (NEXRAD Level II or III, ODIM_H5, CF/Radial, SIGMET/IRIS, UF)"
             }
         }
     }
@@ -121,7 +121,7 @@ impl ImportKind {
             ImportKind::UdpProducts => &["json"],
             ImportKind::RadarVolume => &[
                 "ar2v", "gz", "bz2", "h5", "hdf", "hdf5", "odim", "V06", "nc", "cdf", "uf", "RAW",
-                "sigmet", "zip",
+                "sigmet", "zip", "l3", "nids",
             ],
         }
     }

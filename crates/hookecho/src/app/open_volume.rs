@@ -71,7 +71,7 @@ impl HookEchoApp {
             } else {
                 dialog
                     .add_filter(
-                        "Radar volumes (Level II, ODIM_H5, CF/Radial, SIGMET, UF, DORADE, Rainbow, GAMIC)",
+                        "Radar volumes (Level II, Level III, ODIM_H5, CF/Radial, SIGMET, UF, DORADE, Rainbow, GAMIC)",
                         EXTENSIONS,
                     )
                     .add_filter("All files", &["*"])
