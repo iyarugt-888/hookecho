@@ -240,7 +240,18 @@ impl HookEchoApp {
             lon: s.longitude as f64,
             altitude_m: s.elevation_meters as f64 + wxdata::towers::tower_m(s.id),
         };
-        let Some(nc) = wxdata::cfradial::write(site, time, &tilts) else {
+        // A volume opened from local files names them and how its position was set.
+        let files = crate::open_volume::provenance(&vol.name);
+        let stamp_text = files.as_ref().map(file_stamp);
+        let json = files.as_ref().map(|f| f.to_string()).unwrap_or_default();
+        let stamp = stamp_text
+            .as_ref()
+            .map(|(source, history)| wxdata::cfradial::Stamp {
+                source,
+                history,
+                source_files_json: &json,
+            });
+        let Some(nc) = wxdata::cfradial::write_stamped(site, time, &tilts, stamp) else {
             self.toast(ToastKind::Error, "Nothing in this volume to export");
             return;
         };
@@ -716,5 +727,77 @@ mod lineage_export_tests {
             rows.ends_with(",tornado-id-1,tornado_debris,original,,,,\n"),
             "{rows}"
         );
+    }
+}
+
+/// The CF `source` and `history` of a volume opened from local files, from its per-file
+/// provenance (`open_volume::provenance`): which files, what format, the radar as written, and
+/// whether the position is the file's or one set by hand.
+fn file_stamp(files: &serde_json::Value) -> (String, String) {
+    let list = files.as_array().map(Vec::as_slice).unwrap_or_default();
+    let names: Vec<String> = list
+        .iter()
+        .map(|f| {
+            format!(
+                "{} ({}, radar as written {})",
+                f["file"].as_str().unwrap_or("?"),
+                f["format"].as_str().unwrap_or("?"),
+                f["radar_as_written"].as_str().unwrap_or("?"),
+            )
+        })
+        .collect();
+    let by_hand = list.iter().find_map(|f| {
+        let p = &f["position_used"];
+        p.is_object().then(|| {
+            format!(
+                "position set by hand to {:.5}, {:.5}, {:.0} m MSL",
+                p["lat"].as_f64().unwrap_or(f64::NAN),
+                p["lon"].as_f64().unwrap_or(f64::NAN),
+                p["height_m_msl"].as_f64().unwrap_or(f64::NAN),
+            )
+        })
+    });
+    (
+        format!(
+            "Local file{} {}, binned by HookEcho (8-bit per field)",
+            if names.len() == 1 { "" } else { "s" },
+            names.join("; ")
+        ),
+        format!(
+            "opened from local file{} by HookEcho; {}; written by HookEcho",
+            if names.len() == 1 { "" } else { "s" },
+            by_hand.unwrap_or_else(|| "position as recorded in the file".into())
+        ),
+    )
+}
+
+#[cfg(test)]
+mod file_stamp_tests {
+    #[test]
+    fn names_the_files_and_a_hand_set_position() {
+        let recorded = serde_json::json!([{
+            "file": "KTLX20130520_200356_V06.gz", "format": "NEXRAD Level II",
+            "radar_as_written": "KTLX", "position_used": "as recorded",
+        }]);
+        let (source, history) = super::file_stamp(&recorded);
+        assert_eq!(
+            source,
+            "Local file KTLX20130520_200356_V06.gz (NEXRAD Level II, radar as written KTLX), \
+             binned by HookEcho (8-bit per field)"
+        );
+        assert_eq!(
+            history,
+            "opened from local file by HookEcho; position as recorded in the file; written by HookEcho"
+        );
+        let moved = serde_json::json!([{
+            "file": "a.h5", "format": "ODIM_H5", "radar_as_written": "WMO:06477",
+            "position_used": {"lat": 51.0, "lon": 4.5, "height_m_msl": 100.0, "set_by": "hand"},
+        }, {
+            "file": "b.h5", "format": "ODIM_H5", "radar_as_written": "WMO:06477",
+            "position_used": {"lat": 51.0, "lon": 4.5, "height_m_msl": 100.0, "set_by": "hand"},
+        }]);
+        let (source, history) = super::file_stamp(&moved);
+        assert!(source.starts_with("Local files a.h5 (ODIM_H5"));
+        assert!(history.contains("position set by hand to 51.00000, 4.50000, 100 m MSL"));
     }
 }

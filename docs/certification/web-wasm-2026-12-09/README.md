@@ -21,6 +21,16 @@ measurement.
 | WebGL2 boot (no WebGPU adapter) | Booted on ANGLE/SwiftShader and streamed KTLX live, with the loop playing | — |
 | Open Radar Volume by drop | Two real Level II files (KTLX 2013-05-20 20:03:56Z and 20:08:11Z) were dropped onto the canvas as a `DataTransfer`. Result: "2 of 2 file(s) opened". The panel listed "KTLX-F — 2 volumes — KTLX", archive mode, frame 1 / 2, and the source record (as written KTLX, VOLUME, position as recorded 35.33306°, −97.27748°, 388 m MSL, start/end, 17 sweeps, missing-value states) | [drop-two-level2-files.jpg](drop-two-level2-files.jpg), [console](console-drop.txt) |
 
+## Walkthrough after the drop ([walk.js](walk.js))
+
+| Step | Result | Capture |
+| --- | --- | --- |
+| Back to the file radar | Closing the welcome dialog switched the pane to live-archive KTLX. "Show KTLX-F here" switched it back | — |
+| Read a gate, scan 1 | 217.8°, 72.0 km, beam 0.97 km: **28.2 dBZ**, sampled 20:04:22Z, pass radar KTLX-F | [gate-scan1.jpg](gate-scan1.jpg) |
+| Scrub to scan 2, same gate | Frame 2 / 2. The same gate reads **23.7 dBZ**, sampled 20:08:41Z, from `KTLX20130520_200811_V06.gz` | [gate-scan2.jpg](gate-scan2.jpg) |
+| Cross-section | The section window opened on "KTLX-F REF · 14 tilts scanned 3:03:56 PM CDT–3:08:04 PM CDT", with beam lines per tilt. The automated clicks put the line west of the radar's coverage ("0 % … inside beam coverage"). Hovering the panel read "49 km along · 6.7 km above the radar · No beam coverage here". **A section gate value through the storm was not read in the browser.** Moving the line by drag ran this container out of memory | [section-from-file-radar.jpg](section-from-file-radar.jpg) |
+| Export | Export volume (CF/Radial) downloaded `KTLX-F_20130520_200814.nc` (about 108 MB, classic NetCDF). After the fix below, its globals read `source: Local file KTLX20130520_200811_V06.gz (NEXRAD Level II, radar as written KTLX), binned by HookEcho (8-bit per field)` and `history: opened from local file by HookEcho; position as recorded in the file; written by HookEcho`. They also carry the full per-file source record as `hookecho_source_files` JSON. `time_coverage` is 2013-05-20T20:08:11Z–20:12:22Z | [export-menu-used.jpg](export-menu-used.jpg) |
+
 ## Findings
 
 1. **WebGPU on SwiftShader loses its device at start-up.** The relaunch now falls back to WebGL2
@@ -29,11 +39,19 @@ measurement.
    device. The first-visit "Welcome" dialog also opened over the imported files.
 2. **The gzip size gate fails on this branch** (6.37 MB against 4.5 MB). Deploying from this
    branch needs a trim or a deliberate budget change, and that is the maintainer's decision.
-3. The console also shows an outage feed blocked by CORS (`ornl.opendatasoft.com`). It has no
+3. **CF/Radial exports did not name their files.** Before this commit, a volume opened from
+   files exported with the live feed's wording ("NOAA NEXRAD Level II") and no file name or
+   position source. `wxdata::cfradial::write_stamped` and `app::report::file_stamp` now write the
+   files, the format, the radar as written and whether the position was set by hand, plus the
+   source record. The tests are `a_stamped_export_names_its_source_files` and
+   `names_the_files_and_a_hand_set_position`.
+4. The timeline's download button on a file radar offers "Save this loop offline … 2 volumes to
+   download", although the volumes are already local.
+5. The console also shows an outage feed blocked by CORS (`ornl.opendatasoft.com`). It has no
    `Access-Control-Allow-Origin`, the same class as NOMADS in the October walkthrough.
 
 ## Still open for the browser
 
-A walkthrough on a real GPU and a real browser that scrubs, reads a gate in 2D and section,
-exports, and measures tab memory during a multi-file import. URL import against servers with and
+A section gate value through the storm in the browser. A walkthrough on a real GPU and a real
+browser, with tab memory measured during a multi-file import. URL import against servers with and
 without CORS headers.

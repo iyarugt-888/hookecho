@@ -78,6 +78,29 @@ pub fn write(
     volume_time: DateTime<Utc>,
     tilts: &[Vec<BinnedSweep>],
 ) -> Option<Vec<u8>> {
+    write_stamped(site, volume_time, tilts, None)
+}
+
+/// Where an exported volume came from, when that is more than "the NEXRAD feed": a volume opened
+/// from local files names them, says how its position was set, and carries the files' source
+/// record as JSON (`hookecho_source_files`), so the export can be traced back to its inputs.
+#[derive(Debug, Clone, Copy)]
+pub struct Stamp<'a> {
+    /// The CF `source` attribute: what the data was, and from where.
+    pub source: &'a str,
+    /// The CF `history` attribute: what was done to it.
+    pub history: &'a str,
+    /// The per-file source record, as JSON.
+    pub source_files_json: &'a str,
+}
+
+/// [`write`], with the global `source` and `history` taken from `stamp` when there is one.
+pub fn write_stamped(
+    site: Site,
+    volume_time: DateTime<Utc>,
+    tilts: &[Vec<BinnedSweep>],
+    stamp: Option<Stamp>,
+) -> Option<Vec<u8>> {
     let first = tilts.iter().flatten().next()?;
     let (r0, dr) = (first.first_gate_km, first.gate_interval_km);
     if dr <= 0.0 {
@@ -322,26 +345,38 @@ pub fn write(
             ("sweep".into(), nsweeps),
             ("string_length".into(), STRING_LENGTH),
         ],
-        globals: texts(&[
-            ("Conventions", "CF/Radial instrument_parameters"),
-            ("version", "1.4"),
-            ("title", &format!("{} volume {}", site.id, iso(volume_time))),
-            ("institution", ""),
-            ("references", ""),
-            (
-                "source",
-                "NOAA NEXRAD Level II, binned by HookEcho (8-bit per field)",
-            ),
-            ("history", "written by HookEcho"),
-            (
-                "comment",
-                "Resampled to fixed azimuth bins and gates; not the raw moment words",
-            ),
-            ("instrument_name", site.id),
-            ("platform_is_mobile", "false"),
-            ("time_coverage_start", &iso(start)),
-            ("time_coverage_end", &iso(end)),
-        ]),
+        globals: {
+            let mut g = texts(&[
+                ("Conventions", "CF/Radial instrument_parameters"),
+                ("version", "1.4"),
+                ("title", &format!("{} volume {}", site.id, iso(volume_time))),
+                ("institution", ""),
+                ("references", ""),
+                (
+                    "source",
+                    stamp.map_or(
+                        "NOAA NEXRAD Level II, binned by HookEcho (8-bit per field)",
+                        |s| s.source,
+                    ),
+                ),
+                (
+                    "history",
+                    stamp.map_or("written by HookEcho", |s| s.history),
+                ),
+                (
+                    "comment",
+                    "Resampled to fixed azimuth bins and gates; not the raw moment words",
+                ),
+                ("instrument_name", site.id),
+                ("platform_is_mobile", "false"),
+                ("time_coverage_start", &iso(start)),
+                ("time_coverage_end", &iso(end)),
+            ]);
+            if let Some(s) = stamp {
+                g.extend(texts(&[("hookecho_source_files", s.source_files_json)]));
+            }
+            g
+        },
         vars,
     }
     .to_bytes()
@@ -484,6 +519,30 @@ mod tests {
         assert_eq!(at("VEL", 400, 10), FILL, "tilt 1 has no velocity");
         assert_eq!(at("VEL", 3, 0), FILL, "code 1 (folded) is no value");
         assert_ne!(at("VEL", 3, 5), FILL);
+    }
+
+    #[test]
+    fn a_stamped_export_names_its_source_files() {
+        let t = "2013-05-20T20:08:00Z".parse().unwrap();
+        let tilts = vec![vec![sweep(Moment::Reflectivity, 0.5, 360, 40, |_, _| 100)]];
+        let stamp = Stamp {
+            source: "Local file KTLX20130520_200811_V06.gz (NEXRAD Level II)",
+            history: "opened from a local file; position as recorded; written by HookEcho",
+            source_files_json: r#"[{"file":"KTLX20130520_200811_V06.gz"}]"#,
+        };
+        let bytes = write_stamped(site(), t, &tilts, Some(stamp)).unwrap();
+        let has = |needle: &str| bytes.windows(needle.len()).any(|w| w == needle.as_bytes());
+        assert!(has(
+            "Local file KTLX20130520_200811_V06.gz (NEXRAD Level II)"
+        ));
+        assert!(has("opened from a local file; position as recorded"));
+        assert!(has("hookecho_source_files"));
+        assert!(!has("binned by HookEcho (8-bit per field)"));
+        // Still a CF/Radial file this app (and others) can open.
+        assert!(crate::radar_file::open(bytes, "stamped.nc").is_ok());
+        // Unstamped exports keep the feed's wording.
+        let plain = write(site(), t, &tilts).unwrap();
+        assert!(plain.windows(12).any(|w| w == b"binned by Ho"));
     }
 
     #[test]
