@@ -1277,12 +1277,15 @@ mod tests {
             })
             .expect("opened");
         assert!(site.starts_with("KTLX"), "{site}");
-        let ids = identifiers(site);
+        // The frame registry is process-wide and other tests import KTLX files too: count
+        // only this import's Level III frames.
+        let ids: Vec<_> = identifiers(site)
+            .into_iter()
+            .filter(|i| stamp(i.name()).is_some_and(|s| s.contains("NEXRAD Level III")))
+            .collect();
         assert_eq!(ids.len(), 2, "one frame per product");
         let t: Vec<_> = ids.iter().map(|i| i.date_time().unwrap()).collect();
         assert!(t[0] < t[1], "observation-time order: {t:?}");
-        let label = stamp(ids[0].name()).unwrap();
-        assert!(label.contains("NEXRAD Level III"), "{label}");
     }
 
     #[test]

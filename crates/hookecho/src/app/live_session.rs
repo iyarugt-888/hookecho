@@ -8,7 +8,20 @@ use std::sync::{
 use std::time::Duration;
 use wxdata::clock::Instant;
 
+/// Wait before re-subscribing after a lost subscription, once a loss streak is established.
 pub(super) const RETRY_INTERVAL: Duration = Duration::from_secs(60);
+/// The first retries of a loss streak come sooner, so a cut feed reaches the failover
+/// threshold (three lost subscriptions) in about 20 s rather than two minutes; a feed that
+/// keeps failing still settles to [`RETRY_INTERVAL`] and is not hammered.
+pub(super) const EARLY_RETRIES: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(15)];
+
+/// The wait after the `streak`-th consecutive lost subscription (1-based).
+pub(super) fn retry_interval(streak: u32) -> Duration {
+    EARLY_RETRIES
+        .get(streak.saturating_sub(1) as usize)
+        .copied()
+        .unwrap_or(RETRY_INTERVAL)
+}
 /// Progressive subscriptions must deliver an advancing source clock within this window.
 pub(super) const DELIVERY_IDLE_AFTER: Duration = Duration::from_secs(180);
 
@@ -90,6 +103,8 @@ pub(super) struct LiveSession {
     running: Option<Running>,
     last_attempt: Option<Attempt>,
     generation: Arc<AtomicU64>,
+    /// Consecutive lost subscriptions in the current scope with no advancing delivery between.
+    lost_streak: u32,
 }
 
 impl LiveSession {
@@ -150,8 +165,11 @@ impl LiveSession {
             return false;
         }
         self.retire();
-        if !lost {
+        if lost {
+            self.lost_streak = self.lost_streak.saturating_add(1);
+        } else {
             self.last_attempt = None;
+            self.lost_streak = 0;
         }
         true
     }
@@ -233,6 +251,7 @@ impl LiveSession {
         if running.source_clock.is_none_or(|clock| source_time > clock) {
             running.source_clock = Some(source_time);
             running.advanced_at = now;
+            self.lost_streak = 0;
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(providers) = pane.radar_providers.as_mut() {
@@ -259,6 +278,7 @@ impl LiveSession {
         let Some(request) = wanted else {
             // Pausing/scrubbing or foreground suspension must not penalize the later resume.
             self.last_attempt = None;
+            self.lost_streak = 0;
             return decision;
         };
         if self.running.is_some() {
@@ -268,11 +288,15 @@ impl LiveSession {
             .last_attempt
             .as_ref()
             .is_some_and(|attempt| !attempt.scope.matches(request));
+        if context_changed {
+            self.lost_streak = 0;
+        }
         if let Some(attempt) = &self.last_attempt {
             if !cancel && attempt.scope.matches(request) {
                 let elapsed = now.saturating_duration_since(attempt.at);
-                if elapsed < RETRY_INTERVAL {
-                    decision.retry_after = Some(RETRY_INTERVAL - elapsed);
+                let wait = retry_interval(self.lost_streak);
+                if elapsed < wait {
+                    decision.retry_after = Some(wait - elapsed);
                     return decision;
                 }
             }
@@ -446,6 +470,56 @@ mod tests {
     }
 
     #[test]
+    fn a_loss_streak_retries_at_5_then_15_then_60_seconds_and_resets() {
+        assert_eq!(retry_interval(1), Duration::from_secs(5));
+        assert_eq!(retry_interval(2), Duration::from_secs(15));
+        assert_eq!(retry_interval(3), RETRY_INTERVAL);
+        assert_eq!(retry_interval(40), RETRY_INTERVAL);
+        let mut t = Instant::now();
+        let mut session = LiveSession::default();
+        let mut start = session
+            .reconcile(Some(primary(0, "KTLX")), t)
+            .start
+            .unwrap();
+        // Three losses in a row: the third retry is ready 20 s after the first loss.
+        let first_loss = t;
+        for wait in [5, 15] {
+            assert!(session.finish(0, start.generation, true));
+            let d = session.reconcile(Some(primary(0, "KTLX")), t + Duration::from_secs(1));
+            assert_eq!(d.retry_after, Some(Duration::from_secs(wait - 1)));
+            t += Duration::from_secs(wait);
+            start = session
+                .reconcile(Some(primary(0, "KTLX")), t)
+                .start
+                .unwrap();
+        }
+        assert_eq!(t - first_loss, Duration::from_secs(20));
+        assert!(session.finish(0, start.generation, true));
+        let d = session.reconcile(Some(primary(0, "KTLX")), t + Duration::from_secs(15));
+        assert_eq!(
+            d.retry_after,
+            Some(RETRY_INTERVAL - Duration::from_secs(15))
+        );
+        // An advancing delivery ends the streak: the next loss is a first loss again.
+        let start = session
+            .reconcile(Some(primary(0, "KTLX")), t + RETRY_INTERVAL)
+            .start
+            .unwrap();
+        let (mut view, receipt) = pane("KTLX");
+        let source =
+            chrono::DateTime::from_timestamp_millis(receipt.inventory().volume_start_ms.unwrap())
+                .unwrap();
+        session.record_accepted_delivery_at(0, start.generation, source, &mut view, t);
+        assert_eq!(session.lost_streak, 0);
+        assert!(session.finish(0, start.generation, true));
+        let at = t + RETRY_INTERVAL + Duration::from_secs(1);
+        assert_eq!(
+            session.reconcile(Some(primary(0, "KTLX")), at).retry_after,
+            Some(Duration::from_secs(4))
+        );
+    }
+
+    #[test]
     fn lost_subscription_retries_are_scoped_bounded_and_have_fresh_generations() {
         let now = Instant::now();
         let mut session = LiveSession::default();
@@ -457,9 +531,9 @@ mod tests {
         assert!(session.accepts(0, first.generation));
         assert!(session.finish(0, first.generation, true));
         assert_ne!(token.load(Ordering::Relaxed), first.generation);
-        let waiting = session.reconcile(Some(primary(0, "KTLX")), now + Duration::from_secs(5));
+        let waiting = session.reconcile(Some(primary(0, "KTLX")), now + Duration::from_secs(2));
         assert!(waiting.start.is_none());
-        assert_eq!(waiting.retry_after, Some(Duration::from_secs(55)));
+        assert_eq!(waiting.retry_after, Some(Duration::from_secs(3)));
         let replacement = session
             .reconcile(
                 Some(relay("http://127.0.0.1:8080/")),

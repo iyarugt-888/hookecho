@@ -1245,3 +1245,34 @@ impl HookEchoApp {
         }
     }
 }
+
+impl HookEchoApp {
+    /// The open native RHI's sweep on a map pane: radar (or the far horizon) out along the
+    /// measured azimuth to the last gate, in the RHI view's own orange.
+    pub(crate) fn paint_rhi_line(
+        &self,
+        painter: &egui::Painter,
+        prect: egui::Rect,
+        cam: crate::render::mercator::Camera,
+        vp: (f32, f32),
+    ) {
+        let Some((a, b)) = self.rhi_view.as_ref().and_then(ui::rhi_window::map_line) else {
+            return;
+        };
+        let screen = |ll: [f64; 2]| {
+            let w = crate::render::mercator::lonlat_to_world(ll[0], ll[1]);
+            let (sx, sy) = cam.world_to_screen(w, vp);
+            egui::pos2(prect.left() + sx, prect.top() + sy)
+        };
+        let col = egui::Color32::from_rgb(255, 170, 60);
+        let (a, b) = (screen(a), screen(b));
+        painter.line_segment([a, b], egui::Stroke::new(2.0, col));
+        painter.text(
+            b,
+            egui::Align2::LEFT_BOTTOM,
+            "RHI",
+            egui::FontId::proportional(12.0),
+            col,
+        );
+    }
+}
