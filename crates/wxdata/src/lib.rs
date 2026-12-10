@@ -111,6 +111,7 @@ pub mod probsevere;
 pub mod projection;
 pub mod provider_topology;
 pub mod radar_file;
+pub mod rainbow;
 pub mod radar_status;
 pub mod raob;
 pub mod recon;

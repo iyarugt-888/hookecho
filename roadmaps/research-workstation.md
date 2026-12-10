@@ -30,7 +30,8 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | `03a6e000` | DORADE sweep-file reader from the specification; sweep files join into a volume | Item 2 below |
 | `b41582e0` | Vertically pointing sweeps: profile data type and time × height view | Item 2 below |
 | `10dd40fb` | Projected grids: grid data type and level view | Item 2 below |
-| this change | 3D depth cue presentation effect | Item 3 below |
+| `58882c54` | 3D depth cue presentation effect | Item 3 below |
+| this change | Rainbow 5 reader from the format descriptions | Item 2 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the

@@ -34,6 +34,8 @@ pub enum Format {
     Sigmet,
     /// NCAR DORADE sweep file.
     Dorade,
+    /// Gematronik / Leonardo Rainbow 5 (`.vol`, `.azi`, `.ele`).
+    Rainbow,
 }
 
 impl Format {
@@ -45,6 +47,7 @@ impl Format {
             Format::Uf => "UF",
             Format::Sigmet => "SIGMET/IRIS RAW",
             Format::Dorade => "DORADE",
+            Format::Rainbow => "Rainbow 5",
         }
     }
 }
@@ -73,6 +76,9 @@ pub fn sniff(head: &[u8]) -> Option<Format> {
     }
     if crate::dorade::sniff(head) {
         return Some(Format::Dorade);
+    }
+    if crate::rainbow::sniff(head) {
+        return Some(Format::Rainbow);
     }
     if head.starts_with(&[0x1f, 0x8b]) {
         // A gzip member: look inside for the Archive II header.
@@ -298,7 +304,7 @@ pub fn open(bytes: Vec<u8>, file_name: &str) -> anyhow::Result<Opened> {
     let size = bytes.len() as u64;
     let format = sniff(&bytes[..bytes.len().min(4096)]).ok_or_else(|| {
         anyhow::anyhow!(
-            "not a radar file this build reads (looked for NEXRAD Level II, ODIM_H5, CF/Radial, SIGMET/IRIS, UF and DORADE){}",
+            "not a radar file this build reads (looked for NEXRAD Level II, ODIM_H5, CF/Radial, SIGMET/IRIS, UF, DORADE and Rainbow 5){}",
             if bytes.is_empty() {
                 " — the file is empty"
             } else {
@@ -325,6 +331,12 @@ pub fn open(bytes: Vec<u8>, file_name: &str) -> anyhow::Result<Opened> {
             let v = crate::dorade::read(&bytes).map_err(|e| anyhow::anyhow!("DORADE: {e:#}"))?;
             drop(bytes);
             polar(Format::Dorade, v, file_name, size)
+        }
+        Format::Rainbow => {
+            let v =
+                crate::rainbow::read(&bytes).map_err(|e| anyhow::anyhow!("Rainbow 5: {e:#}"))?;
+            drop(bytes);
+            polar(Format::Rainbow, v, file_name, size)
         }
     }
 }
@@ -416,8 +428,12 @@ pub fn open_rhi(bytes: Vec<u8>, file_name: &str) -> anyhow::Result<OpenedRhi> {
             Format::Dorade,
             crate::dorade::read(&bytes).map_err(|e| anyhow::anyhow!("DORADE: {e:#}"))?,
         ),
+        Format::Rainbow => (
+            Format::Rainbow,
+            crate::rainbow::read(&bytes).map_err(|e| anyhow::anyhow!("Rainbow 5: {e:#}"))?,
+        ),
         Format::NexradLevel2 | Format::OdimH5 => anyhow::bail!(
-            "{}: RHI sweeps are read from CF/Radial, SIGMET/IRIS, UF and DORADE files",
+            "{}: RHI sweeps are read from CF/Radial, SIGMET/IRIS, UF, DORADE and Rainbow 5 files",
             format.label()
         ),
     };

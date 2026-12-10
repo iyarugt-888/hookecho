@@ -19,7 +19,7 @@ pub(crate) const PAGE: &str = "Open radar volume";
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 const EXTENSIONS: &[&str] = &[
     "ar2v", "gz", "bz2", "h5", "hdf", "hdf5", "odim", "V06", "V03", "nc", "cdf", "netcdf", "uf",
-    "RAW", "raw", "sigmet", "zip",
+    "RAW", "raw", "sigmet", "vol", "azi", "ele", "zip",
 ];
 
 pub(crate) fn open_page() {
@@ -71,7 +71,7 @@ impl HookEchoApp {
             } else {
                 dialog
                     .add_filter(
-                        "Radar volumes (Level II, ODIM_H5, CF/Radial, SIGMET, UF, DORADE)",
+                        "Radar volumes (Level II, ODIM_H5, CF/Radial, SIGMET, UF, DORADE, Rainbow)",
                         EXTENSIONS,
                     )
                     .add_filter("All files", &["*"])
@@ -154,7 +154,7 @@ impl HookEchoApp {
             rect.center(),
             egui::Align2::CENTER_CENTER,
             format!(
-                "Drop to open {n} file{} — radar volumes (Level II, ODIM_H5, CF/Radial, SIGMET, UF, DORADE) go on the \
+                "Drop to open {n} file{} — radar volumes (Level II, ODIM_H5, CF/Radial, SIGMET, UF, DORADE, Rainbow) go on the \
                  active pane's timeline",
                 if n == 1 { "" } else { "s" }
             ),
@@ -287,7 +287,7 @@ impl HookEchoApp {
                 }
             });
             ui.weak(
-                "NEXRAD Level II, ODIM_H5, CF/Radial, SIGMET/IRIS RAW, UF and DORADE, any number at once, \
+                "NEXRAD Level II, ODIM_H5, CF/Radial, SIGMET/IRIS RAW, UF, DORADE and Rainbow 5, any number at once, \
                  in any order, loose or in a zip: they play in observation order. You can also \
                  drop files on the window.",
             );
