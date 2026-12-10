@@ -69,6 +69,7 @@ class RadarTileService : TileService() {
                             )
                             .apply {
                                 meta.alert?.let { addContent(text("⚠ $it", 13f, NwsAlerts.color(it))) }
+                                meta.storm?.let { addContent(text(it, 13f, 0xFFFF4FD8.toInt())) }
                             }
                             .addContent(
                                 text(

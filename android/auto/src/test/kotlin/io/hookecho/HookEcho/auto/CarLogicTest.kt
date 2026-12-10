@@ -1,11 +1,16 @@
 package io.hookecho.HookEcho.auto
 
-import io.hookecho.HookEcho.wear.Product
 import io.hookecho.HookEcho.wear.MapMath
+import io.hookecho.HookEcho.wear.Product
 import io.hookecho.HookEcho.wear.Site
+import io.hookecho.HookEcho.wear.StormCell
+import io.hookecho.HookEcho.wear.StormCells
+import io.hookecho.HookEcho.wear.TrackPoint
 import io.hookecho.HookEcho.wear.View
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
@@ -120,5 +125,23 @@ class CarLogicTest {
         assertEquals(20.0, CarMapPainter.scaleKm(500.0, 50.0), 0.0)
         assertEquals(50.0, CarMapPainter.scaleKm(600.0, 100.0), 0.0)
         assertEquals(100.0, CarMapPainter.scaleKm(1200.0, 100.0), 0.0)
+    }
+
+    @Test
+    fun aStormWhoseTrackReachesTheCarIsNamedInThePane() {
+        val t3 = StormCell(
+            "T3", 35.1777, -97.0662, 47f, 38f,
+            listOf(TrackPoint(15, 35.2804, -96.9163), TrackPoint(30, 35.3877, -96.7925)),
+        )
+        val sc = StormCells(null, listOf(t3, StormCell("M9", 35.2682, -96.6143, null, null, emptyList())))
+        val m = CarModel(site = null, view = View(35.3, -97.0, 8.0), storms = sc)
+        assertNull("no position, no storm row", m.stormText())
+        assertEquals(
+            "Storm T3 reaches you in about 30 min, moving NE 38 kt",
+            m.copy(position = doubleArrayOf(35.3877, -96.7925)).stormText(),
+        )
+        assertEquals("Storm T3 is at your location, moving NE 38 kt", m.copy(position = doubleArrayOf(35.1777, -97.0662)).stormText())
+        assertNull("a new cell heads nowhere", m.copy(position = doubleArrayOf(35.2682, -96.6143)).stormText())
+        assertNotEquals(m, m.copy(storms = null))
     }
 }

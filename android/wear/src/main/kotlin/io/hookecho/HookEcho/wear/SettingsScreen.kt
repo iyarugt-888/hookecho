@@ -218,6 +218,7 @@ fun settingsRows(
         )
     },
     { Toggle("Warning polygons", settings.warnings) { onChange(settings.copy(warnings = it)) } },
+    { Toggle("Storm tracks", settings.storms) { onChange(settings.copy(storms = it)) } },
     {
         ValueChip("NWS alerts", if (alertCount == 0) "none in force" else "$alertCount in force", onAlerts)
     },

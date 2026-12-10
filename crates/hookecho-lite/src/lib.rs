@@ -18,6 +18,7 @@ use web_sys::{CanvasRenderingContext2d, ImageData};
 mod android;
 mod palette;
 pub mod raster;
+pub mod storms;
 
 pub use raster::{Product, Raster, Reading};
 #[cfg(test)]

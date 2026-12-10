@@ -16,6 +16,7 @@ import io.hookecho.HookEcho.wear.Product
 import io.hookecho.HookEcho.wear.Radar
 import io.hookecho.HookEcho.wear.Site
 import io.hookecho.HookEcho.wear.Sites
+import io.hookecho.HookEcho.wear.StormCells
 import io.hookecho.HookEcho.wear.View
 import io.hookecho.HookEcho.wear.lastPosition
 import io.hookecho.HookEcho.wear.loadSites
@@ -152,9 +153,12 @@ class RadarScreen(carContext: CarContext) : Screen(carContext), CarActions {
         val home = position ?: doubleArrayOf(site.lat, site.lon)
         val strongest = r.strongestNear(home[0], home[1], CarModel.NEAR_KM)
         val alerts = position?.let { CarAlerts.fetch(it[0], it[1]) } ?: model.alerts.takeIf { position != null }
+        // Storm cells: a few kB; keep the last ones for this site when a fetch fails.
+        val storms = StormCells.fetch(site.id) ?: model.storms.takeIf { model.site == site }
         var next = model.copy(
             site = site,
             position = position,
+            storms = storms,
             scan = r.newestScan(),
             strongest = strongest,
             alerts = alerts,

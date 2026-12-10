@@ -7,7 +7,7 @@
 //! argument is a no-op or an empty answer, never a crash on someone's wrist.
 
 use crate::raster::{Product, Raster, Reading};
-use jni::objects::{JByteArray, JClass, JIntArray};
+use jni::objects::{JByteArray, JClass, JIntArray, JObject, JString};
 use jni::sys::{jboolean, jdouble, jfloat, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
@@ -191,4 +191,23 @@ fn argb(rgba: &[u8]) -> Vec<i32> {
     rgba.chunks_exact(4)
         .map(|p| i32::from_be_bytes([p[3], p[0], p[1], p[2]]))
         .collect()
+}
+
+/// The storm cells of an NST product as [`crate::storms::encode`]'s text, or null for bytes
+/// that are not a Level 3 product. Needs no raster handle.
+#[no_mangle]
+pub extern "system" fn Java_io_hookecho_HookEcho_wear_LiteRaster_nativeStorms<'l>(
+    env: JNIEnv<'l>,
+    _class: JClass,
+    bytes: JByteArray,
+) -> JString<'l> {
+    let text = env
+        .convert_byte_array(&bytes)
+        .ok()
+        .and_then(|b| crate::storms::storms(&b))
+        .map(|(time, cells)| crate::storms::encode(time, &cells));
+    match text.and_then(|t| env.new_string(t).ok()) {
+        Some(s) => s,
+        None => JString::from(JObject::null()),
+    }
 }

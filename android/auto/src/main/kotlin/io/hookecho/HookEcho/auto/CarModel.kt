@@ -2,6 +2,8 @@ package io.hookecho.HookEcho.auto
 
 import io.hookecho.HookEcho.wear.MapMath
 import io.hookecho.HookEcho.wear.Product
+import io.hookecho.HookEcho.wear.StormCells
+import io.hookecho.HookEcho.wear.compassName
 import io.hookecho.HookEcho.wear.Site
 import io.hookecho.HookEcho.wear.View
 import java.time.Duration
@@ -23,6 +25,8 @@ data class CarModel(
     /** Strongest echo within [NEAR_KM] of the car: dBZ, |m/s| for velocity or the highest CC; null = none. */
     val strongest: Float? = null,
     val alerts: List<CarAlert>? = null,
+    /** The radar's tracked storm cells (NST), drawn on the map; null before the first fetch. */
+    val storms: StormCells? = null,
     val problem: String? = null,
     val loading: Boolean = true,
 ) {
@@ -75,6 +79,19 @@ data class CarModel(
         return "${s.id} ${s.city} · ${productName()} · $ageText"
     }
 
+    /**
+     * "Storm T3 reaches you in about 30 min, moving NE 38 kt" when a tracked cell's forecast
+     * passes within [STORM_KM] of the car; null otherwise, or with no position.
+     */
+    fun stormText(): String? {
+        val p = position ?: return null
+        val a = storms?.heading(p[0], p[1], STORM_KM) ?: return null
+        val c = a.cell
+        val motion = c.towardDeg?.let { d -> c.speedKt?.let { ", moving ${compassName(d)} %.0f kt".format(it) } } ?: ""
+        val time = if (a.minutes == 0) "is at your location" else "reaches you in about ${a.minutes} min"
+        return "Storm ${c.id} $time$motion"
+    }
+
     /** "3 alerts · Winter Storm Warning", "No alerts here", or why there are none to show. */
     fun alertsText(): String {
         val a = alerts ?: return if (position == null) "Alerts need your location" else "Checking alerts…"
@@ -87,13 +104,14 @@ data class CarModel(
     override fun equals(other: Any?): Boolean = other is CarModel &&
         site == other.site && product == other.product && view == other.view &&
         following == other.following && position.contentEqualsNullable(other.position) &&
-        scan == other.scan && strongest == other.strongest && alerts == other.alerts &&
+        scan == other.scan && strongest == other.strongest && alerts == other.alerts && storms == other.storms &&
         problem == other.problem && loading == other.loading
 
-    override fun hashCode(): Int = listOf(site, product, view, scan, strongest, alerts, problem).hashCode()
+    override fun hashCode(): Int = listOf(site, product, view, scan, strongest, alerts, storms, problem).hashCode()
 
     companion object {
         const val NEAR_KM = 15.0
+        const val STORM_KM = 10.0
         const val STALE_MIN = 15L
         const val DEFAULT_ZOOM = 8.0
 

@@ -46,22 +46,27 @@ class LiteRaster : AutoCloseable {
         nativeFree(h)
     }
 
-    private companion object {
+    companion object {
         init {
             System.loadLibrary("hookecho_lite")
         }
 
-        @JvmStatic external fun nativeNew(): Long
-        @JvmStatic external fun nativeFree(h: Long)
-        @JvmStatic external fun nativeSetProduct(h: Long, product: Int)
-        @JvmStatic external fun nativeSetView(
+        /** An NST product's storm cells as text (see [StormCells.parse]), or null for junk. */
+        fun storms(bytes: ByteArray): String? = nativeStorms(bytes)
+
+        @JvmStatic private external fun nativeStorms(bytes: ByteArray): String?
+
+        @JvmStatic private external fun nativeNew(): Long
+        @JvmStatic private external fun nativeFree(h: Long)
+        @JvmStatic private external fun nativeSetProduct(h: Long, product: Int)
+        @JvmStatic private external fun nativeSetView(
             h: Long, radarLat: Double, radarLon: Double, lat: Double, lon: Double, w: Int, hgt: Int, zoom: Double,
         )
-        @JvmStatic external fun nativeAddFrame(h: Long, bytes: ByteArray): Boolean
-        @JvmStatic external fun nativeFrameCount(h: Long): Int
-        @JvmStatic external fun nativeClear(h: Long)
-        @JvmStatic external fun nativeTrim(h: Long, keep: Int)
-        @JvmStatic external fun nativeRender(h: Long, idx: Int, out: IntArray): Boolean
-        @JvmStatic external fun nativeReading(h: Long, idx: Int, x: Int, y: Int): Float
+        @JvmStatic private external fun nativeAddFrame(h: Long, bytes: ByteArray): Boolean
+        @JvmStatic private external fun nativeFrameCount(h: Long): Int
+        @JvmStatic private external fun nativeClear(h: Long)
+        @JvmStatic private external fun nativeTrim(h: Long, keep: Int)
+        @JvmStatic private external fun nativeRender(h: Long, idx: Int, out: IntArray): Boolean
+        @JvmStatic private external fun nativeReading(h: Long, idx: Int, x: Int, y: Int): Float
     }
 }

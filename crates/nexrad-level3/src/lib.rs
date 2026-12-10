@@ -11,6 +11,8 @@
 
 use std::io::Read;
 
+pub mod scit;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("message too short: need {need} bytes at {what}, have {have}")]

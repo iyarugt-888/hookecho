@@ -13,6 +13,7 @@
 //! Tabular parsers are token-walkers (not fixed columns) so they survive RPG-build column drift
 //! and page splits; an unparsed row degrades to `None` and never panics.
 
+use nexrad_level3::scit::{is_cell_id, parse_position_forecast};
 use nexrad_level3::{decode, Level3Product};
 use std::collections::HashMap;
 
@@ -437,118 +438,6 @@ fn azran_lonlat(lon0: f64, lat0: f64, az_deg: f32, range_nm: f32) -> (f64, f64) 
 }
 
 // --- Tabular / graphic parsers (token-walk, tolerant) -----------------------------------------
-
-/// A whitespace field: a numeric pair (`294/ 83`), or a forecast-gap marker.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Field {
-    Pair(f32, f32),
-    NoData,
-    New,
-}
-
-/// True if `tok` looks like a SCIT cell id (two alphanumerics with at least one letter+digit).
-fn is_cell_id(tok: &str) -> bool {
-    tok.len() == 2
-        && tok.chars().all(|c| c.is_ascii_alphanumeric())
-        && tok.chars().any(|c| c.is_ascii_digit())
-        && tok.chars().any(|c| c.is_ascii_alphabetic())
-}
-
-/// Collapse `294/ 83` (any run of spaces after the slash) into `294/83` so slash pairs survive
-/// whitespace tokenizing.
-fn collapse_slashes(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        out.push(c);
-        if c == '/' {
-            while chars.peek() == Some(&' ') {
-                chars.next();
-            }
-        }
-    }
-    out
-}
-
-/// Parse a collapsed line's whitespace tokens into ordered [`Field`]s (one per data column).
-fn fields_of(line: &str) -> Vec<Field> {
-    let mut out = Vec::new();
-    for tok in collapse_slashes(line).split_whitespace() {
-        if let Some((a, b)) = tok.split_once('/') {
-            if let (Ok(a), Ok(b)) = (a.trim().parse::<f32>(), b.trim().parse::<f32>()) {
-                out.push(Field::Pair(a, b));
-                continue;
-            }
-        }
-        match tok {
-            "NEW" => out.push(Field::New),
-            "DATA" => out.push(Field::NoData), // the leading "NO" is ignored
-            _ => {}
-        }
-    }
-    out
-}
-
-struct PosFcst {
-    az: f32,
-    range: f32,
-    mvt_deg: f32,
-    mvt_kt: f32,
-    fcst: Vec<(u16, f32, f32)>,
-    fcst_err: f32,
-    mean_err: f32,
-}
-
-/// Parse the `STORM POSITION/FORECAST` table into per-cell current position, movement, forecast
-/// track (15/30/45/60 min), and error metrics.
-fn parse_position_forecast(tabular: &str) -> HashMap<String, PosFcst> {
-    let mut out = HashMap::new();
-    for line in tabular.lines() {
-        let toks: Vec<&str> = line.split_whitespace().collect();
-        // Rows look like: `P  O7  294/ 83  202/ 15  297/ 83 ...  0.5/ 0.6`.
-        let id = toks.iter().find(|t| is_cell_id(t));
-        let Some(&id) = id else { continue };
-        let fields = fields_of(line);
-        // cur, mvt, f15, f30, f45, f60, err = 7 columns.
-        if fields.len() < 7 {
-            continue;
-        }
-        let Field::Pair(az, range) = fields[0] else {
-            continue;
-        };
-        let Field::Pair(mvt_deg, mvt_kt) = fields[1] else {
-            continue;
-        };
-        // P58 encodes MOVEMENT as direction-FROM (meteorological convention, like a wind):
-        // a cell moving due east is listed as 270°. Everything downstream (arrival cones,
-        // chase HUD, rain-arrival, follow prediction) treats mvt_deg as the bearing the cell
-        // moves TOWARD, so flip it here once. Verified against real products — e.g. O7 in
-        // the test table below moves ~022° while the raw table says 202°.
-        let mvt_deg = (mvt_deg + 180.0).rem_euclid(360.0);
-        let mut fcst = Vec::new();
-        for (slot, min) in [15u16, 30, 45, 60].iter().enumerate() {
-            if let Field::Pair(a, r) = fields[2 + slot] {
-                fcst.push((*min, a, r));
-            }
-        }
-        let Field::Pair(fcst_err, mean_err) = fields[6] else {
-            continue;
-        };
-        out.insert(
-            id.to_string(),
-            PosFcst {
-                az,
-                range,
-                mvt_deg,
-                mvt_kt,
-                fcst,
-                fcst_err,
-                mean_err,
-            },
-        );
-    }
-    out
-}
 
 /// Parse the graphic `STORM ID` / `DBZM HGT` block into per-cell (max dBZ, height kft).
 fn parse_graphic_attrs(graphic: &str) -> HashMap<String, (f32, f32)> {

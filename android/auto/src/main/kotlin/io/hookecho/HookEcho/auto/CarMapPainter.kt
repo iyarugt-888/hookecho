@@ -5,12 +5,15 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import io.hookecho.HookEcho.wear.MapMath
 import io.hookecho.HookEcho.wear.Product
 import io.hookecho.HookEcho.wear.Site
+import io.hookecho.HookEcho.wear.StormCells
 import io.hookecho.HookEcho.wear.View
 import java.time.Instant
 import java.time.ZoneOffset
@@ -52,6 +55,7 @@ object CarMapPainter {
         product: Product,
         tile: (Int, Int, Int) -> Bitmap?,
         density: Float = 1f,
+        storms: StormCells? = null,
     ) {
         val area = visible?.takeUnless { it.isEmpty } ?: Rect(0, 0, width, height)
         val sv = surfaceView(view, width, height, visible)
@@ -72,6 +76,7 @@ object CarMapPainter {
             color = Color.WHITE
         }
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        storms?.let { drawStorms(canvas, it, sv, width, height, density) }
         if (site != null) {
             val s = MapMath.toScreen(sv, site.lat, site.lon, width, height)
             fill.color = Color.WHITE
@@ -101,6 +106,44 @@ object CarMapPainter {
         val w = tp.measureText(caption)
         label(canvas, caption, area.right - w - 12 * density, area.bottom - 12 * density, density)
     }
+
+    /** Each storm cell as a magenta dot, with its forecast track dashed and a dot every 15 min. */
+    private fun drawStorms(canvas: Canvas, sc: StormCells, sv: View, width: Int, height: Int, density: Float) {
+        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f * density
+            pathEffect = DashPathEffect(floatArrayOf(6 * density, 4 * density), 0f)
+        }
+        val dot = Paint(Paint.ANTI_ALIAS_FLAG)
+        for (c in sc.cells) {
+            val at = MapMath.toScreen(sv, c.lat, c.lon, width, height)
+            if (c.track.isNotEmpty()) {
+                val path = Path().apply { moveTo(at[0].toFloat(), at[1].toFloat()) }
+                for (t in c.track) {
+                    val q = MapMath.toScreen(sv, t.lat, t.lon, width, height)
+                    path.lineTo(q[0].toFloat(), q[1].toFloat())
+                }
+                line.color = Color.BLACK
+                line.strokeWidth = 4f * density
+                canvas.drawPath(path, line)
+                line.color = STORM
+                line.strokeWidth = 2f * density
+                canvas.drawPath(path, line)
+                dot.color = STORM
+                for (t in c.track) {
+                    val q = MapMath.toScreen(sv, t.lat, t.lon, width, height)
+                    canvas.drawCircle(q[0].toFloat(), q[1].toFloat(), 2.5f * density, dot)
+                }
+            }
+            dot.color = Color.BLACK
+            canvas.drawCircle(at[0].toFloat(), at[1].toFloat(), 6f * density, dot)
+            dot.color = STORM
+            canvas.drawCircle(at[0].toFloat(), at[1].toFloat(), 4.5f * density, dot)
+        }
+    }
+
+    /** Storm cells: the watch's magenta, apart from radar and warning colours. */
+    private const val STORM = 0xFFFF4FD8.toInt()
 
     /** The longest round distance (1, 2, 5 × 10ⁿ km) under a quarter of the visible width. */
     fun scaleKm(metresPerPixel: Double, maxPx: Double): Double {

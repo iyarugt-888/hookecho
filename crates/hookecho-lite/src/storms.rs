@@ -1,0 +1,154 @@
+//! Storm cells from the NST (Storm Tracking Information) product for the watch and the car: each
+//! SCIT cell's position, where it is heading and how fast, and its 15–60 minute forecast track,
+//! as latitude/longitude. The same table parser as the desktop (`nexrad_level3::scit`).
+//!
+//! The JNI side hands Kotlin [`encode`]'s text (one cell per line) rather than a Java object
+//! graph: it is a handful of lines every few minutes, and text keeps the binding trivial.
+
+use nexrad_level3::scit::parse_position_forecast;
+
+const KM_PER_NM: f64 = 1.852;
+const EARTH_KM: f64 = 6371.0;
+
+/// One tracked storm cell.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Storm {
+    pub id: String,
+    pub lat: f64,
+    pub lon: f64,
+    /// The bearing it moves toward (degrees, 0 = north) and its speed (knots); `None` for a
+    /// cell SCIT has only just found ("NEW").
+    pub motion: Option<(f32, f32)>,
+    /// Forecast positions: minutes ahead, latitude, longitude.
+    pub track: Vec<(u16, f64, f64)>,
+}
+
+/// The point `km` from (`lat`, `lon`) along `bearing_deg` on a sphere.
+fn destination(lat: f64, lon: f64, bearing_deg: f64, km: f64) -> (f64, f64) {
+    let (p1, l1, b, d) = (
+        lat.to_radians(),
+        lon.to_radians(),
+        bearing_deg.to_radians(),
+        km / EARTH_KM,
+    );
+    let p2 = (p1.sin() * d.cos() + p1.cos() * d.sin() * b.cos()).asin();
+    let l2 = l1 + (b.sin() * d.sin() * p1.cos()).atan2(d.cos() - p1.sin() * p2.sin());
+    (
+        p2.to_degrees(),
+        (l2.to_degrees() + 540.0).rem_euclid(360.0) - 180.0,
+    )
+}
+
+/// The NST product's storm cells, or `None` when `bytes` are not a decodable Level 3 product.
+/// Returns the product's volume time (Unix seconds) alongside, when it has one.
+pub fn storms(bytes: &[u8]) -> Option<(Option<i64>, Vec<Storm>)> {
+    let p = nexrad_level3::decode(bytes).ok()?;
+    let (lat0, lon0) = (p.lat as f64, p.lon as f64);
+    let table = parse_position_forecast(p.tabular.as_deref().unwrap_or(""));
+    let out = p
+        .cells
+        .iter()
+        .map(|c| {
+            let (x, y) = (c.x_km as f64, c.y_km as f64);
+            let (lat, lon) = destination(lat0, lon0, x.atan2(y).to_degrees(), x.hypot(y));
+            let row = table.get(&c.id);
+            Storm {
+                id: c.id.clone(),
+                lat,
+                lon,
+                motion: row.map(|r| (r.mvt_deg, r.mvt_kt)),
+                track: row
+                    .map(|r| {
+                        r.fcst
+                            .iter()
+                            .map(|&(min, az, nm)| {
+                                let (la, lo) =
+                                    destination(lat0, lon0, az as f64, nm as f64 * KM_PER_NM);
+                                (min, la, lo)
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            }
+        })
+        .collect();
+    let time = p.times.data_start_unix.or(p.times.generation_unix);
+    Some((time, out))
+}
+
+/// The cells as text: a first line `T <unix seconds or ->`, then one tab-separated line per
+/// cell: `id lat lon toward kt track`, with `-` for no motion and the track as
+/// `min:lat:lon` items joined by `;`.
+pub fn encode(time: Option<i64>, storms: &[Storm]) -> String {
+    let mut s = format!("T {}\n", time.map_or("-".into(), |t| t.to_string()));
+    for c in storms {
+        let (toward, kt) = c.motion.map_or(("-".into(), "-".into()), |(d, k)| {
+            (format!("{d:.0}"), format!("{k:.0}"))
+        });
+        let track: Vec<String> = c
+            .track
+            .iter()
+            .map(|(m, la, lo)| format!("{m}:{la:.4}:{lo:.4}"))
+            .collect();
+        s.push_str(&format!(
+            "{}\t{:.4}\t{:.4}\t{toward}\t{kt}\t{}\n",
+            c.id,
+            c.lat,
+            c.lon,
+            track.join(";")
+        ));
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn nst() -> Vec<u8> {
+        std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../nexrad-level3/tests/data/nst_tlx.l3"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_real_nst_product_places_cells_and_their_tracks() {
+        let (time, cells) = storms(&nst()).unwrap();
+        assert_eq!(cells.len(), 10);
+        assert!(time.is_some(), "the product's volume time");
+        let g9 = cells.iter().find(|c| c.id == "G9").unwrap();
+        // Packet 15 puts G9 at (84.5, 87.5) km from KTLX: 044°, 121.6 km = 65.7 nm, which the
+        // table rounds to 44°/66 nm.
+        let (la, lo) = destination(35.333, -97.278, 44.0, 66.0 * KM_PER_NM);
+        assert!(
+            (g9.lat - la).abs() < 0.02 && (g9.lon - lo).abs() < 0.02,
+            "{g9:?}"
+        );
+        assert_eq!(g9.motion, Some((51.0, 44.0)));
+        assert_eq!(g9.track.len(), 4);
+        // Heading 051° at 44 kt: each forecast point is further north-east than the last.
+        for w in g9.track.windows(2) {
+            assert!(w[1].1 > w[0].1 && w[1].2 > w[0].2, "{:?}", g9.track);
+        }
+        let m9 = cells.iter().find(|c| c.id == "M9").unwrap();
+        assert_eq!(m9.motion, None, "a new cell has no motion");
+        assert!(m9.track.is_empty());
+        assert!(storms(b"junk").is_none());
+    }
+
+    #[test]
+    fn the_text_form_carries_every_cell() {
+        let (time, cells) = storms(&nst()).unwrap();
+        let text = encode(time, &cells);
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].starts_with("T "));
+        assert_eq!(lines.len(), 11);
+        let m9 = lines.iter().find(|l| l.starts_with("M9\t")).unwrap();
+        assert!(m9.ends_with("\t-\t-\t"), "{m9}");
+        let g9 = lines.iter().find(|l| l.starts_with("G9\t")).unwrap();
+        assert_eq!(g9.split('\t').nth(3), Some("51"));
+        assert_eq!(g9.split('\t').nth(5).unwrap().split(';').count(), 4);
+    }
+}

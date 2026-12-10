@@ -9,8 +9,8 @@ same public sources as the watch.
 
 | Surface | What it shows |
 | --- | --- |
-| **Radar map** (car API 7+, `MapWithContentTemplate`) | The newest NEXRAD Level 3 scan of the nearest site (or the one chosen) over a dimmed USGS topo map, centred in the part of the screen the host leaves free: the car (blue dot) with its 15 km circle, the radar site, a scale bar and the scan time. Drag to pan, pinch or the ± buttons to zoom, ◎ to recentre and follow the car again. The host's pan button is there too |
-| **Readings pane** | "41 dBZ within 15 km" (or kt for velocity), "KATX Seattle · Reflectivity · 3 min old" (with "radar may be down" past 15 min), and the number of NWS alerts with the most severe first. **Alerts** (red when a Severe or Extreme alert is active) and **Velocity/Reflectivity** |
+| **Radar map** (car API 7+, `MapWithContentTemplate`) | The newest NEXRAD Level 3 scan of the nearest site (or the one chosen) over a dimmed USGS topo map, centred in the part of the screen the host leaves free: the car (blue dot) with its 15 km circle, the radar's tracked storm cells (magenta) with their dashed forecast tracks, the radar site, a scale bar and the scan time. Drag to pan, pinch or the ± buttons to zoom, ◎ to recentre and follow the car again. The host's pan button is there too |
+| **Readings pane** | "41 dBZ within 15 km" (or kt for velocity), "KATX Seattle · Reflectivity · 3 min old" (with "radar may be down" past 15 min), the number of NWS alerts with the most severe first, and, when a storm cell's forecast track passes within 10 km of the car, "Storm T3 reaches you in about 30 min, moving NE 38 kt". **Alerts** (red when a Severe or Extreme alert is active) and the next product (**Velocity**, **Correlation**, **Reflectivity**) |
 | **Alerts** | Active NWS alerts for the car's position from api.weather.gov, Extreme → Minor, warnings before watches and advisories, sooner-ending first; each opens what, where, how long and what to do |
 | **Radar site** | Nearest (follows the car) or one of the five closest sites |
 | **Older hosts** (car API < 7) | The same pane without the map |

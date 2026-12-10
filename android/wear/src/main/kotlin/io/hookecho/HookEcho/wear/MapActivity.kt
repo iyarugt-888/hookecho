@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -257,6 +258,9 @@ private fun WatchApp(
     }
 }
 
+/** Storm cells and their tracks: magenta, apart from every radar and warning colour. */
+private val STORM = Color(0xFFFF4FD8)
+
 /** Radar rasters are drawn at half the screen's resolution: a quarter of the work, still sharp. */
 private const val RASTER_SCALE = 2
 
@@ -283,6 +287,7 @@ private fun MapScreen(
     var tilesVersion by remember { mutableIntStateOf(0) }
     var reading by remember { mutableStateOf<Pair<Offset, String>?>(null) }
     var status by remember { mutableStateOf("Loading ${site.id}…") }
+    var storms by remember(site.id) { mutableStateOf<StormCells?>(null) }
     val tiles = remember { BasemapTiles { tilesVersion++ } }
     DisposableEffect(Unit) { onDispose { tiles.close() } }
     val focus = remember { FocusRequester() }
@@ -309,6 +314,18 @@ private fun MapScreen(
             }
             radar.problem?.let { status = it }
             delay(if (held) 120_000 else 15_000)
+        }
+    }
+    // The radar's storm cells (NST, a few kB), every volume or so while the map is open.
+    LaunchedEffect(site.id, settings.storms) {
+        if (!settings.storms) {
+            storms = null
+            return@LaunchedEffect
+        }
+        while (true) {
+            val got = withContext(Dispatchers.IO) { StormCells.fetch(site.id) }
+            if (got != null) storms = got
+            delay(if (got == null) 60_000 else 180_000)
         }
     }
     // Re-rasterise once the view has been still for a moment; until then the last loop is drawn
@@ -361,7 +378,7 @@ private fun MapScreen(
                     onPan(drag.x.toDouble(), drag.y.toDouble())
                 }
             }
-            .pointerInput(loop, frame, view, settings.product, settings.speedUnit, here) {
+            .pointerInput(loop, frame, view, settings.product, settings.speedUnit, here, storms) {
                 detectTapGestures(
                     onDoubleTap = { onZoom(1.0) },
                     onLongPress = { p ->
@@ -370,8 +387,21 @@ private fun MapScreen(
                         reading = p to "Your location set here\n${formatPoint(ll[0], ll[1])}"
                     },
                     onTap = { p ->
-                        val l = loop ?: return@detectTapGestures
                         val ll = MapMath.fromScreen(view, p.x.toDouble(), p.y.toDouble(), size.width, size.height)
+                        // A storm cell under the finger (within 14 dp) answers before the gate does.
+                        val sc = storms
+                        val hit = sc?.cells?.minByOrNull {
+                            val q = MapMath.toScreen(view, it.lat, it.lon, size.width, size.height)
+                            Math.hypot(q[0] - p.x, q[1] - p.y)
+                        }?.takeIf {
+                            val q = MapMath.toScreen(view, it.lat, it.lon, size.width, size.height)
+                            Math.hypot(q[0] - p.x, q[1] - p.y) <= 14.dp.toPx()
+                        }
+                        if (sc != null && hit != null) {
+                            reading = p to stormText(hit, sc, here, settings.speedUnit)
+                            return@detectTapGestures
+                        }
+                        val l = loop ?: return@detectTapGestures
                         val at = MapMath.toScreen(l.view, ll[0], ll[1], size.width, size.height)
                         val raw = radar.reading(
                             frame,
@@ -387,6 +417,7 @@ private fun MapScreen(
             settings, site, here, view, loop, frame, { s, z, x, y -> tiles.get(s, z, x, y) }, tilesVersion,
             reading, status, onSettings, onToggleLoop,
             alerts = alerts, onAlerts = onAlerts, cachedTile = { s, z, x, y -> tiles.cached(s, z, x, y) },
+            storms = storms,
         )
     }
 }
@@ -417,6 +448,8 @@ fun MapFace(
     onAlerts: () -> Unit = {},
     /** A tile already held, without fetching it: the coarser stand-in while a new zoom loads. */
     cachedTile: (Basemap, Int, Int, Int) -> Bitmap? = { _, _, _, _ -> null },
+    /** The radar's tracked storm cells, drawn when [WatchSettings.storms] is on. */
+    storms: StormCells? = null,
 ) {
     Box(Modifier.fillMaxSize()) {
             Canvas(Modifier.fillMaxSize()) {
@@ -482,6 +515,29 @@ fun MapFace(
                             drawPath(path, Color.Black, style = Stroke(3.5.dp.toPx()))
                             drawPath(path, color, style = Stroke(2.dp.toPx()))
                         }
+                    }
+                }
+                // Storm cells: a dashed forecast track with a tick every 15 minutes, then the cell.
+                if (settings.storms) storms?.let { sc ->
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 3.dp.toPx()))
+                    for (c in sc.cells) {
+                        val at = MapMath.toScreen(view, c.lat, c.lon, w, h)
+                        val o = Offset(at[0].toFloat(), at[1].toFloat())
+                        if (c.track.isNotEmpty()) {
+                            val path = Path().apply { moveTo(o.x, o.y) }
+                            for (t in c.track) {
+                                val q = MapMath.toScreen(view, t.lat, t.lon, w, h)
+                                path.lineTo(q[0].toFloat(), q[1].toFloat())
+                            }
+                            drawPath(path, Color.Black, style = Stroke(3.dp.toPx(), pathEffect = dash))
+                            drawPath(path, STORM, style = Stroke(1.5.dp.toPx(), pathEffect = dash))
+                            for (t in c.track) {
+                                val q = MapMath.toScreen(view, t.lat, t.lon, w, h)
+                                drawCircle(STORM, 2.dp.toPx(), Offset(q[0].toFloat(), q[1].toFloat()))
+                            }
+                        }
+                        drawCircle(Color.Black, 5.dp.toPx(), o)
+                        drawCircle(STORM, 3.5.dp.toPx(), o)
                     }
                 }
                 val s = MapMath.toScreen(view, site.lat, site.lon, w, h)

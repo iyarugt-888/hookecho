@@ -80,6 +80,7 @@ class CarMapSurface(
                 canvas, c.width, c.height, visible, m.view, frame, m.site, m.position, m.scan, m.product,
                 { z, x, y -> tiles.get(Basemap.Topo, z, x, y) },
                 density = c.dpi / 160f,
+                storms = m.storms,
             )
         } finally {
             surface.unlockCanvasAndPost(canvas)

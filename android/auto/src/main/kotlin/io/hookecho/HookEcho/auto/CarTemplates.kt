@@ -38,7 +38,8 @@ interface CarActions {
 
 /**
  * The car's templates, built from a [CarModel] alone so a test can check them without a car.
- * Pane rows are capped by the host (four while driving); the radar pane uses three.
+ * Pane rows are capped by the host (four while driving); the radar pane uses at most three (a
+ * storm row needs a position, so it never comes with the location-off row).
  */
 object CarTemplates {
     /** The readings pane: strongest echo nearby, site and age, and alerts. */
@@ -53,6 +54,7 @@ object CarTemplates {
                     .apply { model.alerts?.firstOrNull()?.let { addText(it.area.take(120)) } }
                     .build(),
             )
+            model.stormText()?.let { pane.addRow(Row.Builder().setTitle(it).build()) }
             if (model.position == null) {
                 pane.addRow(Row.Builder().setTitle("Location is off").addText("Showing the radar site, not the car").build())
             }

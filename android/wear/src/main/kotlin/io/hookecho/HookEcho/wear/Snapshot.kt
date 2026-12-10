@@ -37,12 +37,15 @@ object Snapshot {
         val homeLon: Double,
         /** The most serious NWS alert in force at the home point ("Tornado Warning"), if any. */
         val alert: String? = null,
+        /** A storm cell whose forecast track reaches home ("Storm G9 in 30 min"), if any. */
+        val storm: String? = null,
     ) {
         fun toJson(): String = JSONObject()
             .put("site", site).put("product", product.name).put("scan", scan.toString())
             .put("strongest", strongest?.toDouble() ?: JSONObject.NULL)
             .put("homeLat", homeLat).put("homeLon", homeLon)
             .put("alert", alert ?: JSONObject.NULL)
+            .put("storm", storm ?: JSONObject.NULL)
             .toString()
 
         companion object {
@@ -56,6 +59,7 @@ object Snapshot {
                     o.getDouble("homeLat"),
                     o.getDouble("homeLon"),
                     if (o.isNull("alert")) null else o.optString("alert").ifEmpty { null },
+                    if (o.isNull("storm")) null else o.optString("storm").ifEmpty { null },
                 )
             }.getOrNull()
         }
@@ -84,6 +88,7 @@ object Snapshot {
             // The alert at the home point (zone-based ones included); offline just means none shown.
             val alert = NwsAlerts.fetch(NwsAlerts.pointUrl(home[0], home[1]))
                 ?.let { NwsAlerts.rank(it).firstOrNull()?.event }
+            val storm = if (settings.storms) StormCells.fetch(site.id)?.heading(home[0], home[1])?.let(::approachText) else null
             val out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
             canvas.drawColor(android.graphics.Color.BLACK)
@@ -106,7 +111,7 @@ object Snapshot {
             tmp.outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
             tmp.renameTo(File(context.filesDir, PNG))
             File(context.filesDir, META).writeText(
-                Meta(site.id, product, scan, strongest, home[0], home[1], alert).toJson(),
+                Meta(site.id, product, scan, strongest, home[0], home[1], alert, storm).toJson(),
             )
             return true
         }
@@ -138,3 +143,7 @@ fun strongestText(meta: Snapshot.Meta, unit: SpeedUnit): String {
 }
 
 fun strongestUnit(meta: Snapshot.Meta, unit: SpeedUnit): String = if (meta.product != Product.Velocity) "dBZ" else unit.label
+
+/** "Storm G9 here now" / "Storm G9 in 30 min": the tile's line for a cell heading home. */
+fun approachText(a: StormCells.Approach): String =
+    if (a.minutes == 0) "Storm ${a.cell.id} here now" else "Storm ${a.cell.id} in ${a.minutes} min"

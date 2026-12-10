@@ -196,4 +196,47 @@ class WearLogicTest {
         assertEquals(Product.Correlation, Product.saved("Correlation", legacyVelocity = true))
         assertTrue(Level3.listUrls("KTLX", Product.Correlation, Instant.parse("2026-12-09T17:10:00Z"))[0].contains("TLX_N0C_"))
     }
+
+    @Test
+    fun stormCellsFromARealNstProductParseAndFindTheOneHeadingHere() {
+        // The Rust core's text for KTLX NST 2020-03-31 00:02:54Z
+        // (`cargo run -p hookecho-lite --example storm_text`).
+        val text = javaClass.getResource("/nst_tlx_storms.txt")!!.readText()
+        val sc = StormCells.parse(text)
+        assertEquals(Instant.parse("2020-03-31T00:02:54Z"), sc.time)
+        assertEquals(10, sc.cells.size)
+        val g9 = sc.cells.first { it.id == "G9" }
+        assertEquals(51f, g9.towardDeg)
+        assertEquals(44f, g9.speedKt)
+        assertEquals(listOf(15, 30, 45, 60), g9.track.map { it.minutes })
+        val m9 = sc.cells.first { it.id == "M9" }
+        assertNull(m9.towardDeg)
+        assertTrue(m9.track.isEmpty())
+        // A point on T3's 30-minute forecast position: T3 gets there in about 30 minutes.
+        val t3at30 = sc.cells.first { it.id == "T3" }.track[1]
+        val near = sc.heading(t3at30.lat, t3at30.lon)!!
+        assertEquals("T3", near.cell.id)
+        assertEquals(30, near.minutes)
+        assertEquals("Storm T3 in 30 min", approachText(near))
+        val here = doubleArrayOf(t3at30.lat, t3at30.lon)
+        assertEquals(
+            "Storm T3 · moving NE 38 kt\nNear you in about 30 min",
+            stormText(near.cell, sc, here, SpeedUnit.Knots),
+        )
+        assertEquals("Storm G9 · moving NE 23 m/s", stormText(g9, sc, here, SpeedUnit.MetresPerSecond))
+        assertEquals("Storm M9 · new, no motion yet", stormText(m9, sc, null, SpeedUnit.Knots))
+        // A new cell never "heads" anywhere, and nowhere near the cells there is nothing.
+        assertNull(sc.heading(m9.lat, m9.lon, km = 0.5))
+        assertNull(sc.heading(47.6, -122.3))
+        assertEquals("N", compassName(359f))
+        assertEquals("SW", compassName(-135f))
+    }
+
+    @Test
+    fun theSnapshotCarriesAStormHeadingHome() {
+        val m = Snapshot.Meta("KTLX", Product.Reflectivity, Instant.parse("2026-12-10T18:00:00Z"), 31f, 35.3, -97.2, null, "Storm T3 in 30 min")
+        assertEquals(m, Snapshot.Meta.parse(m.toJson()))
+        val old = """{"site":"KATX","product":"Reflectivity","scan":"2026-12-10T18:00:00Z","strongest":null,"homeLat":47.61,"homeLon":-122.33,"alert":null}"""
+        assertNull(Snapshot.Meta.parse(old)!!.storm)
+    }
 }

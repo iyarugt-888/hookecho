@@ -37,6 +37,8 @@ data class WatchSettings(
     val homeLon: Double = Double.NaN,
     /** Draw NWS warning polygons on the map. */
     val warnings: Boolean = true,
+    /** Draw the radar's tracked storm cells and their forecast tracks (NST). */
+    val storms: Boolean = true,
     /** The last map view, restored on open. */
     val lat: Double = Double.NaN,
     val lon: Double = Double.NaN,
@@ -85,6 +87,7 @@ data class WatchSettings(
                 homeLat = p.getFloat("homeLat", Float.NaN).toDouble(),
                 homeLon = p.getFloat("homeLon", Float.NaN).toDouble(),
                 warnings = p.getBoolean("warnings", d.warnings),
+                storms = p.getBoolean("storms", d.storms),
                 lat = p.getFloat("lat", Float.NaN).toDouble(),
                 lon = p.getFloat("lon", Float.NaN).toDouble(),
                 zoom = p.getFloat("zoom", d.zoom.toFloat()).toDouble()
@@ -107,6 +110,7 @@ data class WatchSettings(
                 .putFloat("homeLat", s.homeLat.toFloat())
                 .putFloat("homeLon", s.homeLon.toFloat())
                 .putBoolean("warnings", s.warnings)
+                .putBoolean("storms", s.storms)
                 .putFloat("lat", s.lat.toFloat())
                 .putFloat("lon", s.lon.toFloat())
                 .putFloat("zoom", s.zoom.toFloat())
@@ -135,4 +139,28 @@ fun formatReading(raw: Float, product: Product, unit: SpeedUnit): String = when 
         val dir = if (raw < 0) "inbound" else if (raw > 0) "outbound" else ""
         "%.0f %s %s".format(v, unit.label, dir).trim()
     }
+}
+
+/** A speed given in knots, in the watch's unit: "44 kt", "23 m/s", "51 mph". */
+fun formatKnots(kt: Float, unit: SpeedUnit): String = when (unit) {
+    SpeedUnit.Knots -> "%.0f kt".format(kt)
+    SpeedUnit.MetresPerSecond -> "%.0f m/s".format(kt / 1.943844f)
+    SpeedUnit.MilesPerHour -> "%.0f mph".format(kt * 1.150779f)
+}
+
+/**
+ * What a tap on a storm cell says: "Storm G9 · moving NE 44 kt", then, when its forecast track
+ * passes [here], "Near you in about 30 min" (or "At your location" when it already is).
+ */
+fun stormText(cell: StormCell, cells: StormCells, here: DoubleArray?, unit: SpeedUnit): String {
+    val toward = cell.towardDeg
+    val kt = cell.speedKt
+    val motion = if (toward != null && kt != null) "moving ${compassName(toward)} ${formatKnots(kt, unit)}" else "new, no motion yet"
+    val near = here?.let { cells.heading(it[0], it[1]) }?.takeIf { it.cell.id == cell.id }
+    val tail = when {
+        near == null -> ""
+        near.minutes == 0 -> "\nAt your location"
+        else -> "\nNear you in about ${near.minutes} min"
+    }
+    return "Storm ${cell.id} · $motion$tail"
 }

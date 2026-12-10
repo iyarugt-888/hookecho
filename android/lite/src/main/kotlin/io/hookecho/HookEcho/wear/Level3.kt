@@ -43,9 +43,13 @@ object Level3 {
      * The listing URLs for the last [hours] of a site's product, newest day first: today's
      * prefix starting [hours] back, then yesterday's for a site just past midnight UTC.
      */
-    fun listUrls(site: String, product: Product, now: Instant, hours: Long = 2): List<String> {
+    fun listUrls(site: String, product: Product, now: Instant, hours: Long = 2): List<String> =
+        listUrls(site, product.code, now, hours)
+
+    /** As above for any product code in the bucket ("NST" for storm tracks). */
+    fun listUrls(site: String, code: String, now: Instant, hours: Long = 2): List<String> {
         val s = bucketSite(site)
-        val p = product.code
+        val p = code
         val after = now.minusSeconds(hours * 3600)
         return listOf(now, now.minusSeconds(86400)).map { d ->
             val start = if (day.format(d) == day.format(after)) "${s}_${p}_${hour.format(after)}" else ""
@@ -59,9 +63,12 @@ object Level3 {
         Regex("<Key>([^<]+)</Key>").findAll(xml).map { it.groupValues[1] }.toList()
 
     /** The newest [frames] keys for a site and product, oldest first; empty when offline. */
-    fun latestKeys(site: String, product: Product, frames: Int, now: Instant = Instant.now()): List<String> {
+    fun latestKeys(site: String, product: Product, frames: Int, now: Instant = Instant.now()): List<String> =
+        latestKeys(site, product.code, frames, now)
+
+    fun latestKeys(site: String, code: String, frames: Int, now: Instant = Instant.now()): List<String> {
         val keys = sortedSetOf<String>()
-        for (url in listUrls(site, product, now)) {
+        for (url in listUrls(site, code, now)) {
             val xml = runCatching { String(get(url), Charsets.UTF_8) }.getOrNull() ?: continue
             keys += parseKeys(xml).filter { timeOf(it) != null }
             if (keys.size >= frames) break
