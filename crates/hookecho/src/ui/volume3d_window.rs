@@ -54,6 +54,8 @@ pub struct Volume3dState {
     pub fuse: bool,
     /// What the window says about it: working, which radars went in, or why none did.
     pub fuse_status: Option<String>,
+    /// Where the orbit view was last laid out, so a scripted drag can aim at it.
+    pub view_rect: Option<egui::Rect>,
 }
 
 /// The three quality rungs, coarsest first. 256 is what the window shipped with.
@@ -84,6 +86,7 @@ impl Default for Volume3dState {
             retry: false,
             fuse: false,
             fuse_status: None,
+            view_rect: None,
         }
     }
 }
@@ -802,6 +805,7 @@ pub fn body(
             view.y.min(ui.available_height()).max(160.0),
         );
         let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::drag());
+        st.view_rect = Some(rect);
         if !st.current || previous_selection != st.selected_elevs {
             ui.painter()
                 .rect_filled(rect, 0.0, ui.visuals().extreme_bg_color);

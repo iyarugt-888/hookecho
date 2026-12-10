@@ -757,10 +757,15 @@ mod acceptance {
         let mut frame = eframe::Frame::_new_kittest();
         let size = (1500, 900);
         let mut drop_now = false;
+        // Raw pointer events for the next capture's passes (a scripted drag), consumed by it.
+        let pending: std::cell::RefCell<Vec<Vec<egui::Event>>> = Default::default();
         let mut shoot = |label: &str, app: &mut HookEchoApp, drop: bool| {
             let path = out.join(format!("open-volume{label}.png"));
             let mut first = drop;
-            crate::headless::ui::save_with_state(&state, &path, size, 4, |ui| {
+            let mut queue = std::mem::take(&mut *pending.borrow_mut());
+            let passes = queue.len().max(4);
+            let input = |pass: usize| queue.get_mut(pass).map(std::mem::take).unwrap_or_default();
+            crate::headless::ui::save_with_input(&state, &path, size, passes, input, |ui| {
                 if std::mem::take(&mut first) {
                     ui.ctx().input_mut(|i| {
                         i.raw.dropped_files = drops
@@ -960,6 +965,49 @@ mod acceptance {
             assert!(t0.elapsed().as_secs() < 90, "pause never lined up: {now:?}");
             shoot("-linked-paused", &mut app, false);
         }
+        // The 3D view of a file volume is interactive: a real pointer drag across it orbits
+        // the camera, and it still shows the file's scan.
+        shoot("-3d-file", &mut app, false);
+        let view = app.vol3d.view_rect.expect("the 3D view was laid out");
+        let (az0, el0) = (app.vol3d.az, app.vol3d.el);
+        let c = view.center();
+        let press = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let (p1, p2) = (c + egui::vec2(60.0, 20.0), c + egui::vec2(120.0, 40.0));
+        *pending.borrow_mut() = vec![
+            vec![],
+            vec![],
+            vec![egui::Event::PointerMoved(c), press(c, true)],
+            vec![egui::Event::PointerMoved(p1)],
+            vec![egui::Event::PointerMoved(p2)],
+            vec![press(p2, false)],
+        ];
+        shoot("-3d-orbit", &mut app, false);
+        assert!(
+            (app.vol3d.az - az0).abs() > 10.0 && (app.vol3d.el - el0).abs() > 5.0,
+            "drag did not orbit: az {az0} → {}, el {el0} → {}",
+            app.vol3d.az,
+            app.vol3d.el
+        );
+        assert_eq!(
+            app.vol3d.frame.as_ref().map(|(l, _)| l.volume.clone()),
+            app.views[1].volume.as_ref().map(|v| v.name.clone()),
+            "the orbited 3D still shows the pane's file scan"
+        );
+        // Each capture is a fresh egui context whose windows fade in: give this one long
+        // enough to settle, for a clear picture of the orbited view.
+        *pending.borrow_mut() = vec![vec![]; 20];
+        shoot("-3d-orbited", &mut app, false);
+        eprintln!(
+            "3D orbit on {:?}: az {az0:.1} → {:.1}, el {el0:.1} → {:.1}",
+            app.views[1].volume.as_ref().map(|v| v.name.clone()),
+            app.vol3d.az,
+            app.vol3d.el
+        );
         assert!(
             !app.views[1].timeline.following,
             "replay never jumps to live"

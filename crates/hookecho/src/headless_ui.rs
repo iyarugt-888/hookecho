@@ -30,9 +30,34 @@ impl Snapshot {
             path,
             (width, height),
             3,
+            |_| Vec::new(),
             draw,
         )
     }
+}
+
+/// [`save_with_state`] with input: `input(pass)` gives the raw events of each pass (pointer
+/// moves, presses), all in one egui context so a press, moves and a release make a real drag.
+pub(crate) fn save_with_input(
+    state: &eframe::egui_wgpu::RenderState,
+    path: &std::path::Path,
+    size: (u32, u32),
+    frames: usize,
+    input: impl FnMut(usize) -> Vec<egui::Event>,
+    draw: impl FnMut(&mut egui::Ui),
+) -> anyhow::Result<()> {
+    let mut renderer = state.renderer.write();
+    capture(
+        &state.device,
+        &state.queue,
+        &mut renderer,
+        state.target_format,
+        path,
+        size,
+        frames,
+        input,
+        draw,
+    )
 }
 
 /// [`Snapshot::save`] through an app's own render state, so the app's GPU paint callbacks (the
@@ -54,6 +79,7 @@ pub(crate) fn save_with_state(
         path,
         size,
         frames,
+        |_| Vec::new(),
         draw,
     )
 }
@@ -67,6 +93,7 @@ fn capture(
     path: &std::path::Path,
     (width, height): (u32, u32),
     frames: usize,
+    mut input: impl FnMut(usize) -> Vec<egui::Event>,
     mut draw: impl FnMut(&mut egui::Ui),
 ) -> anyhow::Result<()> {
     use eframe::egui_wgpu::ScreenDescriptor;
@@ -88,6 +115,7 @@ fn capture(
                     egui::vec2(width as f32, height as f32),
                 )),
                 time: Some(frame as f64 / 60.0),
+                events: input(frame),
                 ..Default::default()
             },
             |ui| draw(ui),

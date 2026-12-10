@@ -77,6 +77,21 @@ to 768 MB per session; beyond that a file is refused with that reason. One file 
 - ODIM root and first-dataset `what`/`where`/`how` attributes (task, software, dual-PRF settings
   where present) and Level II volume header and VCP are shown as written.
 
+## 3D view of a file volume, orbited by hand
+
+In the acceptance demo, after the linked replay, the 3D window is showing the opened file's
+scan (`KTLX20130520_195944_F1`, from `KTLX20130520_195941_V06.gz`). A real pointer drag is then
+sent through egui's raw input (press at the orbit view's centre, two moves, release), the same
+path a mouse takes. The camera orbits (azimuth 30.0° → −18.0°, elevation 25.0° → 37.0°), and the
+window still names the pane's file scan. Platform: Linux container, Mesa llvmpipe.
+
+![3D of the file volume after the drag](3d-orbit.jpg)
+
+Seen in this capture and not caused by it: a thin blue ring and line centred on the live KTLX
+pane run past that pane's edges, over the toolbar and the timeline. They are already in the
+linked-replay image (`docs/certification/workstation/linked-replay.jpg`) and in the capture
+before any file is opened. Their source is not found yet.
+
 ## Real-time chunks
 
 NEXRAD real-time chunk files, as the Unidata chunks bucket names them
@@ -99,4 +114,4 @@ the volume is one failure with that reason, not one per chunk.
 
 Windows desktop walkthrough (native picker and OS drag-and-drop), browser/WASM runtime (multi-file
 picker builds; `cargo check --target wasm32-unknown-unknown` passes), Android (single-file SAF pick;
-compile in CI only), 3D view of a file volume in an interactive window, and timing on real hardware.
+compile in CI only), and timing on real hardware.

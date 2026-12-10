@@ -24,7 +24,8 @@ index's [README](README.md) and with every commit after it on `feat/wsv3-redesig
 | e13471b5 | JTWC warnings in the tropical tools; MRMS precipitation type on all five domains; Nadocast audit | Item 4 below |
 | 2131a78f | Running-app failover, recovery, archive hold and receipt→GPU record | Item 5 below |
 | 20281a5e | Native RHI data and view type | Item 2 below |
-| this change | Level II real-time chunk files join into volumes on import | Item 2 below |
+| 334b1007 | Level II real-time chunk files join into volumes on import | Item 2 below |
+| this change | 3D view of a file volume orbited by a real drag | Item 1 below |
 
 Each item is classed by what it still needs: **implementation** (code does not exist),
 **integration** (pieces exist but are not joined into the workflow), or **runtime proof** (the
@@ -39,7 +40,7 @@ desktop*, *browser/WASM*, *Android device*.
 | Level II / ODIM_H5 decoders | existed (`level2`, `odim`, live feeds only) | `wxdata::radar_file`: content sniffing, decode, source record | — |
 | Picker, folder, drag-and-drop | absent | multi-file picker and folder (desktop), multi-file picker (browser), single file (Android SAF), window drop | runtime proof: Windows, browser, Android |
 | Offline multi-file play in observation order, per-file errors | absent | file radar `<code>-F` per radar; frames ordered by the file's own time; failures, duplicates and cancelled files listed with reasons | runtime proof off Linux |
-| Reuse of timeline, inspector, section, 3D, export | — | integration done: frames are archive-shaped names decoded from the files (`volume::fetch` → `open_volume::load`) | 3D view of a file volume in an interactive window |
+| Reuse of timeline, inspector, section, 3D, export | — | integration done: frames are archive-shaped names decoded from the files (`volume::fetch` → `open_volume::load`). **Runtime (Linux):** the 3D window shows the file scan, and a real pointer drag orbits it; [evidence](../docs/certification/open-volume/README.md#3d-view-of-a-file-volume-orbited-by-hand) | runtime proof off Linux |
 | Geometry, times, units, missing values, processing history | — | source record per file; ODIM `undetect`/`nodata` counts kept though drawn alike; conversion notes; provenance in exports | a distinct `nodata` gate state in the model (implementation, if an analysis needs it drawn) |
 | Corrupt files, cancellation, bounded memory | — | tests; 13-volume import peaks with one decode (150 vs 141 MB) | browser memory on a real tab |
 | Acceptance demo | — | **passed** on the Linux container, [evidence](../docs/certification/open-volume/README.md). Browser/WASM, headless Chromium on a software GPU: dropping two Level II files opens both in archive order with the source record shown, scrubbing reads the same gate on both scans (28.2 then 23.7 dBZ), the section window opens on the file radar, and the CF/Radial export names its source files; [evidence](../docs/certification/web-wasm-2026-12-09/README.md) | Windows walkthrough; browser: a section gate value through the storm, then a real-GPU run with tab memory; Android device run |
