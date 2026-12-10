@@ -152,8 +152,13 @@ fun settingsRows(
 ): List<Row> = listOf(
     { ListHeader { Text("Radar settings") } },
     {
-        ValueChip("Product", "${settings.product.label} (${settings.product.code})") {
+        ValueChip("Product", "${settings.product.label} (${settings.code})") {
             onChange(settings.copy(product = settings.product.next()))
+        }
+    },
+    {
+        ValueChip("Tilt", "${tiltLabel(settings.shownTilt)} of ${settings.product.tilts}") {
+            onChange(settings.copy(tilt = (settings.shownTilt + 1) % settings.product.tilts))
         }
     },
     {
@@ -219,6 +224,13 @@ fun settingsRows(
     },
     { Toggle("Warning polygons", settings.warnings) { onChange(settings.copy(warnings = it)) } },
     { Toggle("Storm tracks", settings.storms) { onChange(settings.copy(storms = it)) } },
+    { Toggle("Range rings", settings.rings) { onChange(settings.copy(rings = it)) } },
+    { Toggle("Colour legend", settings.legend) { onChange(settings.copy(legend = it)) } },
+    {
+        Toggle("Warning alerts on watch", settings.notifyWarnings) {
+            onChange(settings.copy(notifyWarnings = it))
+        }
+    },
     {
         ValueChip("NWS alerts", if (alertCount == 0) "none in force" else "$alertCount in force", onAlerts)
     },

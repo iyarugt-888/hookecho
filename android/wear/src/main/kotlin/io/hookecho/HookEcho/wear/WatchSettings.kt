@@ -20,6 +20,8 @@ data class WatchSettings(
     /** A NEXRAD id, or "" to follow the nearest site to the watch's own position. */
     val site: String = "",
     val product: Product = Product.Reflectivity,
+    /** Which tilt of [product]: 0 the lowest (clamped to the tilts it has, see [Product.codeAt]). */
+    val tilt: Int = 0,
     val loop: Boolean = true,
     val frames: Int = 6,
     /** Milliseconds a loop frame stays up (the last one is held three times as long). */
@@ -39,6 +41,12 @@ data class WatchSettings(
     val warnings: Boolean = true,
     /** Draw the radar's tracked storm cells and their forecast tracks (NST). */
     val storms: Boolean = true,
+    /** Draw range rings every 50 km around the radar. */
+    val rings: Boolean = false,
+    /** Show the colour legend along the bottom of the map. */
+    val legend: Boolean = true,
+    /** Buzz with a notification when a new warning covers "me" (checked at each refresh). */
+    val notifyWarnings: Boolean = true,
     /** The last map view, restored on open. */
     val lat: Double = Double.NaN,
     val lon: Double = Double.NaN,
@@ -46,6 +54,12 @@ data class WatchSettings(
 ) {
     /** Whether a position (by hand or the watch's own) may stand for "me". */
     val useLocation: Boolean get() = locationMode != LocationMode.Off
+
+    /** The tilt actually shown: [tilt] clamped to what [product] has. */
+    val shownTilt: Int get() = tilt.coerceIn(0, product.tilts - 1)
+
+    /** The bucket code shown: "N0B", "N2C"… */
+    val code: String get() = product.codeAt(tilt)
 
     /**
      * Where "me" is: the watch's [fix] when Automatic, the point set by hand when Manual (or
@@ -72,6 +86,7 @@ data class WatchSettings(
                 site = p.getString("site", d.site) ?: d.site,
                 // Before the product choice there was one switch: on meant velocity.
                 product = Product.saved(p.getString("product", null), p.getBoolean("velocity", false)),
+                tilt = p.getInt("tilt", d.tilt).coerceIn(0, 3),
                 loop = p.getBoolean("loop", d.loop),
                 frames = p.getInt("frames", d.frames).coerceIn(1, 10),
                 frameMs = p.getInt("frameMs", d.frameMs).coerceIn(100, 2000),
@@ -88,6 +103,9 @@ data class WatchSettings(
                 homeLon = p.getFloat("homeLon", Float.NaN).toDouble(),
                 warnings = p.getBoolean("warnings", d.warnings),
                 storms = p.getBoolean("storms", d.storms),
+                rings = p.getBoolean("rings", d.rings),
+                legend = p.getBoolean("legend", d.legend),
+                notifyWarnings = p.getBoolean("notifyWarnings", d.notifyWarnings),
                 lat = p.getFloat("lat", Float.NaN).toDouble(),
                 lon = p.getFloat("lon", Float.NaN).toDouble(),
                 zoom = p.getFloat("zoom", d.zoom.toFloat()).toDouble()
@@ -99,6 +117,7 @@ data class WatchSettings(
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString("site", s.site)
                 .putString("product", s.product.name)
+                .putInt("tilt", s.tilt)
                 .putBoolean("loop", s.loop)
                 .putInt("frames", s.frames)
                 .putInt("frameMs", s.frameMs)
@@ -111,6 +130,9 @@ data class WatchSettings(
                 .putFloat("homeLon", s.homeLon.toFloat())
                 .putBoolean("warnings", s.warnings)
                 .putBoolean("storms", s.storms)
+                .putBoolean("rings", s.rings)
+                .putBoolean("legend", s.legend)
+                .putBoolean("notifyWarnings", s.notifyWarnings)
                 .putFloat("lat", s.lat.toFloat())
                 .putFloat("lon", s.lon.toFloat())
                 .putFloat("zoom", s.zoom.toFloat())
@@ -130,6 +152,7 @@ fun formatReading(raw: Float, product: Product, unit: SpeedUnit): String = when 
     raw == Float.POSITIVE_INFINITY -> "Range folded"
     product == Product.Reflectivity -> "%.1f dBZ".format(raw)
     product == Product.Correlation -> "CC %.2f".format(raw)
+    product == Product.Hydrometeor -> Hydrometeor.name(raw.toInt()) ?: "Unclassified"
     else -> {
         val v = when (unit) {
             SpeedUnit.Knots -> raw * 1.943844f

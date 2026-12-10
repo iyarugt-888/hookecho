@@ -71,6 +71,50 @@ impl Table {
     }
 }
 
+impl Table {
+    /// `n` colours evenly across `lo..=hi`, for a legend bar; a value below the table's floor
+    /// comes back transparent (alpha 0).
+    pub fn legend(&self, lo: f32, hi: f32, n: usize) -> Vec<[u8; 4]> {
+        (0..n)
+            .map(|i| {
+                let v = lo + (hi - lo) * i as f32 / (n.max(2) - 1) as f32;
+                self.sample(v)
+                    .map_or([0, 0, 0, 0], |c| [c[0], c[1], c[2], 255])
+            })
+            .collect()
+    }
+}
+
+/// The hydrometeor classes of the Level 3 HC product (165, N0H), in the order a legend lists
+/// them: the data level is the class code itself. Short names follow the ROC's abbreviations;
+/// the colours are this app's, chosen to keep rain greens, snow blues and hail reds apart.
+pub const HC_CLASSES: [(u8, &str, [u8; 3]); 13] = [
+    (10, "BI", [156, 156, 156]),
+    (20, "GC", [118, 118, 118]),
+    (30, "IC", [255, 176, 176]),
+    (40, "DS", [143, 208, 255]),
+    (50, "WS", [45, 108, 255]),
+    (60, "RA", [108, 242, 108]),
+    (70, "HR", [16, 140, 16]),
+    (80, "BD", [255, 255, 0]),
+    (90, "GR", [230, 153, 0]),
+    (100, "HA", [255, 0, 0]),
+    (110, "LH", [176, 0, 0]),
+    (120, "GH", [255, 0, 255]),
+    (140, "UK", [110, 76, 160]),
+];
+
+/// The HC LUT by data level: each class its colour, everything else (no echo, range folded,
+/// undefined codes) transparent.
+pub fn hydrometeor_lut() -> [u8; 1024] {
+    let mut lut = [0u8; 1024];
+    for (code, _, c) in HC_CLASSES {
+        let b = code as usize * 4;
+        lut[b..b + 4].copy_from_slice(&[c[0], c[1], c[2], 217]);
+    }
+    lut
+}
+
 fn lerp(a: u8, b: u8, t: f32) -> u8 {
     (a as f32 + (b as f32 - a as f32) * t)
         .round()

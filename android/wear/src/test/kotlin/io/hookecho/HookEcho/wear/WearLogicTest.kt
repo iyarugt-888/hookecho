@@ -191,7 +191,8 @@ class WearLogicTest {
     fun productsStepAndOldVelocitySwitchesMigrate() {
         assertEquals(Product.Velocity, Product.Reflectivity.next())
         assertEquals(Product.Correlation, Product.Velocity.next())
-        assertEquals(Product.Reflectivity, Product.Correlation.next())
+        assertEquals(Product.Hydrometeor, Product.Correlation.next())
+        assertEquals(Product.Reflectivity, Product.Hydrometeor.next())
         assertEquals(Product.Velocity, Product.saved(null, legacyVelocity = true))
         assertEquals(Product.Reflectivity, Product.saved(null, legacyVelocity = false))
         assertEquals(Product.Correlation, Product.saved("Correlation", legacyVelocity = true))
@@ -261,5 +262,51 @@ class WearLogicTest {
         assertTrue(tvs.rotations[0].tornadic)
         assertEquals("TVS 11 km N", tileStormLine(tvs, t3at30.lat, t3at30.lon))
         assertNull(tileStormLine(tvs, 47.6, -122.3))
+    }
+
+    @Test
+    fun tiltsNameTheBucketCodeAndClampToWhatTheProductHas() {
+        assertEquals("N0B", Product.Reflectivity.codeAt(0))
+        assertEquals("N3B", Product.Reflectivity.codeAt(3))
+        assertEquals("N1G", Product.Velocity.codeAt(3))
+        assertEquals("N2H", Product.Hydrometeor.codeAt(2))
+        val s = WatchSettings(product = Product.Velocity, tilt = 3)
+        assertEquals(1, s.shownTilt)
+        assertEquals("N1G", s.code)
+        assertEquals("Lowest tilt", tiltLabel(0))
+        assertEquals("Tilt 3", tiltLabel(2))
+        assertTrue(Level3.listUrls("KTLX", "N2C", Instant.parse("2026-12-09T17:10:00Z"))[0].contains("TLX_N2C_"))
+    }
+
+    @Test
+    fun precipitationTypeReadsAsItsClassAndCaptionsNameTheTilt() {
+        assertEquals("Rain", formatReading(60f, Product.Hydrometeor, SpeedUnit.Knots))
+        assertEquals("Large hail", formatReading(110f, Product.Hydrometeor, SpeedUnit.Knots))
+        assertEquals("Unclassified", formatReading(0f, Product.Hydrometeor, SpeedUnit.Knots))
+        assertTrue(Hydrometeor.isWeather(40))
+        assertTrue(!Hydrometeor.isWeather(10) && !Hydrometeor.isWeather(140))
+        val site = Site("KTLX", "Oklahoma City", "OK", 35.333, -97.278)
+        val t = Instant.parse("2026-12-10T19:16:50Z")
+        assertEquals("KTLX · HC T2 · 19:16Z · 4 min", caption(site, Product.Hydrometeor, t, t.plusSeconds(240), 1))
+        assertEquals("KTLX · REF · 19:16Z · 4 min", caption(site, Product.Reflectivity, t, t.plusSeconds(240)))
+    }
+
+    @Test
+    fun warningNotificationsTellEachNewWarningOnceAndForgetEndedOnes() {
+        fun a(id: String, event: String, severity: String = "Severe") =
+            Alert(id, event, "", severity, "Immediate", "Oklahoma", null, "", "")
+        val tor = a("t1", "Tornado Warning", "Extreme")
+        val watch = a("w1", "Tornado Watch")
+        val svr = a("s1", "Severe Thunderstorm Warning")
+        val first = WarningNotifier.fresh(listOf(watch, svr, tor), emptySet())
+        assertEquals(listOf("t1", "s1"), first.map { it.id })
+        val seen = WarningNotifier.keep(listOf(watch, svr, tor), emptySet(), first)
+        assertEquals(setOf("t1", "s1"), seen)
+        assertTrue(WarningNotifier.fresh(listOf(watch, svr, tor), seen).isEmpty())
+        // The tornado warning ends; it is forgotten, and a new one with a new id tells again.
+        val later = WarningNotifier.keep(listOf(svr), seen, emptyList())
+        assertEquals(setOf("s1"), later)
+        assertEquals(listOf("t2"), WarningNotifier.fresh(listOf(svr, a("t2", "Tornado Warning")), later).map { it.id })
+        assertEquals("Tornado Warning" to "No end time given · Oklahoma", WarningNotifier.text(tor))
     }
 }

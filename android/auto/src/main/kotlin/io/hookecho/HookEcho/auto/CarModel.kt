@@ -1,6 +1,7 @@
 package io.hookecho.HookEcho.auto
 
 import io.hookecho.HookEcho.wear.MapMath
+import io.hookecho.HookEcho.wear.Hydrometeor
 import io.hookecho.HookEcho.wear.Product
 import io.hookecho.HookEcho.wear.Site
 import io.hookecho.HookEcho.wear.StormCells
@@ -64,6 +65,7 @@ data class CarModel(
             Product.Velocity -> "%.0f kt".format(v * 1.943844f)
             Product.Correlation -> "CC up to %.2f".format(v)
             Product.Reflectivity -> "%.0f dBZ".format(v)
+            Product.Hydrometeor -> Hydrometeor.name(v.toInt()) ?: "Precipitation"
         }
         return "$value within ${NEAR_KM.toInt()} km" + if (position == null) " of the radar" else ""
     }

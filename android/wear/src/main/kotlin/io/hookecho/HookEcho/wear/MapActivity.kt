@@ -92,6 +92,14 @@ class MapActivity : ComponentActivity() {
         val askLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             locationAnswered.value++
         }
+        // Warning alerts are on by default; ask once for leave to post them (Android 13 and later).
+        val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+        if (android.os.Build.VERSION.SDK_INT >= 33 && WatchSettings.load(this).notifyWarnings &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            savedInstanceState == null
+        ) {
+            askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         setContent {
             MaterialTheme {
                 WatchApp(
@@ -288,6 +296,7 @@ private fun MapScreen(
     var reading by remember { mutableStateOf<Pair<Offset, String>?>(null) }
     var status by remember { mutableStateOf("Loading ${site.id}…") }
     var storms by remember(site.id) { mutableStateOf<StormCells?>(null) }
+    var legend by remember { mutableStateOf(IntArray(0)) }
     val tiles = remember { BasemapTiles { tilesVersion++ } }
     DisposableEffect(Unit) { onDispose { tiles.close() } }
     val focus = remember { FocusRequester() }
@@ -299,13 +308,13 @@ private fun MapScreen(
     // settings the scans may already be held and load() reports "nothing changed": render what is
     // held then, not only on a change. With nothing yet (watch offline, link still waking) try
     // again soon rather than in two minutes.
-    LaunchedEffect(site.id, settings.product, settings.frames) {
+    LaunchedEffect(site.id, settings.product, settings.shownTilt, settings.frames) {
         loop = null
         status = "Loading ${site.id}…"
         var first = true
         while (true) {
             val changed = withContext(Dispatchers.IO) {
-                runCatching { radar.load(site, settings.product, settings.frames) }.getOrDefault(false)
+                runCatching { radar.load(site, settings.product, settings.frames, settings.shownTilt) }.getOrDefault(false)
             }
             val held = withContext(Dispatchers.IO) { radar.newestScan() } != null
             if (changed || (first && held)) {
@@ -338,6 +347,7 @@ private fun MapScreen(
         }
         if (l != null) {
             loop = l
+            legend = withContext(Dispatchers.Default) { runCatching { radar.legend() }.getOrDefault(IntArray(0)) }
             frame = frame.coerceAtMost(l.frames.size - 1)
             status = ""
         }
@@ -424,6 +434,8 @@ private fun MapScreen(
         MapFace(
             settings, site, here, view, loop, frame, { s, z, x, y -> tiles.get(s, z, x, y) }, tilesVersion,
             reading, status, onSettings, onToggleLoop,
+            onStep = { d -> loop?.let { l -> frame = Math.floorMod(frame + d, l.frames.size) } },
+            legend = legend,
             alerts = alerts, onAlerts = onAlerts, cachedTile = { s, z, x, y -> tiles.cached(s, z, x, y) },
             storms = storms,
         )
@@ -458,6 +470,10 @@ fun MapFace(
     cachedTile: (Basemap, Int, Int, Int) -> Bitmap? = { _, _, _, _ -> null },
     /** The radar's tracked storm cells, drawn when [WatchSettings.storms] is on. */
     storms: StormCells? = null,
+    /** Step the paused loop a frame back (−1) or on (+1). */
+    onStep: (Int) -> Unit = {},
+    /** The product's legend colours ([Radar.legend]); drawn when [WatchSettings.legend] is on. */
+    legend: IntArray = IntArray(0),
 ) {
     Box(Modifier.fillMaxSize()) {
             Canvas(Modifier.fillMaxSize()) {
@@ -568,6 +584,17 @@ fun MapFace(
                     }
                 }
                 val s = MapMath.toScreen(view, site.lat, site.lon, w, h)
+                // Range rings every 50 km out to the products' 230 km (460 for super-res reflectivity).
+                if (settings.rings) {
+                    val pxPerKm = 1000 / MapMath.metresPerPixel(site.lat, view.zoom)
+                    val o = Offset(s[0].toFloat(), s[1].toFloat())
+                    for (km in RING_KM) {
+                        val r = (km * pxPerKm).toFloat()
+                        if (r < 6.dp.toPx()) continue
+                        drawCircle(Color.Black.copy(alpha = 0.5f), r, o, style = Stroke(2.5.dp.toPx()))
+                        drawCircle(Color.White.copy(alpha = 0.55f), r, o, style = Stroke(1.dp.toPx()))
+                    }
+                }
                 drawCircle(Color.White, 4.dp.toPx(), Offset(s[0].toFloat(), s[1].toFloat()))
                 drawCircle(Color.Black, 4.dp.toPx(), Offset(s[0].toFloat(), s[1].toFloat()), style = Stroke(1.5f))
                 here?.let {
@@ -607,7 +634,10 @@ fun MapFace(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    status.ifEmpty { caption(site, settings.product, loop?.times?.getOrNull(frame), now ?: Instant.now()) },
+                    status.ifEmpty {
+                        caption(site, settings.product, loop?.times?.getOrNull(frame), now ?: Instant.now(), settings.shownTilt) +
+                            (loop?.frames?.size?.takeIf { !settings.loop && it > 1 }?.let { " · ${frame + 1}/$it" } ?: "")
+                    },
                     fontSize = 11.sp,
                     color = Color.White,
                     textAlign = TextAlign.Center,
@@ -615,13 +645,34 @@ fun MapFace(
                         .background(Color(0x99000000), RoundedCornerShape(8.dp))
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 )
+                if (settings.legend && legend.isNotEmpty() && status.isEmpty()) {
+                    Spacer(Modifier.height(3.dp))
+                    Legend(settings.product, legend)
+                }
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.Center) {
+                    val paused = !settings.loop && (loop?.frames?.size ?: 0) > 1
+                    if (paused) {
+                        Button(
+                            onClick = { onStep(-1) },
+                            modifier = Modifier.size(ButtonDefaults.ExtraSmallButtonSize),
+                            colors = ButtonDefaults.secondaryButtonColors(),
+                        ) { Text("◀", fontSize = 10.sp) }
+                        Spacer(Modifier.width(6.dp))
+                    }
                     Button(
                         onClick = onToggleLoop,
                         modifier = Modifier.size(ButtonDefaults.ExtraSmallButtonSize),
                         colors = ButtonDefaults.secondaryButtonColors(),
-                    ) { Text(if (settings.loop) "❚❚" else "▶", fontSize = 12.sp) }
+                    ) { Text(if (settings.loop) "❚❚" else "⟳", fontSize = 12.sp) }
+                    if (paused) {
+                        Spacer(Modifier.width(6.dp))
+                        Button(
+                            onClick = { onStep(1) },
+                            modifier = Modifier.size(ButtonDefaults.ExtraSmallButtonSize),
+                            colors = ButtonDefaults.secondaryButtonColors(),
+                        ) { Text("▶", fontSize = 10.sp) }
+                    }
                     if (alerts.all.isNotEmpty()) {
                         val top = alerts.all.first()
                         Spacer(Modifier.width(8.dp))
@@ -647,9 +698,49 @@ fun MapFace(
 
 private val hhmm = DateTimeFormatter.ofPattern("HH:mm'Z'").withZone(ZoneOffset.UTC)
 
-/** "KTLX · REF · 21:04Z · 3 min" — what, which product, when, and how old. */
-fun caption(site: Site, product: Product, time: Instant?, now: Instant = Instant.now()): String {
-    val short = product.short
+/** The range rings' radii, km. */
+private val RING_KM = listOf(50, 100, 150, 200, 250, 300, 350, 400, 450)
+
+/**
+ * The colour scale under the caption: a bar across the product's range with its ends named, or,
+ * for precipitation type, one swatch a class with the classes that matter most named.
+ */
+@Composable
+private fun Legend(product: Product, colours: IntArray) {
+    val (lo, hi) = when (product) {
+        Product.Reflectivity -> "-10" to "75 dBZ"
+        Product.Velocity -> "in" to "out"
+        Product.Correlation -> "0.2" to "1.05"
+        Product.Hydrometeor -> "snow" to "hail"
+    }
+    // Precipitation type in the order snow → rain → hail reads as a scale too.
+    val shown = if (product == Product.Hydrometeor) {
+        HC_LEGEND_ORDER.mapNotNull { code -> Hydrometeor.CLASSES.indexOfFirst { it.first == code }.takeIf { it in colours.indices }?.let { colours[it] } }
+            .toIntArray()
+    } else {
+        colours
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(lo, fontSize = 9.sp, color = Color.White)
+        Spacer(Modifier.width(3.dp))
+        Canvas(Modifier.width(78.dp).height(6.dp)) {
+            if (shown.isEmpty()) return@Canvas
+            val step = size.width / shown.size
+            shown.forEachIndexed { i, c ->
+                drawRect(Color(c).copy(alpha = 1f), Offset(i * step, 0f), androidx.compose.ui.geometry.Size(step + 0.5f, size.height))
+            }
+        }
+        Spacer(Modifier.width(3.dp))
+        Text(hi, fontSize = 9.sp, color = Color.White)
+    }
+}
+
+/** Precipitation-type classes in legend order: ice and snow, rain, then hail. */
+private val HC_LEGEND_ORDER = listOf(30, 40, 50, 90, 60, 80, 70, 100, 110, 120)
+
+/** "KTLX · REF · 21:04Z · 3 min" — what, which product, when, and how old ("REF T2" above the lowest tilt). */
+fun caption(site: Site, product: Product, time: Instant?, now: Instant = Instant.now(), tilt: Int = 0): String {
+    val short = if (tilt > 0) "${product.short} T${tilt + 1}" else product.short
     if (time == null) return "${site.id} · $short"
     val age = Duration.between(time, now).toMinutes().coerceAtLeast(0)
     return "${site.id} · $short · ${hhmm.format(time)} · ${age} min"

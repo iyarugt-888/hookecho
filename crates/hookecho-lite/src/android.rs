@@ -39,7 +39,7 @@ pub extern "system" fn Java_io_hookecho_HookEcho_wear_LiteRaster_nativeFree(
 }
 
 /// The product by index: 0 reflectivity (N0B), 1 velocity (N0G), 2 correlation coefficient
-/// (N0C); anything else is reflectivity.
+/// (N0C), 3 hydrometeor classification (N0H); anything else is reflectivity.
 #[no_mangle]
 pub extern "system" fn Java_io_hookecho_HookEcho_wear_LiteRaster_nativeSetProduct(
     _env: JNIEnv,
@@ -210,4 +210,30 @@ pub extern "system" fn Java_io_hookecho_HookEcho_wear_LiteRaster_nativeStorms<'l
         Some(s) => s,
         None => JString::from(JObject::null()),
     }
+}
+
+/// The current product's legend as ARGB ints into `out` (as many as fit): `out.len()` colours
+/// across a continuous product's range, or one per class for hydrometeor classification.
+/// Returns how many were written.
+#[no_mangle]
+pub extern "system" fn Java_io_hookecho_HookEcho_wear_LiteRaster_nativeLegend(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    out: JIntArray,
+) -> jint {
+    let Some(r) = raster(handle) else { return 0 };
+    let Ok(cap) = env.get_array_length(&out) else {
+        return 0;
+    };
+    let colours: Vec<i32> = r
+        .legend(cap.max(0) as usize)
+        .into_iter()
+        .take(cap.max(0) as usize)
+        .map(|c| i32::from_be_bytes([c[3], c[0], c[1], c[2]]))
+        .collect();
+    if env.set_int_array_region(&out, 0, &colours).is_err() {
+        return 0;
+    }
+    colours.len() as jint
 }

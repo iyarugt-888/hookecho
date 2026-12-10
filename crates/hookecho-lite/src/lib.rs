@@ -54,6 +54,7 @@ impl Viewer {
         self.raster.set_product(match name {
             "vel" => Product::Velocity,
             "cc" => Product::Correlation,
+            "hc" => Product::Hydrometeor,
             _ => Product::Reflectivity,
         });
     }

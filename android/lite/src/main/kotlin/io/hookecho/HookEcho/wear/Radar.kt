@@ -28,6 +28,7 @@ class Radar : AutoCloseable {
     private val raster = LiteRaster()
     private var site: Site? = null
     private var product = Product.Reflectivity
+    private var tilt = 0
     private var keys: List<String> = emptyList()
     private val held = LinkedHashMap<String, ByteArray>()
     private var decodedKeys: List<String> = emptyList()
@@ -43,14 +44,15 @@ class Radar : AutoCloseable {
      * refresh fetches only what is new. Returns whether anything changed.
      */
     @Synchronized
-    fun load(site: Site, product: Product, frames: Int): Boolean {
-        if (site != this.site || product != this.product) {
+    fun load(site: Site, product: Product, frames: Int, tilt: Int = 0): Boolean {
+        if (site != this.site || product != this.product || tilt != this.tilt) {
             held.clear()
             keys = emptyList()
         }
         this.site = site
         this.product = product
-        val latest = Level3.latestKeys(site.id, product, frames)
+        this.tilt = tilt
+        val latest = Level3.latestKeys(site.id, product.codeAt(tilt), frames)
         if (latest.isEmpty()) {
             problem = if (held.isEmpty()) "No recent scans for ${site.id} (offline, or the site is down)" else null
             return false
@@ -110,7 +112,8 @@ class Radar : AutoCloseable {
 
     /**
      * The strongest echo within [radiusKm] of a point in the newest frame, for the
-     * complication: dBZ, |m/s| for velocity or the highest correlation coefficient; null when there is nothing there.
+     * complication: dBZ, |m/s| for velocity, the highest correlation coefficient or the highest
+     * weather class code for precipitation type; null when there is nothing there.
      */
     @Synchronized
     fun strongestNear(lat: Double, lon: Double, radiusKm: Double): Float? {
@@ -130,10 +133,24 @@ class Radar : AutoCloseable {
             if (dx * dx + dy * dy > (n / 2.0) * (n / 2.0)) continue
             val v = raster.reading(last, x, y)
             if (v.isNaN() || v.isInfinite()) continue
+            // Precipitation type: the highest weather class (hail outranks rain outranks snow);
+            // biological, clutter and unknown say nothing about the weather.
+            if (product == Product.Hydrometeor && !Hydrometeor.isWeather(v.toInt())) continue
             val m = if (product == Product.Velocity) kotlin.math.abs(v) else v
             if (best == null || m > best!!) best = m
         }
         return best
+    }
+
+    /**
+     * The current product's legend as ARGB colours: [n] across its range, or one per class for
+     * precipitation type ([Hydrometeor.CLASSES] order). Empty before the first load.
+     */
+    @Synchronized
+    fun legend(n: Int = 48): IntArray {
+        if (site == null) return IntArray(0)
+        ensureDecoded()
+        return raster.legend(n)
     }
 
     override fun close() = raster.close()

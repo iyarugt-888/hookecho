@@ -79,15 +79,23 @@ object Snapshot {
         Radar().use { radar ->
             // The tile's number is the strongest echo near home: correlation has no "strongest", so
             // a watch set to CC shows reflectivity at a glance.
-            val product = if (settings.product == Product.Correlation) Product.Reflectivity else settings.product
-            radar.load(site, product, 1)
+            // Precipitation type is classes, not a strength, so it gets reflectivity too.
+            val product = when (settings.product) {
+                Product.Correlation, Product.Hydrometeor -> Product.Reflectivity
+                else -> settings.product
+            }
+            radar.load(site, product, 1, if (product == settings.product) settings.shownTilt else 0)
             val view = View(home[0], home[1], 7.5)
             val loop = radar.render(view, SIZE, SIZE) ?: return false
             val scan = loop.times.lastOrNull() ?: return false
             val strongest = radar.strongestNear(home[0], home[1], NEAR_KM)
             // The alert at the home point (zone-based ones included); offline just means none shown.
-            val alert = NwsAlerts.fetch(NwsAlerts.pointUrl(home[0], home[1]))
-                ?.let { NwsAlerts.rank(it).firstOrNull()?.event }
+            val atHome = NwsAlerts.fetch(NwsAlerts.pointUrl(home[0], home[1]))
+            val alert = atHome?.let { NwsAlerts.rank(it).firstOrNull()?.event }
+            // A buzz for a new warning here, only when "me" is a real position (not a site).
+            if (atHome != null && settings.home(autoPosition(context)) != null) {
+                runCatching { WarningNotifier.check(context, settings, atHome) }
+            }
             val storm = if (settings.storms) StormCells.fetch(site.id)?.let { sc -> tileStormLine(sc, home[0], home[1]) } else null
             val out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)

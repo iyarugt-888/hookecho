@@ -34,6 +34,9 @@ pub enum Product {
     Velocity,
     /// Correlation coefficient (N0C): dual-pol, 0..1, real-valued scale and offset.
     Correlation,
+    /// Hydrometeor classification (N0H, product 165): categorical, the data level is the class
+    /// code (10 biological … 140 unknown, 150 range folded; see [`palette::HC_CLASSES`]).
+    Hydrometeor,
 }
 
 impl Product {
@@ -42,6 +45,20 @@ impl Product {
         match self {
             Product::Reflectivity | Product::Velocity => nexrad_level3::n0b_value(level, thr),
             Product::Correlation => nexrad_level3::scaled_value(level, thr),
+            Product::Hydrometeor => palette::HC_CLASSES
+                .iter()
+                .any(|(code, _, _)| *code == level)
+                .then_some(level as f32),
+        }
+    }
+
+    /// The range a legend bar spans, in the product's units; `None` for a categorical product.
+    pub fn legend_range(self) -> Option<(f32, f32)> {
+        match self {
+            Product::Reflectivity => Some((-10.0, 75.0)),
+            Product::Velocity => Some((-40.0, 40.0)),
+            Product::Correlation => Some((0.2, 1.05)),
+            Product::Hydrometeor => None,
         }
     }
 
@@ -51,15 +68,17 @@ impl Product {
             Product::Reflectivity => "N0B",
             Product::Velocity => "N0G",
             Product::Correlation => "N0C",
+            Product::Hydrometeor => "N0H",
         }
     }
 
     /// From the small integer the JNI and web wrappers pass: 0 reflectivity, 1 velocity,
-    /// 2 correlation coefficient.
+    /// 2 correlation coefficient, 3 hydrometeor classification.
     pub fn from_index(i: i32) -> Product {
         match i {
             1 => Product::Velocity,
             2 => Product::Correlation,
+            3 => Product::Hydrometeor,
             _ => Product::Reflectivity,
         }
     }
@@ -118,6 +137,24 @@ impl Raster {
 
     pub fn product(&self) -> Product {
         self.product
+    }
+
+    /// The current product's legend: `n` colours across its range, or one colour per class
+    /// (in [`palette::HC_CLASSES`] order) for hydrometeor classification.
+    pub fn legend(&self, n: usize) -> Vec<[u8; 4]> {
+        let table = match self.product {
+            Product::Reflectivity => &self.ref_table,
+            Product::Velocity => &self.vel_table,
+            Product::Correlation => &self.cc_table,
+            Product::Hydrometeor => {
+                return palette::HC_CLASSES
+                    .iter()
+                    .map(|(_, _, c)| [c[0], c[1], c[2], 255])
+                    .collect()
+            }
+        };
+        let (lo, hi) = self.product.legend_range().unwrap_or((0.0, 1.0));
+        table.legend(lo, hi, n)
     }
 
     /// Point the raster at a radar (`radar_lat`, `radar_lon`) and an output of `width` ×
@@ -228,18 +265,19 @@ impl Raster {
             }
         }
 
-        let (table, folded) = match self.product {
-            Product::Reflectivity => (&self.ref_table, false),
-            Product::Velocity => (&self.vel_table, true),
-            Product::Correlation => (&self.cc_table, false),
-        };
         let product = self.product;
         let thr = p.thresholds;
+        let lut = match product {
+            Product::Reflectivity => self.ref_table.bake(|l| product.value(l, &thr), false),
+            Product::Velocity => self.vel_table.bake(|l| product.value(l, &thr), true),
+            Product::Correlation => self.cc_table.bake(|l| product.value(l, &thr), false),
+            Product::Hydrometeor => palette::hydrometeor_lut(),
+        };
         self.frames.push(Frame {
             nbins,
             levels,
             thresholds: p.thresholds,
-            lut: table.bake(|level| product.value(level, &thr), folded),
+            lut,
             rgba: None,
         });
         true
@@ -302,6 +340,7 @@ impl Raster {
         match frame.levels[self.slot[i] as usize * frame.nbins + bin] {
             0 => Reading::BelowThreshold,
             1 if self.product == Product::Velocity => Reading::RangeFolded,
+            150 if self.product == Product::Hydrometeor => Reading::RangeFolded,
             1 => Reading::BelowThreshold,
             level => self
                 .product
@@ -381,6 +420,56 @@ mod tests {
         assert_eq!(r.reading(1, 0, 0), Reading::NoData, "no such frame");
         r.set_product(Product::Reflectivity);
         assert_eq!(r.frame_count(), 0, "a product change drops its frames");
+    }
+
+    #[test]
+    fn a_real_hydrometeor_product_reads_class_codes_and_paints_them() {
+        // KTLX N0H, 2026-12-10 19:16:50Z: mostly biological and clutter, a little rain.
+        let n0h = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../nexrad-level3/tests/data/n0h_tlx.l3"
+        ))
+        .unwrap();
+        let mut r = Raster::new();
+        r.set_product(Product::Hydrometeor);
+        assert!(r.add_frame(&n0h));
+        r.set_view(35.333, -97.278, 35.333, -97.278, 240, 240, 7.0);
+        let painted = r.render(0).unwrap().chunks(4).filter(|p| p[3] > 0).count();
+        assert!(painted > 1000, "the scan paints pixels: {painted}");
+        let mut classes = std::collections::BTreeSet::new();
+        for y in 0..240 {
+            for x in 0..240 {
+                if let Reading::Value(v) = r.reading(0, x, y) {
+                    let code = v as u8;
+                    assert!(
+                        palette::HC_CLASSES.iter().any(|(c, _, _)| *c == code),
+                        "a known class: {v}"
+                    );
+                    classes.insert(code);
+                }
+            }
+        }
+        assert!(
+            classes.contains(&10),
+            "biological scatter near the radar: {classes:?}"
+        );
+        assert_eq!(r.legend(32).len(), palette::HC_CLASSES.len());
+        assert_eq!(Product::from_index(3), Product::Hydrometeor);
+        assert_eq!(Product::Hydrometeor.code(), "N0H");
+    }
+
+    #[test]
+    fn a_legend_spans_the_products_range() {
+        let mut r = Raster::new();
+        let l = r.legend(32);
+        assert_eq!(l.len(), 32);
+        assert_eq!(
+            l[0][3], 0,
+            "-10 dBZ is below the reflectivity table's floor"
+        );
+        assert_eq!(l[31][3], 255);
+        r.set_product(Product::Velocity);
+        assert!(r.legend(16).iter().all(|c| c[3] == 255));
     }
 
     #[test]

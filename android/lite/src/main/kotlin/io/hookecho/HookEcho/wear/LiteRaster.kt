@@ -37,6 +37,13 @@ class LiteRaster : AutoCloseable {
         return Bitmap.createBitmap(px, width, height, Bitmap.Config.ARGB_8888)
     }
 
+    /** The product's legend colours, ARGB (see `Raster::legend`): up to [n]. */
+    fun legend(n: Int): IntArray {
+        val out = IntArray(n)
+        val got = nativeLegend(handle, out)
+        return out.copyOf(got.coerceIn(0, n))
+    }
+
     /** The raw reading at output pixel x, y (see [formatReading] for the encoding). */
     fun reading(idx: Int, x: Int, y: Int): Float = nativeReading(handle, idx, x, y)
 
@@ -68,5 +75,6 @@ class LiteRaster : AutoCloseable {
         @JvmStatic private external fun nativeTrim(h: Long, keep: Int)
         @JvmStatic private external fun nativeRender(h: Long, idx: Int, out: IntArray): Boolean
         @JvmStatic private external fun nativeReading(h: Long, idx: Int, x: Int, y: Int): Float
+        @JvmStatic private external fun nativeLegend(h: Long, out: IntArray): Int
     }
 }
