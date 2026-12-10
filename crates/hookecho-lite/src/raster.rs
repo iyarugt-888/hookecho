@@ -32,6 +32,37 @@ struct Frame {
 pub enum Product {
     Reflectivity,
     Velocity,
+    /// Correlation coefficient (N0C): dual-pol, 0..1, real-valued scale and offset.
+    Correlation,
+}
+
+impl Product {
+    /// A data level in the product's units, or `None` for below threshold / range-folded.
+    pub fn value(self, level: u8, thr: &[i16; 16]) -> Option<f32> {
+        match self {
+            Product::Reflectivity | Product::Velocity => nexrad_level3::n0b_value(level, thr),
+            Product::Correlation => nexrad_level3::scaled_value(level, thr),
+        }
+    }
+
+    /// The Level 3 product code the lite viewers fetch.
+    pub fn code(self) -> &'static str {
+        match self {
+            Product::Reflectivity => "N0B",
+            Product::Velocity => "N0G",
+            Product::Correlation => "N0C",
+        }
+    }
+
+    /// From the small integer the JNI and web wrappers pass: 0 reflectivity, 1 velocity,
+    /// 2 correlation coefficient.
+    pub fn from_index(i: i32) -> Product {
+        match i {
+            1 => Product::Velocity,
+            2 => Product::Correlation,
+            _ => Product::Reflectivity,
+        }
+    }
 }
 
 /// What a pixel reads: the value in the product's units, or why there is none.
@@ -51,6 +82,7 @@ pub struct Raster {
     product: Product,
     ref_table: palette::Table,
     vel_table: palette::Table,
+    cc_table: palette::Table,
     frames: Vec<Frame>,
     // Per-output-pixel lookup, rebuilt only when the view changes.
     pub(crate) width: usize,
@@ -74,6 +106,7 @@ impl Raster {
             product: Product::Reflectivity,
             ref_table: palette::reflectivity(),
             vel_table: palette::velocity(),
+            cc_table: palette::correlation(),
             frames: Vec::new(),
             width: 0,
             height: 0,
@@ -198,12 +231,15 @@ impl Raster {
         let (table, folded) = match self.product {
             Product::Reflectivity => (&self.ref_table, false),
             Product::Velocity => (&self.vel_table, true),
+            Product::Correlation => (&self.cc_table, false),
         };
+        let product = self.product;
+        let thr = p.thresholds;
         self.frames.push(Frame {
             nbins,
             levels,
             thresholds: p.thresholds,
-            lut: table.bake(&p.thresholds, folded),
+            lut: table.bake(|level| product.value(level, &thr), folded),
             rgba: None,
         });
         true
@@ -267,7 +303,9 @@ impl Raster {
             0 => Reading::BelowThreshold,
             1 if self.product == Product::Velocity => Reading::RangeFolded,
             1 => Reading::BelowThreshold,
-            level => nexrad_level3::n0b_value(level, &frame.thresholds)
+            level => self
+                .product
+                .value(level, &frame.thresholds)
                 .map_or(Reading::NoData, Reading::Value),
         }
     }

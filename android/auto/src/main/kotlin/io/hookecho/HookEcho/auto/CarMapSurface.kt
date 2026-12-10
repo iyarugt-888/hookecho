@@ -77,7 +77,7 @@ class CarMapSurface(
         val canvas = runCatching { surface.lockHardwareCanvas() }.getOrNull() ?: return
         try {
             CarMapPainter.paint(
-                canvas, c.width, c.height, visible, m.view, frame, m.site, m.position, m.scan, m.velocity,
+                canvas, c.width, c.height, visible, m.view, frame, m.site, m.position, m.scan, m.product,
                 { z, x, y -> tiles.get(Basemap.Topo, z, x, y) },
                 density = c.dpi / 160f,
             )

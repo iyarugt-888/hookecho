@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import io.hookecho.HookEcho.wear.MapMath
+import io.hookecho.HookEcho.wear.Product
 import io.hookecho.HookEcho.wear.Site
 import io.hookecho.HookEcho.wear.View
 import java.time.Instant
@@ -48,7 +49,7 @@ object CarMapPainter {
         site: Site?,
         position: DoubleArray?,
         scan: Instant?,
-        velocity: Boolean,
+        product: Product,
         tile: (Int, Int, Int) -> Bitmap?,
         density: Float = 1f,
     ) {
@@ -92,7 +93,7 @@ object CarMapPainter {
         scaleBar(canvas, area, sv, density)
         val caption = buildString {
             append(site?.id ?: "—")
-            append(if (velocity) " velocity" else " reflectivity")
+            append(" ").append(product.label.lowercase())
             append(" · ")
             append(scan?.let(time::format) ?: "no scan")
         }

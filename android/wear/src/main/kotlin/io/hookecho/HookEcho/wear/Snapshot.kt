@@ -27,7 +27,8 @@ object Snapshot {
 
     data class Meta(
         val site: String,
-        val velocity: Boolean,
+        /** The product drawn; never correlation, whose "strongest" means nothing. */
+        val product: Product,
         /** When the scan shown was taken. */
         val scan: Instant,
         /** Strongest echo within [NEAR_KM] of [homeLat]/[homeLon] (dBZ, or |m/s|); null = none. */
@@ -38,7 +39,7 @@ object Snapshot {
         val alert: String? = null,
     ) {
         fun toJson(): String = JSONObject()
-            .put("site", site).put("velocity", velocity).put("scan", scan.toString())
+            .put("site", site).put("product", product.name).put("scan", scan.toString())
             .put("strongest", strongest?.toDouble() ?: JSONObject.NULL)
             .put("homeLat", homeLat).put("homeLon", homeLon)
             .put("alert", alert ?: JSONObject.NULL)
@@ -49,7 +50,7 @@ object Snapshot {
                 val o = JSONObject(json)
                 Meta(
                     o.getString("site"),
-                    o.getBoolean("velocity"),
+                    Product.saved(o.optString("product").ifEmpty { null }, o.optBoolean("velocity")),
                     Instant.parse(o.getString("scan")),
                     if (o.isNull("strongest")) null else o.getDouble("strongest").toFloat(),
                     o.getDouble("homeLat"),
@@ -72,7 +73,10 @@ object Snapshot {
         val site = pickSite(context, settings, sites)
         val home = homePoint(context, settings, site)
         Radar().use { radar ->
-            radar.load(site, settings.velocity, 1)
+            // The tile's number is the strongest echo near home: correlation has no "strongest", so
+            // a watch set to CC shows reflectivity at a glance.
+            val product = if (settings.product == Product.Correlation) Product.Reflectivity else settings.product
+            radar.load(site, product, 1)
             val view = View(home[0], home[1], 7.5)
             val loop = radar.render(view, SIZE, SIZE) ?: return false
             val scan = loop.times.lastOrNull() ?: return false
@@ -102,7 +106,7 @@ object Snapshot {
             tmp.outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
             tmp.renameTo(File(context.filesDir, PNG))
             File(context.filesDir, META).writeText(
-                Meta(site.id, settings.velocity, scan, strongest, home[0], home[1], alert).toJson(),
+                Meta(site.id, product, scan, strongest, home[0], home[1], alert).toJson(),
             )
             return true
         }
@@ -126,11 +130,11 @@ object Snapshot {
 /** "38 dBZ" / "42 kt" / "—": the complication's number. */
 fun strongestText(meta: Snapshot.Meta, unit: SpeedUnit): String {
     val v = meta.strongest ?: return "—"
-    return if (!meta.velocity) "%.0f".format(v) else when (unit) {
+    return if (meta.product != Product.Velocity) "%.0f".format(v) else when (unit) {
         SpeedUnit.Knots -> "%.0f".format(v * 1.943844f)
         SpeedUnit.MetresPerSecond -> "%.0f".format(v)
         SpeedUnit.MilesPerHour -> "%.0f".format(v * 2.236936f)
     }
 }
 
-fun strongestUnit(meta: Snapshot.Meta, unit: SpeedUnit): String = if (!meta.velocity) "dBZ" else unit.label
+fun strongestUnit(meta: Snapshot.Meta, unit: SpeedUnit): String = if (meta.product != Product.Velocity) "dBZ" else unit.label

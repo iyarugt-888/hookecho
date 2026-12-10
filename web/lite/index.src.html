@@ -6,7 +6,7 @@
     <title>HookEcho Lite — radar loop</title>
     <meta
       name="description"
-      content="A lightweight NEXRAD radar loop: reflectivity and velocity, animated, on any machine. No WebGL, no account, no telemetry."
+      content="A lightweight NEXRAD radar loop: reflectivity, velocity and correlation coefficient, animated, on any machine. No WebGL, no account, no telemetry."
     />
     <meta name="theme-color" content="#101014" />
     <link rel="icon" href="/icon-192.png" type="image/png" />
@@ -59,6 +59,7 @@
       <select id="site" aria-label="Radar site"></select>
       <button id="ref" type="button" aria-pressed="true">Reflectivity</button>
       <button id="vel" type="button" aria-pressed="false">Velocity</button>
+      <button id="cc" type="button" aria-pressed="false" title="Correlation coefficient (N0C)">CC</button>
       <button id="out" type="button" aria-label="Zoom out" title="Zoom out">−</button>
       <span id="range" title="Width of the view">—</span>
       <button id="in" type="button" aria-label="Zoom in" title="Zoom in">+</button>

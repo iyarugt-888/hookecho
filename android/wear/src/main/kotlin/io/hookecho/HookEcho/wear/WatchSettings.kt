@@ -19,7 +19,7 @@ enum class SpeedUnit(val label: String) { Knots("kt"), MetresPerSecond("m/s"), M
 data class WatchSettings(
     /** A NEXRAD id, or "" to follow the nearest site to the watch's own position. */
     val site: String = "",
-    val velocity: Boolean = false,
+    val product: Product = Product.Reflectivity,
     val loop: Boolean = true,
     val frames: Int = 6,
     /** Milliseconds a loop frame stays up (the last one is held three times as long). */
@@ -68,7 +68,8 @@ data class WatchSettings(
             val d = WatchSettings()
             return WatchSettings(
                 site = p.getString("site", d.site) ?: d.site,
-                velocity = p.getBoolean("velocity", d.velocity),
+                // Before the product choice there was one switch: on meant velocity.
+                product = Product.saved(p.getString("product", null), p.getBoolean("velocity", false)),
                 loop = p.getBoolean("loop", d.loop),
                 frames = p.getInt("frames", d.frames).coerceIn(1, 10),
                 frameMs = p.getInt("frameMs", d.frameMs).coerceIn(100, 2000),
@@ -94,7 +95,7 @@ data class WatchSettings(
         fun save(context: Context, s: WatchSettings) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString("site", s.site)
-                .putBoolean("velocity", s.velocity)
+                .putString("product", s.product.name)
                 .putBoolean("loop", s.loop)
                 .putInt("frames", s.frames)
                 .putInt("frameMs", s.frameMs)
@@ -115,15 +116,16 @@ data class WatchSettings(
 }
 
 /**
- * A gate reading as the watch shows it: `42.5 dBZ`, `-31 kt` (negative is toward the radar),
+ * A gate reading as the watch shows it: `42.5 dBZ`, `-31 kt`, `CC 0.97` (negative is toward the radar),
  * or why there is no value. [raw] follows the JNI encoding in `hookecho-lite/src/android.rs`:
  * the value; −∞ below threshold; +∞ range-folded; NaN no data.
  */
-fun formatReading(raw: Float, velocity: Boolean, unit: SpeedUnit): String = when {
+fun formatReading(raw: Float, product: Product, unit: SpeedUnit): String = when {
     raw.isNaN() -> "No data"
     raw == Float.NEGATIVE_INFINITY -> "Below threshold"
     raw == Float.POSITIVE_INFINITY -> "Range folded"
-    !velocity -> "%.1f dBZ".format(raw)
+    product == Product.Reflectivity -> "%.1f dBZ".format(raw)
+    product == Product.Correlation -> "CC %.2f".format(raw)
     else -> {
         val v = when (unit) {
             SpeedUnit.Knots -> raw * 1.943844f

@@ -63,7 +63,7 @@ class ScreenshotTest {
     @Test
     fun mapWithReadingOverTopo() {
         val frame = res("/katx_n0b_20261209_172721.png")!!
-        val loop = Loop(katx, false, view, 456, 456, listOf(frame), listOf(Instant.parse("2026-12-09T17:27:21Z")))
+        val loop = Loop(katx, Product.Reflectivity, view, 456, 456, listOf(frame), listOf(Instant.parse("2026-12-09T17:27:21Z")))
         round {
             MapFace(
                 settings = WatchSettings(),

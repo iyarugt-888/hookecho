@@ -39,7 +39,7 @@ const hero = params.get("hero") === "1";
 
 const state = {
   site: null, // { id, city, state, lat, lon }
-  product: params.get("prod") === "vel" ? "vel" : "ref",
+  product: ["vel", "cc"].includes(params.get("prod")) ? params.get("prod") : "ref",
   zoom: clampZoom(Number(params.get("zoom")) || 9),
   frame: 0,
   times: [],
@@ -228,7 +228,7 @@ function keyTime(key) {
 }
 
 async function listKeys() {
-  const prod = state.product === "vel" ? "N0G" : "N0B";
+  const prod = { vel: "N0G", cc: "N0C" }[state.product] ?? "N0B";
   const site = l3Site(state.site.id);
   const now = new Date();
   const keys = [];
@@ -481,7 +481,7 @@ async function main() {
 
   state.site = await pickSite(sites);
   el("site").value = state.site.id;
-  for (const p of ["ref", "vel"]) el(p).setAttribute("aria-pressed", String(state.product === p));
+  for (const p of ["ref", "vel", "cc"]) el(p).setAttribute("aria-pressed", String(state.product === p));
   applyView();
   permalink();
   tick();
@@ -524,11 +524,11 @@ async function main() {
     if (ctx) viewer.render(ctx, state.frame);
     drawWarnings();
   });
-  for (const p of ["ref", "vel"]) {
+  for (const p of ["ref", "vel", "cc"]) {
     el(p).addEventListener("click", async () => {
       if (state.product === p) return;
       state.product = p;
-      for (const q of ["ref", "vel"]) el(q).setAttribute("aria-pressed", String(q === p));
+      for (const q of ["ref", "vel", "cc"]) el(q).setAttribute("aria-pressed", String(q === p));
       viewer.set_product(p); // clears the frames: they are one product's data levels
       permalink();
       await loadLoop();

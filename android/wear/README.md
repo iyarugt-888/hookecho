@@ -3,7 +3,8 @@
 A standalone watch app for Wear OS 3 and later, built for large round watches such as the Pixel
 Watch (Pixel Watch 4 ships in 41 mm and 45 mm; the layouts are drawn and checked at 456 × 456 px,
 the large size). It needs no phone app, no Play Services and no account. It fetches NEXRAD Level 3
-super-res reflectivity (N0B) or velocity (N0G) from the public Unidata bucket, the same source as
+super-res reflectivity (N0B), velocity (N0G) or correlation coefficient (N0C) from the public
+Unidata bucket, the same source as
 the [lite page](../../web/lite/), and USGS basemap tiles. Nothing else leaves the watch.
 
 The radar pixels come from the same Rust code as the lite page:
@@ -15,8 +16,8 @@ same `.pal` tables as the desktop and phone app. The screens are Compose for Wea
 
 | Surface | What it shows | How to use it |
 | --- | --- | --- |
-| **Map** (app) | The newest 4–10 scans of the chosen site, looping over a dimmed topo map, plus the site (white dot), your position (blue dot), NWS warning polygons in the NWS's colours, and the scan time and age | **Drag** to pan, **turn the crown** to zoom, **double tap** to zoom in, **tap** to read the gate under your finger (`37.5 dBZ`, `-39 kt inbound`, `Range folded`, `Below threshold`, `No data`, plus how far and which way it is from you: `36 km E of you`), **long-press** to set your location there. **❚❚/▶** pauses the loop, **⚠13** (shown when alerts are in force; filled in the alert's colour when one covers you) opens the alerts, and **⚙** opens the settings. The crown press leaves. Swipe-to-close is off on the map because a drag pans |
-| **Radar settings** | Product (reflectivity / velocity), site (nearest, or pick one from the 30 nearest), loop on/off, frames (4/6/10), loop speed, radar opacity, basemap (topo / shaded relief / none), velocity unit (kt / m/s / mph), my location (Automatic / Set by hand / Off), set location to the map's centre, locate me now, warning polygons on/off, NWS alerts, tile refresh interval, refresh now | Tap a chip to change it; **turn the crown** or swipe up to scroll; swipe right to go back |
+| **Map** (app) | The newest 4–10 scans of the chosen site, looping over a dimmed topo map, plus the site (white dot), your position (blue dot), NWS warning polygons in the NWS's colours, and the scan time and age | **Drag** to pan, **turn the crown** to zoom, **double tap** to zoom in, **tap** to read the gate under your finger (`37.5 dBZ`, `-39 kt inbound`, `CC 0.97`, `Range folded`, `Below threshold`, `No data`, plus how far and which way it is from you: `36 km E of you`), **long-press** to set your location there. **❚❚/▶** pauses the loop, **⚠13** (shown when alerts are in force; filled in the alert's colour when one covers you) opens the alerts, and **⚙** opens the settings. The crown press leaves. Swipe-to-close is off on the map because a drag pans |
+| **Radar settings** | Product (reflectivity / velocity / correlation coefficient; the tile and complication stay on reflectivity while CC is chosen, since CC has no "strongest echo"), site (nearest, or pick one from the 30 nearest), loop on/off, frames (4/6/10), loop speed, radar opacity, basemap (topo / shaded relief / none), velocity unit (kt / m/s / mph), my location (Automatic / Set by hand / Off), set location to the map's centre, locate me now, warning polygons on/off, NWS alerts, tile refresh interval, refresh now | Tap a chip to change it; **turn the crown** or swipe up to scroll; swipe right to go back |
 | **Alerts** | NWS alerts in force at your location first (from the point query, so zone-based ones count), then the rest of the site's state, most serious first, with time left; tap one for the full text and instructions | Crown or swipe to scroll; swipe right to go back |
 | **Radar tile** | The newest scan around you over the map, the most serious NWS alert at your location (`⚠ Tornado Warning`), the strongest echo within 15 km ("38 dBZ near you") and the site, product and age | Add it from the tile picker; tap to open the map |
 | **Complication** "Radar near you" | Short text: the strongest echo within 15 km (`38` / `dBZ`). Long text: the site, value and age. Small image: the radar picture | Add it to a watch face; tap to open the map |
@@ -60,7 +61,8 @@ The release APK is shrunk with R8 (about 3.6 MB). CI builds it next to the phone
   Rust code with `cargo run -p hookecho-lite --example watch_frame`, over real USGS tiles.
   `./gradlew :wear:recordPaparazziRelease` writes the images.
 - `crates/hookecho-lite` (`cargo test -p hookecho-lite`) covers the raster: an off-centre view, a
-  real N0G product's values, folds and gaps, and refusing junk.
+  real N0G product's values, folds and gaps, refusing junk, and the N0C scale and offset decoded
+  from the product's own threshold halfwords (`nexrad-level3::scaled_value`).
 
 Not yet run: the app on a physical watch or a Wear OS emulator. This container has no KVM, and
 there is no watch to pair. The tile and complication have not been seen on a watch face. See

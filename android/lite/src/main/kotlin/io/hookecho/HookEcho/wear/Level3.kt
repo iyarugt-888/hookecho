@@ -11,15 +11,13 @@ import java.time.format.DateTimeFormatter
 /**
  * The NEXRAD Level 3 super-res products the watch shows, straight from the public Unidata
  * bucket the lite page reads (no account, no HookEcho server in between). Reflectivity is N0B,
- * velocity N0G, both 0.5° tilt; a scan is a few hundred kB, which is what a watch on LTE can
+ * velocity N0G, correlation coefficient N0C, all 0.5° tilt (see [Product]); a scan is a few hundred kB, which is what a watch on LTE can
  * afford to loop.
  */
 object Level3 {
     const val BUCKET = "https://unidata-nexrad-level3.s3.amazonaws.com"
     private const val USER_AGENT = "hookecho-wear (github.com/d4vid87/hookecho)"
     private const val MAX_BYTES = 4 * 1024 * 1024
-
-    fun productCode(velocity: Boolean) = if (velocity) "N0G" else "N0B"
 
     /**
      * The bucket's site code: every four-letter site drops its first letter (KTLX → TLX, PHMO →
@@ -45,9 +43,9 @@ object Level3 {
      * The listing URLs for the last [hours] of a site's product, newest day first: today's
      * prefix starting [hours] back, then yesterday's for a site just past midnight UTC.
      */
-    fun listUrls(site: String, velocity: Boolean, now: Instant, hours: Long = 2): List<String> {
+    fun listUrls(site: String, product: Product, now: Instant, hours: Long = 2): List<String> {
         val s = bucketSite(site)
-        val p = productCode(velocity)
+        val p = product.code
         val after = now.minusSeconds(hours * 3600)
         return listOf(now, now.minusSeconds(86400)).map { d ->
             val start = if (day.format(d) == day.format(after)) "${s}_${p}_${hour.format(after)}" else ""
@@ -61,9 +59,9 @@ object Level3 {
         Regex("<Key>([^<]+)</Key>").findAll(xml).map { it.groupValues[1] }.toList()
 
     /** The newest [frames] keys for a site and product, oldest first; empty when offline. */
-    fun latestKeys(site: String, velocity: Boolean, frames: Int, now: Instant = Instant.now()): List<String> {
+    fun latestKeys(site: String, product: Product, frames: Int, now: Instant = Instant.now()): List<String> {
         val keys = sortedSetOf<String>()
-        for (url in listUrls(site, velocity, now)) {
+        for (url in listUrls(site, product, now)) {
             val xml = runCatching { String(get(url), Charsets.UTF_8) }.getOrNull() ?: continue
             keys += parseKeys(xml).filter { timeOf(it) != null }
             if (keys.size >= frames) break

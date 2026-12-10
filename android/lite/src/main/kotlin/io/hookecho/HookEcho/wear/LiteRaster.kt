@@ -15,7 +15,7 @@ class LiteRaster : AutoCloseable {
     var height = 0
         private set
 
-    fun setVelocity(velocity: Boolean) = nativeSetVelocity(handle, velocity)
+    fun setProduct(product: Product) = nativeSetProduct(handle, product.index)
 
     /** Output [w] × [h] pixels of [view], for the radar at [site]. */
     fun setView(site: Site, view: View, w: Int, h: Int) {
@@ -53,7 +53,7 @@ class LiteRaster : AutoCloseable {
 
         @JvmStatic external fun nativeNew(): Long
         @JvmStatic external fun nativeFree(h: Long)
-        @JvmStatic external fun nativeSetVelocity(h: Long, velocity: Boolean)
+        @JvmStatic external fun nativeSetProduct(h: Long, product: Int)
         @JvmStatic external fun nativeSetView(
             h: Long, radarLat: Double, radarLon: Double, lat: Double, lon: Double, w: Int, hgt: Int, zoom: Double,
         )

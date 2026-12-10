@@ -12,6 +12,7 @@ import androidx.car.app.model.Template
 import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import io.hookecho.HookEcho.wear.Product
 import io.hookecho.HookEcho.wear.Radar
 import io.hookecho.HookEcho.wear.Site
 import io.hookecho.HookEcho.wear.Sites
@@ -36,7 +37,7 @@ class RadarScreen(carContext: CarContext) : Screen(carContext), CarActions {
 
     @Volatile private var model = CarModel(
         site = null,
-        velocity = prefs.getBoolean("velocity", false),
+        product = Product.saved(prefs.getString("product", null), prefs.getBoolean("velocity", false)),
         view = View(35.333, -97.278, CarModel.DEFAULT_ZOOM),
         problem = if (radar == null) "The radar library is missing from this build" else null,
         loading = radar != null,
@@ -107,8 +108,9 @@ class RadarScreen(carContext: CarContext) : Screen(carContext), CarActions {
     }
 
     override fun toggleProduct() {
-        prefs.edit().putBoolean("velocity", !model.velocity).apply()
-        update(model.copy(velocity = !model.velocity, scan = null, strongest = null, loading = true), radarChanged = true)
+        val next = model.product.next()
+        prefs.edit().putString("product", next.name).apply()
+        update(model.copy(product = next, scan = null, strongest = null, loading = true), radarChanged = true)
         refresh()
     }
 
@@ -146,8 +148,7 @@ class RadarScreen(carContext: CarContext) : Screen(carContext), CarActions {
             update(model.copy(loading = false, problem = "No radar sites in this build"), radarChanged = false)
             return
         }
-        val velocity = model.velocity
-        r.load(site, velocity, 1)
+        r.load(site, model.product, 1)
         val home = position ?: doubleArrayOf(site.lat, site.lon)
         val strongest = r.strongestNear(home[0], home[1], CarModel.NEAR_KM)
         val alerts = position?.let { CarAlerts.fetch(it[0], it[1]) } ?: model.alerts.takeIf { position != null }

@@ -13,6 +13,7 @@ import androidx.car.app.navigation.model.MapWithContentTemplate
 import androidx.core.graphics.drawable.IconCompat
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
+import io.hookecho.HookEcho.wear.Product
 import io.hookecho.HookEcho.wear.Site
 import io.hookecho.HookEcho.wear.View
 import org.junit.Assert.assertEquals
@@ -139,7 +140,7 @@ class CarScreenTest {
         // The frame was rasterised for View(47.75, -122.25, 8.0) on the whole surface; with no
         // pane covering it the map centres on the surface.
         CarMapPainter.paint(
-            Canvas(out), w, h, Rect(0, 0, w, h), model.view, frame, katx, seattle, scan, false,
+            Canvas(out), w, h, Rect(0, 0, w, h), model.view, frame, katx, seattle, scan, Product.Reflectivity,
             { z, x, y -> res("/tiles/${z}_${x}_$y.jpg") },
         )
         val dir = File("build/car-surface").apply { mkdirs() }

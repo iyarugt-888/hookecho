@@ -1,5 +1,6 @@
 package io.hookecho.HookEcho.auto
 
+import io.hookecho.HookEcho.wear.Product
 import io.hookecho.HookEcho.wear.MapMath
 import io.hookecho.HookEcho.wear.Site
 import io.hookecho.HookEcho.wear.View
@@ -61,7 +62,8 @@ class CarLogicTest {
         assertEquals("KATX Seattle · Reflectivity · 4 min old", m.statusText(now))
         assertEquals("No echo within 15 km", m.copy(strongest = null).nearText())
         // 20 m/s is 39 kt; velocity is shown in knots.
-        assertEquals("39 kt within 15 km", m.copy(velocity = true, strongest = 20f).nearText())
+        assertEquals("39 kt within 15 km", m.copy(product = Product.Velocity, strongest = 20f).nearText())
+        assertEquals("CC up to 0.98 within 15 km", m.copy(product = Product.Correlation, strongest = 0.98f).nearText())
         assertEquals("38 dBZ within 15 km of the radar", m.copy(position = null).nearText())
         assertEquals("KATX Seattle · Reflectivity · 20 min old, radar may be down", m.copy(scan = now.minusSeconds(1200)).statusText(now))
         assertEquals("Loading radar…", m.copy(scan = null, loading = true).nearText())

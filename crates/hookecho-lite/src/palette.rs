@@ -1,4 +1,4 @@
-//! The two built-in GRLevelX `.pal` tables, trimmed to what the lite viewer needs.
+//! The built-in GRLevelX `.pal` tables, trimmed to what the lite viewer needs.
 //!
 //! This is a deliberate copy of the parts of `hookecho::colormap` that matter here — parsing a
 //! `.pal` and sampling it. Linking the app crate would drag wgpu and egui into a bundle whose
@@ -51,16 +51,16 @@ impl Table {
     /// Bake a 256-entry RGBA LUT indexed by the product's raw data level.
     ///
     /// Level 0 is below threshold (transparent) and level 1 is range-folded (the `RF` color for
-    /// velocity, transparent for reflectivity, which never folds). Levels 2.. decode linearly
-    /// through the tenths thresholds, so the table is baked once per frame and the render loop is
-    /// a pure lookup.
-    pub fn bake(&self, thr: &[i16; 16], folded: bool) -> [u8; 1024] {
+    /// velocity, transparent for reflectivity, which never folds). Levels 2.. decode through
+    /// `value` (the product's own threshold decoding), so the table is baked once per frame and
+    /// the render loop is a pure lookup.
+    pub fn bake(&self, value: impl Fn(u8) -> Option<f32>, folded: bool) -> [u8; 1024] {
         let mut lut = [0u8; 1024];
         if folded {
             lut[4..8].copy_from_slice(&[self.rf[0], self.rf[1], self.rf[2], 179]);
         }
         for level in 2u32..=255 {
-            let Some(v) = nexrad_level3::n0b_value(level as u8, thr) else {
+            let Some(v) = value(level as u8) else {
                 continue;
             };
             let Some(c) = self.sample(v) else { continue };
@@ -130,4 +130,9 @@ pub fn reflectivity() -> Table {
 
 pub fn velocity() -> Table {
     parse(include_str!("../../hookecho/data/colortables/VEL.pal"))
+}
+
+/// Correlation coefficient, 0..1 (the `.pal` is in percent with `Scale: 100`).
+pub fn correlation() -> Table {
+    parse(include_str!("../../hookecho/data/colortables/RHO.pal"))
 }

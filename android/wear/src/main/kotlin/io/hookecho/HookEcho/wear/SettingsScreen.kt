@@ -152,8 +152,8 @@ fun settingsRows(
 ): List<Row> = listOf(
     { ListHeader { Text("Radar settings") } },
     {
-        ValueChip("Product", if (settings.velocity) "Velocity (N0G)" else "Reflectivity (N0B)") {
-            onChange(settings.copy(velocity = !settings.velocity))
+        ValueChip("Product", "${settings.product.label} (${settings.product.code})") {
+            onChange(settings.copy(product = settings.product.next()))
         }
     },
     {

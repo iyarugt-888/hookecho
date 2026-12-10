@@ -46,13 +46,14 @@ impl Viewer {
             .set_view(lat, lon, lat, lon, width, height, zoom);
     }
 
-    /// `"vel"` selects velocity, anything else reflectivity. Changing product invalidates the
-    /// frames (they are one product's data levels), so the caller refetches.
+    /// `"vel"` selects velocity, `"cc"` correlation coefficient, anything else reflectivity.
+    /// Changing product invalidates the frames (they are one product's data levels), so the
+    /// caller refetches.
     pub fn set_product(&mut self, name: &str) {
-        self.raster.set_product(if name == "vel" {
-            Product::Velocity
-        } else {
-            Product::Reflectivity
+        self.raster.set_product(match name {
+            "vel" => Product::Velocity,
+            "cc" => Product::Correlation,
+            _ => Product::Reflectivity,
         });
     }
 
@@ -133,7 +134,7 @@ mod tests {
         let mut thr = [0i16; 16];
         thr[0] = -320; // -32 dBZ
         thr[1] = 5; // 0.5 dB steps
-        let lut = palette::reflectivity().bake(&thr, false);
+        let lut = palette::reflectivity().bake(|l| nexrad_level3::n0b_value(l, &thr), false);
         assert_eq!(&lut[0..4], &[0, 0, 0, 0], "level 0 is transparent");
         assert_eq!(&lut[4..8], &[0, 0, 0, 0], "reflectivity never range-folds");
         // Level 86 is 10 dBZ, the table's lowest stop; below it stays transparent.
@@ -146,7 +147,28 @@ mod tests {
         let mut thr = [0i16; 16];
         thr[0] = -635;
         thr[1] = 5;
-        let lut = palette::velocity().bake(&thr, true);
+        let lut = palette::velocity().bake(|l| nexrad_level3::n0b_value(l, &thr), true);
         assert!(lut[7] > 0, "level 1 carries the RF color");
+    }
+
+    #[test]
+    fn correlation_lut_decodes_the_real_scale_and_offset() {
+        // N0C's thresholds: scale 300 and offset −60.5 as IEEE floats in HW31–34.
+        let (sc, off) = (300f32.to_bits(), (-60.5f32).to_bits());
+        let mut thr = [0i16; 16];
+        thr[0] = (sc >> 16) as u16 as i16;
+        thr[1] = sc as u16 as i16;
+        thr[2] = (off >> 16) as u16 as i16;
+        thr[3] = off as u16 as i16;
+        let p = Product::Correlation;
+        assert_eq!(p.code(), "N0C");
+        assert_eq!(Product::from_index(2), p);
+        // Level 239 is (239 + 60.5) / 300 ≈ 0.998, a pure-rain correlation.
+        assert!((p.value(239, &thr).unwrap() - 0.9983).abs() < 1e-3);
+        let lut = palette::correlation().bake(|l| p.value(l, &thr), false);
+        assert_eq!(&lut[0..8], &[0; 8], "levels 0 and 1 are transparent");
+        assert!(lut[239 * 4 + 3] > 0, "high correlation is painted");
+        // Debris-like 0.80 (level 179.5) is painted too, in a different colour.
+        assert_ne!(&lut[180 * 4..180 * 4 + 3], &lut[239 * 4..239 * 4 + 3]);
     }
 }

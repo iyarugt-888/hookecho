@@ -29,7 +29,7 @@ class RadarComplicationService : SuspendingComplicationDataSourceService() {
     }
 
     override fun getPreviewData(type: ComplicationType): ComplicationData? {
-        val meta = Snapshot.Meta("KTLX", false, Instant.now().minusSeconds(240), 38f, 35.33, -97.28)
+        val meta = Snapshot.Meta("KTLX", Product.Reflectivity, Instant.now().minusSeconds(240), 38f, 35.33, -97.28)
         return build(type, meta, SpeedUnit.Knots)
     }
 

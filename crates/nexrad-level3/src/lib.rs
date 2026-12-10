@@ -482,6 +482,24 @@ pub fn n0g_value(level: u8, thr: &[i16; 16]) -> Option<f32> {
     n0b_value(level, thr)
 }
 
+/// Decode a data level of the dual-pol digital products with a real-valued scale and offset —
+/// Digital Differential Reflectivity (N0X, 159), Correlation Coefficient (N0C, 161) and Specific
+/// Differential Phase (N0K, 163): HW31–32 are the scale and HW33–34 the offset, each an IEEE
+/// 32-bit float, and `value = (level − offset) / scale`. Levels 0 and 1 are below threshold and
+/// range-folded → `None`.
+pub fn scaled_value(level: u8, thr: &[i16; 16]) -> Option<f32> {
+    if level < 2 {
+        return None;
+    }
+    let real =
+        |hi: i16, lo: i16| f32::from_bits((u32::from(hi as u16) << 16) | u32::from(lo as u16));
+    let (scale, offset) = (real(thr[0], thr[1]), real(thr[2], thr[3]));
+    if scale == 0.0 || !scale.is_finite() || !offset.is_finite() {
+        return None;
+    }
+    Some((f32::from(level) - offset) / scale)
+}
+
 /// Decode an Enhanced Echo Tops (product 135) data level to (kft, topped-flag), via the threshold
 /// table. Levels 0/1 are below-threshold / flagged → `None`.
 pub fn eet_value(level: u8, thr: &[i16; 16]) -> Option<(f32, bool)> {
@@ -658,5 +676,31 @@ impl<'a> Reader<'a> {
             .collect();
         self.pos = end;
         s.trim().to_string()
+    }
+}
+
+#[cfg(test)]
+mod scaled_tests {
+    use super::*;
+
+    fn thr(scale: f32, offset: f32) -> [i16; 16] {
+        let (s, o) = (scale.to_bits(), offset.to_bits());
+        let mut t = [0i16; 16];
+        t[0] = (s >> 16) as u16 as i16;
+        t[1] = s as u16 as i16;
+        t[2] = (o >> 16) as u16 as i16;
+        t[3] = o as u16 as i16;
+        t
+    }
+
+    #[test]
+    fn dual_pol_levels_decode_through_their_real_scale_and_offset() {
+        // CC as products carry it: 300 levels per unit, offset −60.5.
+        let t = thr(300.0, -60.5);
+        assert_eq!(scaled_value(0, &t), None);
+        assert_eq!(scaled_value(1, &t), None);
+        assert!((scaled_value(239, &t).unwrap() - (239.0 + 60.5) / 300.0).abs() < 1e-6);
+        assert_eq!(scaled_value(100, &thr(0.0, 1.0)), None);
+        assert_eq!(scaled_value(100, &thr(f32::NAN, 1.0)), None);
     }
 }

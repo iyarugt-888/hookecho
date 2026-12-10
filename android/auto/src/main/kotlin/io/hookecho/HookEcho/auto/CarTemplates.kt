@@ -62,7 +62,7 @@ object CarTemplates {
                     .setOnClickListener { actions.openAlerts() }.build(),
             )
             pane.addAction(
-                Action.Builder().setTitle(if (model.velocity) "Reflectivity" else "Velocity")
+                Action.Builder().setTitle(model.product.next().label.substringBefore(" "))
                     .setOnClickListener { actions.toggleProduct() }.build(),
             )
         }

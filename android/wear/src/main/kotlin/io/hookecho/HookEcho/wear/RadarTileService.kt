@@ -137,5 +137,5 @@ class RadarTileService : TileService() {
 /** "KTLX · REF · 4 min ago" under the tile's number. */
 fun tileCaption(meta: Snapshot.Meta, now: Instant): String {
     val age = Duration.between(meta.scan, now).toMinutes().coerceAtLeast(0)
-    return "${meta.site} · ${if (meta.velocity) "VEL" else "REF"} · $age min ago"
+    return "${meta.site} · ${meta.product.short} · $age min ago"
 }

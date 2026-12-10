@@ -38,19 +38,17 @@ pub extern "system" fn Java_io_hookecho_HookEcho_wear_LiteRaster_nativeFree(
     }
 }
 
+/// The product by index: 0 reflectivity (N0B), 1 velocity (N0G), 2 correlation coefficient
+/// (N0C); anything else is reflectivity.
 #[no_mangle]
-pub extern "system" fn Java_io_hookecho_HookEcho_wear_LiteRaster_nativeSetVelocity(
+pub extern "system" fn Java_io_hookecho_HookEcho_wear_LiteRaster_nativeSetProduct(
     _env: JNIEnv,
     _class: JClass,
     handle: jlong,
-    velocity: jboolean,
+    product: jint,
 ) {
     if let Some(r) = raster(handle) {
-        r.set_product(if velocity == JNI_TRUE {
-            Product::Velocity
-        } else {
-            Product::Reflectivity
-        });
+        r.set_product(Product::from_index(product));
     }
 }
 

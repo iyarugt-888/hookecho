@@ -294,13 +294,13 @@ private fun MapScreen(
     // settings the scans may already be held and load() reports "nothing changed": render what is
     // held then, not only on a change. With nothing yet (watch offline, link still waking) try
     // again soon rather than in two minutes.
-    LaunchedEffect(site.id, settings.velocity, settings.frames) {
+    LaunchedEffect(site.id, settings.product, settings.frames) {
         loop = null
         status = "Loading ${site.id}…"
         var first = true
         while (true) {
             val changed = withContext(Dispatchers.IO) {
-                runCatching { radar.load(site, settings.velocity, settings.frames) }.getOrDefault(false)
+                runCatching { radar.load(site, settings.product, settings.frames) }.getOrDefault(false)
             }
             val held = withContext(Dispatchers.IO) { radar.newestScan() } != null
             if (changed || (first && held)) {
@@ -361,7 +361,7 @@ private fun MapScreen(
                     onPan(drag.x.toDouble(), drag.y.toDouble())
                 }
             }
-            .pointerInput(loop, frame, view, settings.velocity, settings.speedUnit, here) {
+            .pointerInput(loop, frame, view, settings.product, settings.speedUnit, here) {
                 detectTapGestures(
                     onDoubleTap = { onZoom(1.0) },
                     onLongPress = { p ->
@@ -378,7 +378,7 @@ private fun MapScreen(
                             (at[0] / RASTER_SCALE).toInt(),
                             (at[1] / RASTER_SCALE).toInt(),
                         )
-                        reading = p to "${formatReading(raw, l.velocity, settings.speedUnit)}\n${whereText(ll, here, site)}"
+                        reading = p to "${formatReading(raw, l.product, settings.speedUnit)}\n${whereText(ll, here, site)}"
                     },
                 )
             },
@@ -524,7 +524,7 @@ fun MapFace(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    status.ifEmpty { caption(site, settings.velocity, loop?.times?.getOrNull(frame), now ?: Instant.now()) },
+                    status.ifEmpty { caption(site, settings.product, loop?.times?.getOrNull(frame), now ?: Instant.now()) },
                     fontSize = 11.sp,
                     color = Color.White,
                     textAlign = TextAlign.Center,
@@ -565,11 +565,11 @@ fun MapFace(
 private val hhmm = DateTimeFormatter.ofPattern("HH:mm'Z'").withZone(ZoneOffset.UTC)
 
 /** "KTLX · REF · 21:04Z · 3 min" — what, which product, when, and how old. */
-fun caption(site: Site, velocity: Boolean, time: Instant?, now: Instant = Instant.now()): String {
-    val product = if (velocity) "VEL" else "REF"
-    if (time == null) return "${site.id} · $product"
+fun caption(site: Site, product: Product, time: Instant?, now: Instant = Instant.now()): String {
+    val short = product.short
+    if (time == null) return "${site.id} · $short"
     val age = Duration.between(time, now).toMinutes().coerceAtLeast(0)
-    return "${site.id} · $product · ${hhmm.format(time)} · ${age} min"
+    return "${site.id} · $short · ${hhmm.format(time)} · ${age} min"
 }
 
 /** "12 km SW of you", or "40 km from KTLX" when there is no "you". */

@@ -1,6 +1,7 @@
 package io.hookecho.HookEcho.auto
 
 import io.hookecho.HookEcho.wear.MapMath
+import io.hookecho.HookEcho.wear.Product
 import io.hookecho.HookEcho.wear.Site
 import io.hookecho.HookEcho.wear.View
 import java.time.Duration
@@ -14,12 +15,12 @@ import kotlin.math.ln
  */
 data class CarModel(
     val site: Site?,
-    val velocity: Boolean = false,
+    val product: Product = Product.Reflectivity,
     val view: View,
     val following: Boolean = true,
     val position: DoubleArray? = null,
     val scan: Instant? = null,
-    /** Strongest echo within [NEAR_KM] of the car: dBZ, or |m/s| for velocity; null = none. */
+    /** Strongest echo within [NEAR_KM] of the car: dBZ, |m/s| for velocity or the highest CC; null = none. */
     val strongest: Float? = null,
     val alerts: List<CarAlert>? = null,
     val problem: String? = null,
@@ -48,13 +49,17 @@ data class CarModel(
         return copy(view = view.copy(lat = p[0], lon = p[1]), following = true)
     }
 
-    fun productName() = if (velocity) "Velocity" else "Reflectivity"
+    fun productName() = product.label
 
     /** "38 dBZ within 15 km", "42 kt within 15 km", or a plain "No echo". */
     fun nearText(): String {
         if (scan == null) return if (loading) "Loading radar…" else (problem ?: "No radar data")
         val v = strongest ?: return "No echo within ${NEAR_KM.toInt()} km"
-        val value = if (velocity) "%.0f kt".format(v * 1.943844f) else "%.0f dBZ".format(v)
+        val value = when (product) {
+            Product.Velocity -> "%.0f kt".format(v * 1.943844f)
+            Product.Correlation -> "CC up to %.2f".format(v)
+            Product.Reflectivity -> "%.0f dBZ".format(v)
+        }
         return "$value within ${NEAR_KM.toInt()} km" + if (position == null) " of the radar" else ""
     }
 
@@ -80,12 +85,12 @@ data class CarModel(
 
     // DoubleArray has identity equality; compare by value so the screen does not redraw for nothing.
     override fun equals(other: Any?): Boolean = other is CarModel &&
-        site == other.site && velocity == other.velocity && view == other.view &&
+        site == other.site && product == other.product && view == other.view &&
         following == other.following && position.contentEqualsNullable(other.position) &&
         scan == other.scan && strongest == other.strongest && alerts == other.alerts &&
         problem == other.problem && loading == other.loading
 
-    override fun hashCode(): Int = listOf(site, velocity, view, scan, strongest, alerts, problem).hashCode()
+    override fun hashCode(): Int = listOf(site, product, view, scan, strongest, alerts, problem).hashCode()
 
     companion object {
         const val NEAR_KM = 15.0

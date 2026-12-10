@@ -10,7 +10,7 @@ import java.time.Instant
 /** One loop, rendered for one view: a bitmap per frame plus when each frame was scanned. */
 class Loop(
     val site: Site,
-    val velocity: Boolean,
+    val product: Product,
     val view: View,
     val width: Int,
     val height: Int,
@@ -27,11 +27,11 @@ class Loop(
 class Radar : AutoCloseable {
     private val raster = LiteRaster()
     private var site: Site? = null
-    private var velocity = false
+    private var product = Product.Reflectivity
     private var keys: List<String> = emptyList()
     private val held = LinkedHashMap<String, ByteArray>()
     private var decodedKeys: List<String> = emptyList()
-    private var decodedVelocity = false
+    private var decodedProduct: Product? = null
     private var decodedTimes: List<Instant> = emptyList()
 
     /** Why the last load came back empty, for the screen; null when it worked. */
@@ -43,14 +43,14 @@ class Radar : AutoCloseable {
      * refresh fetches only what is new. Returns whether anything changed.
      */
     @Synchronized
-    fun load(site: Site, velocity: Boolean, frames: Int): Boolean {
-        if (site != this.site || velocity != this.velocity) {
+    fun load(site: Site, product: Product, frames: Int): Boolean {
+        if (site != this.site || product != this.product) {
             held.clear()
             keys = emptyList()
         }
         this.site = site
-        this.velocity = velocity
-        val latest = Level3.latestKeys(site.id, velocity, frames)
+        this.product = product
+        val latest = Level3.latestKeys(site.id, product, frames)
         if (latest.isEmpty()) {
             problem = if (held.isEmpty()) "No recent scans for ${site.id} (offline, or the site is down)" else null
             return false
@@ -76,7 +76,7 @@ class Radar : AutoCloseable {
         val zoom = view.zoom - Math.log(scale.toDouble()) / Math.log(2.0)
         raster.setView(s, view.copy(zoom = zoom), w / scale, h / scale)
         val bitmaps = (0 until raster.frameCount).mapNotNull { raster.render(it) }
-        return Loop(s, velocity, view, w, h, bitmaps, times)
+        return Loop(s, product, view, w, h, bitmaps, times)
     }
 
     /** When the newest held scan was taken, or null before a load. */
@@ -90,15 +90,15 @@ class Radar : AutoCloseable {
      */
     private fun ensureDecoded(): List<Instant> {
         val wanted = keys.filter { held[it] != null && Level3.timeOf(it) != null }
-        if (wanted != decodedKeys || velocity != decodedVelocity) {
+        if (wanted != decodedKeys || product != decodedProduct) {
             raster.clear()
-            raster.setVelocity(velocity)
+            raster.setProduct(product)
             val times = ArrayList<Instant>()
             for (k in wanted) {
                 if (raster.addFrame(held[k]!!)) times += Level3.timeOf(k)!!
             }
             decodedKeys = wanted
-            decodedVelocity = velocity
+            decodedProduct = product
             decodedTimes = times
         }
         return decodedTimes
@@ -110,7 +110,7 @@ class Radar : AutoCloseable {
 
     /**
      * The strongest echo within [radiusKm] of a point in the newest frame, for the
-     * complication: dBZ (or |m/s| for velocity), or null when there is nothing there.
+     * complication: dBZ, |m/s| for velocity or the highest correlation coefficient; null when there is nothing there.
      */
     @Synchronized
     fun strongestNear(lat: Double, lon: Double, radiusKm: Double): Float? {
@@ -130,7 +130,7 @@ class Radar : AutoCloseable {
             if (dx * dx + dy * dy > (n / 2.0) * (n / 2.0)) continue
             val v = raster.reading(last, x, y)
             if (v.isNaN() || v.isInfinite()) continue
-            val m = if (velocity) kotlin.math.abs(v) else v
+            val m = if (product == Product.Velocity) kotlin.math.abs(v) else v
             if (best == null || m > best!!) best = m
         }
         return best

@@ -58,7 +58,7 @@ class WearLogicTest {
         assertEquals("TLX", Level3.bucketSite("KTLX"))
         assertEquals("HMO", Level3.bucketSite("PHMO"))
         assertEquals("JUA", Level3.bucketSite("TJUA"))
-        val urls = Level3.listUrls("KTLX", true, Instant.parse("2026-12-09T17:10:00Z"))
+        val urls = Level3.listUrls("KTLX", Product.Velocity, Instant.parse("2026-12-09T17:10:00Z"))
         assertEquals(
             "${Level3.BUCKET}/?list-type=2&prefix=TLX_N0G_2026_12_09&start-after=TLX_N0G_2026_12_09_15",
             urls[0],
@@ -81,12 +81,13 @@ class WearLogicTest {
 
     @Test
     fun readingsSayWhatTheGateHolds() {
-        assertEquals("42.5 dBZ", formatReading(42.5f, false, SpeedUnit.Knots))
-        assertEquals("-39 kt inbound", formatReading(-20f, true, SpeedUnit.Knots))
-        assertEquals("20 m/s outbound", formatReading(20f, true, SpeedUnit.MetresPerSecond))
-        assertEquals("Range folded", formatReading(Float.POSITIVE_INFINITY, true, SpeedUnit.Knots))
-        assertEquals("Below threshold", formatReading(Float.NEGATIVE_INFINITY, false, SpeedUnit.Knots))
-        assertEquals("No data", formatReading(Float.NaN, false, SpeedUnit.Knots))
+        assertEquals("42.5 dBZ", formatReading(42.5f, Product.Reflectivity, SpeedUnit.Knots))
+        assertEquals("-39 kt inbound", formatReading(-20f, Product.Velocity, SpeedUnit.Knots))
+        assertEquals("20 m/s outbound", formatReading(20f, Product.Velocity, SpeedUnit.MetresPerSecond))
+        assertEquals("Range folded", formatReading(Float.POSITIVE_INFINITY, Product.Velocity, SpeedUnit.Knots))
+        assertEquals("Below threshold", formatReading(Float.NEGATIVE_INFINITY, Product.Reflectivity, SpeedUnit.Knots))
+        assertEquals("No data", formatReading(Float.NaN, Product.Reflectivity, SpeedUnit.Knots))
+        assertEquals("CC 0.97", formatReading(0.97f, Product.Correlation, SpeedUnit.Knots))
     }
 
     @Test
@@ -94,7 +95,7 @@ class WearLogicTest {
         assertEquals(10, cycle(WatchSettings.FRAME_CHOICES, 6))
         assertEquals(4, cycle(WatchSettings.FRAME_CHOICES, 10))
         assertEquals(Basemap.Relief, cycle(Basemap.entries, Basemap.Topo))
-        val m = Snapshot.Meta("KTLX", false, Instant.parse("2026-12-09T17:05:44Z"), 38.5f, 35.2, -97.4)
+        val m = Snapshot.Meta("KTLX", Product.Reflectivity, Instant.parse("2026-12-09T17:05:44Z"), 38.5f, 35.2, -97.4)
         assertEquals(m, Snapshot.Meta.parse(m.toJson()))
         val none = m.copy(strongest = null)
         assertEquals(none, Snapshot.Meta.parse(none.toJson()))
@@ -177,9 +178,22 @@ class WearLogicTest {
 
     @Test
     fun theSnapshotCarriesTheAlertAndOldOnesStillRead() {
-        val m = Snapshot.Meta("KATX", false, Instant.parse("2026-12-10T18:00:00Z"), 31f, 47.61, -122.33, "Flood Warning")
+        val m = Snapshot.Meta("KATX", Product.Reflectivity, Instant.parse("2026-12-10T18:00:00Z"), 31f, 47.61, -122.33, "Flood Warning")
         assertEquals(m, Snapshot.Meta.parse(m.toJson()))
         val old = """{"site":"KATX","velocity":false,"scan":"2026-12-10T18:00:00Z","strongest":null,"homeLat":47.61,"homeLon":-122.33}"""
         assertNull(Snapshot.Meta.parse(old)!!.alert)
+        assertEquals(Product.Reflectivity, Snapshot.Meta.parse(old)!!.product)
+        assertEquals(Product.Velocity, Snapshot.Meta.parse(old.replace("\"velocity\":false", "\"velocity\":true"))!!.product)
+    }
+
+    @Test
+    fun productsStepAndOldVelocitySwitchesMigrate() {
+        assertEquals(Product.Velocity, Product.Reflectivity.next())
+        assertEquals(Product.Correlation, Product.Velocity.next())
+        assertEquals(Product.Reflectivity, Product.Correlation.next())
+        assertEquals(Product.Velocity, Product.saved(null, legacyVelocity = true))
+        assertEquals(Product.Reflectivity, Product.saved(null, legacyVelocity = false))
+        assertEquals(Product.Correlation, Product.saved("Correlation", legacyVelocity = true))
+        assertTrue(Level3.listUrls("KTLX", Product.Correlation, Instant.parse("2026-12-09T17:10:00Z"))[0].contains("TLX_N0C_"))
     }
 }
