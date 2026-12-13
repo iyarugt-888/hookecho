@@ -115,6 +115,7 @@ fun SettingsScreen(
     onCentre: () -> Unit = {},
     onCentreSite: () -> Unit = {},
     onProducts: () -> Unit = {},
+    relayed: Relayed? = null,
 ) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
@@ -123,6 +124,7 @@ fun SettingsScreen(
                 settings, site, onChange, onSites, onLocation, onRefreshNow, onAlerts, alertCount, here,
                 onStorms = onStorms, stormCount = stormCount, onCentre = onCentre, onCentreSite = onCentreSite,
                 onProducts = onProducts,
+                relayed = relayed,
             ),
         )
     }
@@ -137,6 +139,18 @@ class LocationActions(
     /** Get a fresh fix now (Automatic). */
     val locateNow: () -> Unit = {},
 )
+
+/**
+ * The phone link's state: "KTLX · 3 detections · 2 min ago", "Quiet · KTLX · 4 min ago", or how
+ * to start it.
+ */
+fun phoneLinkText(r: Relayed?, now: java.time.Instant): String {
+    if (r == null) return "Nothing yet: open HookEcho on your phone"
+    val age = java.time.Duration.between(r.received, now).toMinutes().coerceAtLeast(0)
+    val ago = if (age == 0L) "now" else "$age min ago"
+    if (!r.fresh(now)) return "Last heard $ago · open HookEcho on your phone"
+    return if (r.marks.isEmpty()) "Quiet · ${r.site} · $ago" else "${r.site} · ${r.marks.size} detections · $ago"
+}
 
 /** "47.61, -122.33" or "not set". */
 fun formatPoint(lat: Double, lon: Double): String =
@@ -159,6 +173,7 @@ fun settingsRows(
     onCentre: () -> Unit = {},
     onCentreSite: () -> Unit = {},
     onProducts: () -> Unit = {},
+    relayed: Relayed? = null,
 ): List<Row> = listOf(
     // Quick moves first, so a turn or two of the crown reaches them.
     { ListHeader { Text("Go to") } },
@@ -253,6 +268,14 @@ fun settingsRows(
     { Toggle("Warning polygons", settings.warnings) { onChange(settings.copy(warnings = it)) } },
     { Toggle("Storm tracks", settings.storms) { onChange(settings.copy(storms = it)) } },
     { Toggle("Range rings", settings.rings) { onChange(settings.copy(rings = it)) } },
+    { ListHeader { Text("Phone companion") } },
+    { ValueChip("Phone link", phoneLinkText(relayed, java.time.Instant.now())) {} },
+    { Toggle("Phone detections", settings.relay) { onChange(settings.copy(relay = it)) } },
+    {
+        Toggle("Tornado alerts from phone", settings.notifyRelay) {
+            onChange(settings.copy(notifyRelay = it))
+        }
+    },
     { Toggle("Colour legend", settings.legend) { onChange(settings.copy(legend = it)) } },
     {
         Toggle("Warning alerts on watch", settings.notifyWarnings) {

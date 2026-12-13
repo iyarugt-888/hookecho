@@ -1,0 +1,117 @@
+package io.hookecho.HookEcho.wear
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import com.google.android.gms.wearable.DataEvent
+import com.google.android.gms.wearable.DataEventBuffer
+import com.google.android.gms.wearable.DataMapItem
+import com.google.android.gms.wearable.WearableListenerService
+import java.time.Duration
+import java.time.Instant
+
+/**
+ * Receives the phone's detections (`WatchRelay.kt` on the phone) whenever they change, even with
+ * the watch app closed: stores them ([Relay.accept]), redraws the tile and complication, and
+ * buzzes for a tornado near "me" ([RelayAlarm]).
+ */
+class RelayListener : WearableListenerService() {
+    override fun onDataChanged(events: DataEventBuffer) {
+        for (e in events) {
+            if (e.type != DataEvent.TYPE_CHANGED || e.dataItem.uri.path != PATH) continue
+            val json = DataMapItem.fromDataItem(e.dataItem).dataMap.getString("json") ?: continue
+            val r = Relay.accept(applicationContext, json) ?: continue
+            runCatching { RelayAlarm.check(applicationContext, r) }
+            // Something serious: rebuild the tile's snapshot so its line names it; otherwise
+            // just redraw.
+            if (r.marks.any { RelayAlarm.rank(it) > 0 }) RefreshWorker.runNow(applicationContext)
+            else RefreshWorker.notifySurfaces(applicationContext)
+        }
+    }
+
+    companion object {
+        const val PATH = "/hookecho/detections"
+    }
+}
+
+/**
+ * The buzz for a relayed tornado near "me": a tornado ID verdict of "likely" or stronger, or a
+ * debris signature, within [NEAR_KM]. Once an episode, not once a volume: it buzzes again only for
+ * something more serious than the last buzz, or after [QUIET] with none.
+ */
+object RelayAlarm {
+    const val NEAR_KM = 40.0
+    val QUIET: Duration = Duration.ofMinutes(30)
+    private const val CHANNEL = "phone_detections"
+    private const val PREFS = "relay_alarm"
+
+    /** How serious a mark is for the buzz: 0 not at all, then debris 3, likely 3, debris tier 4, confirmed 5. */
+    fun rank(m: RelayMark): Int = when (m.kind) {
+        RelayKind.Tornado -> if (m.tier >= 1) m.tier + 2 else 0
+        RelayKind.Debris -> 3
+        RelayKind.Couplet -> 0
+    }
+
+    /** The mark to buzz for now, or null: the most serious one near [home] that clears the rules. */
+    fun due(r: Relayed, home: DoubleArray, lastRank: Int, lastAt: Instant?, now: Instant): RelayMark? {
+        if (!r.fresh(now)) return null
+        val m = r.marks.filter { rank(it) > 0 && MapMath.km(home[0], home[1], it.lat, it.lon) <= NEAR_KM }
+            .maxByOrNull { rank(it) } ?: return null
+        val quiet = lastAt == null || Duration.between(lastAt, now) >= QUIET
+        return m.takeIf { quiet || rank(it) > lastRank }
+    }
+
+    fun check(context: Context, r: Relayed) {
+        val settings = WatchSettings.load(context)
+        if (!settings.relay || !settings.notifyRelay) return
+        val home = settings.home(autoPosition(context)) ?: return
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val lastAt = p.getLong("at", 0).takeIf { it > 0 }?.let(Instant::ofEpochSecond)
+        val now = Instant.now()
+        val m = due(r, home, p.getInt("rank", 0).takeIf { lastAt != null && Duration.between(lastAt, now) < QUIET } ?: 0, lastAt, now)
+            ?: return
+        if (!post(context, m, home)) return
+        p.edit().putLong("at", now.epochSecond).putInt("rank", rank(m)).apply()
+    }
+
+    private fun post(context: Context, m: RelayMark, home: DoubleArray): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+        if (nm.getNotificationChannel(CHANNEL) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Tornado detections from your phone", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "HookEcho on your phone found a tornado signature near you"
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 600, 200, 600, 200, 600)
+                },
+            )
+        }
+        val open = PendingIntent.getActivity(
+            context, 1,
+            Intent(context, MapActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = Notification.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_radar)
+            .setContentTitle(relayLine(m, home[0], home[1]))
+            .setContentText(m.detail)
+            .setStyle(Notification.BigTextStyle().bigText("${m.detail}\n\nHookEcho heuristics from your phone, not an NWS warning."))
+            .setColor(0xFFFF1744.toInt())
+            .setCategory(Notification.CATEGORY_ALARM)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        nm.notify(0x7E1A, n)
+        return true
+    }
+}

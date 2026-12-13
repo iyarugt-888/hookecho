@@ -47,6 +47,10 @@ data class WatchSettings(
     val legend: Boolean = true,
     /** Buzz with a notification when a new warning covers "me" (checked at each refresh). */
     val notifyWarnings: Boolean = true,
+    /** Show the detections HookEcho on the phone relays (tornado ID, debris, couplets). */
+    val relay: Boolean = true,
+    /** Buzz for a relayed tornado or debris signature near "me". */
+    val notifyRelay: Boolean = true,
     /** The last map view, restored on open. */
     val lat: Double = Double.NaN,
     val lon: Double = Double.NaN,
@@ -106,6 +110,8 @@ data class WatchSettings(
                 rings = p.getBoolean("rings", d.rings),
                 legend = p.getBoolean("legend", d.legend),
                 notifyWarnings = p.getBoolean("notifyWarnings", d.notifyWarnings),
+                relay = p.getBoolean("relay", d.relay),
+                notifyRelay = p.getBoolean("notifyRelay", d.notifyRelay),
                 lat = p.getFloat("lat", Float.NaN).toDouble(),
                 lon = p.getFloat("lon", Float.NaN).toDouble(),
                 zoom = p.getFloat("zoom", d.zoom.toFloat()).toDouble()
@@ -133,6 +139,8 @@ data class WatchSettings(
                 .putBoolean("rings", s.rings)
                 .putBoolean("legend", s.legend)
                 .putBoolean("notifyWarnings", s.notifyWarnings)
+                .putBoolean("relay", s.relay)
+                .putBoolean("notifyRelay", s.notifyRelay)
                 .putFloat("lat", s.lat.toFloat())
                 .putFloat("lon", s.lon.toFloat())
                 .putFloat("zoom", s.zoom.toFloat())

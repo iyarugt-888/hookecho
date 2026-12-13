@@ -93,7 +93,14 @@ object Snapshot {
             if (atHome != null && settings.home(autoPosition(context)) != null) {
                 runCatching { WarningNotifier.check(context, settings, atHome) }
             }
-            val storm = if (settings.storms) StormCells.fetch(site.id)?.let { sc -> tileStormLine(sc, home[0], home[1]) } else null
+            // The phone's most serious detection near home outranks the radar's own storm line.
+            val relayLine = Relay.load(context)
+                ?.takeIf { settings.relay && it.fresh(java.time.Instant.now()) }
+                ?.marks?.filter { RelayAlarm.rank(it) > 0 && MapMath.km(home[0], home[1], it.lat, it.lon) <= TVS_KM }
+                ?.maxByOrNull { RelayAlarm.rank(it) }
+                ?.let { relayLine(it, home[0], home[1]) }
+            val storm = relayLine
+                ?: if (settings.storms) StormCells.fetch(site.id)?.let { sc -> tileStormLine(sc, home[0], home[1]) } else null
             val out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
             canvas.drawColor(android.graphics.Color.BLACK)

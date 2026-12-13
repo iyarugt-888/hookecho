@@ -21,7 +21,9 @@ android {
 
     defaultConfig {
         // Its own id: the watch app installs and updates on its own, beside the phone app.
-        applicationId = "io.hookecho.HookEcho.wear"
+        // The phone app's id: the Wearable Data Layer only links a phone app and a watch app
+        // with the same package name and signing key (the companion relay, RelayListener).
+        applicationId = "io.hookecho.HookEcho"
         // Wear OS 3 (API 30) and up: Pixel Watch (all), Galaxy Watch 4 and later.
         minSdk = 30
         targetSdk = 35
@@ -89,6 +91,10 @@ dependencies {
     implementation("androidx.wear.watchface:watchface-complications-data-source-ktx:1.2.1")
     implementation("androidx.concurrent:concurrent-futures:1.2.0")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
+    // The watch companion link (phone → watch detections), over the Wearable Data Layer.
+    implementation("com.google.android.gms:play-services-wearable:18.2.0")
+    // play-services-wearable brings an old Fragment; activity-result permission requests need 1.3+.
+    implementation("androidx.fragment:fragment-ktx:1.8.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

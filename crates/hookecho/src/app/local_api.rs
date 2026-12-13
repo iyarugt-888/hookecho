@@ -23,10 +23,56 @@ pub(crate) struct LocalApiState {
 /// How often the snapshot is refreshed when nothing on display has changed.
 const REFRESH: Duration = Duration::from_secs(1);
 
+/// How often the watch relay looks at the detections.
+const RELAY_CHECK: Duration = Duration::from_secs(2);
+/// The longest the relay stays quiet: an unchanged payload is sent again this often, so the
+/// watch can tell a quiet phone from a gone one.
+const RELAY_HEARTBEAT: Duration = Duration::from_secs(300);
+
+/// What the relay last did. One app per process, so a static rather than a field on the app.
+static RELAY: std::sync::Mutex<RelayState> = std::sync::Mutex::new(RelayState {
+    checked: None,
+    sent: None,
+});
+
+struct RelayState {
+    checked: Option<Instant>,
+    /// The payload last sent and when.
+    sent: Option<(String, Instant)>,
+}
+
+/// Whether `payload` should go to the watch now: it differs from what was last sent, or the
+/// heartbeat is due.
+fn relay_due(last: Option<(&str, Instant)>, payload: &str, now: Instant) -> bool {
+    match last {
+        None => true,
+        Some((p, at)) => p != payload || now.duration_since(at) >= RELAY_HEARTBEAT,
+    }
+}
+
+/// The watch relay's message: which radar and volume, and what the detectors found on it.
+/// `v` versions the format for the watch's parser.
+fn relay_payload(
+    site: &str,
+    volume_time_utc: Option<String>,
+    elevation_deg: Option<f32>,
+    detections: serde_json::Value,
+) -> String {
+    json!({
+        "v": 1,
+        "site": site,
+        "volume_time_utc": volume_time_utc,
+        "elevation_deg": elevation_deg,
+        "detections": detections,
+    })
+    .to_string()
+}
+
 impl HookEchoApp {
     /// Keep the server matching the settings, keep its snapshot fresh, and answer what it
     /// forwarded. Once a frame; a no-op with the API off.
     pub(crate) fn tick_local_api(&mut self, ctx: &egui::Context) {
+        self.tick_watch_relay();
         let want = self
             .settings
             .local_api
@@ -90,6 +136,42 @@ impl HookEchoApp {
         }
     }
 
+    /// Android: send the active pane's detections to a paired Wear OS watch when they change
+    /// (and every few minutes regardless), through `WatchRelay.kt`. Checked every two seconds.
+    fn tick_watch_relay(&mut self) {
+        if !cfg!(target_os = "android") || !self.settings.watch_relay {
+            return;
+        }
+        let now = Instant::now();
+        let Ok(mut st) = RELAY.lock() else { return };
+        if st
+            .checked
+            .is_some_and(|t| now.duration_since(t) < RELAY_CHECK)
+        {
+            return;
+        }
+        st.checked = Some(now);
+        let v = &self.views[self.active];
+        let (Some(site), Some(vol)) = (v.site.as_deref(), v.volume.as_ref()) else {
+            return;
+        };
+        let payload = relay_payload(
+            site,
+            Some(vol.time.to_rfc3339()),
+            vol.elevations.get(v.tilt).copied(),
+            self.local_api_detections(),
+        );
+        if !relay_due(
+            st.sent.as_ref().map(|(p, t)| (p.as_str(), *t)),
+            &payload,
+            now,
+        ) {
+            return;
+        }
+        crate::platform::send_to_watch(&payload);
+        st.sent = Some((payload, now));
+    }
+
     /// The active pane's volume, tilt and product, as one key.
     fn local_api_shown(&self) -> Option<String> {
         let v = &self.views[self.active];
@@ -127,54 +209,7 @@ impl HookEchoApp {
             "panes": panes,
         });
 
-        let v = &self.views[self.active];
-        let name = v.volume.as_ref().map(|vol| vol.name.clone());
-        let debris: Vec<_> = name
-            .as_ref()
-            .and_then(|n| self.tds_shown_cache.peek(n))
-            .into_iter()
-            .flatten()
-            .map(|h| {
-                json!({
-                    "lat": h.lat, "lon": h.lon, "confidence": h.confidence,
-                    "range_km": h.range_km, "tilts": h.tilts,
-                    "rotation_kt": h.rotation_ms.map(|v| v * 1.943_844),
-                })
-            })
-            .collect();
-        let rotation: Vec<_> = name
-            .as_ref()
-            .and_then(|n| self.rot_shown_cache.peek(n))
-            .into_iter()
-            .flatten()
-            .map(|c| {
-                json!({
-                    "lat": c.lat, "lon": c.lon, "confidence": c.confidence,
-                    "range_km": c.range_km, "tilts": c.tilts,
-                    "vrot_kt": c.vrot_ms * 1.943_844, "sense": c.sense.label(),
-                })
-            })
-            .collect();
-        let detections = json!({
-            "volume": name,
-            "debris": debris,
-            "rotation": rotation,
-            "algorithms": {
-                "debris": wxdata::tds::ALGORITHM_VERSION,
-                "rotation": wxdata::rotation::ALGORITHM_VERSION,
-            },
-            "tornado_id": name
-                .as_ref()
-                .and_then(|n| self.tornado_shown_for(n))
-                .map(|(_, ids, lineage)| json!({
-                    "verdicts": ids.iter().map(|t| json!({
-                        "lat": t.lat, "lon": t.lon, "tier": t.tier.label(),
-                        "score": t.score, "reasons": t.reasons,
-                    })).collect::<Vec<_>>(),
-                    "lineage": lineage.to_json(),
-                })),
-            "note": "HookEcho heuristics, not NWS products",
-        });
+        let detections = self.local_api_detections();
 
         let warnings: Vec<_> = self
             .active_alert_features()
@@ -225,6 +260,59 @@ impl HookEchoApp {
             products: products.to_string(),
             frames: frames.to_string(),
         }
+    }
+
+    /// What the detectors found on the active pane's volume: debris signatures, rotation
+    /// couplets and the tornado ID verdicts, as the local API and the watch relay report them.
+    pub(crate) fn local_api_detections(&self) -> serde_json::Value {
+        let v = &self.views[self.active];
+        let name = v.volume.as_ref().map(|vol| vol.name.clone());
+        let debris: Vec<_> = name
+            .as_ref()
+            .and_then(|n| self.tds_shown_cache.peek(n))
+            .into_iter()
+            .flatten()
+            .map(|h| {
+                json!({
+                    "lat": h.lat, "lon": h.lon, "confidence": h.confidence,
+                    "range_km": h.range_km, "tilts": h.tilts,
+                    "rotation_kt": h.rotation_ms.map(|v| v * 1.943_844),
+                })
+            })
+            .collect();
+        let rotation: Vec<_> = name
+            .as_ref()
+            .and_then(|n| self.rot_shown_cache.peek(n))
+            .into_iter()
+            .flatten()
+            .map(|c| {
+                json!({
+                    "lat": c.lat, "lon": c.lon, "confidence": c.confidence,
+                    "range_km": c.range_km, "tilts": c.tilts,
+                    "vrot_kt": c.vrot_ms * 1.943_844, "sense": c.sense.label(),
+                })
+            })
+            .collect();
+        json!({
+            "volume": name,
+            "debris": debris,
+            "rotation": rotation,
+            "algorithms": {
+                "debris": wxdata::tds::ALGORITHM_VERSION,
+                "rotation": wxdata::rotation::ALGORITHM_VERSION,
+            },
+            "tornado_id": name
+                .as_ref()
+                .and_then(|n| self.tornado_shown_for(n))
+                .map(|(_, ids, lineage)| json!({
+                    "verdicts": ids.iter().map(|t| json!({
+                        "lat": t.lat, "lon": t.lon, "tier": t.tier.label(),
+                        "score": t.score, "reasons": t.reasons,
+                    })).collect::<Vec<_>>(),
+                    "lineage": lineage.to_json(),
+                })),
+            "note": "HookEcho heuristics, not NWS products",
+        })
     }
 
     /// Every moment of the active pane's displayed tilt at `(lat, lon)`, velocity dealiased.
@@ -285,5 +373,37 @@ impl HookEchoApp {
             })
             .map(|()| png);
         let _ = reply.send(result);
+    }
+}
+
+#[cfg(test)]
+mod relay_tests {
+    use super::*;
+
+    #[test]
+    fn the_watch_relay_sends_changes_at_once_and_an_unchanged_payload_only_as_a_heartbeat() {
+        let t0 = Instant::now();
+        let a = relay_payload(
+            "KTLX",
+            Some("2026-12-13T23:08:11+00:00".into()),
+            Some(0.5),
+            json!({ "debris": [], "rotation": [], "tornado_id": null }),
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&a).unwrap();
+        assert_eq!(parsed["v"], 1);
+        assert_eq!(parsed["site"], "KTLX");
+        assert_eq!(parsed["elevation_deg"], 0.5);
+        assert!(parsed["detections"]["debris"].is_array());
+        assert!(relay_due(None, &a, t0), "the first payload goes");
+        assert!(!relay_due(Some((&a, t0)), &a, t0 + Duration::from_secs(60)));
+        assert!(
+            relay_due(Some((&a, t0)), &a, t0 + RELAY_HEARTBEAT),
+            "heartbeat"
+        );
+        let b = relay_payload("KTLX", None, None, json!({ "debris": [{ "lat": 35.0 }] }));
+        assert!(
+            relay_due(Some((&a, t0)), &b, t0 + Duration::from_secs(2)),
+            "a change goes at once"
+        );
     }
 }

@@ -430,6 +430,21 @@ impl HookEchoApp {
                 {
                     self.export_cfradial();
                 }
+                #[cfg(target_os = "android")]
+                if ui
+                    .checkbox(
+                        &mut self.settings.watch_relay,
+                        "Send detections to my watch",
+                    )
+                    .on_hover_text(
+                        "Debris signatures, rotation couplets and tornado ID verdicts on the \
+                         active pane go to HookEcho on a paired Wear OS watch while this app is \
+                         open, so the watch shows them without computing them.",
+                    )
+                    .changed()
+                {
+                    self.settings.save();
+                }
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     let port = self.settings.local_api_port;

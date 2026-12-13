@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +51,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -182,6 +184,19 @@ private fun WatchApp(
             delay(if (got == null) 60_000 else 300_000)
         }
     }
+    // Detections relayed by HookEcho on the phone (tornado ID, debris, couplets): the stored one
+    // at once, then each new one as RelayListener receives it. Re-checked each minute for age.
+    val context = LocalContext.current
+    val relayed by Relay.latest.collectAsState()
+    var clock by remember { mutableStateOf(Instant.now()) }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { Relay.load(context) }
+        while (true) {
+            delay(60_000)
+            clock = Instant.now()
+        }
+    }
+    val relayMarks = relayed?.takeIf { settings.relay && it.fresh(clock) }?.marks.orEmpty()
     // The radar's storm cells (NST, a few kB, plus NMD rotation), every volume or so while open:
     // drawn on the map and listed on the storms screen.
     var storms by remember(site.id) { mutableStateOf<StormCells?>(null) }
@@ -234,6 +249,7 @@ private fun WatchApp(
             onSettings = { screen = Screen.Settings },
             onToggleLoop = { update(settings.copy(loop = !settings.loop)) },
             storms = storms,
+            relay = relayMarks,
         )
         Screen.Settings -> SettingsScreen(
             settings = settings,
@@ -261,7 +277,8 @@ private fun WatchApp(
             onAlerts = { screen = Screen.Alerts },
             alertCount = alerts.all.size,
             onStorms = { screen = Screen.Storms },
-            stormCount = storms?.let { it.cells.size + it.rotations.size },
+            stormCount = storms?.let { it.cells.size + it.rotations.size + relayMarks.size },
+            relayed = relayed,
             onCentre = { here?.let { showOnMap(it[0], it[1]) } ?: showOnMap(site.lat, site.lon) },
             onCentreSite = { showOnMap(site.lat, site.lon) },
             here = here,
@@ -309,6 +326,7 @@ private fun WatchApp(
         )
         Screen.Storms -> StormsScreen(
             storms = storms,
+            relayed = relayed?.takeIf { settings.relay && it.fresh(clock) },
             site = site,
             here = here,
             unit = settings.speedUnit,
@@ -340,6 +358,7 @@ private fun MapScreen(
     onSettings: () -> Unit,
     onToggleLoop: () -> Unit,
     storms: StormCells?,
+    relay: List<RelayMark> = emptyList(),
 ) {
     var size by remember { mutableStateOf(IntSize.Zero) }
     var loop by remember { mutableStateOf<Loop?>(null) }
@@ -455,7 +474,7 @@ private fun MapScreen(
                     onPan(drag.x.toDouble(), drag.y.toDouble())
                 }
             }
-            .pointerInput(loop, frame, view, settings.product, settings.speedUnit, here, storms) {
+            .pointerInput(loop, frame, view, settings.product, settings.speedUnit, here, storms, relay) {
                 detectTapGestures(
                     onDoubleTap = { onZoom(1.0) },
                     onLongPress = { p ->
@@ -465,7 +484,19 @@ private fun MapScreen(
                     },
                     onTap = { p ->
                         val ll = MapMath.fromScreen(view, p.x.toDouble(), p.y.toDouble(), size.width, size.height)
-                        // A storm cell under the finger (within 14 dp) answers before the gate does.
+                        // A detection from the phone under the finger answers first, then a storm
+                        // cell (within 14 dp), then the gate.
+                        val mark = relay.minByOrNull {
+                            val q = MapMath.toScreen(view, it.lat, it.lon, size.width, size.height)
+                            Math.hypot(q[0] - p.x, q[1] - p.y)
+                        }?.takeIf {
+                            val q = MapMath.toScreen(view, it.lat, it.lon, size.width, size.height)
+                            Math.hypot(q[0] - p.x, q[1] - p.y) <= 16.dp.toPx()
+                        }
+                        if (mark != null) {
+                            reading = p to "${mark.title}\n${mark.detail}\n${whereText(doubleArrayOf(mark.lat, mark.lon), here, site)}"
+                            return@detectTapGestures
+                        }
                         val sc = storms
                         val hit = sc?.cells?.minByOrNull {
                             val q = MapMath.toScreen(view, it.lat, it.lon, size.width, size.height)
@@ -510,6 +541,7 @@ private fun MapScreen(
             },
             alerts = alerts, onAlerts = onAlerts, cachedTile = { s, z, x, y -> tiles.cached(s, z, x, y) },
             storms = storms,
+            relay = relay,
         )
     }
 }
@@ -548,6 +580,8 @@ fun MapFace(
     hint: String? = null,
     /** A tap on the caption: swaps what the crown does. */
     onCaption: () -> Unit = {},
+    /** Detections relayed by HookEcho on the phone, drawn over everything but the markers. */
+    relay: List<RelayMark> = emptyList(),
     /** The product's legend colours ([Radar.legend]); drawn when [WatchSettings.legend] is on. */
     legend: IntArray = IntArray(0),
 ) {
@@ -656,6 +690,43 @@ fun MapFace(
                         } else {
                             drawCircle(Color.Black, 7.dp.toPx(), o, style = Stroke(4.dp.toPx()))
                             drawCircle(Color(0xFFFFEA00), 7.dp.toPx(), o, style = Stroke(2.dp.toPx()))
+                        }
+                    }
+                }
+                // The phone's detections: a tornado ID verdict as a diamond coloured by tier, a
+                // debris signature as a white inverted triangle, a couplet as a ring (red cyclonic,
+                // blue anticyclonic).
+                for (m in relay) {
+                    val at = MapMath.toScreen(view, m.lat, m.lon, w, h)
+                    val o = Offset(at[0].toFloat(), at[1].toFloat())
+                    when (m.kind) {
+                        RelayKind.Tornado -> {
+                            val k = 9.dp.toPx()
+                            val d = Path().apply {
+                                moveTo(o.x, o.y - k)
+                                lineTo(o.x + k, o.y)
+                                lineTo(o.x, o.y + k)
+                                lineTo(o.x - k, o.y)
+                                close()
+                            }
+                            drawPath(d, tierColor(m.tier))
+                            drawPath(d, Color.White, style = Stroke(2.dp.toPx()))
+                        }
+                        RelayKind.Debris -> {
+                            val k = 8.dp.toPx()
+                            val tri = Path().apply {
+                                moveTo(o.x - k, o.y - k * 0.7f)
+                                lineTo(o.x + k, o.y - k * 0.7f)
+                                lineTo(o.x, o.y + k)
+                                close()
+                            }
+                            drawPath(tri, Color.White)
+                            drawPath(tri, Color.Black, style = Stroke(1.5.dp.toPx()))
+                        }
+                        RelayKind.Couplet -> {
+                            val c = if (m.title.contains("anticyclonic")) Color(0xFF448AFF) else Color(0xFFFF5252)
+                            drawCircle(Color.Black, 6.dp.toPx(), o, style = Stroke(3.5.dp.toPx()))
+                            drawCircle(c, 6.dp.toPx(), o, style = Stroke(2.dp.toPx()))
                         }
                     }
                 }
@@ -772,6 +843,13 @@ fun MapFace(
 }
 
 private val hhmm = DateTimeFormatter.ofPattern("HH:mm'Z'").withZone(ZoneOffset.UTC)
+
+/** A tornado ID tier's colour: possible orange, likely red, debris and confirmed magenta. */
+fun tierColor(tier: Int): Color = when {
+    tier >= 2 -> Color(0xFFD500F9)
+    tier == 1 -> Color(0xFFFF1744)
+    else -> Color(0xFFFF9100)
+}
 
 /** Crown travel for one zoom tick (half a zoom level at 180 px a level). */
 private const val ZOOM_TICK_PX = 90f

@@ -29,6 +29,19 @@
             android:name="com.google.android.wearable.standalone"
             android:value="true" />
 
+        <!-- The companion link: detections from HookEcho on the phone (WatchRelay.kt there). -->
+        <service
+            android:name=".RelayListener"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/hookecho"
+                    android:scheme="wear" />
+            </intent-filter>
+        </service>
+
         <activity
             android:name=".MapActivity"
             android:exported="true"

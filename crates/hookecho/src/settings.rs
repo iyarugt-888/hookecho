@@ -479,6 +479,11 @@ pub struct Settings {
     pub local_api: bool,
     #[serde(default = "default_local_api_port")]
     pub local_api_port: u16,
+    /// Android: send the active pane's detections (debris signatures, rotation couplets,
+    /// tornado ID verdicts) to a paired Wear OS watch running HookEcho, through the Wearable Data
+    /// Layer. Nothing leaves the user's own phone and watch; a no-op everywhere else.
+    #[serde(default = "default_true")]
+    pub watch_relay: bool,
     /// The touch chrome's look on a phone; see [`PhoneDesign`].
     #[serde(default)]
     pub phone_design: PhoneDesign,
@@ -2116,6 +2121,7 @@ impl Default for Settings {
             station_adopted: false,
             local_api: false,
             local_api_port: default_local_api_port(),
+            watch_relay: true,
             phone_design: PhoneDesign::default(),
             accent: None,
             reduce_motion: false,
@@ -3572,6 +3578,7 @@ mod tests {
             station_adopted: true,
             local_api: true,
             local_api_port: 50_000,
+            watch_relay: false,
             phone_design: PhoneDesign::Carbon,
             presets: vec!["KTLX".to_string(), "KOUN".to_string()],
             palettes: BTreeMap::from([("REF".to_string(), "/tmp/foo.pal".to_string())]),

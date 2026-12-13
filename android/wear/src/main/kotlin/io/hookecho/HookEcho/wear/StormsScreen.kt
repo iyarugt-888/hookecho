@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.ListHeader
@@ -42,9 +43,17 @@ fun stormEntries(sc: StormCells, site: Site, here: DoubleArray?, unit: SpeedUnit
     return spins + cells
 }
 
+/** "From your phone · KTLX 0.5° · 2 min ago": the relay section's header. */
+fun relayHeader(r: Relayed, now: java.time.Instant): String {
+    val age = java.time.Duration.between(r.received, now).toMinutes().coerceAtLeast(0)
+    val angle = r.elevationDeg?.let { " %.1f°".format(it) } ?: ""
+    return "From your phone · ${r.site}$angle · ${if (age == 0L) "now" else "$age min ago"}"
+}
+
 @Composable
 fun StormsScreen(
     storms: StormCells?,
+    relayed: Relayed? = null,
     site: Site,
     here: DoubleArray?,
     unit: SpeedUnit,
@@ -55,7 +64,32 @@ fun StormsScreen(
         if (background) return@SwipeToDismissBox
         val header: Row = { ListHeader { Text("Storms · ${site.id}") } }
         val entries = storms?.let { stormEntries(it, site, here, unit) }.orEmpty()
-        val rows: List<Row> = if (entries.isEmpty()) {
+        // The phone's detections come first: they are the most serious things on the list.
+        val fromPhone: List<Row> = relayed?.takeIf { it.marks.isNotEmpty() }?.let { r ->
+            val head: Row = { Text(relayHeader(r, java.time.Instant.now()), fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(4.dp)) }
+            listOf(head) + r.marks.sortedWith(compareBy({ it.kind.ordinal }, { -it.tier })).map { m ->
+                val row: Row = {
+                    Chip(
+                        onClick = { onShow(m.lat, m.lon) },
+                        label = {
+                            Text(
+                                m.title,
+                                color = when (m.kind) {
+                                    RelayKind.Tornado -> tierColor(m.tier)
+                                    RelayKind.Debris -> Color.White
+                                    RelayKind.Couplet -> Color(0xFFFF5252)
+                                },
+                            )
+                        },
+                        secondaryLabel = { Text("${whereText(doubleArrayOf(m.lat, m.lon), here, site)} · ${m.detail}", maxLines = 2) },
+                        colors = ChipDefaults.secondaryChipColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                row
+            }
+        }.orEmpty()
+        val rows: List<Row> = if (entries.isEmpty() && fromPhone.isEmpty()) {
             listOf(header, {
                 Text(
                     if (storms == null) "Storm tracks not loaded yet." else "No storm cells tracked.",
@@ -64,7 +98,7 @@ fun StormsScreen(
                 )
             })
         } else {
-            listOf(header) + entries.map { e ->
+            listOf(header) + fromPhone + entries.map { e ->
                 val row: Row = {
                     Chip(
                         onClick = { onShow(e.lat, e.lon) },

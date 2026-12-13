@@ -383,4 +383,60 @@ class WearLogicTest {
         assertEquals("KTLX · VEL 0.9° · 23:08Z · 2 min", caption(site, Product.Velocity, t, t.plusSeconds(120), 1, 0.9f))
         assertEquals("KTLX · TOT · 23:08Z · 2 min", caption(site, Product.RainTotal, t, t.plusSeconds(120)))
     }
+
+    /** A payload as `relay_payload` in crates/hookecho/src/app/local_api.rs writes it. */
+    private val relayJson = """
+        {"v":1,"site":"KTLX","volume_time_utc":"2026-12-13T23:08:11+00:00","elevation_deg":0.5,
+         "detections":{"volume":"KTLX20261213_230811","debris":[{"lat":35.40,"lon":-97.60,"confidence":0.8,"range_km":30.0,"tilts":3,"rotation_kt":52.0}],
+          "rotation":[{"lat":35.41,"lon":-97.61,"confidence":0.7,"range_km":31.0,"tilts":2,"vrot_kt":48.4,"sense":"cyclonic"},
+                      {"lat":35.9,"lon":-96.9,"confidence":0.5,"range_km":80.0,"tilts":1,"vrot_kt":30.0,"sense":"anticyclonic"}],
+          "algorithms":{"debris":"1","rotation":"1"},
+          "tornado_id":{"verdicts":[{"lat":35.405,"lon":-97.605,"tier":"Tornado likely","score":0.82,"reasons":["couplet 48 kt","TDS on 3 tilts"]}],"lineage":{}},
+          "note":"HookEcho heuristics, not NWS products"}}
+    """.trimIndent()
+
+    @Test
+    fun aRelayFromThePhoneParsesIntoMarksMostSeriousFirst() {
+        val got = Instant.parse("2026-12-13T23:10:00Z")
+        val r = Relay.parse(relayJson, got)!!
+        assertEquals("KTLX", r.site)
+        assertEquals(Instant.parse("2026-12-13T23:08:11Z"), r.volumeTime)
+        assertEquals(4, r.marks.size)
+        val top = r.top!!
+        assertEquals(RelayKind.Tornado, top.kind)
+        assertEquals("Tornado likely", top.title)
+        assertEquals(1, top.tier)
+        assertTrue(top.detail.startsWith("score 0.82 · couplet 48 kt"))
+        assertTrue(r.marks.any { it.kind == RelayKind.Debris && it.detail.contains("rotation 52 kt") })
+        assertTrue(r.marks.any { it.title == "Couplet · anticyclonic" && it.detail.startsWith("Vrot 30 kt") })
+        assertTrue(r.fresh(got.plusSeconds(600)))
+        assertFalse(r.fresh(got.plus(Relay.STALE).plusSeconds(1)))
+        assertNull(Relay.parse("""{"v":2}""", got))
+        assertNull(Relay.parse("not json", got))
+        assertEquals("From your phone · KTLX 0.5° · 2 min ago", relayHeader(r, got.plusSeconds(120)))
+        assertEquals("KTLX · 4 detections · now", phoneLinkText(r, got))
+        assertEquals("Nothing yet: open HookEcho on your phone", phoneLinkText(null, got))
+    }
+
+    @Test
+    fun theTornadoBuzzComesOnceAnEpisodeAndAgainOnlyForWorseOrAfterQuiet() {
+        val t = Instant.parse("2026-12-13T23:10:00Z")
+        val r = Relay.parse(relayJson, t)!!
+        val home = doubleArrayOf(35.45, -97.55) // ~7 km from the marks
+        val first = RelayAlarm.due(r, home, 0, null, t)!!
+        assertEquals(RelayKind.Tornado, first.kind) // likely (3) ties debris (3); either is right
+        assertEquals(3, RelayAlarm.rank(first))
+        // The same episode a volume later: quiet.
+        assertNull(RelayAlarm.due(r, home, 3, t, t.plusSeconds(300)))
+        // Worse: debris tier (4) within the quiet time buzzes again.
+        val worse = r.copy(marks = r.marks.map { if (it.kind == RelayKind.Tornado) it.copy(tier = 2, title = "Tornado debris") else it })
+        assertEquals(4, RelayAlarm.rank(RelayAlarm.due(worse, home, 3, t, t.plusSeconds(300))!!))
+        // After the quiet time, the same again buzzes.
+        val later = r.copy(received = t.plus(RelayAlarm.QUIET), volumeTime = r.volumeTime!!.plus(RelayAlarm.QUIET))
+        assertTrue(RelayAlarm.due(later, home, 3, t, t.plus(RelayAlarm.QUIET)) != null)
+        // Far away, or only a couplet: nothing.
+        assertNull(RelayAlarm.due(r, doubleArrayOf(36.5, -95.0), 0, null, t))
+        assertNull(RelayAlarm.due(r.copy(marks = r.marks.filter { it.kind == RelayKind.Couplet }), home, 0, null, t))
+        assertTrue(relayLine(first, home[0], home[1]).startsWith("Tornado likely 7 km SW"))
+    }
 }
