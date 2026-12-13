@@ -37,6 +37,9 @@ class LiteRaster : AutoCloseable {
         return Bitmap.createBitmap(px, width, height, Bitmap.Config.ARGB_8888)
     }
 
+    /** Frame [idx]'s elevation angle, degrees; null for a volume product. */
+    fun elevation(idx: Int): Float? = nativeElevation(handle, idx).takeUnless { it.isNaN() }
+
     /** The product's legend colours, ARGB (see `Raster::legend`): up to [n]. */
     fun legend(n: Int): IntArray {
         val out = IntArray(n)
@@ -76,5 +79,6 @@ class LiteRaster : AutoCloseable {
         @JvmStatic private external fun nativeRender(h: Long, idx: Int, out: IntArray): Boolean
         @JvmStatic private external fun nativeReading(h: Long, idx: Int, x: Int, y: Int): Float
         @JvmStatic private external fun nativeLegend(h: Long, out: IntArray): Int
+        @JvmStatic private external fun nativeElevation(h: Long, idx: Int): Float
     }
 }

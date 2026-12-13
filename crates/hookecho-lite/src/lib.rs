@@ -55,6 +55,10 @@ impl Viewer {
             "vel" => Product::Velocity,
             "cc" => Product::Correlation,
             "hc" => Product::Hydrometeor,
+            "et" => Product::EchoTops,
+            "vil" => Product::Vil,
+            "rain1h" => Product::RainHour,
+            "raintotal" => Product::RainTotal,
             _ => Product::Reflectivity,
         });
     }

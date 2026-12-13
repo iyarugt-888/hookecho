@@ -45,7 +45,7 @@ typealias Row = @Composable () -> Unit
  * first-scroll effect, so it would show nothing). The rows are the same either way.
  */
 @Composable
-fun WatchList(rows: List<Row>, static: Boolean = false) {
+fun WatchList(rows: List<Row>, static: Boolean = false, centre: Int = 1) {
     if (static) {
         Column(
             Modifier.fillMaxSize().padding(top = 24.dp, start = 10.dp, end = 10.dp),
@@ -54,7 +54,8 @@ fun WatchList(rows: List<Row>, static: Boolean = false) {
         ) { rows.forEach { it() } }
         return
     }
-    val list = rememberScalingLazyListState()
+    // Opens with [centre] in the middle (the current choice in a picker), a crown turn from either way.
+    val list = rememberScalingLazyListState(initialCenterItemIndex = centre.coerceIn(0, maxOf(0, rows.size - 1)))
     // The scaling list takes no crown input by itself: crownScroll routes it there, smoothly and
     // with a tick an item, and holds focus so the crown reaches this screen, not the map under it.
     Scaffold(positionIndicator = { PositionIndicator(list) }) {
@@ -113,6 +114,7 @@ fun SettingsScreen(
     stormCount: Int? = null,
     onCentre: () -> Unit = {},
     onCentreSite: () -> Unit = {},
+    onProducts: () -> Unit = {},
 ) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
@@ -120,6 +122,7 @@ fun SettingsScreen(
             settingsRows(
                 settings, site, onChange, onSites, onLocation, onRefreshNow, onAlerts, alertCount, here,
                 onStorms = onStorms, stormCount = stormCount, onCentre = onCentre, onCentreSite = onCentreSite,
+                onProducts = onProducts,
             ),
         )
     }
@@ -155,6 +158,7 @@ fun settingsRows(
     stormCount: Int? = null,
     onCentre: () -> Unit = {},
     onCentreSite: () -> Unit = {},
+    onProducts: () -> Unit = {},
 ): List<Row> = listOf(
     // Quick moves first, so a turn or two of the crown reaches them.
     { ListHeader { Text("Go to") } },
@@ -174,13 +178,15 @@ fun settingsRows(
     },
     { ListHeader { Text("Radar settings") } },
     {
-        ValueChip("Product", "${settings.product.label} (${settings.code})") {
-            onChange(settings.copy(product = settings.product.next()))
-        }
+        ValueChip("Product", "${settings.product.label} (${settings.code})", onProducts)
     },
     {
-        ValueChip("Tilt", "${tiltLabel(settings.shownTilt)} of ${settings.product.tilts}") {
-            onChange(settings.copy(tilt = (settings.shownTilt + 1) % settings.product.tilts))
+        if (settings.product.tilted) {
+            ValueChip("Tilt", "${tiltLabel(settings.shownTilt)} of ${settings.product.tilts}") {
+                onChange(settings.copy(tilt = (settings.shownTilt + 1) % settings.product.tilts))
+            }
+        } else {
+            ValueChip("Tilt", "Whole volume (no tilts)") {}
         }
     },
     {
@@ -291,7 +297,10 @@ fun SitesScreen(
 ) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
-        WatchList(siteRows(sites, around, current, onPick))
+        // Opens on the chosen site (when it is among the 30 listed), else on "Nearest to me".
+        val listed = Sites.nearest(sites, around[0], around[1], 30)
+        val at = listed.indexOfFirst { it.id == current }
+        WatchList(siteRows(sites, around, current, onPick), centre = if (current.isEmpty() || at < 0) 1 else at + 2)
     }
 }
 

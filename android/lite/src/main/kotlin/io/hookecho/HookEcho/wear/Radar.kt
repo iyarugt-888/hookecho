@@ -16,6 +16,8 @@ class Loop(
     val height: Int,
     val frames: List<Bitmap>,
     val times: List<Instant>,
+    /** Each frame's elevation angle, degrees; null for a volume product (tops, VIL, rain). */
+    val elevations: List<Float?> = emptyList(),
 )
 
 /**
@@ -78,7 +80,8 @@ class Radar : AutoCloseable {
         val zoom = view.zoom - Math.log(scale.toDouble()) / Math.log(2.0)
         raster.setView(s, view.copy(zoom = zoom), w / scale, h / scale)
         val bitmaps = (0 until raster.frameCount).mapNotNull { raster.render(it) }
-        return Loop(s, product, view, w, h, bitmaps, times)
+        val elevations = (0 until raster.frameCount).map { raster.elevation(it) }
+        return Loop(s, product, view, w, h, bitmaps, times, elevations)
     }
 
     /** When the newest held scan was taken, or null before a load. */

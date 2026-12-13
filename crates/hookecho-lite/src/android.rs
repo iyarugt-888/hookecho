@@ -178,6 +178,24 @@ pub extern "system" fn Java_io_hookecho_HookEcho_wear_LiteRaster_nativeReading(
     encode(r.reading(idx as usize, x as usize, y as usize))
 }
 
+/// Frame `idx`'s elevation angle in degrees, or `NaN` for a volume product (echo tops, VIL,
+/// rain) or no such frame.
+#[no_mangle]
+pub extern "system" fn Java_io_hookecho_HookEcho_wear_LiteRaster_nativeElevation(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    idx: jint,
+) -> jfloat {
+    let Some(r) = raster(handle) else {
+        return f32::NAN;
+    };
+    if idx < 0 {
+        return f32::NAN;
+    }
+    r.elevation(idx as usize).unwrap_or(f32::NAN)
+}
+
 fn encode(reading: Reading) -> f32 {
     match reading {
         Reading::Value(v) => v,

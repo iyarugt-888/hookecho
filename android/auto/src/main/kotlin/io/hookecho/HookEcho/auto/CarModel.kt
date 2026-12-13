@@ -66,6 +66,10 @@ data class CarModel(
             Product.Correlation -> "CC up to %.2f".format(v)
             Product.Reflectivity -> "%.0f dBZ".format(v)
             Product.Hydrometeor -> Hydrometeor.name(v.toInt()) ?: "Precipitation"
+            Product.EchoTops -> "Tops to %.0f kft".format(v)
+            Product.Vil -> "VIL up to %.0f kg/m²".format(v)
+            Product.RainHour -> "%.2f in in the last hour".format(v)
+            Product.RainTotal -> "%.2f in storm total".format(v)
         }
         return "$value within ${NEAR_KM.toInt()} km" + if (position == null) " of the radar" else ""
     }

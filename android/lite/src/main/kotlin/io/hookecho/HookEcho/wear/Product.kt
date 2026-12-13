@@ -13,13 +13,38 @@ enum class Product(val index: Int, val code: String, val short: String, val labe
     Correlation(2, "N0C", "CC", "Correlation coefficient", 4),
     /** Hydrometeor classification (HC, product 165): rain, snow, hail and the rest, by class. */
     Hydrometeor(3, "N0H", "HC", "Precipitation type", 4),
+    /** Enhanced echo tops (EET, 135): how high the storms reach, kft. One per volume. */
+    EchoTops(4, "EET", "TOPS", "Storm tops", 1),
+    /** Digital VIL (DVL, 134): water held aloft, kg/m² (high values: hail-bearing cores). */
+    Vil(5, "DVL", "VIL", "Water aloft (VIL)", 1),
+    /** Digital one-hour accumulation (DAA, 170), inches. */
+    RainHour(6, "DAA", "1H", "Rain, last hour", 1),
+    /** Digital storm-total accumulation (DTA, 172), inches. */
+    RainTotal(7, "DTA", "TOT", "Rain, storm total", 1),
     ;
+
+    /** Whether this is one tilt of a scan (it has tilts and an elevation angle). */
+    val tilted: Boolean get() = tilts > 1
+
+    /** A strength the tile and "strongest near you" can show (not correlation or classes). */
+    val hasStrength: Boolean get() = this != Correlation && this != Hydrometeor
+
+    /** The value's unit as shown after a number. */
+    val unit: String get() = when (this) {
+        Reflectivity -> "dBZ"
+        Velocity -> "m/s"
+        Correlation -> ""
+        Hydrometeor -> ""
+        EchoTops -> "kft"
+        Vil -> "kg/m²"
+        RainHour, RainTotal -> "in"
+    }
 
     /** The product after this one, for a chip or a car button that steps through them. */
     fun next(): Product = values()[(ordinal + 1) % values().size]
 
     /** The bucket code at [tilt] (0 is the lowest), clamped to the tilts this product has. */
-    fun codeAt(tilt: Int): String = "N${tilt.coerceIn(0, tilts - 1)}${code.last()}"
+    fun codeAt(tilt: Int): String = if (!tilted) code else "N${tilt.coerceIn(0, tilts - 1)}${code.last()}"
 
     companion object {
         /**

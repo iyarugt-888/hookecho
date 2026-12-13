@@ -134,7 +134,7 @@ class MapActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { Map, Settings, Sites, Alerts, Alert, Storms }
+private enum class Screen { Map, Settings, Sites, Alerts, Alert, Storms, Products }
 
 @Composable
 private fun WatchApp(
@@ -205,7 +205,7 @@ private fun WatchApp(
 
     BackHandler(enabled = screen != Screen.Map) {
         screen = when (screen) {
-            Screen.Sites -> Screen.Settings
+            Screen.Sites, Screen.Products -> Screen.Settings
             Screen.Alert -> Screen.Alerts
             else -> Screen.Map
         }
@@ -240,6 +240,7 @@ private fun WatchApp(
             site = site,
             onChange = update,
             onSites = { screen = Screen.Sites },
+            onProducts = { screen = Screen.Products },
             onLocation = LocationActions(
                 setMode = { mode ->
                     if (mode == LocationMode.Auto) askLocation()
@@ -298,6 +299,14 @@ private fun WatchApp(
                 LaunchedEffect(Unit) { screen = Screen.Alerts }
             }
         }
+        Screen.Products -> ProductsScreen(
+            current = settings.product,
+            onPick = {
+                update(settings.copy(product = it))
+                screen = Screen.Map
+            },
+            onDismiss = { screen = Screen.Settings },
+        )
         Screen.Storms -> StormsScreen(
             storms = storms,
             site = site,
@@ -713,7 +722,10 @@ fun MapFace(
             ) {
                 Text(
                     status.ifEmpty {
-                        caption(site, settings.product, loop?.times?.getOrNull(frame), now ?: Instant.now(), settings.shownTilt) +
+                        caption(
+                            site, settings.product, loop?.times?.getOrNull(frame), now ?: Instant.now(), settings.shownTilt,
+                            loop?.elevations?.getOrNull(frame),
+                        ) +
                             (loop?.frames?.size?.takeIf { !settings.loop && it > 1 }?.let { " · ${frame + 1}/$it" } ?: "") +
                             (if (crownFrames) " ⌚" else "")
                     },
@@ -778,6 +790,10 @@ private fun Legend(product: Product, colours: IntArray) {
         Product.Velocity -> "in" to "out"
         Product.Correlation -> "0.2" to "1.05"
         Product.Hydrometeor -> "snow" to "hail"
+        Product.EchoTops -> "5" to "70 kft"
+        Product.Vil -> "0" to "80 kg/m²"
+        Product.RainHour -> "0.01" to "4 in"
+        Product.RainTotal -> "0.01" to "10 in"
     }
     // Precipitation type in the order snow → rain → hail reads as a scale too.
     val shown = if (product == Product.Hydrometeor) {
@@ -804,9 +820,23 @@ private fun Legend(product: Product, colours: IntArray) {
 /** Precipitation-type classes in legend order: ice and snow, rain, then hail. */
 private val HC_LEGEND_ORDER = listOf(30, 40, 50, 90, 60, 80, 70, 100, 110, 120)
 
-/** "KTLX · REF · 21:04Z · 3 min" — what, which product, when, and how old ("REF T2" above the lowest tilt). */
-fun caption(site: Site, product: Product, time: Instant?, now: Instant = Instant.now(), tilt: Int = 0): String {
-    val short = if (tilt > 0) "${product.short} T${tilt + 1}" else product.short
+/**
+ * "KTLX · REF 0.5° · 21:04Z · 3 min" — what, which product at which elevation angle, when, and
+ * how old. With no angle known yet, a tilt above the lowest reads "REF T2".
+ */
+fun caption(
+    site: Site,
+    product: Product,
+    time: Instant?,
+    now: Instant = Instant.now(),
+    tilt: Int = 0,
+    elevation: Float? = null,
+): String {
+    val short = when {
+        elevation != null -> "${product.short} %.1f°".format(elevation)
+        tilt > 0 -> "${product.short} T${tilt + 1}"
+        else -> product.short
+    }
     if (time == null) return "${site.id} · $short"
     val age = Duration.between(time, now).toMinutes().coerceAtLeast(0)
     return "${site.id} · $short · ${hhmm.format(time)} · ${age} min"

@@ -80,10 +80,7 @@ object Snapshot {
             // The tile's number is the strongest echo near home: correlation has no "strongest", so
             // a watch set to CC shows reflectivity at a glance.
             // Precipitation type is classes, not a strength, so it gets reflectivity too.
-            val product = when (settings.product) {
-                Product.Correlation, Product.Hydrometeor -> Product.Reflectivity
-                else -> settings.product
-            }
+            val product = if (settings.product.hasStrength) settings.product else Product.Reflectivity
             radar.load(site, product, 1, if (product == settings.product) settings.shownTilt else 0)
             val view = View(home[0], home[1], 7.5)
             val loop = radar.render(view, SIZE, SIZE) ?: return false
@@ -143,14 +140,20 @@ object Snapshot {
 /** "38 dBZ" / "42 kt" / "—": the complication's number. */
 fun strongestText(meta: Snapshot.Meta, unit: SpeedUnit): String {
     val v = meta.strongest ?: return "—"
-    return if (meta.product != Product.Velocity) "%.0f".format(v) else when (unit) {
-        SpeedUnit.Knots -> "%.0f".format(v * 1.943844f)
-        SpeedUnit.MetresPerSecond -> "%.0f".format(v)
-        SpeedUnit.MilesPerHour -> "%.0f".format(v * 2.236936f)
+    return when (meta.product) {
+        Product.Velocity -> when (unit) {
+            SpeedUnit.Knots -> "%.0f".format(v * 1.943844f)
+            SpeedUnit.MetresPerSecond -> "%.0f".format(v)
+            SpeedUnit.MilesPerHour -> "%.0f".format(v * 2.236936f)
+        }
+        Product.RainHour, Product.RainTotal -> "%.2f".format(v)
+        Product.Vil -> "%.1f".format(v)
+        else -> "%.0f".format(v)
     }
 }
 
-fun strongestUnit(meta: Snapshot.Meta, unit: SpeedUnit): String = if (meta.product != Product.Velocity) "dBZ" else unit.label
+fun strongestUnit(meta: Snapshot.Meta, unit: SpeedUnit): String =
+    if (meta.product == Product.Velocity) unit.label else meta.product.unit.ifEmpty { "dBZ" }
 
 /** "Storm G9 here now" / "Storm G9 in 30 min": the tile's line for a cell heading home. */
 fun approachText(a: StormCells.Approach): String =

@@ -19,6 +19,8 @@ pub struct Table {
     /// Range-folded color (`RF:` line), used for velocity data level 1.
     pub rf: [u8; 3],
     stops: Vec<Stop>,
+    /// Stops spaced on a log scale (rain totals): a legend samples it geometrically to match.
+    log: bool,
 }
 
 impl Table {
@@ -77,7 +79,12 @@ impl Table {
     pub fn legend(&self, lo: f32, hi: f32, n: usize) -> Vec<[u8; 4]> {
         (0..n)
             .map(|i| {
-                let v = lo + (hi - lo) * i as f32 / (n.max(2) - 1) as f32;
+                let t = i as f32 / (n.max(2) - 1) as f32;
+                let v = if self.log && lo > 0.0 {
+                    lo * (hi / lo).powf(t)
+                } else {
+                    lo + (hi - lo) * t
+                };
                 self.sample(v)
                     .map_or([0, 0, 0, 0], |c| [c[0], c[1], c[2], 255])
             })
@@ -165,7 +172,107 @@ fn parse(text: &str) -> Table {
         s.value = (s.value - offset) / scale;
     }
     stops.sort_by(|a, b| a.value.total_cmp(&b.value));
-    Table { rf, stops }
+    Table {
+        rf,
+        stops,
+        log: false,
+    }
+}
+
+/// A table from the full app's field ramps (`hookecho::render::field_ramps`): `stops` at
+/// fractions 0..1 of `lo..=hi`, spaced linearly or (for `log`) geometrically. Values below `lo`
+/// draw nothing, so the floor is the display threshold.
+fn ramp(stops: &[(f32, [u8; 3])], lo: f32, hi: f32, log: bool) -> Table {
+    let at = |t: f32| {
+        if log {
+            lo * (hi / lo).powf(t)
+        } else {
+            lo + (hi - lo) * t
+        }
+    };
+    // A log ramp is sampled linearly between its stops, so add points between them to keep the
+    // colour following the log scale rather than bunching toward the top.
+    let k = if log { 8 } else { 1 };
+    let mut out = Vec::new();
+    for w in stops.windows(2) {
+        let ((t0, c0), (t1, c1)) = (w[0], w[1]);
+        for j in 0..k {
+            let f = j as f32 / k as f32;
+            out.push(Stop {
+                value: at(t0 + (t1 - t0) * f),
+                rgb: [
+                    lerp(c0[0], c1[0], f),
+                    lerp(c0[1], c1[1], f),
+                    lerp(c0[2], c1[2], f),
+                ],
+                end: None,
+                solid: false,
+            });
+        }
+    }
+    if let Some(&(t, c)) = stops.last() {
+        out.push(Stop {
+            value: at(t),
+            rgb: c,
+            end: None,
+            solid: false,
+        });
+    }
+    Table {
+        rf: [128, 128, 128],
+        stops: out,
+        log,
+    }
+}
+
+/// Storm tops (EET, kft): the full app's `ECHO_TOPS` ramp, 5–70 kft.
+pub fn echo_tops() -> Table {
+    ramp(
+        &[
+            (0.0, [40, 90, 200]),
+            (0.4, [40, 200, 90]),
+            (0.75, [240, 230, 60]),
+            (1.0, [240, 240, 240]),
+        ],
+        5.0,
+        70.0,
+        false,
+    )
+}
+
+/// Water aloft (DVL, kg/m²): the full app's `VIL` ramp, 0.1–80.
+pub fn vil() -> Table {
+    ramp(
+        &[
+            (0.0, [60, 200, 90]),
+            (0.35, [240, 230, 60]),
+            (0.6, [240, 150, 30]),
+            (0.85, [230, 60, 200]),
+            (1.0, [240, 240, 240]),
+        ],
+        0.1,
+        80.0,
+        false,
+    )
+}
+
+/// The full app's `QPE_STOPS` colours.
+const QPE_STOPS: [(f32, [u8; 3]); 5] = [
+    (0.0, [40, 180, 90]),
+    (0.3, [230, 220, 60]),
+    (0.55, [230, 110, 40]),
+    (0.8, [220, 40, 60]),
+    (1.0, [230, 220, 240]),
+];
+
+/// Rain over the last hour (DAA, inches): the QPE colours on a log scale, 0.01–4 in.
+pub fn rain_hour() -> Table {
+    ramp(&QPE_STOPS, 0.01, 4.0, true)
+}
+
+/// Storm-total rain (DTA, inches): the QPE colours on a log scale, 0.01–10 in.
+pub fn rain_total() -> Table {
+    ramp(&QPE_STOPS, 0.01, 10.0, true)
 }
 
 pub fn reflectivity() -> Table {

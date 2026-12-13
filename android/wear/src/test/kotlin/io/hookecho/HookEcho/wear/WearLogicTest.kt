@@ -192,7 +192,8 @@ class WearLogicTest {
         assertEquals(Product.Velocity, Product.Reflectivity.next())
         assertEquals(Product.Correlation, Product.Velocity.next())
         assertEquals(Product.Hydrometeor, Product.Correlation.next())
-        assertEquals(Product.Reflectivity, Product.Hydrometeor.next())
+        assertEquals(Product.EchoTops, Product.Hydrometeor.next())
+        assertEquals(Product.Reflectivity, Product.RainTotal.next())
         assertEquals(Product.Velocity, Product.saved(null, legacyVelocity = true))
         assertEquals(Product.Reflectivity, Product.saved(null, legacyVelocity = false))
         assertEquals(Product.Correlation, Product.saved("Correlation", legacyVelocity = true))
@@ -350,5 +351,36 @@ class WearLogicTest {
         assertEquals(35.2, c[0], 1e-9)
         assertEquals(-97.3, c[1], 1e-9)
         assertNull(NwsAlerts.centre(a.copy(polygons = emptyList())))
+    }
+
+    @Test
+    fun volumeProductsHaveNoTiltsTheirOwnUnitsAndThePickerOpensOnTheCurrentOne() {
+        assertEquals("EET", Product.EchoTops.codeAt(3))
+        assertEquals("DTA", WatchSettings(product = Product.RainTotal, tilt = 2).code)
+        assertFalse(Product.Vil.tilted)
+        assertTrue(Product.RainHour.hasStrength && !Product.Hydrometeor.hasStrength)
+        assertEquals("Tops 38 kft", formatReading(38f, Product.EchoTops, SpeedUnit.Knots))
+        assertEquals("VIL 12.5 kg/m²", formatReading(12.5f, Product.Vil, SpeedUnit.Knots))
+        assertEquals("0.80 in last hour", formatReading(0.8f, Product.RainHour, SpeedUnit.Knots))
+        assertEquals("1.59 in storm total", formatReading(1.59f, Product.RainTotal, SpeedUnit.Knots))
+        val m = Snapshot.Meta("KTLX", Product.RainTotal, Instant.EPOCH, 1.5f, 35.0, -97.0)
+        assertEquals("1.50", strongestText(m, SpeedUnit.Knots))
+        assertEquals("in", strongestUnit(m, SpeedUnit.Knots))
+        assertEquals("dBZ", strongestUnit(m.copy(product = Product.Reflectivity), SpeedUnit.Knots))
+        // Every product is in the picker once; the picker opens with the current one centred.
+        assertEquals(Product.values().toSet(), PRODUCT_GROUPS.flatMap { it.second }.toSet())
+        assertEquals(1, productRowIndex(Product.Reflectivity))
+        assertEquals(6, productRowIndex(Product.EchoTops))
+        assertEquals(10, productRowIndex(Product.RainTotal))
+        assertTrue(Level3.listUrls("KTLX", "DAA", Instant.parse("2026-12-13T23:10:00Z"))[0].contains("TLX_DAA_"))
+    }
+
+    @Test
+    fun theCaptionNamesTheElevationAngleWhenItIsKnown() {
+        val site = Site("KTLX", "Oklahoma City", "OK", 35.333, -97.278)
+        val t = Instant.parse("2026-12-13T23:08:11Z")
+        assertEquals("KTLX · REF 0.5° · 23:08Z · 2 min", caption(site, Product.Reflectivity, t, t.plusSeconds(120), 0, 0.5f))
+        assertEquals("KTLX · VEL 0.9° · 23:08Z · 2 min", caption(site, Product.Velocity, t, t.plusSeconds(120), 1, 0.9f))
+        assertEquals("KTLX · TOT · 23:08Z · 2 min", caption(site, Product.RainTotal, t, t.plusSeconds(120)))
     }
 }

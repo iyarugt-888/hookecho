@@ -153,6 +153,10 @@ fun formatReading(raw: Float, product: Product, unit: SpeedUnit): String = when 
     product == Product.Reflectivity -> "%.1f dBZ".format(raw)
     product == Product.Correlation -> "CC %.2f".format(raw)
     product == Product.Hydrometeor -> Hydrometeor.name(raw.toInt()) ?: "Unclassified"
+    product == Product.EchoTops -> "Tops %.0f kft".format(raw)
+    product == Product.Vil -> "VIL %.1f kg/m²".format(raw)
+    product == Product.RainHour -> "%.2f in last hour".format(raw)
+    product == Product.RainTotal -> "%.2f in storm total".format(raw)
     else -> {
         val v = when (unit) {
             SpeedUnit.Knots -> raw * 1.943844f

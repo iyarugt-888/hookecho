@@ -17,6 +17,11 @@ pub(crate) const BIN_KM: f32 = 0.25;
 /// follows the frame rather than the product).
 struct Frame {
     nbins: usize,
+    /// Output bins (0.25 km) per product bin: 1 for the super-res products, 4 for the 1 km
+    /// volume products (echo tops, VIL).
+    bin_div: usize,
+    /// The tilt's elevation angle, degrees; `None` for volume products.
+    elevation: Option<f32>,
     levels: Vec<u8>,
     thresholds: [i16; 16],
     lut: [u8; 1024],
@@ -37,6 +42,14 @@ pub enum Product {
     /// Hydrometeor classification (N0H, product 165): categorical, the data level is the class
     /// code (10 biological … 140 unknown, 150 range folded; see [`palette::HC_CLASSES`]).
     Hydrometeor,
+    /// Enhanced echo tops (EET, product 135): kft, 1 km bins.
+    EchoTops,
+    /// Digital VIL (DVL, product 134): kg/m², 1 km bins.
+    Vil,
+    /// Digital one-hour accumulation (DAA, product 170): inches.
+    RainHour,
+    /// Digital storm-total accumulation (DTA, product 172): inches.
+    RainTotal,
 }
 
 impl Product {
@@ -49,6 +62,12 @@ impl Product {
                 .iter()
                 .any(|(code, _, _)| *code == level)
                 .then_some(level as f32),
+            Product::EchoTops => nexrad_level3::eet_value(level, thr).map(|(kft, _)| kft),
+            Product::Vil => nexrad_level3::dvl_value(level, thr),
+            // Scale and offset as the dual-pol products, in hundredths of an inch.
+            Product::RainHour | Product::RainTotal => {
+                nexrad_level3::scaled_value(level, thr).map(|h| h / 100.0)
+            }
         }
     }
 
@@ -59,6 +78,27 @@ impl Product {
             Product::Velocity => Some((-40.0, 40.0)),
             Product::Correlation => Some((0.2, 1.05)),
             Product::Hydrometeor => None,
+            Product::EchoTops => Some((5.0, 70.0)),
+            Product::Vil => Some((0.1, 80.0)),
+            Product::RainHour => Some((0.01, 4.0)),
+            Product::RainTotal => Some((0.01, 10.0)),
+        }
+    }
+
+    /// Whether the product is one tilt (with an elevation angle) rather than a whole volume.
+    pub fn tilted(self) -> bool {
+        matches!(
+            self,
+            Product::Reflectivity | Product::Velocity | Product::Correlation | Product::Hydrometeor
+        )
+    }
+
+    /// Product bins are this many 0.25 km output bins: the 1 km volume products are 4.
+    fn bin_div(code: i16) -> usize {
+        if matches!(code, 134 | 135) {
+            4
+        } else {
+            1
         }
     }
 
@@ -69,16 +109,25 @@ impl Product {
             Product::Velocity => "N0G",
             Product::Correlation => "N0C",
             Product::Hydrometeor => "N0H",
+            Product::EchoTops => "EET",
+            Product::Vil => "DVL",
+            Product::RainHour => "DAA",
+            Product::RainTotal => "DTA",
         }
     }
 
     /// From the small integer the JNI and web wrappers pass: 0 reflectivity, 1 velocity,
-    /// 2 correlation coefficient, 3 hydrometeor classification.
+    /// 2 correlation coefficient, 3 hydrometeor classification, 4 echo tops, 5 VIL, 6 one-hour
+    /// rain, 7 storm-total rain.
     pub fn from_index(i: i32) -> Product {
         match i {
             1 => Product::Velocity,
             2 => Product::Correlation,
             3 => Product::Hydrometeor,
+            4 => Product::EchoTops,
+            5 => Product::Vil,
+            6 => Product::RainHour,
+            7 => Product::RainTotal,
             _ => Product::Reflectivity,
         }
     }
@@ -102,6 +151,8 @@ pub struct Raster {
     ref_table: palette::Table,
     vel_table: palette::Table,
     cc_table: palette::Table,
+    /// The table of a product built on demand (echo tops, VIL, rain), rebuilt on a product change.
+    other_table: Option<palette::Table>,
     frames: Vec<Frame>,
     // Per-output-pixel lookup, rebuilt only when the view changes.
     pub(crate) width: usize,
@@ -126,6 +177,7 @@ impl Raster {
             ref_table: palette::reflectivity(),
             vel_table: palette::velocity(),
             cc_table: palette::correlation(),
+            other_table: None,
             frames: Vec::new(),
             width: 0,
             height: 0,
@@ -142,19 +194,30 @@ impl Raster {
     /// The current product's legend: `n` colours across its range, or one colour per class
     /// (in [`palette::HC_CLASSES`] order) for hydrometeor classification.
     pub fn legend(&self, n: usize) -> Vec<[u8; 4]> {
-        let table = match self.product {
-            Product::Reflectivity => &self.ref_table,
-            Product::Velocity => &self.vel_table,
-            Product::Correlation => &self.cc_table,
-            Product::Hydrometeor => {
-                return palette::HC_CLASSES
-                    .iter()
-                    .map(|(_, _, c)| [c[0], c[1], c[2], 255])
-                    .collect()
-            }
+        let Some(table) = self.table() else {
+            return palette::HC_CLASSES
+                .iter()
+                .map(|(_, _, c)| [c[0], c[1], c[2], 255])
+                .collect();
         };
         let (lo, hi) = self.product.legend_range().unwrap_or((0.0, 1.0));
         table.legend(lo, hi, n)
+    }
+
+    /// The current product's colour table; `None` for the categorical HC product.
+    fn table(&self) -> Option<&palette::Table> {
+        match self.product {
+            Product::Reflectivity => Some(&self.ref_table),
+            Product::Velocity => Some(&self.vel_table),
+            Product::Correlation => Some(&self.cc_table),
+            Product::Hydrometeor => None,
+            _ => self.other_table.as_ref(),
+        }
+    }
+
+    /// The elevation angle of frame `idx`, degrees; `None` for a volume product or no frame.
+    pub fn elevation(&self, idx: usize) -> Option<f32> {
+        self.frames.get(idx).and_then(|f| f.elevation)
     }
 
     /// Point the raster at a radar (`radar_lat`, `radar_lon`) and an output of `width` ×
@@ -220,6 +283,13 @@ impl Raster {
         if product != self.product {
             self.product = product;
             self.frames.clear();
+            self.other_table = match product {
+                Product::EchoTops => Some(palette::echo_tops()),
+                Product::Vil => Some(palette::vil()),
+                Product::RainHour => Some(palette::rain_hour()),
+                Product::RainTotal => Some(palette::rain_total()),
+                _ => None,
+            };
         }
     }
 
@@ -267,14 +337,19 @@ impl Raster {
 
         let product = self.product;
         let thr = p.thresholds;
-        let lut = match product {
-            Product::Reflectivity => self.ref_table.bake(|l| product.value(l, &thr), false),
-            Product::Velocity => self.vel_table.bake(|l| product.value(l, &thr), true),
-            Product::Correlation => self.cc_table.bake(|l| product.value(l, &thr), false),
-            Product::Hydrometeor => palette::hydrometeor_lut(),
+        let lut = match self.table() {
+            None => palette::hydrometeor_lut(),
+            Some(t) => t.bake(|l| product.value(l, &thr), product == Product::Velocity),
         };
         self.frames.push(Frame {
             nbins,
+            bin_div: Product::bin_div(p.code),
+            // Only the tilt products have one; the volume products' halfword there is other data.
+            elevation: if product.tilted() {
+                p.elevation_deg
+            } else {
+                None
+            },
             levels,
             thresholds: p.thresholds,
             lut,
@@ -308,9 +383,10 @@ impl Raster {
         if self.frames[idx].rgba.is_none() {
             let frame = &self.frames[idx];
             let nbins = frame.nbins;
+            let div = frame.bin_div;
             for i in 0..px {
                 let out = i * 4;
-                let bin = self.bin[i] as usize;
+                let bin = self.bin[i] as usize / div;
                 let level = if bin < nbins {
                     frame.levels[self.slot[i] as usize * nbins + bin]
                 } else {
@@ -333,7 +409,7 @@ impl Raster {
             return Reading::NoData;
         }
         let i = y * self.width + x;
-        let bin = self.bin[i] as usize;
+        let bin = self.bin[i] as usize / frame.bin_div;
         if bin >= frame.nbins {
             return Reading::NoData;
         }
@@ -456,6 +532,69 @@ mod tests {
         assert_eq!(r.legend(32).len(), palette::HC_CLASSES.len());
         assert_eq!(Product::from_index(3), Product::Hydrometeor);
         assert_eq!(Product::Hydrometeor.code(), "N0H");
+    }
+
+    #[test]
+    fn real_tops_vil_and_rain_products_paint_read_and_reach_their_own_range() {
+        // KTLX 2026-12-13 23:08:11Z, all four volume products of the same volume.
+        let read = |f: &str| {
+            std::fs::read(format!(
+                "{}/../nexrad-level3/tests/data/{f}",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .unwrap()
+        };
+        let world = 256.0 * 2f64.powi(6);
+        let km_per_px = 40_075.0 * 35.333f64.to_radians().cos() / world;
+        for (product, file, lo, hi, far) in [
+            (Product::EchoTops, "eet_tlx.l3", 0.0, 75.0, true),
+            (Product::Vil, "dvl_tlx.l3", 0.0, 90.0, true),
+            (Product::RainHour, "daa_tlx.l3", 0.0, 0.81, false),
+            (Product::RainTotal, "dta_tlx.l3", 0.0, 1.60, false),
+        ] {
+            let mut r = Raster::new();
+            r.set_product(product);
+            assert!(r.add_frame(&read(file)), "{file} decodes");
+            assert_eq!(r.elevation(0), None, "{file} is a volume product");
+            r.set_view(35.333, -97.278, 35.333, -97.278, 400, 400, 6.0);
+            let rgba = r.render(0).unwrap().to_vec();
+            let (mut max, mut painted, mut farthest) = (f32::MIN, 0, 0.0f64);
+            for y in 0..400 {
+                for x in 0..400 {
+                    let i = y * 400 + x;
+                    if rgba[i * 4 + 3] > 0 {
+                        painted += 1;
+                        let dx = x as f64 + 0.5 - 200.0;
+                        let dy = y as f64 + 0.5 - 200.0;
+                        farthest = farthest.max(dx.hypot(dy) * km_per_px);
+                    }
+                    if let Reading::Value(v) = r.reading(0, x, y) {
+                        max = max.max(v);
+                    }
+                }
+            }
+            assert!(painted > 200, "{file} paints: {painted}");
+            assert!(max > lo && max <= hi, "{file} max {max} in ({lo}, {hi}]");
+            if far {
+                // 1 km bins: echoes reach past 150 km (a 0.25 km reading would stop at 86–115).
+                assert!(farthest > 150.0, "{file} reaches {farthest:.0} km");
+            } else {
+                assert!(
+                    farthest < 240.0,
+                    "{file} stays inside 230 km (a pixel is ~2 km): {farthest:.0}"
+                );
+            }
+            assert_eq!(r.legend(16).len(), 16);
+        }
+        let mut r = Raster::new();
+        r.set_product(Product::Velocity);
+        assert!(r.add_frame(&read("n0g_tlx.l3")));
+        assert!(
+            r.elevation(0).is_some_and(|e| e > 0.0 && e < 1.0),
+            "N0G is the 0.5° tilt"
+        );
+        assert_eq!(Product::from_index(7), Product::RainTotal);
+        assert_eq!(Product::RainHour.code(), "DAA");
     }
 
     #[test]
