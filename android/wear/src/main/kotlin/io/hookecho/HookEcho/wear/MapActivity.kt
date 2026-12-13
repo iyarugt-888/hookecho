@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -72,10 +73,13 @@ import kotlin.math.pow
 /**
  * The watch's radar: a round, pannable map with the latest loop on it.
  *
- * Drag pans, the crown zooms (double tap zooms in), a tap reads the gate under the finger in the
- * product's own units and how far it is from you, a long press sets your location there. NWS
- * warning polygons are drawn over the radar. The buttons at the bottom pause the loop, open the
- * alerts (when any are in force) and open the radar settings.
+ * Drag pans; the crown zooms while the loop plays and steps frames once it is paused (a tap on
+ * the caption swaps the two; a tick under the finger each step); double tap zooms in. A tap reads
+ * the gate under the finger in the product's own units and how far it is from you, a long press
+ * sets your location there. NWS warning polygons are drawn over the radar. The buttons at the
+ * bottom pause the loop, open the alerts (when any are in force) and open the settings, whose
+ * "Go to" rows centre the map on you, the radar or a storm from the storms list. Every list
+ * screen scrolls with the crown ([crownScroll]).
  * Swipe-to-dismiss is off for this activity (a pan would close it); the crown press leaves, and
  * the settings screens swipe away as usual.
  */
@@ -130,7 +134,7 @@ class MapActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { Map, Settings, Sites, Alerts, Alert }
+private enum class Screen { Map, Settings, Sites, Alerts, Alert, Storms }
 
 @Composable
 private fun WatchApp(
@@ -178,6 +182,20 @@ private fun WatchApp(
             delay(if (got == null) 60_000 else 300_000)
         }
     }
+    // The radar's storm cells (NST, a few kB, plus NMD rotation), every volume or so while open:
+    // drawn on the map and listed on the storms screen.
+    var storms by remember(site.id) { mutableStateOf<StormCells?>(null) }
+    LaunchedEffect(site.id, settings.storms) {
+        if (!settings.storms) {
+            storms = null
+            return@LaunchedEffect
+        }
+        while (true) {
+            val got = withContext(Dispatchers.IO) { StormCells.fetch(site.id) }
+            if (got != null) storms = got
+            delay(if (got == null) 60_000 else 180_000)
+        }
+    }
     var view by remember(site.id) {
         mutableStateOf(
             if (!settings.lat.isNaN() && settings.site == site.id) View(settings.lat, settings.lon, settings.zoom)
@@ -191,6 +209,11 @@ private fun WatchApp(
             Screen.Alert -> Screen.Alerts
             else -> Screen.Map
         }
+    }
+    // Centre the map on a point (a storm, an alert, me) and go back to it, zoomed in at least to 8.
+    val showOnMap: (Double, Double) -> Unit = { lat, lon ->
+        view = View(lat, lon, maxOf(view.zoom, 8.0))
+        screen = Screen.Map
     }
     val setHome: (Double, Double) -> Unit = { lat, lon ->
         update(settings.copy(locationMode = LocationMode.Manual, homeLat = lat, homeLon = lon))
@@ -210,6 +233,7 @@ private fun WatchApp(
             onViewSettled = { update(settings.copy(lat = it.lat, lon = it.lon, zoom = it.zoom, site = settings.site)) },
             onSettings = { screen = Screen.Settings },
             onToggleLoop = { update(settings.copy(loop = !settings.loop)) },
+            storms = storms,
         )
         Screen.Settings -> SettingsScreen(
             settings = settings,
@@ -235,6 +259,10 @@ private fun WatchApp(
             ),
             onAlerts = { screen = Screen.Alerts },
             alertCount = alerts.all.size,
+            onStorms = { screen = Screen.Storms },
+            stormCount = storms?.let { it.cells.size + it.rotations.size },
+            onCentre = { here?.let { showOnMap(it[0], it[1]) } ?: showOnMap(site.lat, site.lon) },
+            onCentreSite = { showOnMap(site.lat, site.lon) },
             here = here,
             onRefreshNow = refreshNow,
             onDismiss = { screen = Screen.Map },
@@ -260,9 +288,24 @@ private fun WatchApp(
         )
         Screen.Alert -> {
             val a = opened
-            if (a != null) AlertScreen(a, onDismiss = { screen = Screen.Alerts })
-            else LaunchedEffect(Unit) { screen = Screen.Alerts }
+            if (a != null) {
+                AlertScreen(
+                    a,
+                    onShow = NwsAlerts.centre(a)?.let { c -> { showOnMap(c[0], c[1]) } },
+                    onDismiss = { screen = Screen.Alerts },
+                )
+            } else {
+                LaunchedEffect(Unit) { screen = Screen.Alerts }
+            }
         }
+        Screen.Storms -> StormsScreen(
+            storms = storms,
+            site = site,
+            here = here,
+            unit = settings.speedUnit,
+            onShow = showOnMap,
+            onDismiss = { screen = Screen.Map },
+        )
     }
 }
 
@@ -287,6 +330,7 @@ private fun MapScreen(
     onViewSettled: (View) -> Unit,
     onSettings: () -> Unit,
     onToggleLoop: () -> Unit,
+    storms: StormCells?,
 ) {
     var size by remember { mutableStateOf(IntSize.Zero) }
     var loop by remember { mutableStateOf<Loop?>(null) }
@@ -295,8 +339,21 @@ private fun MapScreen(
     var tilesVersion by remember { mutableIntStateOf(0) }
     var reading by remember { mutableStateOf<Pair<Offset, String>?>(null) }
     var status by remember { mutableStateOf("Loading ${site.id}…") }
-    var storms by remember(site.id) { mutableStateOf<StormCells?>(null) }
     var legend by remember { mutableStateOf(IntArray(0)) }
+    // What the crown does: zoom while the loop plays; step frames once it is paused (pausing is
+    // how one asks to look at a frame). A tap on the caption swaps them either way.
+    var crownFrames by remember { mutableStateOf(!settings.loop) }
+    LaunchedEffect(settings.loop) { crownFrames = !settings.loop }
+    var hint by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(hint) {
+        if (hint != null) {
+            delay(1500)
+            hint = null
+        }
+    }
+    val tick = rememberTick()
+    val frameSteps = remember { CrownSteps(FRAME_STEP_PX) }
+    val zoomTicks = remember { CrownSteps(ZOOM_TICK_PX) }
     val tiles = remember { BasemapTiles { tilesVersion++ } }
     DisposableEffect(Unit) { onDispose { tiles.close() } }
     val focus = remember { FocusRequester() }
@@ -323,18 +380,6 @@ private fun MapScreen(
             }
             radar.problem?.let { status = it }
             delay(if (held) 120_000 else 15_000)
-        }
-    }
-    // The radar's storm cells (NST, a few kB), every volume or so while the map is open.
-    LaunchedEffect(site.id, settings.storms) {
-        if (!settings.storms) {
-            storms = null
-            return@LaunchedEffect
-        }
-        while (true) {
-            val got = withContext(Dispatchers.IO) { StormCells.fetch(site.id) }
-            if (got != null) storms = got
-            delay(if (got == null) 60_000 else 180_000)
         }
     }
     // Re-rasterise once the view has been still for a moment; until then the last loop is drawn
@@ -377,7 +422,20 @@ private fun MapScreen(
             .background(Color.Black)
             .onSizeChanged { size = it }
             .onRotaryScrollEvent {
-                onZoom(-it.verticalScrollPixels / 180.0)
+                val n = loop?.frames?.size ?: 0
+                if (crownFrames && n > 1) {
+                    // Clockwise is later; the ends stop rather than wrap, so one can feel them.
+                    val d = frameSteps.feed(it.verticalScrollPixels)
+                    if (d != 0) {
+                        val to = (frame + d).coerceIn(0, n - 1)
+                        if (to != frame) tick()
+                        frame = to
+                    }
+                } else {
+                    // Zoom as before (a level each 180 px), with a tick each half level.
+                    onZoom(-it.verticalScrollPixels / 180.0)
+                    if (zoomTicks.feed(it.verticalScrollPixels) != 0) tick()
+                }
                 true
             }
             .focusRequester(focus)
@@ -434,8 +492,13 @@ private fun MapScreen(
         MapFace(
             settings, site, here, view, loop, frame, { s, z, x, y -> tiles.get(s, z, x, y) }, tilesVersion,
             reading, status, onSettings, onToggleLoop,
-            onStep = { d -> loop?.let { l -> frame = Math.floorMod(frame + d, l.frames.size) } },
             legend = legend,
+            crownFrames = crownFrames,
+            hint = hint,
+            onCaption = {
+                crownFrames = !crownFrames
+                hint = if (crownFrames) "Crown: frames" else "Crown: zoom"
+            },
             alerts = alerts, onAlerts = onAlerts, cachedTile = { s, z, x, y -> tiles.cached(s, z, x, y) },
             storms = storms,
         )
@@ -470,8 +533,12 @@ fun MapFace(
     cachedTile: (Basemap, Int, Int, Int) -> Bitmap? = { _, _, _, _ -> null },
     /** The radar's tracked storm cells, drawn when [WatchSettings.storms] is on. */
     storms: StormCells? = null,
-    /** Step the paused loop a frame back (−1) or on (+1). */
-    onStep: (Int) -> Unit = {},
+    /** Whether the crown steps frames (else it zooms): shown as a mark in the caption. */
+    crownFrames: Boolean = false,
+    /** A short-lived note over the map ("Crown: zoom"). */
+    hint: String? = null,
+    /** A tap on the caption: swaps what the crown does. */
+    onCaption: () -> Unit = {},
     /** The product's legend colours ([Radar.legend]); drawn when [WatchSettings.legend] is on. */
     legend: IntArray = IntArray(0),
 ) {
@@ -616,6 +683,17 @@ fun MapFace(
                     },
                 )
             }
+            hint?.let {
+                Text(
+                    it,
+                    Modifier
+                        .align(Alignment.Center)
+                        .background(Color(0xCC000000), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    fontSize = 14.sp,
+                    color = Color.White,
+                )
+            }
             reading?.let { (_, text) ->
                 Text(
                     text,
@@ -636,13 +714,15 @@ fun MapFace(
                 Text(
                     status.ifEmpty {
                         caption(site, settings.product, loop?.times?.getOrNull(frame), now ?: Instant.now(), settings.shownTilt) +
-                            (loop?.frames?.size?.takeIf { !settings.loop && it > 1 }?.let { " · ${frame + 1}/$it" } ?: "")
+                            (loop?.frames?.size?.takeIf { !settings.loop && it > 1 }?.let { " · ${frame + 1}/$it" } ?: "") +
+                            (if (crownFrames) " ⌚" else "")
                     },
                     fontSize = 11.sp,
                     color = Color.White,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .background(Color(0x99000000), RoundedCornerShape(8.dp))
+                        .clickable(onClick = onCaption)
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 )
                 if (settings.legend && legend.isNotEmpty() && status.isEmpty()) {
@@ -651,28 +731,11 @@ fun MapFace(
                 }
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.Center) {
-                    val paused = !settings.loop && (loop?.frames?.size ?: 0) > 1
-                    if (paused) {
-                        Button(
-                            onClick = { onStep(-1) },
-                            modifier = Modifier.size(ButtonDefaults.ExtraSmallButtonSize),
-                            colors = ButtonDefaults.secondaryButtonColors(),
-                        ) { Text("◀", fontSize = 10.sp) }
-                        Spacer(Modifier.width(6.dp))
-                    }
                     Button(
                         onClick = onToggleLoop,
                         modifier = Modifier.size(ButtonDefaults.ExtraSmallButtonSize),
                         colors = ButtonDefaults.secondaryButtonColors(),
                     ) { Text(if (settings.loop) "❚❚" else "⟳", fontSize = 12.sp) }
-                    if (paused) {
-                        Spacer(Modifier.width(6.dp))
-                        Button(
-                            onClick = { onStep(1) },
-                            modifier = Modifier.size(ButtonDefaults.ExtraSmallButtonSize),
-                            colors = ButtonDefaults.secondaryButtonColors(),
-                        ) { Text("▶", fontSize = 10.sp) }
-                    }
                     if (alerts.all.isNotEmpty()) {
                         val top = alerts.all.first()
                         Spacer(Modifier.width(8.dp))
@@ -697,6 +760,9 @@ fun MapFace(
 }
 
 private val hhmm = DateTimeFormatter.ofPattern("HH:mm'Z'").withZone(ZoneOffset.UTC)
+
+/** Crown travel for one zoom tick (half a zoom level at 180 px a level). */
+private const val ZOOM_TICK_PX = 90f
 
 /** The range rings' radii, km. */
 private val RING_KM = listOf(50, 100, 150, 200, 250, 300, 350, 400, 450)

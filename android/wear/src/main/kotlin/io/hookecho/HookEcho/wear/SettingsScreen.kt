@@ -55,22 +55,14 @@ fun WatchList(rows: List<Row>, static: Boolean = false) {
         return
     }
     val list = rememberScalingLazyListState()
-    // The scaling list takes no crown input by itself: route rotary scrolls to it, and hold focus
-    // so the crown reaches this screen rather than the map underneath.
-    val scope = rememberCoroutineScope()
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    // The scaling list takes no crown input by itself: crownScroll routes it there, smoothly and
+    // with a tick an item, and holds focus so the crown reaches this screen, not the map under it.
     Scaffold(positionIndicator = { PositionIndicator(list) }) {
         ScalingLazyColumn(
             state = list,
             modifier = Modifier
                 .fillMaxWidth()
-                .onRotaryScrollEvent {
-                    scope.launch { list.scrollBy(it.verticalScrollPixels) }
-                    true
-                }
-                .focusRequester(focus)
-                .focusable(),
+                .crownScroll(list),
         ) {
             rows.forEach { row -> item { row() } }
         }
@@ -117,10 +109,19 @@ fun SettingsScreen(
     here: DoubleArray?,
     onRefreshNow: () -> Unit,
     onDismiss: () -> Unit,
+    onStorms: () -> Unit = {},
+    stormCount: Int? = null,
+    onCentre: () -> Unit = {},
+    onCentreSite: () -> Unit = {},
 ) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
-        WatchList(settingsRows(settings, site, onChange, onSites, onLocation, onRefreshNow, onAlerts, alertCount, here))
+        WatchList(
+            settingsRows(
+                settings, site, onChange, onSites, onLocation, onRefreshNow, onAlerts, alertCount, here,
+                onStorms = onStorms, stormCount = stormCount, onCentre = onCentre, onCentreSite = onCentreSite,
+            ),
+        )
     }
 }
 
@@ -149,7 +150,28 @@ fun settingsRows(
     onAlerts: () -> Unit = {},
     alertCount: Int = 0,
     here: DoubleArray? = null,
+    onStorms: () -> Unit = {},
+    /** Cells plus rotations tracked; null when storm tracks are off or not fetched yet. */
+    stormCount: Int? = null,
+    onCentre: () -> Unit = {},
+    onCentreSite: () -> Unit = {},
 ): List<Row> = listOf(
+    // Quick moves first, so a turn or two of the crown reaches them.
+    { ListHeader { Text("Go to") } },
+    { ValueChip("My location", if (here != null) "Centre the map on me" else "Not known · centres on the radar", onCentre) },
+    { ValueChip("Radar ${site.id}", "Centre the map on the radar", onCentreSite) },
+    {
+        ValueChip(
+            "Storm cells",
+            when {
+                !settings.storms -> "Storm tracks are off"
+                stormCount == null -> "Loading…"
+                stormCount == 0 -> "None tracked"
+                else -> "$stormCount tracked · list"
+            },
+            onStorms,
+        )
+    },
     { ListHeader { Text("Radar settings") } },
     {
         ValueChip("Product", "${settings.product.label} (${settings.code})") {

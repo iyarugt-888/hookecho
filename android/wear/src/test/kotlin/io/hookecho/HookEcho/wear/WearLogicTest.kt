@@ -309,4 +309,46 @@ class WearLogicTest {
         assertEquals(listOf("t2"), WarningNotifier.fresh(listOf(svr, a("t2", "Tornado Warning")), later).map { it.id })
         assertEquals("Tornado Warning" to "No end time given · Oklahoma", WarningNotifier.text(tor))
     }
+
+    @Test
+    fun theCrownStepsOncePerDetentKeepsSlowTurnsAndAnswersAReversalAtOnce() {
+        val c = CrownSteps(70f)
+        assertEquals(0, c.feed(30f))
+        assertEquals(0, c.feed(30f))
+        assertEquals(1, c.feed(30f)) // 90: one step, 20 kept
+        assertEquals(2, c.feed(130f)) // 150
+        // Turning back drops what was left over the other way: a full detent back is one step.
+        assertEquals(-1, c.feed(-70f))
+        assertEquals(-3, c.feed(-215f))
+        c.reset()
+        assertEquals(0, c.feed(69f))
+    }
+
+    @Test
+    fun theStormsListPutsRotationFirstThenTheNearestCellsAndSaysWhichIsComing() {
+        val text = javaClass.getResource("/nst_tlx_storms.txt")!!.readText() + "\nR\tTVS 2\t35.2\t-96.5\nR\tMESO 1\t35.0\t-96.0\n"
+        val sc = StormCells.parse(text)
+        val site = Site("KTLX", "Oklahoma City", "OK", 35.333, -97.278)
+        val e = stormEntries(sc, site, null, SpeedUnit.Knots)
+        assertEquals(sc.cells.size + 2, e.size)
+        assertTrue(e[0].title.startsWith("TVS"))
+        assertTrue(e[1].title.startsWith("Mesocyclone"))
+        val kms = e.drop(2).map { MapMath.km(site.lat, site.lon, it.lat, it.lon) }
+        assertEquals(kms.sorted(), kms)
+        // Standing on G9's 30-minute point: G9 is coming, and says when.
+        val here = doubleArrayOf(36.3441, -95.9691)
+        val withHere = stormEntries(sc, site, here, SpeedUnit.Knots)
+        assertTrue(withHere.any { it.title.startsWith("Storm G9 · near you in") })
+        assertTrue(withHere.first { it.title.startsWith("Storm G9") }.detail.contains("moving NE 44 kt"))
+    }
+
+    @Test
+    fun anAlertIsShownAtTheMiddleOfItsPolygonAndAZoneAlertHasNoPlace() {
+        val poly = listOf(listOf(doubleArrayOf(35.0, -97.5), doubleArrayOf(35.4, -97.5), doubleArrayOf(35.4, -97.1), doubleArrayOf(35.0, -97.1)))
+        val a = Alert("x", "Tornado Warning", "", "Extreme", "Immediate", "", null, "", "", poly)
+        val c = NwsAlerts.centre(a)!!
+        assertEquals(35.2, c[0], 1e-9)
+        assertEquals(-97.3, c[1], 1e-9)
+        assertNull(NwsAlerts.centre(a.copy(polygons = emptyList())))
+    }
 }

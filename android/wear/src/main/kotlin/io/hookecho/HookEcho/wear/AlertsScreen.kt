@@ -90,9 +90,24 @@ fun AlertsScreen(alerts: WatchAlerts, onOpen: (Alert) -> Unit, onDismiss: () -> 
 }
 
 @Composable
-fun AlertScreen(alert: Alert, onDismiss: () -> Unit) {
+fun AlertScreen(alert: Alert, onShow: (() -> Unit)?, onDismiss: () -> Unit) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
-        WatchList(alertDetailRows(alert, Instant.now()))
+        val rows = alertDetailRows(alert, Instant.now()).toMutableList()
+        // A warning with a shape can be looked at: right under its title, a crown turn away.
+        if (onShow != null) {
+            rows.add(
+                2,
+                {
+                    Chip(
+                        onClick = onShow,
+                        label = { Text("Show on map") },
+                        colors = ChipDefaults.primaryChipColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+            )
+        }
+        WatchList(rows)
     }
 }

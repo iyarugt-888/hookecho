@@ -134,6 +134,18 @@ object NwsAlerts {
     }
 
     /** Is the point inside any of the alert's polygons (ray casting, fine at warning scale)? */
+    /**
+     * Where to look at [alert]: the middle of its polygons' bounds, `[lat, lon]`; null for a
+     * zone-based alert with no shape.
+     */
+    fun centre(alert: Alert): DoubleArray? {
+        val pts = alert.polygons.flatten()
+        if (pts.isEmpty()) return null
+        val lat = (pts.minOf { it[0] } + pts.maxOf { it[0] }) / 2
+        val lon = (pts.minOf { it[1] } + pts.maxOf { it[1] }) / 2
+        return doubleArrayOf(lat, lon)
+    }
+
     fun contains(alert: Alert, lat: Double, lon: Double): Boolean = alert.polygons.any { ring ->
         var inside = false
         var j = ring.size - 1
