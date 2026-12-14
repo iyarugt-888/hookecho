@@ -439,4 +439,13 @@ class WearLogicTest {
         assertNull(RelayAlarm.due(r.copy(marks = r.marks.filter { it.kind == RelayKind.Couplet }), home, 0, null, t))
         assertTrue(relayLine(first, home[0], home[1]).startsWith("Tornado likely 7 km SW"))
     }
+
+    @Test
+    fun sameAsPhoneFollowsThePhonesRadarAndFallsBackWhenItIsQuiet() {
+        assertEquals("KTLX", wantedSite("KTLX", "KFWS"))
+        assertEquals("KFWS", wantedSite(PHONE_SITE, "KFWS"))
+        assertNull(wantedSite(PHONE_SITE, null))
+        assertEquals("", wantedSite("", "KFWS"))
+        assertFalse(WatchSettings(site = PHONE_SITE).site.isEmpty())
+    }
 }

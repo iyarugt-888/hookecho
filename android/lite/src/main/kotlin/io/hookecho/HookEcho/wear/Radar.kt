@@ -41,29 +41,68 @@ class Radar : AutoCloseable {
     @Volatile var problem: String? = null
         private set
 
+    /** Downloads a loop's scans side by side; daemon threads, so they never hold the app open. */
+    private val pool = java.util.concurrent.Executors.newFixedThreadPool(FETCH_THREADS) { r ->
+        Thread(r, "radar-fetch").apply { isDaemon = true }
+    }
+
     /**
      * Bring the held scans up to date for [site] and product. Keeps scans already held, so a
      * refresh fetches only what is new. Returns whether anything changed.
+     *
+     * The network work runs outside this object's lock, so a pan or zoom can render the scans
+     * already held while new ones download. The newest scan comes first and [onProgress] (held,
+     * wanted) is called as each lands, so a screen can draw the newest at once and show the rest
+     * arriving; the others download [FETCH_THREADS] at a time. A load overtaken by another (a new
+     * site, product or tilt) stops adding to the held scans.
      */
-    @Synchronized
-    fun load(site: Site, product: Product, frames: Int, tilt: Int = 0): Boolean {
-        if (site != this.site || product != this.product || tilt != this.tilt) {
-            held.clear()
-            keys = emptyList()
+    fun load(
+        site: Site,
+        product: Product,
+        frames: Int,
+        tilt: Int = 0,
+        onProgress: ((Int, Int) -> Unit)? = null,
+    ): Boolean {
+        val context = Triple(site, product, tilt)
+        synchronized(this) {
+            if (site != this.site || product != this.product || tilt != this.tilt) {
+                held.clear()
+                keys = emptyList()
+            }
+            this.site = site
+            this.product = product
+            this.tilt = tilt
         }
-        this.site = site
-        this.product = product
-        this.tilt = tilt
         val latest = Level3.latestKeys(site.id, product.codeAt(tilt), frames)
-        if (latest.isEmpty()) {
-            problem = if (held.isEmpty()) "No recent scans for ${site.id} (offline, or the site is down)" else null
-            return false
+        val missing = synchronized(this) {
+            if (Triple(this.site, this.product, this.tilt) != context) return false
+            if (latest.isEmpty()) {
+                problem = if (held.isEmpty()) "No recent scans for ${site.id} (offline, or the site is down)" else null
+                return false
+            }
+            if (latest == keys && latest.all { it in held }) return false
+            latest.filter { it !in held }
         }
-        if (latest == keys && latest.all { it in held }) return false
-        for (k in latest) if (k !in held) Level3.fetch(k)?.let { held[k] = it }
-        held.keys.retainAll(latest.toSet())
-        keys = latest.filter { it in held }
-        problem = if (keys.isEmpty()) "Could not download ${site.id} scans" else null
+        val wanted = latest.size
+        fun store(k: String, bytes: ByteArray) = synchronized(this) {
+            if (Triple(this.site, this.product, this.tilt) != context) return@synchronized
+            held[k] = bytes
+            keys = latest.filter { it in held }
+            onProgress?.invoke(keys.size, wanted)
+        }
+        missing.lastOrNull()?.let { k -> Level3.fetch(k)?.let { store(k, it) } }
+        val rest = missing.dropLast(1)
+        if (rest.isNotEmpty()) {
+            runCatching {
+                pool.invokeAll(rest.map { k -> java.util.concurrent.Callable { Level3.fetch(k)?.let { store(k, it) } } })
+            }
+        }
+        synchronized(this) {
+            if (Triple(this.site, this.product, this.tilt) != context) return false
+            held.keys.retainAll(latest.toSet())
+            keys = latest.filter { it in held }
+            problem = if (keys.isEmpty()) "Could not download ${site.id} scans" else null
+        }
         return true
     }
 
@@ -156,8 +195,14 @@ class Radar : AutoCloseable {
         return raster.legend(n)
     }
 
-    override fun close() = raster.close()
+    override fun close() {
+        pool.shutdownNow()
+        synchronized(this) { raster.close() }
+    }
 }
+
+/** Scans downloaded at once: enough to fill a loop quickly, few enough for a watch's radio. */
+private const val FETCH_THREADS = 3
 
 /** The watch's own coarse position, if it may be used and the OS has one; no Play Services. */
 @SuppressLint("MissingPermission")

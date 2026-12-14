@@ -167,8 +167,23 @@ private fun WatchApp(
     var alerts by remember { mutableStateOf(WatchAlerts()) }
     var opened by remember { mutableStateOf<Alert?>(null) }
     val scope = rememberCoroutineScope()
-    val site = remember(settings.site, here, sites) {
-        sites.firstOrNull { it.id == settings.site }
+    // Detections relayed by HookEcho on the phone (tornado ID, debris, couplets): the stored one
+    // at once, then each new one as RelayListener receives it. Re-checked each minute for age.
+    val context = LocalContext.current
+    val relayed by Relay.latest.collectAsState()
+    var clock by remember { mutableStateOf(Instant.now()) }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { Relay.load(context) }
+        while (true) {
+            delay(60_000)
+            clock = Instant.now()
+        }
+    }
+    val relayMarks = relayed?.takeIf { settings.relay && it.fresh(clock) }?.marks.orEmpty()
+    // "Same as phone" follows the radar HookEcho on the phone last relayed.
+    val phoneSite = relayed?.takeIf { it.fresh(clock) }?.site
+    val site = remember(settings.site, here, sites, phoneSite) {
+        sites.firstOrNull { it.id == wantedSite(settings.site, phoneSite) }
             ?: here?.let { Sites.nearest(sites, it[0], it[1], 1).firstOrNull() }
             ?: sites.firstOrNull { it.id == "KTLX" } ?: sites.first()
     }
@@ -184,19 +199,6 @@ private fun WatchApp(
             delay(if (got == null) 60_000 else 300_000)
         }
     }
-    // Detections relayed by HookEcho on the phone (tornado ID, debris, couplets): the stored one
-    // at once, then each new one as RelayListener receives it. Re-checked each minute for age.
-    val context = LocalContext.current
-    val relayed by Relay.latest.collectAsState()
-    var clock by remember { mutableStateOf(Instant.now()) }
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { Relay.load(context) }
-        while (true) {
-            delay(60_000)
-            clock = Instant.now()
-        }
-    }
-    val relayMarks = relayed?.takeIf { settings.relay && it.fresh(clock) }?.marks.orEmpty()
     // The radar's storm cells (NST, a few kB, plus NMD rotation), every volume or so while open:
     // drawn on the map and listed on the storms screen.
     var storms by remember(site.id) { mutableStateOf<StormCells?>(null) }
@@ -289,6 +291,7 @@ private fun WatchApp(
             sites = sites,
             around = here ?: doubleArrayOf(view.lat, view.lon),
             current = settings.site,
+            phoneSite = phoneSite,
             onPick = { id ->
                 // A new site recentres the map on it; "nearest" keeps following the watch.
                 update(settings.copy(site = id, lat = Double.NaN, lon = Double.NaN))
@@ -368,6 +371,8 @@ private fun MapScreen(
     var reading by remember { mutableStateOf<Pair<Offset, String>?>(null) }
     var status by remember { mutableStateOf("Loading ${site.id}…") }
     var legend by remember { mutableStateOf(IntArray(0)) }
+    /** Scans in and wanted while a loop downloads, for the bezel arc; null when not loading. */
+    var fetching by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     // What the crown does: zoom while the loop plays; step frames once it is paused (pausing is
     // how one asks to look at a frame). A tap on the caption swaps them either way.
     var crownFrames by remember { mutableStateOf(!settings.loop) }
@@ -397,10 +402,21 @@ private fun MapScreen(
         loop = null
         status = "Loading ${site.id}…"
         var first = true
+        val screen = this
         while (true) {
+            // The newest scan is drawn the moment it lands (the rest fill in behind it); the
+            // bezel arc shows how many of the loop's scans are in.
             val changed = withContext(Dispatchers.IO) {
-                runCatching { radar.load(site, settings.product, settings.frames, settings.shownTilt) }.getOrDefault(false)
+                runCatching {
+                    radar.load(site, settings.product, settings.frames, settings.shownTilt) { have, want ->
+                        screen.launch {
+                            fetching = if (have < want) have to want else null
+                            if (have == 1 && first) dataVersion++
+                        }
+                    }
+                }.getOrDefault(false)
             }
+            fetching = null
             val held = withContext(Dispatchers.IO) { radar.newestScan() } != null
             if (changed || (first && held)) {
                 dataVersion++
@@ -542,6 +558,7 @@ private fun MapScreen(
             alerts = alerts, onAlerts = onAlerts, cachedTile = { s, z, x, y -> tiles.cached(s, z, x, y) },
             storms = storms,
             relay = relay,
+            fetching = fetching,
         )
     }
 }
@@ -582,6 +599,8 @@ fun MapFace(
     onCaption: () -> Unit = {},
     /** Detections relayed by HookEcho on the phone, drawn over everything but the markers. */
     relay: List<RelayMark> = emptyList(),
+    /** Scans in and wanted while the loop downloads: drawn as a filling arc on the bezel. */
+    fetching: Pair<Int, Int>? = null,
     /** The product's legend colours ([Radar.legend]); drawn when [WatchSettings.legend] is on. */
     legend: IntArray = IntArray(0),
 ) {
@@ -752,6 +771,7 @@ fun MapFace(
                 reading?.let { (p, _) ->
                     drawCircle(Color.White, 7.dp.toPx(), p, style = Stroke(2f))
                 }
+                drawBezel(loop?.frames?.size ?: 0, frame, crownFrames, fetching)
             }
             if (clockText == null) {
                 TimeText()
@@ -843,6 +863,50 @@ fun MapFace(
 }
 
 private val hhmm = DateTimeFormatter.ofPattern("HH:mm'Z'").withZone(ZoneOffset.UTC)
+
+/**
+ * The loop on the bezel, along the right edge where the crown is: one segment a scan, the shown
+ * one bright (thicker while the crown steps frames), so the place in the loop reads at a glance
+ * and the crown's turn has a visible track. While scans download, the same arc fills with them.
+ */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBezel(
+    frames: Int,
+    frame: Int,
+    crownFrames: Boolean,
+    fetching: Pair<Int, Int>?,
+) {
+    val inset = 4.dp.toPx()
+    val stroke = (if (crownFrames) 5 else 3).dp.toPx()
+    val topLeft = Offset(inset + stroke / 2, inset + stroke / 2)
+    val arcSize = androidx.compose.ui.geometry.Size(size.width - 2 * inset - stroke, size.height - 2 * inset - stroke)
+    val gap = 2f
+    fun segments(n: Int, color: (Int) -> Color) {
+        val each = BEZEL_SWEEP / n
+        for (i in 0 until n) {
+            drawArc(
+                color(i), BEZEL_START + i * each + gap / 2, each - gap, useCenter = false,
+                topLeft = topLeft, size = arcSize, style = Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+            )
+        }
+    }
+    if (fetching != null) {
+        val (have, want) = fetching
+        segments(want) { if (it < have) Color(0xFF4FC3F7) else Color(0x40FFFFFF) }
+        return
+    }
+    if (frames < 2) return
+    segments(frames) { i ->
+        when {
+            i == frame -> Color.White
+            i < frame -> Color(0x99FFFFFF)
+            else -> Color(0x40FFFFFF)
+        }
+    }
+}
+
+/** The bezel arc: from 50° above the 3 o'clock point to 50° below it, oldest at the top. */
+private const val BEZEL_START = -50f
+private const val BEZEL_SWEEP = 100f
 
 /** A tornado ID tier's colour: possible orange, likely red, debris and confirmed magenta. */
 fun tierColor(tier: Int): Color = when {

@@ -9,6 +9,16 @@ enum class LocationMode(val label: String) {
     Off("Off"),
 }
 
+/** The site setting that follows the radar HookEcho on the phone shows (see [Relay]). */
+const val PHONE_SITE = "@phone"
+
+/**
+ * The site id to show for a [setting]: itself, or for [PHONE_SITE] the phone's site (null when
+ * the phone has said nothing lately, which falls back to the nearest).
+ */
+fun wantedSite(setting: String, phoneSite: String?): String? =
+    if (setting == PHONE_SITE) phoneSite else setting
+
 /** Velocity units shown in a gate reading. */
 enum class SpeedUnit(val label: String) { Knots("kt"), MetresPerSecond("m/s"), MilesPerHour("mph") }
 

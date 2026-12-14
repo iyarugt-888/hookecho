@@ -207,7 +207,11 @@ fun settingsRows(
     {
         ValueChip(
             "Site",
-            if (settings.site.isEmpty()) "Nearest · ${site.id}" else "${site.id} · ${site.city}",
+            when (settings.site) {
+                "" -> "Nearest · ${site.id}"
+                PHONE_SITE -> "Same as phone · ${site.id}"
+                else -> "${site.id} · ${site.city}"
+            },
             onSites,
         )
     },
@@ -317,18 +321,30 @@ fun SitesScreen(
     current: String,
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
+    phoneSite: String? = null,
 ) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
         // Opens on the chosen site (when it is among the 30 listed), else on "Nearest to me".
         val listed = Sites.nearest(sites, around[0], around[1], 30)
         val at = listed.indexOfFirst { it.id == current }
-        WatchList(siteRows(sites, around, current, onPick), centre = if (current.isEmpty() || at < 0) 1 else at + 2)
+        val centre = when {
+            current == PHONE_SITE -> 2
+            current.isEmpty() || at < 0 -> 1
+            else -> at + 3
+        }
+        WatchList(siteRows(sites, around, current, phoneSite, onPick), centre = centre)
     }
 }
 
 /** The site picker's rows: "nearest to me", then the 30 sites nearest [around]. */
-fun siteRows(sites: List<Site>, around: DoubleArray, current: String, onPick: (String) -> Unit): List<Row> {
+fun siteRows(
+    sites: List<Site>,
+    around: DoubleArray,
+    current: String,
+    phoneSite: String? = null,
+    onPick: (String) -> Unit,
+): List<Row> {
     val header: List<Row> = listOf(
         { ListHeader { Text("Site") } },
         {
@@ -337,6 +353,23 @@ fun siteRows(sites: List<Site>, around: DoubleArray, current: String, onPick: (S
                 label = { Text("Nearest to me") },
                 secondaryLabel = { Text(if (current.isEmpty()) "selected" else "follows the watch") },
                 colors = if (current.isEmpty()) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        {
+            Chip(
+                onClick = { onPick(PHONE_SITE) },
+                label = { Text("Same as phone") },
+                secondaryLabel = {
+                    Text(
+                        when {
+                            phoneSite == null -> "when HookEcho runs on the phone"
+                            current == PHONE_SITE -> "selected · $phoneSite"
+                            else -> "follows the phone · $phoneSite"
+                        },
+                    )
+                },
+                colors = if (current == PHONE_SITE) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
         },

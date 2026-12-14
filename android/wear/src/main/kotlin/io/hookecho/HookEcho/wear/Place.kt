@@ -77,7 +77,8 @@ fun homePoint(context: Context, settings: WatchSettings, site: Site): DoubleArra
 
 /** The site to show: the chosen one, else the nearest to "me", else KTLX. */
 fun pickSite(context: Context, settings: WatchSettings, sites: List<Site>): Site {
-    sites.firstOrNull { it.id == settings.site }?.let { return it }
+    val phone = if (settings.site == PHONE_SITE) Relay.load(context)?.takeIf { it.fresh(java.time.Instant.now()) }?.site else null
+    sites.firstOrNull { it.id == wantedSite(settings.site, phone) }?.let { return it }
     val here = settings.home(autoPosition(context))
     if (here != null) Sites.nearest(sites, here[0], here[1], 1).firstOrNull()?.let { return it }
     return sites.firstOrNull { it.id == "KTLX" } ?: sites.first()
