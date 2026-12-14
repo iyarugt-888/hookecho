@@ -63,6 +63,12 @@ data class WatchSettings(
     val notifyRelay: Boolean = true,
     /** Keep the watch map centred where the phone's map is (as the phone relays it). */
     val followPhone: Boolean = false,
+    /** Archive mode: the map shows the scans up to this time (epoch s, UTC); 0 is live. */
+    val archiveAt: Long = 0,
+    /** The forecast tile's graphs, product slugs in order (at most [ForecastTile.MAX]). */
+    val tileProducts: List<String> = ForecastTile.DEFAULT,
+    /** How often the phone reads the tile's forecast, hours; 0 off (the phone keeps the record). */
+    val forecastEveryH: Int = 0,
     /** The last map view, restored on open. */
     val lat: Double = Double.NaN,
     val lon: Double = Double.NaN,
@@ -125,6 +131,10 @@ data class WatchSettings(
                 relay = p.getBoolean("relay", d.relay),
                 notifyRelay = p.getBoolean("notifyRelay", d.notifyRelay),
                 followPhone = p.getBoolean("followPhone", d.followPhone),
+                archiveAt = p.getLong("archiveAt", d.archiveAt),
+                tileProducts = p.getString("tileProducts", null)?.split(",")?.filter { it in ForecastTile.SLUGS }?.take(ForecastTile.MAX)
+                    ?: d.tileProducts,
+                forecastEveryH = p.getInt("forecastEveryH", d.forecastEveryH),
                 lat = p.getFloat("lat", Float.NaN).toDouble(),
                 lon = p.getFloat("lon", Float.NaN).toDouble(),
                 zoom = p.getFloat("zoom", d.zoom.toFloat()).toDouble()
@@ -155,6 +165,9 @@ data class WatchSettings(
                 .putBoolean("relay", s.relay)
                 .putBoolean("notifyRelay", s.notifyRelay)
                 .putBoolean("followPhone", s.followPhone)
+                .putLong("archiveAt", s.archiveAt)
+                .putString("tileProducts", s.tileProducts.joinToString(","))
+                .putInt("forecastEveryH", s.forecastEveryH)
                 .putFloat("lat", s.lat.toFloat())
                 .putFloat("lon", s.lon.toFloat())
                 .putFloat("zoom", s.zoom.toFloat())
@@ -213,3 +226,6 @@ fun stormText(cell: StormCell, cells: StormCells, here: DoubleArray?, unit: Spee
     }
     return "Storm ${cell.id} · $motion$tail"
 }
+
+/** The archive time the map shows, or null when live. */
+val WatchSettings.archive: java.time.Instant? get() = archiveAt.takeIf { it > 0 }?.let(java.time.Instant::ofEpochSecond)

@@ -83,9 +83,31 @@ object ChartMath {
         }
     }
 
-    /** "Tue 15:00": a step's time on the watch's clock. */
+    /** "Tue 15:00 CST": a step's time on the watch's clock, with its zone. */
     fun timeLabel(t: Long, zone: ZoneId = ZoneId.systemDefault()): String =
-        DateTimeFormatter.ofPattern("EEE HH:mm", Locale.getDefault()).withZone(zone).format(Instant.ofEpochSecond(t))
+        DateTimeFormatter.ofPattern("EEE HH:mm z", Locale.getDefault()).withZone(zone).format(Instant.ofEpochSecond(t))
+
+    /** Each local midnight strictly inside (t0, t1], epoch seconds. */
+    fun midnights(t0: Long, t1: Long, zone: ZoneId = ZoneId.systemDefault()): List<Long> {
+        val out = ArrayList<Long>()
+        var d = Instant.ofEpochSecond(t0).atZone(zone).toLocalDate().plusDays(1)
+        while (true) {
+            val m = d.atStartOfDay(zone).toEpochSecond()
+            if (m > t1) break
+            if (m > t0) out += m
+            d = d.plusDays(1)
+            if (out.size > 31) break
+        }
+        return out
+    }
+
+    /** "Tue": a midnight's day. */
+    fun dayLabel(t: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+        DateTimeFormatter.ofPattern("EEE", Locale.getDefault()).withZone(zone).format(Instant.ofEpochSecond(t))
+
+    /** "CST": the zone's short name at [t] (daylight time named as such). */
+    fun zoneLabel(t: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+        DateTimeFormatter.ofPattern("z", Locale.getDefault()).withZone(zone).format(Instant.ofEpochSecond(t))
 
     /** How far [t] is from [now]: "now", "+3 h", "−25 min". */
     fun relative(t: Long, now: Long): String {
@@ -101,8 +123,11 @@ object ChartMath {
     fun spread(s: ChartSeries, unit: String, decimals: Int): String? {
         val v = s.values.filterNotNull()
         if (v.isEmpty()) return null
+        val hi = format(v.max(), unit, decimals)
         val lo = String.format(Locale.ROOT, "%.${decimals}f", v.min())
-        return "$lo–${format(v.max(), unit, decimals)}"
+        // A flat line has no range to show: "-10–-10 dBZ" reads as a typo.
+        if (format(v.min(), unit, decimals) == hi) return "all $hi"
+        return "$lo to $hi"
     }
 }
 
@@ -129,8 +154,20 @@ fun ChartScreen(
         mutableIntStateOf(if (startAt != null) ChartMath.nearest(times, startAt) else maxOf(0, times.size - 1))
     }
     val tick = rememberTick()
+    val buzz = rememberExitBuzz()
     val steps = remember { CrownSteps(CHART_STEP_PX) }
+    val exit = remember { EdgeExit() }
     CrownInput { px ->
+        // Back past the first point closes the chart.
+        if (px < 0 && cursor == 0) {
+            if (exit.push(px)) {
+                buzz()
+                CrownBus.quiet()
+                onDismiss()
+            }
+            return@CrownInput
+        }
+        exit.reset()
         val n = steps.feed(px)
         if (n != 0 && times.isNotEmpty()) {
             val next = (cursor + n).coerceIn(0, times.size - 1)
@@ -237,6 +274,16 @@ fun LineChart(
                     String.format(Locale.ROOT, "%.${decimals}f", v), 0f, yy + paint.textSize / 3, paint,
                 )
             }
+        }
+        if (labels) {
+            // Local midnights: a faint line and the day's name, so the axis reads in local time;
+            // the zone itself sits at the bottom right.
+            for (m in ChartMath.midnights(t0, times.last())) {
+                drawLine(Color(0x22FFFFFF), Offset(x(m), 0f), Offset(x(m), size.height), 1f)
+                drawContext.canvas.nativeCanvas.drawText(ChartMath.dayLabel(m), x(m) + 3f, paint.textSize, paint)
+            }
+            val zone = ChartMath.zoneLabel(times.last())
+            drawContext.canvas.nativeCanvas.drawText(zone, right - paint.measureText(zone), size.height - 2f, paint)
         }
         if (now != null && now in t0..times.last()) {
             drawLine(Color(0x88FFFFFF), Offset(x(now), 0f), Offset(x(now), size.height), 1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))

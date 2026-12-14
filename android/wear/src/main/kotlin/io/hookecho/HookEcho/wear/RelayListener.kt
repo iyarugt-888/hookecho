@@ -26,11 +26,13 @@ class RelayListener : WearableListenerService() {
         for (e in events) {
             if (e.type != DataEvent.TYPE_CHANGED) continue
             val path = e.dataItem.uri.path
-            if (path == PhoneData.PATH_CELLS || path == PhoneData.PATH_FORECAST) {
+            if (path == PhoneData.PATH_CELLS || path == PhoneData.PATH_FORECAST || path == PhoneData.PATH_BACKGROUND) {
                 val m = DataMapItem.fromDataItem(e.dataItem).dataMap
                 val body = m.getString("json") ?: continue
                 val at = m.getLong("sent").takeIf { it > 0 }?.let(Instant::ofEpochMilli) ?: Instant.now()
-                PhoneData.accept(applicationContext, path, body, minOf(at, Instant.now()))
+                val kept = PhoneData.accept(applicationContext, path, body, minOf(at, Instant.now()))
+                // A new background forecast: redraw the forecast tile.
+                if (kept && path == PhoneData.PATH_BACKGROUND) runCatching { ForecastTile.refresh(applicationContext) }
                 continue
             }
             if (path != PATH) continue

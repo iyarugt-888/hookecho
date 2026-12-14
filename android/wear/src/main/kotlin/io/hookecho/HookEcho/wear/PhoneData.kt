@@ -74,7 +74,14 @@ data class PhoneForecast(
     val done: Boolean,
     val received: Instant,
     val lines: List<ForecastLine>,
+    /** The background forecast's interval on the phone, hours (0 for an asked-for forecast). */
+    val everyH: Int = 0,
+    /** Whose position the background forecast is for: "phone" or "watch". */
+    val where: String? = null,
 ) {
+    /** The HRRR run the lines came from (the newest among them). */
+    val run: Instant? get() = lines.mapNotNull { it.run }.maxOrNull()
+
     /** The products in the order asked, each with its lines. */
     val products: List<Pair<String, List<ForecastLine>>>
         get() = lines.groupBy { it.product }.toList()
@@ -90,6 +97,10 @@ object PhoneData {
     const val PATH_CELLS = "/hookecho/cells"
     const val PATH_FORECAST = "/hookecho/forecast"
     const val PATH_REQUEST = "/hookecho/forecast-request"
+    /** The phone's background forecast for the tile (`ForecastWorker.kt`). */
+    const val PATH_BACKGROUND = "/hookecho/forecast-bg"
+    /** The watch's choices for it: interval, products, position, "read one now". */
+    const val PATH_BACKGROUND_CONFIG = "/hookecho/forecast-bg-config"
 
     /** The products the forecast screen asks for, HRRR first: the meteogram a storm day needs. */
     val OVERVIEW = listOf("t2m", "td2m", "wind10m", "gust", "cape", "refc", "precip", "mslp")
@@ -97,6 +108,9 @@ object PhoneData {
     private val cellsState = MutableStateFlow<PhoneCells?>(null)
     private val forecastState = MutableStateFlow<Map<String, PhoneForecast>>(emptyMap())
     val cells: StateFlow<PhoneCells?> get() = cellsState
+    private val backgroundState = MutableStateFlow<PhoneForecast?>(null)
+    /** The latest background forecast, for the tile and the forecast screen. */
+    val background: StateFlow<PhoneForecast?> get() = backgroundState
     /** The latest few answers, by request id: going back to an earlier view needs no new ask. */
     val forecasts: StateFlow<Map<String, PhoneForecast>> get() = forecastState
 
@@ -163,7 +177,10 @@ object PhoneData {
                 values = (0 until n).map { v?.optNumAt(it) },
             )
         }
-        PhoneForecast(o.optString("id"), o.optDouble("lat"), o.optDouble("lon"), o.optInt("hours"), o.optBoolean("done"), received, lines)
+        PhoneForecast(
+            o.optString("id"), o.optDouble("lat"), o.optDouble("lon"), o.optInt("hours"), o.optBoolean("done"), received, lines,
+            everyH = o.optInt("every_h"), where = o.optText("where"),
+        )
     }.getOrNull()
 
     /** Keep what the phone sent at [path]: parse, store, publish. */
@@ -178,6 +195,11 @@ object PhoneData {
                 val f = parseForecast(json, received) ?: return false
                 forecastState.value = keep(forecastState.value, f) ?: return false
             }
+            PATH_BACKGROUND -> {
+                val f = parseForecast(json, received) ?: return false
+                if (backgroundState.value?.let { it.received > received } == true) return false
+                backgroundState.value = f
+            }
             else -> return false
         }
         runCatching {
@@ -188,15 +210,17 @@ object PhoneData {
 
     /** What was stored, for a screen opened after it arrived. */
     fun load(context: Context) {
-        for (path in listOf(PATH_CELLS, PATH_FORECAST)) {
+        for (path in listOf(PATH_CELLS, PATH_FORECAST, PATH_BACKGROUND)) {
             if (path == PATH_CELLS && cellsState.value != null) continue
             if (path == PATH_FORECAST && forecastState.value.isNotEmpty()) continue
+            if (path == PATH_BACKGROUND && backgroundState.value != null) continue
             val f = File(context.filesDir, file(path)).takeIf { it.exists() } ?: continue
             val o = runCatching { JSONObject(f.readText()) }.getOrNull() ?: continue
             val at = Instant.ofEpochSecond(o.optLong("received"))
             when (path) {
                 PATH_CELLS -> cellsState.value = parseCells(o.optString("json"), at)
                 PATH_FORECAST -> parseForecast(o.optString("json"), at)?.let { forecastState.value = mapOf(it.id to it) }
+                PATH_BACKGROUND -> backgroundState.value = parseForecast(o.optString("json"), at)
             }
         }
     }
@@ -208,7 +232,7 @@ object PhoneData {
                 .addOnSuccessListener { items ->
                     for (item in items) {
                         val path = item.uri.path ?: continue
-                        if (path != PATH_CELLS && path != PATH_FORECAST) continue
+                        if (path != PATH_CELLS && path != PATH_FORECAST && path != PATH_BACKGROUND) continue
                         val map = com.google.android.gms.wearable.DataMapItem.fromDataItem(item).dataMap
                         val json = map.getString("json") ?: continue
                         val sent = map.getLong("sent").takeIf { it > 0 }?.let(Instant::ofEpochMilli) ?: Instant.now()
@@ -244,7 +268,43 @@ object PhoneData {
         return (all + (f.id to f)).values.sortedByDescending { it.received }.take(KEEP).associateBy { it.id }
     }
 
-    private fun file(path: String) = if (path == PATH_CELLS) "phone_cells.json" else "phone_forecast.json"
+    private fun file(path: String) = when (path) {
+        PATH_CELLS -> "phone_cells.json"
+        PATH_BACKGROUND -> "phone_forecast_bg.json"
+        else -> "phone_forecast.json"
+    }
+
+    /**
+     * Tell the phone's background forecast what the watch wants: how often ([hours], null keeps
+     * it), which [products] (null keeps them), where the watch is, and whether to read one [now].
+     */
+    fun configureBackground(
+        context: Context,
+        hours: Int? = null,
+        products: List<String>? = null,
+        position: DoubleArray? = null,
+        now: Boolean = false,
+        done: (Int) -> Unit = {},
+    ) {
+        val o = JSONObject().put("now", now)
+        hours?.let { o.put("hours", it) }
+        products?.let { o.put("products", JSONArray(it)) }
+        position?.let { o.put("lat", Math.round(it[0] * 1000) / 1000.0).put("lon", Math.round(it[1] * 1000) / 1000.0) }
+        send(context, PATH_BACKGROUND_CONFIG, o.toString(), done)
+    }
+
+    private fun send(context: Context, path: String, body: String, done: (Int) -> Unit) {
+        runCatching {
+            val app = context.applicationContext
+            com.google.android.gms.wearable.Wearable.getNodeClient(app).connectedNodes
+                .addOnSuccessListener { nodes ->
+                    val client = com.google.android.gms.wearable.Wearable.getMessageClient(app)
+                    nodes.forEach { client.sendMessage(it.id, path, body.toByteArray(Charsets.UTF_8)) }
+                    done(nodes.size)
+                }
+                .addOnFailureListener { done(0) }
+        }.onFailure { done(0) }
+    }
 
     private val ATTRS = listOf(
         "hail_in", "mvt_deg", "mvt_kt", "max_dbz", "max_dbz_hgt_kft", "top_kft", "base_kft", "vil",

@@ -97,14 +97,15 @@ data class StormCells(
          * The newest NST product for [site] with the rotation detections of its newest NMD, or
          * null when offline or there is no NST. A missing NMD just means no rotations. Blocking.
          */
-        fun fetch(site: String): StormCells? {
-            val cells = latest(site, "NST") ?: return null
-            val nmd = latest(site, "NMD")
+        fun fetch(site: String, at: Instant? = null): StormCells? {
+            val cells = latest(site, "NST", at) ?: return null
+            val nmd = latest(site, "NMD", at)
             return cells.copy(rotations = nmd?.rotations.orEmpty())
         }
 
-        private fun latest(site: String, code: String): StormCells? {
-            val key = Level3.latestKeys(site, code, 1).lastOrNull() ?: return null
+        /** The newest product at or before [at] (now when null). */
+        private fun latest(site: String, code: String, at: Instant?): StormCells? {
+            val key = Level3.latestKeys(site, code, 1, at ?: Instant.now()).lastOrNull() ?: return null
             val bytes = Level3.fetch(key) ?: return null
             return runCatching { LiteRaster.storms(bytes) }.getOrNull()?.let(::parse)
         }

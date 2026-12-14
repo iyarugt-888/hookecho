@@ -1,0 +1,239 @@
+package io.hookecho.HookEcho.wear
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.Path
+import androidx.concurrent.futures.CallbackToFutureAdapter
+import androidx.wear.protolayout.ActionBuilders
+import androidx.wear.protolayout.DimensionBuilders.expand
+import androidx.wear.protolayout.LayoutElementBuilders
+import androidx.wear.protolayout.ModifiersBuilders
+import androidx.wear.protolayout.ResourceBuilders
+import androidx.wear.protolayout.TimelineBuilders
+import androidx.wear.tiles.RequestBuilders
+import androidx.wear.tiles.TileBuilders
+import androidx.wear.tiles.TileService
+import com.google.common.util.concurrent.ListenableFuture
+import java.io.File
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/**
+ * The forecast tile: the phone's background HRRR forecast at your location (`ForecastWorker.kt`
+ * on the phone, every few hours), as compact graphs of the products picked in the watch's
+ * settings — each with its value now, its range over the day, and a line from three hours back to
+ * a day ahead with now marked. Drawn into one image when a forecast arrives or the choice
+ * changes ([refresh]); a tap opens the forecast screen, where each graph is crown-read.
+ */
+object ForecastTile {
+    /** Every product the phone can read for it, with the tile's short name. */
+    val PRODUCTS: List<Pair<String, String>> = listOf(
+        "t2m" to "Temp", "td2m" to "Dew pt", "rh2m" to "RH", "wind10m" to "Wind", "gust" to "Gust",
+        "cape" to "CAPE", "refc" to "Refl", "precip" to "Precip", "mslp" to "Pressure", "tcdc" to "Cloud",
+        "vis" to "Vis", "pwat" to "PWAT", "t850" to "T 850", "z500" to "Z 500", "snod" to "Snow",
+    )
+    val SLUGS: Set<String> = PRODUCTS.map { it.first }.toSet()
+    val DEFAULT = listOf("t2m", "cape", "refc", "precip")
+    /** The most graphs a tile holds and stays readable. */
+    const val MAX = 4
+    const val SIZE = 384
+    private const val PNG = "forecast_tile.png"
+
+    fun shortName(slug: String) = PRODUCTS.firstOrNull { it.first == slug }?.second ?: slug
+
+    /** [current] with [slug] added (at the end) or removed; never more than [MAX], never empty. */
+    fun toggle(current: List<String>, slug: String): List<String> = when {
+        slug in current -> (current - slug).ifEmpty { current }
+        current.size >= MAX -> current
+        else -> current + slug
+    }
+
+    /** "HRRR 12Z · 2 h ago · every 4 h": the tile's header. */
+    fun header(f: PhoneForecast, now: Instant): String {
+        val run = f.run?.let { DateTimeFormatter.ofPattern("HH'Z'").withZone(java.time.ZoneOffset.UTC).format(it) }
+        val age = Duration.between(f.received, now).toMinutes().coerceAtLeast(0)
+        val ago = when {
+            age < 2 -> "now"
+            age < 90 -> "$age min ago"
+            else -> "${Math.round(age / 60.0)} h ago"
+        }
+        return listOfNotNull("HRRR" + (run?.let { " $it" } ?: ""), ago, f.everyH.takeIf { it > 0 }?.let { "every $it h" }).joinToString(" · ")
+    }
+
+    /** The tile image: a graph a product, in [products]' order, from [f]. */
+    fun render(f: PhoneForecast?, products: List<String>, now: Instant, zone: ZoneId = ZoneId.systemDefault(), size: Int = SIZE): Bitmap {
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(0xFF000000.toInt())
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textAlign = Paint.Align.CENTER }
+        val s = size / 384f
+        if (f == null) {
+            text.textSize = 22 * s
+            c.drawText("HRRR forecast", size / 2f, size * 0.42f, text)
+            text.textSize = 16 * s
+            text.color = 0xFFB0B0B0.toInt()
+            c.drawText("Turn it on in the watch's", size / 2f, size * 0.52f, text)
+            c.drawText("settings or HookEcho on the phone", size / 2f, size * 0.58f, text)
+            return bmp
+        }
+        text.textSize = 15 * s
+        text.color = 0xFFB0B0B0.toInt()
+        c.drawText(header(f, now), size / 2f, 62 * s, text)
+        val rows = products.take(MAX).mapNotNull { p -> f.lines.firstOrNull { it.product == p } }
+        if (rows.isEmpty()) {
+            text.textSize = 18 * s
+            c.drawText("No values yet", size / 2f, size / 2f, text)
+            return bmp
+        }
+        val top = 78 * s
+        val bottom = size - 58 * s
+        val rowH = (bottom - top) / rows.size
+        val left = 54 * s
+        val right = size - 54 * s
+        val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFB0B0B0.toInt(); textSize = 13 * s }
+        val value = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = 20 * s; isFakeBoldText = true }
+        val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF9E9E9E.toInt(); textSize = 11 * s; textAlign = Paint.Align.RIGHT }
+        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.4f * s }
+        val dash = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x99FFFFFF.toInt(); strokeWidth = 1.2f * s; pathEffect = DashPathEffect(floatArrayOf(4 * s, 4 * s), 0f)
+        }
+        val nowS = now.epochSecond
+        rows.forEachIndexed { i, l ->
+            val y0 = top + i * rowH
+            val series = forecastSeries(l)
+            val ts = ChartMath.times(listOf(series))
+            val atNow = ts.getOrNull(ChartMath.nearest(ts, nowS))?.let { ChartMath.valueAt(series, it) }
+            // Name and value now on the left; the line across the rest.
+            c.drawText(shortName(l.product), left, y0 + 16 * s, label)
+            c.drawText(atNow?.let { ChartMath.format(it, l.unit, l.decimals) } ?: "—", left, y0 + 38 * s, value)
+            val gx0 = left + 104 * s
+            val gy0 = y0 + 6 * s
+            val gy1 = y0 + rowH - 10 * s
+            val range = ChartMath.range(listOf(series))
+            if (range != null && ts.size >= 2) {
+                val (lo, hi) = range
+                val t0 = ts.first()
+                val span = maxOf(1L, ts.last() - t0)
+                fun x(t: Long) = gx0 + (right - gx0) * ((t - t0).toFloat() / span)
+                fun y(v: Double) = (gy1 - (gy1 - gy0) * ((v - lo) / (hi - lo))).toFloat()
+                if (nowS in t0..ts.last()) c.drawLine(x(nowS), gy0, x(nowS), gy1, dash)
+                val path = Path()
+                var pen = false
+                for (k in l.times.indices) {
+                    val v = l.values.getOrNull(k)
+                    if (v == null) {
+                        pen = false
+                        continue
+                    }
+                    val px = x(l.times[k])
+                    val py = y(v)
+                    if (pen) path.lineTo(px, py) else path.moveTo(px, py)
+                    pen = true
+                }
+                line.color = l.color.toInt()
+                c.drawPath(path, line)
+                ChartMath.spread(series, l.unit, l.decimals)?.let { c.drawText(it, right, gy1 + 9 * s, small) }
+            }
+        }
+        // The day's end in local time, so the axis is read as the watch's clock.
+        text.textSize = 12 * s
+        text.color = 0xFF9E9E9E.toInt()
+        val t1 = rows.flatMap { it.times.toList() }.maxOrNull()
+        if (t1 != null) {
+            c.drawText(
+                "to " + DateTimeFormatter.ofPattern("EEE HH:mm z", Locale.getDefault()).withZone(zone).format(Instant.ofEpochSecond(t1)),
+                size / 2f, size - 34 * s, text,
+            )
+        }
+        return bmp
+    }
+
+    fun png(context: Context): File? = File(context.filesDir, PNG).takeIf { it.exists() }
+
+    /** Redraw the tile's image from the latest forecast and the chosen products, then the tile. */
+    fun refresh(context: Context) {
+        PhoneData.load(context)
+        val settings = WatchSettings.load(context)
+        val bmp = render(PhoneData.background.value, settings.tileProducts, Instant.now())
+        val tmp = File(context.filesDir, "$PNG.tmp")
+        tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        tmp.renameTo(File(context.filesDir, PNG))
+        TileService.getUpdater(context).requestUpdate(ForecastTileService::class.java)
+    }
+}
+
+class ForecastTileService : TileService() {
+    override fun onTileRequest(requestParams: RequestBuilders.TileRequest): ListenableFuture<TileBuilders.Tile> {
+        if (ForecastTile.png(this) == null) runCatching { ForecastTile.refresh(this) }
+        val png = ForecastTile.png(this)
+        val open = ModifiersBuilders.Clickable.Builder()
+            .setId("forecast")
+            .setOnClick(
+                ActionBuilders.LaunchAction.Builder()
+                    .setAndroidActivity(
+                        ActionBuilders.AndroidActivity.Builder()
+                            .setPackageName(packageName)
+                            .setClassName(MapActivity::class.java.name)
+                            .addKeyToExtraMapping(MapActivity.EXTRA_SCREEN, ActionBuilders.stringExtra(MapActivity.SCREEN_FORECAST))
+                            .build(),
+                    )
+                    .build(),
+            )
+            .build()
+        val root = LayoutElementBuilders.Box.Builder()
+            .setWidth(expand())
+            .setHeight(expand())
+            .setModifiers(ModifiersBuilders.Modifiers.Builder().setClickable(open).build())
+        if (png != null) {
+            root.addContent(
+                LayoutElementBuilders.Image.Builder()
+                    .setResourceId(IMAGE)
+                    .setWidth(expand())
+                    .setHeight(expand())
+                    .setContentScaleMode(LayoutElementBuilders.CONTENT_SCALE_MODE_FIT)
+                    .build(),
+            )
+        }
+        val tile = TileBuilders.Tile.Builder()
+            .setResourcesVersion(png?.lastModified()?.toString() ?: "none")
+            // Ages in the header move on: redrawn every half hour regardless.
+            .setFreshnessIntervalMillis(30 * 60_000L)
+            .setTileTimeline(TimelineBuilders.Timeline.fromLayoutElement(root.build()))
+            .build()
+        return done(tile)
+    }
+
+    override fun onTileResourcesRequest(requestParams: RequestBuilders.ResourcesRequest): ListenableFuture<ResourceBuilders.Resources> {
+        val png = ForecastTile.png(this)
+        val res = ResourceBuilders.Resources.Builder().setVersion(png?.lastModified()?.toString() ?: "none")
+        if (png != null) {
+            res.addIdToImageMapping(
+                IMAGE,
+                ResourceBuilders.ImageResource.Builder()
+                    .setInlineResource(
+                        ResourceBuilders.InlineImageResource.Builder()
+                            .setData(png.readBytes())
+                            .setWidthPx(ForecastTile.SIZE)
+                            .setHeightPx(ForecastTile.SIZE)
+                            .setFormat(ResourceBuilders.IMAGE_FORMAT_UNDEFINED)
+                            .build(),
+                    )
+                    .build(),
+            )
+        }
+        return done(res.build())
+    }
+
+    private fun <T : Any> done(value: T): ListenableFuture<T> =
+        CallbackToFutureAdapter.getFuture { it.set(value); "forecast-tile" }
+
+    private companion object {
+        const val IMAGE = "forecast"
+    }
+}

@@ -2,5 +2,6 @@
 <resources>
     <string name="app_name">HookEcho</string>
     <string name="tile_label">Radar</string>
+    <string name="forecast_tile_label">HRRR forecast</string>
     <string name="complication_label">Radar near you</string>
 </resources>

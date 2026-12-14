@@ -70,7 +70,9 @@ object Level3 {
         val keys = sortedSetOf<String>()
         for (url in listUrls(site, code, now)) {
             val xml = runCatching { String(get(url), Charsets.UTF_8) }.getOrNull() ?: continue
-            keys += parseKeys(xml).filter { timeOf(it) != null }
+            // Nothing after [now]: in archive mode [now] is the chosen time, and the day's listing
+            // runs on past it.
+            keys += parseKeys(xml).filter { k -> timeOf(k)?.let { it <= now } == true }
             if (keys.size >= frames) break
         }
         return keys.sortedBy { timeOf(it) }.takeLast(frames)

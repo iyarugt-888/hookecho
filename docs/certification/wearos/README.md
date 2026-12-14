@@ -68,3 +68,27 @@ The watch shows the phone's forecast and storm-cell graphs, drawn from the numbe
 The forecast values in the chart image are illustrative (a rendering test); the cell console's are too.
 
 Requirements and limits: the Data Layer links only apps with the same package name and signing key, so the watch app's `applicationId` is now `io.hookecho.HookEcho` (a watch with the old `io.hookecho.HookEcho.wear` build installed keeps it as a separate app; uninstall it). Both APKs must come from the same CI keystore. Detections flow only while HookEcho runs on the phone and only for what its active pane shows; the watch drops them after 15 minutes without a new relay.
+
+## Archive, the long-press menu and crown exits
+
+- **Archive** (Settings › Go to › *Archive*, or the map's long-press menu): tap the day, month, year, hour or minute and turn the crown to change it (minutes in 5-minute steps), then *Load this time*. The map then loads the NEXRAD loop and storm cells from the two hours before that time (any date back to 2000, as far as the archive holds it). The caption shows the date and local time instead of the age. *Earlier* and *Later* in the long-press menu step it, and *Back to live* returns to the live map.
+- **Long press on the map** puts a pin where you pressed and opens a menu on the right: *Reading here*, *Centre here*, *HRRR forecast* (for the pressed point), *Set as my location*, *Nearest radar*, *Open on phone*, the archive items and *Close*. Tap an item, or turn the crown to move the amber choice and tap it. Turning back past the first item closes the menu.
+- **Crown exits**: in any list (settings, sites, alerts, cells, forecast rows), keep turning the crown up past the top and the screen closes, with a buzz. In a chart, turning back past the first data point closes the chart. The crown is then ignored for a moment so the screen underneath doesn't scroll as well.
+- **Time zone on the charts**: the forecast chart's readout gives the day, local time and zone ("Mon 15:00 CST"). A dashed line with the day's name marks each local midnight, and the zone is printed in the corner.
+
+![archive](archive.png) ![map menu](map-menu.png)
+
+## Background HRRR forecast and the forecast tile
+
+The phone can read the latest HRRR at your location in the background, even with HookEcho closed, and send it to the watch:
+
+1. Set the interval on the phone (Settings › *Watch forecast in the background*) or on the watch (Settings › Forecast tile › *Phone reads the HRRR*): off, or every 1, 2, 4, 6, 8 or 12 hours. The watch sends its choice to the phone (`/hookecho/forecast-bg-config` message), and the two stay in step through `watch_forecast_cfg.json` on the phone.
+2. `android/app/.../ForecastWorker.kt` is a WorkManager periodic job, run only on a network. It loads the app's Rust library and calls `nativeForecast` (JNI, `crates/hookecho/src/app/local_api/watch_link.rs`, `background_forecast`). This reads each product from the latest HRRR run with the same code as the forecast window (`point_models::fetch_line`), over 24 hours. The position is the watch's last position when it sent one, otherwise the phone's last known location.
+3. The result is put on the Data Layer as `/hookecho/forecast-bg`. The watch stores it, and Settings › Go to › *HRRR forecast* shows it under *Background* with the run, its age and the interval. Tap a row for the full crown chart.
+4. The **HRRR forecast tile** draws it compactly: up to 4 products, each with its name, value now, a line over the day with a dashed "now" mark, and its range. The header gives the run, its age and the interval. Choose the products in Settings › Forecast tile (*Graph: Temp*, *CAPE*, *Refl*, …); *Read one now* asks the phone for a fresh read. A tap on the tile opens the forecast screen.
+
+![forecast tile](forecast-tile.png)
+
+The tile image is a rendering test drawn from a real run of the background reader (HRRR 12Z on 14 Dec 2026 at Oklahoma City, `android/wear/src/test/resources/phone_forecast_bg_okc.json`). It was fetched by the ignored live test `the_background_forecast_reads_the_live_hrrr`. The forecast-chart image above now carries the zone stamp and midnight lines.
+
+Limits: Android decides when a periodic job runs, so a read can come up to about 15 minutes late, and later in battery saver. One read of 4 products takes 1–2 minutes on a phone network. It runs only when the phone has a network and the watch is paired.

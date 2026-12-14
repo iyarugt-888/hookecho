@@ -23,6 +23,7 @@ dependencies {
     // JVM unit tests for the Android-free pieces (Geo.kt's warning-polygon tests). CI runs them
     // with `testReleaseUnitTest` before assembling the APK.
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
 
 // Single source of truth for the version: the workspace Cargo.toml. Hand-maintained gradle

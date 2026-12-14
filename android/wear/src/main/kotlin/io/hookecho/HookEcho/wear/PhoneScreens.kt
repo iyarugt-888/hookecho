@@ -211,6 +211,8 @@ fun ForecastScreen(
     onWhere: () -> Unit,
     onAgain: () -> Unit,
     onDismiss: () -> Unit,
+    backgroundForecast: PhoneForecast? = null,
+    onBackground: (String) -> Unit = {},
 ) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
@@ -240,7 +242,20 @@ fun ForecastScreen(
             { Setting("Where", whereLabel, onWhere) },
             { Setting("Ask phone again", "%.2f, %.2f".format(ask.lat, ask.lon), onAgain) },
         )
-        WatchList(listOf(header, state) + products + controls)
+        // The phone's background forecast (the tile's): at its own place, every few hours.
+        val bg: List<Row> = backgroundForecast?.takeIf { it.lines.isNotEmpty() }?.let { b ->
+            listOf(note("Background · ${ForecastTile.header(b, now)}")) + b.products.map { (product, lines) ->
+                val row: Row = {
+                    GraphRow(
+                        title = lines.first().label.ifEmpty { product },
+                        detail = forecastChipText(lines, now.epochSecond),
+                        series = lines.filter { it.values.isNotEmpty() }.map(::forecastSeries),
+                    ) { onBackground(product) }
+                }
+                row
+            }
+        }.orEmpty()
+        WatchList(listOf(header, state) + products + controls + bg)
     }
 }
 

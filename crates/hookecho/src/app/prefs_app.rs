@@ -445,6 +445,31 @@ impl HookEchoApp {
                 {
                     self.settings.save();
                 }
+                #[cfg(target_os = "android")]
+                ui.horizontal(|ui| {
+                    ui.label("Watch forecast in the background");
+                    let mut h = self.settings.watch_forecast_hours;
+                    egui::ComboBox::from_id_salt("watch_forecast_hours")
+                        .selected_text(super::local_api::watch_link::watch_forecast_label(h))
+                        .show_ui(ui, |ui| {
+                            for o in super::local_api::watch_link::WATCH_FORECAST_HOURS {
+                                ui.selectable_value(
+                                    &mut h,
+                                    o,
+                                    super::local_api::watch_link::watch_forecast_label(o),
+                                );
+                            }
+                        })
+                        .response
+                        .on_hover_text(
+                            "Every few hours, even with the app closed, read the newest HRRR run \
+                             at your location and send it to the watch's forecast tile.",
+                        );
+                    if h != self.settings.watch_forecast_hours {
+                        self.settings.watch_forecast_hours = h;
+                        self.settings.save();
+                    }
+                });
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     let port = self.settings.local_api_port;

@@ -166,6 +166,13 @@ pub fn set_background_alerts(_enabled: bool) {
 
 /// Hand the watch relay's JSON to `WatchRelay.send` (Android: the Wearable Data Layer, to a
 /// paired watch running HookEcho). A no-op everywhere else.
+/// Android: (re)schedule the background forecast for the watch (`ForecastWorker.kt`): every
+/// [hours] hours (0 stops it), in Fahrenheit or not. A no-op elsewhere.
+pub fn configure_watch_forecast(_hours: u8, _fahrenheit: bool) {
+    #[cfg(target_os = "android")]
+    android_alerts::configure_watch_forecast(_hours, _fahrenheit);
+}
+
 pub fn send_to_watch(_path: &str, _json: &str) {
     #[cfg(target_os = "android")]
     android_alerts::send_to_watch(_path, _json);
@@ -887,6 +894,31 @@ mod android_alerts {
     }
 
     /// `WatchRelay.send(Context, String)`: put the relay payload on the Wearable Data Layer.
+    pub(super) fn configure_watch_forecast(hours: u8, fahrenheit: bool) {
+        let res = with_class(
+            "io.hookecho.HookEcho.ForecastWorker",
+            |env, class, activity| {
+                let res = env.call_static_method(
+                    class,
+                    "configure",
+                    "(Landroid/content/Context;IZ)V",
+                    &[
+                        JValue::Object(activity),
+                        JValue::Int(i32::from(hours)),
+                        JValue::Bool(u8::from(fahrenheit)),
+                    ],
+                );
+                if res.is_err() {
+                    let _ = env.exception_clear();
+                }
+                res.map(|_| ())
+            },
+        );
+        if let Err(e) = res {
+            log::warn!("watch forecast schedule failed: {e:?}");
+        }
+    }
+
     pub(super) fn send_to_watch(path: &str, json: &str) {
         let res = with_class("io.hookecho.HookEcho.WatchRelay", |env, class, activity| {
             let path = env.new_string(path)?;

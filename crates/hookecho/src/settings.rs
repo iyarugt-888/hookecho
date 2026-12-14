@@ -484,6 +484,11 @@ pub struct Settings {
     /// Layer. Nothing leaves the user's own phone and watch; a no-op everywhere else.
     #[serde(default = "default_true")]
     pub watch_relay: bool,
+    /// Android: hours between background HRRR forecasts for the watch at the user's location
+    /// (`ForecastWorker.kt`); 0 is off. The watch can change it too (the worker's own file is
+    /// the record, read back at start).
+    #[serde(default)]
+    pub watch_forecast_hours: u8,
     /// The touch chrome's look on a phone; see [`PhoneDesign`].
     #[serde(default)]
     pub phone_design: PhoneDesign,
@@ -2122,6 +2127,7 @@ impl Default for Settings {
             local_api: false,
             local_api_port: default_local_api_port(),
             watch_relay: true,
+            watch_forecast_hours: 0,
             phone_design: PhoneDesign::default(),
             accent: None,
             reduce_motion: false,
@@ -3579,6 +3585,7 @@ mod tests {
             local_api: true,
             local_api_port: 50_000,
             watch_relay: false,
+            watch_forecast_hours: 0,
             phone_design: PhoneDesign::Carbon,
             presets: vec!["KTLX".to_string(), "KOUN".to_string()],
             palettes: BTreeMap::from([("REF".to_string(), "/tmp/foo.pal".to_string())]),

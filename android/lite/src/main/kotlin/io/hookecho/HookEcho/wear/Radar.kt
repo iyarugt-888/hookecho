@@ -31,6 +31,8 @@ class Radar : AutoCloseable {
     private var site: Site? = null
     private var product = Product.Reflectivity
     private var tilt = 0
+    /** The archive time loaded up to, or null for live. */
+    private var at: Instant? = null
     private var keys: List<String> = emptyList()
     private val held = LinkedHashMap<String, ByteArray>()
     private var decodedKeys: List<String> = emptyList()
@@ -61,23 +63,30 @@ class Radar : AutoCloseable {
         product: Product,
         frames: Int,
         tilt: Int = 0,
+        at: Instant? = null,
         onProgress: ((Int, Int) -> Unit)? = null,
     ): Boolean {
-        val context = Triple(site, product, tilt)
+        val context = listOf(site, product, tilt, at)
+        fun current() = listOf(this.site, this.product, this.tilt, this.at)
         synchronized(this) {
-            if (site != this.site || product != this.product || tilt != this.tilt) {
+            if (current() != context) {
                 held.clear()
                 keys = emptyList()
             }
             this.site = site
             this.product = product
             this.tilt = tilt
+            this.at = at
         }
-        val latest = Level3.latestKeys(site.id, product.codeAt(tilt), frames)
+        val latest = Level3.latestKeys(site.id, product.codeAt(tilt), frames, at ?: Instant.now())
         val missing = synchronized(this) {
-            if (Triple(this.site, this.product, this.tilt) != context) return false
+            if (current() != context) return false
             if (latest.isEmpty()) {
-                problem = if (held.isEmpty()) "No recent scans for ${site.id} (offline, or the site is down)" else null
+                problem = when {
+                    held.isNotEmpty() -> null
+                    at != null -> "No ${site.id} scans in the 2 h before then (offline, or none archived)"
+                    else -> "No recent scans for ${site.id} (offline, or the site is down)"
+                }
                 return false
             }
             if (latest == keys && latest.all { it in held }) return false
@@ -85,7 +94,7 @@ class Radar : AutoCloseable {
         }
         val wanted = latest.size
         fun store(k: String, bytes: ByteArray) = synchronized(this) {
-            if (Triple(this.site, this.product, this.tilt) != context) return@synchronized
+            if (current() != context) return@synchronized
             held[k] = bytes
             keys = latest.filter { it in held }
             onProgress?.invoke(keys.size, wanted)
@@ -98,7 +107,7 @@ class Radar : AutoCloseable {
             }
         }
         synchronized(this) {
-            if (Triple(this.site, this.product, this.tilt) != context) return false
+            if (current() != context) return false
             held.keys.retainAll(latest.toSet())
             keys = latest.filter { it in held }
             problem = if (keys.isEmpty()) "Could not download ${site.id} scans" else null

@@ -50,12 +50,21 @@ fun rememberTick(): () -> Unit {
  */
 object CrownBus {
     private val handlers = ArrayList<(Float) -> Unit>()
+    @Volatile private var quietUntil = 0L
 
     /** Give [px] of crown travel (positive clockwise) to the newest handler; false when none. */
     fun dispatch(px: Float): Boolean {
+        // Just after a screen closed by the crown: the rest of that turn is swallowed, so one
+        // spin closes one screen and does not run on into the screen beneath (or zoom the map).
+        if (System.currentTimeMillis() < quietUntil) return true
         val h = synchronized(handlers) { handlers.lastOrNull() } ?: return false
         h(px)
         return true
+    }
+
+    /** Swallow the crown for [ms]. */
+    fun quiet(ms: Long = EXIT_QUIET_MS) {
+        quietUntil = System.currentTimeMillis() + ms
     }
 
     fun push(h: (Float) -> Unit) = synchronized(handlers) { handlers += h }
@@ -74,17 +83,74 @@ fun CrownInput(onPx: (Float) -> Unit) {
     }
 }
 
-/** Crown scrolling for a scaling list: it follows the crown pixel for pixel, a tick an item. */
-@Composable
-fun CrownScroll(list: ScalingLazyListState) {
-    val scope = rememberCoroutineScope()
-    val tick = rememberTick()
-    val steps = remember { CrownSteps(LIST_TICK_PX) }
-    CrownInput { px ->
-        if (steps.feed(px) != 0) tick()
-        scope.launch { list.scrollBy(px) }
+/**
+ * Leaving by the crown: turning on past an end (the top of a list, a chart's first point, a
+ * menu's first option) adds up here, and once [thresholdPx] has gone by, the screen closes.
+ */
+class EdgeExit(private val thresholdPx: Float = EXIT_PX) {
+    private var acc = 0f
+
+    /** [px] turned past the edge; true when that makes enough to leave. */
+    fun push(px: Float): Boolean {
+        acc += Math.abs(px)
+        if (acc < thresholdPx) return false
+        acc = 0f
+        return true
+    }
+
+    fun reset() {
+        acc = 0f
     }
 }
+
+/** The back action, as the back button does it ([MapActivity]'s BackHandler picks the screen). */
+@Composable
+fun rememberBack(): () -> Unit {
+    val owner = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current
+    return remember(owner) { { owner?.onBackPressedDispatcher?.onBackPressed() } }
+}
+
+/** A firmer buzz than the tick: the screen is closing. */
+@Composable
+fun rememberExitBuzz(): () -> Unit {
+    val view = LocalView.current
+    return remember(view) { { view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) } }
+}
+
+/**
+ * Crown scrolling for a scaling list: it follows the crown pixel for pixel, a tick an item.
+ * Turning on up past the top closes the screen ([onExit], back by default).
+ */
+@Composable
+fun CrownScroll(list: ScalingLazyListState, onExit: (() -> Unit)? = rememberBack()) {
+    val scope = rememberCoroutineScope()
+    val tick = rememberTick()
+    val buzz = rememberExitBuzz()
+    val steps = remember { CrownSteps(LIST_TICK_PX) }
+    val exit = remember { EdgeExit() }
+    CrownInput { px ->
+        if (steps.feed(px) != 0) tick()
+        scope.launch {
+            val used = list.scrollBy(px)
+            // Up, and the list hardly moved: it is at the top.
+            if (px < 0 && used > px * 0.5f) {
+                if (onExit != null && exit.push(px - used)) {
+                    buzz()
+                    CrownBus.quiet()
+                    onExit()
+                }
+            } else {
+                exit.reset()
+            }
+        }
+    }
+}
+
+/** Crown travel past an end that closes a screen: a firm turn, more than a nudge. */
+const val EXIT_PX = 150f
+
+/** How long the crown is swallowed after a screen closed by it. */
+const val EXIT_QUIET_MS = 450L
 
 /** Crown travel for one list tick: about a chip's height. */
 const val LIST_TICK_PX = 52f

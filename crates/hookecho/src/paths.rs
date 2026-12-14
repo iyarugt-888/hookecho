@@ -73,6 +73,15 @@ pub fn watch_request_file() -> Option<PathBuf> {
     }
 }
 
+/// The background forecast's settings, shared with `ForecastWorker.kt` (which owns the file:
+/// interval, unit, the watch's chosen products and its last position).
+pub fn watch_forecast_config() -> Option<PathBuf> {
+    match BASE.get() {
+        Some(b) => Some(b.join("watch_forecast_cfg.json")),
+        None => cache_dir().map(|c| c.join("watch_forecast_cfg.json")),
+    }
+}
+
 /// Where the last panic's report is written, next to the settings so it survives a restart and
 /// works the same on Android (see [`crate::crash`]).
 pub fn crash_file() -> Option<PathBuf> {

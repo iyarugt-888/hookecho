@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.ComposeView
 import androidx.wear.compose.material.MaterialTheme
 import app.cash.paparazzi.DeviceConfig
@@ -192,6 +193,41 @@ class ScreenshotTest {
         )
         round {
             WatchList(phoneCellRows(cell, katx, doubleArrayOf(47.6, -122.3), SpeedUnit.Knots, onTrend = {}, onShow = { _, _ -> }).take(5), static = true)
+        }
+    }
+
+    /** The forecast tile from the real background forecast (HRRR 12Z, 2026-12-14, Oklahoma City). */
+    @Test
+    fun forecastTile() {
+        val f = PhoneData.parseForecast(java.io.File("src/test/resources/phone_forecast_bg_okc.json").readText(), Instant.parse("2026-12-14T16:00:00Z"))
+        val bmp = ForecastTile.render(f, ForecastTile.DEFAULT, Instant.parse("2026-12-14T18:00:00Z"), java.time.ZoneId.of("America/Chicago"), 456)
+        round { androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize()) }
+    }
+
+    @Test
+    fun archivePicker() {
+        round(300) {
+            ArchiveScreen(
+                current = Instant.parse("2024-05-20T20:05:00Z"),
+                onLoad = {}, onLive = {}, onDismiss = {},
+                zone = java.time.ZoneId.of("America/Chicago"),
+                now = Instant.parse("2026-12-14T18:00:00Z"),
+            )
+        }
+    }
+
+    @Test
+    fun longPressMenu() {
+        round {
+            Box(Modifier.fillMaxSize()) {
+                MapFace(
+                    settings = WatchSettings(basemap = Basemap.None),
+                    site = katx, here = null, view = view, loop = null, frame = 0,
+                    tile = { _, _, _, _ -> null }, tilesVersion = 0, reading = null, status = "",
+                    onSettings = {}, onToggleLoop = {}, now = Instant.parse("2026-12-10T18:00:00Z"), clockText = "10:00",
+                )
+                MapMenu(MapMenuState(Offset(150f, 200f), 47.75, -122.25, mapMenuOptions(false), index = 2), onPick = {}, onClose = {})
+            }
         }
     }
 }

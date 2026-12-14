@@ -36,6 +36,8 @@ const MAX_LINES: usize = 8;
 const FORECAST_REUSE: Duration = Duration::from_secs(900);
 
 pub(crate) struct WatchLink {
+    /// The background forecast's interval and unit last handed to `ForecastWorker.kt`.
+    forecast_cfg: Option<(u8, bool)>,
     cells_checked: Option<Instant>,
     cells_sent: Option<(String, Instant)>,
     request_polled: Option<Instant>,
@@ -44,6 +46,7 @@ pub(crate) struct WatchLink {
 
 /// What the link last did. One app per process, so a static, like the detections relay's.
 static LINK: std::sync::Mutex<WatchLink> = std::sync::Mutex::new(WatchLink {
+    forecast_cfg: None,
     cells_checked: None,
     cells_sent: None,
     request_polled: None,
@@ -285,13 +288,17 @@ pub(crate) fn cells_payload(
 impl HookEchoApp {
     /// Android, with the watch relay on: keep the watch's cells current and serve its forecast
     /// requests. Once a frame; most frames only compare a clock.
-    pub(super) fn tick_watch_link(&mut self, ctx: &egui::Context) {
-        if !cfg!(target_os = "android") || !self.settings.watch_relay {
+    pub(in crate::app) fn tick_watch_link(&mut self, ctx: &egui::Context) {
+        if !cfg!(target_os = "android") {
             return;
         }
         let now = Instant::now();
         let Ok(mut link) = LINK.lock() else { return };
         let link = &mut *link;
+        self.sync_watch_forecast(link);
+        if !self.settings.watch_relay {
+            return;
+        }
         self.watch_cells(link, now);
         if link
             .request_polled
@@ -303,6 +310,28 @@ impl HookEchoApp {
             }
         }
         self.drive_watch_forecast(link, ctx, now);
+    }
+
+    /// Keep `ForecastWorker.kt`'s schedule matching the setting and the temperature unit. At
+    /// start the worker's file wins: the watch may have changed the interval since.
+    fn sync_watch_forecast(&mut self, link: &mut WatchLink) {
+        if link.forecast_cfg.is_none() {
+            if let Some(h) = crate::paths::watch_forecast_config()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|t| config_hours(&t))
+            {
+                if h != self.settings.watch_forecast_hours {
+                    self.settings.watch_forecast_hours = h;
+                    self.settings.save();
+                }
+            }
+        }
+        let fahrenheit = self.settings.temp_unit == crate::settings::TempUnit::Fahrenheit;
+        let want = (self.settings.watch_forecast_hours, fahrenheit);
+        if link.forecast_cfg != Some(want) {
+            crate::platform::configure_watch_forecast(want.0, want.1);
+            link.forecast_cfg = Some(want);
+        }
     }
 
     fn watch_cells(&self, link: &mut WatchLink, now: Instant) {
@@ -422,6 +451,118 @@ impl HookEchoApp {
     }
 }
 
+/// The background forecast's choices of interval, hours (0: off).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) const WATCH_FORECAST_HOURS: [u8; 7] = [0, 1, 2, 4, 6, 8, 12];
+
+/// "Off", "Every 4 h".
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn watch_forecast_label(h: u8) -> String {
+    if h == 0 {
+        "Off".into()
+    } else {
+        format!("Every {h} h")
+    }
+}
+
+/// The interval in `ForecastWorker.kt`'s file, if it is one of the choices.
+fn config_hours(text: &str) -> Option<u8> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let h = u8::try_from(v.get("hours")?.as_u64()?).ok()?;
+    WATCH_FORECAST_HOURS.contains(&h).then_some(h)
+}
+
+/// How long the background forecast may take before it sends what it has.
+const BACKGROUND_LIMIT: Duration = Duration::from_secs(480);
+
+/// The background forecast (`ForecastWorker.kt`, through `nativeForecast`): read every line the
+/// request asks for, exactly as the forecast window reads them, and return the forecast
+/// message. Blocking: it runs its own runtime, on the worker's thread, with the app closed.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn background_forecast(req: &ForecastRequest, fahrenheit: bool) -> String {
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return String::new();
+    };
+    rt.block_on(async {
+        let http = crate::platform::http_timeouts(reqwest::Client::builder())
+            .build()
+            .unwrap_or_default();
+        // Nothing repaints in the background; the fetch only asks a context that is not drawn.
+        let ctx = egui::Context::default();
+        let span = req.span();
+        let now = Utc::now();
+        let from = now - chrono::Duration::hours(point_models::BACK_H);
+        let to = now + chrono::Duration::hours(span.hours());
+        let mut lines = Vec::new();
+        let mut jobs = Vec::new();
+        for (q, m) in req.lines(&[]) {
+            let line = if !m.covers(req.lon, req.lat) {
+                Line::settled_with(LineStatus::NotOffered("outside its grid".into()))
+            } else if let Some(why) = m.unreadable_here() {
+                Line::settled_with(LineStatus::NotOffered(why.into()))
+            } else {
+                let (tx, rx) = std::sync::mpsc::channel();
+                jobs.push(tokio::spawn(point_models::fetch_line(
+                    http.clone(),
+                    m,
+                    Product::Quick(q),
+                    (req.lon, req.lat),
+                    (from, to),
+                    span.step(),
+                    tx,
+                    ctx.clone(),
+                )));
+                Line::loading(rx)
+            };
+            lines.push((q, m, line));
+        }
+        let _ = tokio::time::timeout(BACKGROUND_LIMIT, futures_util::future::join_all(jobs)).await;
+        for (_, _, line) in &mut lines {
+            line.drain();
+        }
+        let out: Vec<OutLine> = lines
+            .iter()
+            .map(|(q, m, l)| OutLine {
+                product: *q,
+                model: *m,
+                run: l.run,
+                expected: l.expected,
+                status: &l.status,
+                points: &l.points,
+            })
+            .collect();
+        forecast_payload(req, fahrenheit, &out, Utc::now())
+    })
+}
+
+/// `ForecastWorker.nativeForecast(request, fahrenheit)`: the forecast message for a request in
+/// the watch's format, or "" when the request does not parse.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_hookecho_HookEcho_ForecastWorker_nativeForecast<'l>(
+    mut env: jni::JNIEnv<'l>,
+    _class: jni::objects::JClass<'l>,
+    request: jni::objects::JString<'l>,
+    fahrenheit: jni::sys::jboolean,
+) -> jni::sys::jstring {
+    let text: String = env
+        .get_string(&request)
+        .map(|s| s.into())
+        .unwrap_or_default();
+    let out = std::panic::catch_unwind(|| {
+        ForecastRequest::parse(&text)
+            .map(|r| background_forecast(&r, fahrenheit != 0))
+            .unwrap_or_default()
+    })
+    .unwrap_or_default();
+    env.new_string(out)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
 /// The watch's request, if one is waiting; the file is consumed.
 fn take_request() -> Option<ForecastRequest> {
     let path = crate::paths::watch_request_file()?;
@@ -435,6 +576,45 @@ mod tests {
     use super::*;
     use wxdata::global::GlobalModel;
     use wxdata::hrrr::Model as Regional;
+
+    /// The background path end to end against the real HRRR: what the worker would send for
+    /// Oklahoma City. Network; run with `--ignored`.
+    #[test]
+    #[ignore]
+    fn the_background_forecast_reads_the_live_hrrr() {
+        let req = ForecastRequest::parse(
+            r#"{"id":"bg","lat":35.47,"lon":-97.52,"products":["t2m","cape","refc","precip"],"models":["hrrr"],"hours":24}"#,
+        )
+        .unwrap();
+        let out = background_forecast(&req, true);
+        // `HOOKECHO_WRITE_LIVE=path` keeps the real answer, for the watch tile's fixture.
+        if let Some(p) = std::env::var_os("HOOKECHO_WRITE_LIVE") {
+            std::fs::write(p, &out).unwrap();
+        }
+        let v: Value = serde_json::from_str(&out).unwrap();
+        println!("{}", &out[..out.len().min(600)]);
+        assert_eq!(v["id"], "bg");
+        for l in v["lines"].as_array().unwrap() {
+            assert_eq!(l["status"], "done", "{l}");
+            let n = l["v"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|x| !x.is_null())
+                .count();
+            assert!(n >= 12, "{} has {n} values", l["product"]);
+        }
+    }
+
+    #[test]
+    fn the_workers_interval_is_read_back_only_when_it_is_a_choice() {
+        assert_eq!(config_hours(r#"{"hours":4,"fahrenheit":true}"#), Some(4));
+        assert_eq!(config_hours(r#"{"hours":0}"#), Some(0));
+        assert_eq!(config_hours(r#"{"hours":5}"#), None);
+        assert_eq!(config_hours("nope"), None);
+        assert_eq!(watch_forecast_label(0), "Off");
+        assert_eq!(watch_forecast_label(6), "Every 6 h");
+    }
 
     #[test]
     fn a_request_reads_its_products_for_its_models() {

@@ -115,6 +115,8 @@ fun SettingsScreen(
     onProducts: () -> Unit = {},
     relayed: Relayed? = null,
     phone: PhoneActions = PhoneActions(),
+    onArchive: () -> Unit = {},
+    tile: TileActions = TileActions(),
 ) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
@@ -125,6 +127,8 @@ fun SettingsScreen(
                 onProducts = onProducts,
                 relayed = relayed,
                 phone = phone,
+                onArchive = onArchive,
+                tile = tile,
             ),
         )
     }
@@ -153,6 +157,18 @@ fun phoneLinkText(r: Relayed?, now: java.time.Instant): String {
 }
 
 /** What the phone companion rows do; the defaults do nothing (off-device renders). */
+/** The forecast tile's settings: the phone's interval, a reading now, the graphs shown. */
+data class TileActions(
+    val every: () -> Unit = {},
+    val now: () -> Unit = {},
+    val toggle: (String) -> Unit = {},
+)
+
+/** The phone's background forecast intervals, hours (0 off): the phone's own choices. */
+val FORECAST_EVERY = listOf(0, 1, 2, 4, 6, 8, 12)
+
+fun everyLabel(h: Int) = if (h == 0) "Off" else "Every $h h"
+
 data class PhoneActions(
     val now: java.time.Instant = java.time.Instant.now(),
     /** Ask the Data Layer for the phone's latest relay now. */
@@ -192,7 +208,9 @@ fun settingsRows(
     onProducts: () -> Unit = {},
     relayed: Relayed? = null,
     phone: PhoneActions = PhoneActions(),
-): List<Row> = listOf(
+    onArchive: () -> Unit = {},
+    tile: TileActions = TileActions(),
+): List<Row> = listOf<Row>(
     // Quick moves first, so a turn or two of the crown reaches them.
     { ListHeader { Text("Go to") } },
     { ValueChip("My location", if (here != null) "Centre the map on me" else "Not known · centres on the radar", onCentre) },
@@ -207,6 +225,13 @@ fun settingsRows(
                 else -> "$stormCount tracked · list"
             },
             onStorms,
+        )
+    },
+    {
+        ValueChip(
+            "Archive",
+            settings.archive?.let { "Showing ${ArchiveTime.captionText(it)}" } ?: "Live · pick any date and time",
+            onArchive,
         )
     },
     // The phone's graphs: forecast lines and cell trends it computes, drawn here.
@@ -293,6 +318,13 @@ fun settingsRows(
     { Toggle("Warning polygons", settings.warnings) { onChange(settings.copy(warnings = it)) } },
     { Toggle("Storm tracks", settings.storms) { onChange(settings.copy(storms = it)) } },
     { Toggle("Range rings", settings.rings) { onChange(settings.copy(rings = it)) } },
+    { ListHeader { Text("Forecast tile") } },
+    { ValueChip("Phone reads the HRRR", everyLabel(settings.forecastEveryH) + " · tap to change", tile.every) },
+    { ValueChip("Read one now", "Your phone reads it and sends it", tile.now) },
+) + ForecastTile.PRODUCTS.map { (slug, name) ->
+    val row: Row = { Toggle("Graph: $name", slug in settings.tileProducts) { tile.toggle(slug) } }
+    row
+} + listOf<Row>(
     { ListHeader { Text("Phone companion") } },
     // Tap the state to ask the Data Layer for the phone's latest at once.
     { ValueChip("Phone link", phoneLinkText(relayed, phone.now) + " · tap to check", phone.refresh) },

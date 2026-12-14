@@ -3,7 +3,7 @@
 //! displayed volume changes, which is what an event stream reports), and answer the questions the
 //! server forwards — a sample at a point, a screenshot.
 
-mod watch_link;
+pub(super) mod watch_link;
 
 use super::{HookEchoApp, ShotDest, ToastKind};
 use crate::local_api::{Handle, Request, Snapshot};

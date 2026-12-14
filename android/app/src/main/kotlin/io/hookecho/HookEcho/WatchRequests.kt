@@ -18,6 +18,7 @@ import java.io.File
 class WatchRequests : WearableListenerService() {
     override fun onMessageReceived(event: MessageEvent) {
         if (event.path == PATH_FORECAST) return forecast(String(event.data, Charsets.UTF_8))
+        if (event.path == PATH_BACKGROUND) return ForecastWorker.fromWatch(this, String(event.data, Charsets.UTF_8))
         if (event.path != PATH_OPEN) return
         val link = String(event.data, Charsets.UTF_8)
         if (!link.startsWith("hookecho://goto/")) return
@@ -79,6 +80,8 @@ class WatchRequests : WearableListenerService() {
     companion object {
         const val PATH_OPEN = "/hookecho/open"
         const val PATH_FORECAST = "/hookecho/forecast-request"
+        /** The watch's choices for the background forecast (interval, products, its position). */
+        const val PATH_BACKGROUND = "/hookecho/forecast-bg-config"
         private const val CHANNEL = "from_watch"
     }
 }

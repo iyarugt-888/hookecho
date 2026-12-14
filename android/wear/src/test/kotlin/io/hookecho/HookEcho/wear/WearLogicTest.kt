@@ -541,7 +541,7 @@ class WearLogicTest {
         assertEquals("NAM Nest · reading…", forecastLineText(f.lines[1]))
         assertEquals("HRRR · not offered: outside its grid", forecastLineText(f.lines[2]))
         // The chip: the value nearest now (a gap there reads from the nearest step with one).
-        assertEquals("now 47°F · 47–50°F · loading", forecastChipText(f.products[0].second, 1765674000))
+        assertEquals("now 47°F · 47 to 50°F · loading", forecastChipText(f.products[0].second, 1765674000))
         // Answers are kept by ask, newest few, and an older copy never replaces a newer one.
         val kept = PhoneData.keep(emptyMap(), f)!!
         assertNull(PhoneData.keep(kept, f.copy(received = t.minusSeconds(5))))
@@ -567,7 +567,7 @@ class WearLogicTest {
         assertEquals("now", ChartMath.relative(1000, 1100))
         assertEquals("+3 h", ChartMath.relative(10_800, 0))
         assertEquals("−25 min", ChartMath.relative(0, 1500))
-        assertEquals("10–20°F", ChartMath.spread(a, "°F", 0))
+        assertEquals("10 to 20°F", ChartMath.spread(a, "°F", 0))
     }
 
     @Test
@@ -619,5 +619,84 @@ class WearLogicTest {
         val ask = ForecastAsk(35.3, -97.3, 48, phoneModels = true, product = "cape")
         if (System.getenv("HOOKECHO_WRITE_FIXTURES") != null) File("src/test/resources/forecast_request.json").writeText(ask.request())
         assertEquals(File("src/test/resources/forecast_request.json").readText(), ask.request())
+    }
+
+    @Test
+    fun theArchivePickerStepsOnTheLocalCalendarAndStopsAtNow() {
+        val zone = java.time.ZoneId.of("America/Chicago")
+        val now = Instant.parse("2026-12-14T18:00:00Z")
+        val t = Instant.parse("2024-05-20T20:05:00Z") // 15:05 CDT
+        assertEquals(Instant.parse("2024-05-21T20:05:00Z"), ArchiveTime.step(t, TimeField.Day, 1, now, zone))
+        assertEquals(Instant.parse("2024-04-20T20:05:00Z"), ArchiveTime.step(t, TimeField.Month, -1, now, zone))
+        assertEquals(Instant.parse("2024-05-20T19:55:00Z"), ArchiveTime.step(t, TimeField.Minute, -2, now, zone))
+        // Never past now, never before the earliest.
+        assertEquals(Instant.parse("2026-12-14T18:00:00Z"), ArchiveTime.step(t, TimeField.Year, 5, now, zone))
+        assertEquals(ArchiveTime.EARLIEST, ArchiveTime.step(t, TimeField.Year, -40, now, zone))
+        // A fresh picker starts an hour back on a 5-minute mark; an archive time starts at itself.
+        assertEquals(Instant.parse("2026-12-14T16:55:00Z"), ArchiveTime.start(null, Instant.parse("2026-12-14T17:58:31Z")))
+        assertEquals(t, ArchiveTime.start(t, now))
+        assertEquals("20 May 2024 15:05 CDT", ArchiveTime.captionText(t, zone))
+        val site = Site("KTLX", "Oklahoma City", "OK", 35.333, -97.278)
+        assertTrue(caption(site, Product.Reflectivity, t, now, archive = true).startsWith("KTLX · REF · 20 May 2024 "))
+        assertEquals(Instant.parse("2024-05-20T20:05:00Z").epochSecond, WatchSettings(archiveAt = t.epochSecond).archive!!.epochSecond)
+        assertNull(WatchSettings().archive)
+    }
+
+    @Test
+    fun theLongPressMenuOffersArchiveStepsOnlyInArchive() {
+        val live = mapMenuOptions(archive = false)
+        assertEquals(MapAction.Reading, live.first())
+        assertFalse(MapAction.Earlier in live || MapAction.Live in live)
+        val arch = mapMenuOptions(archive = true)
+        assertTrue(MapAction.Earlier in arch && MapAction.Later in arch && MapAction.Live in arch)
+        val m = MapMenuState(androidx.compose.ui.geometry.Offset(1f, 2f), 35.0, -97.0, live)
+        assertEquals(0, m.move(-3).index)
+        assertEquals(live.size - 1, m.move(99).index)
+        assertEquals(live[2], m.move(2).chosen)
+    }
+
+    @Test
+    fun turningPastAnEdgeLeavesOnlyAfterAFirmTurn() {
+        val e = EdgeExit(100f)
+        assertFalse(e.push(-60f))
+        assertTrue(e.push(-50f))
+        assertFalse(e.push(-60f))
+        e.reset()
+        assertFalse(e.push(-60f))
+    }
+
+    @Test
+    fun chartTimesReadInLocalTimeWithTheZone() {
+        val zone = java.time.ZoneId.of("America/Chicago")
+        val t = Instant.parse("2026-12-14T21:00:00Z").epochSecond // Mon 15:00 CST
+        assertEquals("Mon 15:00 CST", ChartMath.timeLabel(t, zone))
+        assertEquals("CST", ChartMath.zoneLabel(t, zone))
+        // Local midnights over two days: Tue and Wed 00:00 CST.
+        val m = ChartMath.midnights(t, t + 2 * 86400, zone)
+        assertEquals(listOf(Instant.parse("2026-12-15T06:00:00Z").epochSecond, Instant.parse("2026-12-16T06:00:00Z").epochSecond), m)
+        assertEquals("Tue", ChartMath.dayLabel(m[0], zone))
+    }
+
+    /** A real background forecast: the HRRR 12Z run of 2026-12-14 at Oklahoma City, read by the phone's code. */
+    @Test
+    fun theForecastTileReadsThePhonesBackgroundForecast() {
+        val t = Instant.parse("2026-12-14T16:00:00Z")
+        val f = PhoneData.parseForecast(File("src/test/resources/phone_forecast_bg_okc.json").readText(), t)!!
+        assertEquals("bg", f.id)
+        assertEquals(4, f.everyH)
+        assertEquals("phone", f.where)
+        assertEquals(listOf("t2m", "cape", "refc", "precip"), f.products.map { it.first })
+        assertEquals(Instant.parse("2026-12-14T12:00:00Z"), f.run)
+        assertEquals("HRRR 12Z · 2 h ago · every 4 h", ForecastTile.header(f, t.plusSeconds(7200)))
+        assertEquals("Temp", ForecastTile.shortName("t2m"))
+        // Picking graphs: add to the end, remove, never more than four, never none.
+        val four = listOf("t2m", "cape", "refc", "precip")
+        assertEquals(four, ForecastTile.toggle(four, "gust"))
+        assertEquals(listOf("t2m", "cape", "precip"), ForecastTile.toggle(four, "refc"))
+        assertEquals(listOf("t2m"), ForecastTile.toggle(listOf("t2m"), "t2m"))
+        assertEquals(listOf("t2m", "gust"), ForecastTile.toggle(listOf("t2m"), "gust"))
+        assertEquals(ForecastTile.DEFAULT, WatchSettings().tileProducts)
+        assertEquals("Every 4 h", everyLabel(4))
+        assertEquals("Off", everyLabel(0))
     }
 }
