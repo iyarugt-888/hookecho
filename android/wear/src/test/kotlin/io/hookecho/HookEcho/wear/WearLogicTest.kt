@@ -587,4 +587,37 @@ class WearLogicTest {
         assertEquals("48 h", hoursLabel(48))
         assertEquals("5 days", hoursLabel(120))
     }
+
+    /**
+     * The other half of `watch_link.rs`'s contract test: these payload files are written by the
+     * phone's Rust code, and the request file holds what this watch's code sends, which the Rust
+     * test parses.
+     */
+    @Test
+    fun theWatchReadsWhatThePhonesCodeWritesAndViceVersa() {
+        val t = Instant.parse("2026-12-14T00:01:00Z")
+        val cells = PhoneData.parseCells(File("src/test/resources/phone_cells.json").readText(), t)!!
+        val b = cells.cells.single()
+        assertEquals("B2", b.id)
+        assertEquals(70, b.severity)
+        assertEquals(listOf(58.0, 62.0), b.trends[TrendKind.Reflectivity])
+        assertEquals(listOf(null, 45.0), b.trends[TrendKind.Top])
+        assertEquals(listOf(TrendKind.Reflectivity, TrendKind.Vil, TrendKind.Severity), b.chartable)
+        assertEquals("NE 30 kt", cellAttributes(b, SpeedUnit.Knots).toMap()["Movement"])
+        assertEquals(1, b.track.size)
+        val f = PhoneData.parseForecast(File("src/test/resources/phone_forecast.json").readText(), t)!!
+        assertEquals("w1", f.id)
+        assertFalse(f.done)
+        val hrrr = f.lines[0]
+        assertEquals("°F", hrrr.unit)
+        assertEquals("HRRR · 18Z run", forecastLineText(hrrr))
+        assertEquals(3, hrrr.values.size)
+        assertNull(hrrr.values[1])
+        assertEquals(50.1, hrrr.values[0]!!, 0.05)
+        assertTrue(f.lines[1].loading)
+        // What the watch sends for "CAPE in the phone's models", byte for byte.
+        val ask = ForecastAsk(35.3, -97.3, 48, phoneModels = true, product = "cape")
+        if (System.getenv("HOOKECHO_WRITE_FIXTURES") != null) File("src/test/resources/forecast_request.json").writeText(ask.request())
+        assertEquals(File("src/test/resources/forecast_request.json").readText(), ask.request())
+    }
 }

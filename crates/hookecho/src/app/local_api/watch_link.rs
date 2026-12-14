@@ -154,7 +154,7 @@ pub(crate) fn forecast_payload(
             let unit = if to_f { "°F" } else { unit };
             let decimals = point_models::decimals(unit);
             // A decimal beyond what is printed, so the watch's line has the phone's shape.
-            let scale = 10f32.powi(decimals as i32 + 1);
+            let scale = 10f64.powi(decimals as i32 + 1);
             let (status, why) = match l.status {
                 LineStatus::Loading => ("loading", None),
                 LineStatus::Done => ("done", None),
@@ -176,8 +176,10 @@ pub(crate) fn forecast_payload(
                 "expected": l.expected,
                 "t": l.points.iter().map(|(t, _)| t.timestamp()).collect::<Vec<_>>(),
                 "v": l.points.iter().map(|(_, v)| v.map(|v| {
+                    // Widened before rounding, so 50.1 is sent as 50.1, not 50.0999984741.
+                    let v = f64::from(v);
                     let v = if to_f { v * 9.0 / 5.0 + 32.0 } else { v };
-                    f64::from((v * scale).round() / scale)
+                    (v * scale).round() / scale
                 })).collect::<Vec<_>>(),
             })
         })
@@ -196,9 +198,9 @@ pub(crate) fn forecast_payload(
 }
 
 fn opt_f(v: Option<f32>, decimals: i32) -> Value {
-    let s = 10f32.powi(decimals);
+    let s = 10f64.powi(decimals);
     v.filter(|x| x.is_finite())
-        .map_or(Value::Null, |x| json!(f64::from((x * s).round() / s)))
+        .map_or(Value::Null, |x| json!((f64::from(x) * s).round() / s))
 }
 
 /// The cell message: the radar, its scan, and its storm cells most severe first, each with every
@@ -567,5 +569,108 @@ mod tests {
         assert_eq!(out[1]["trend"]["severity"], json!([30.0, 35.0]));
         assert!(out[1]["trend"]["dbz_hgt"][0].is_null());
         assert_eq!(out[1]["trend"]["t"][1], t0.timestamp());
+    }
+
+    /// The two apps' contract, checked across languages: the payloads these functions write are
+    /// the files the watch's tests parse (`android/wear/src/test/resources/phone_*.json`), and the
+    /// request the watch's code writes (`forecast_request.json`, checked by the watch's tests) is
+    /// one this parser takes. `HOOKECHO_WRITE_FIXTURES=1` rewrites the payload files.
+    #[test]
+    fn the_watch_reads_these_payloads_and_this_reads_the_watchs_request() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../android/wear/src/test/resources");
+        let t0 = DateTime::parse_from_rfc3339("2026-12-14T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let cell = Cell {
+            id: "B2".into(),
+            title: "B2".into(),
+            lat: 35.1,
+            lon: -97.2,
+            time: Some(t0),
+            max_dbz: Some(62.0),
+            max_dbz_hgt_kft: Some(18.5),
+            top_kft: Some(45.0),
+            vil: Some(55.0),
+            hail_in: Some(1.75),
+            mvt_deg: Some(45.0),
+            mvt_kt: Some(30.0),
+            poh: Some(100),
+            posh: Some(80),
+            tvs: Some("TVS".into()),
+            track: vec![wxdata::level3::TrackPoint {
+                minutes: 15,
+                lon: -97.15,
+                lat: 35.15,
+            }],
+            ..Default::default()
+        };
+        let sample = |m: i64, dbz: f32, top: Option<f32>, sev: u8| CellSample {
+            vil: Some(40.0 + m as f32),
+            top,
+            dbz: Some(dbz),
+            severity: Some(sev),
+            time: Some(t0 + chrono::Duration::minutes(m)),
+            dbz_hgt: None,
+        };
+        let mut trends = HashMap::new();
+        trends.insert(
+            "B2".to_string(),
+            vec![sample(-5, 58.0, None, 50), sample(0, 62.0, Some(45.0), 70)],
+        );
+        let cells = cells_payload("KTLX", &[cell], &trends);
+        let req = ForecastRequest::parse(r#"{"id":"w1","lat":35.3,"lon":-97.3}"#).unwrap();
+        let points: Series = vec![
+            (t0 - chrono::Duration::hours(1), Some(10.05)),
+            (t0, None),
+            (t0 + chrono::Duration::hours(1), Some(8.33)),
+        ];
+        let (done, loading) = (LineStatus::Done, LineStatus::Loading);
+        let empty: Series = Vec::new();
+        let forecast = forecast_payload(
+            &req,
+            true,
+            &[
+                OutLine {
+                    product: Quick::Temp2m,
+                    model: PointModel::Regional(wxdata::hrrr::Model::Hrrr),
+                    run: Some(t0 - chrono::Duration::hours(6)),
+                    expected: 3,
+                    status: &done,
+                    points: &points,
+                },
+                OutLine {
+                    product: Quick::Temp2m,
+                    model: PointModel::Global(GlobalModel::Gfs),
+                    run: None,
+                    expected: 0,
+                    status: &loading,
+                    points: &empty,
+                },
+            ],
+            t0,
+        );
+        let files = [
+            ("phone_cells.json", cells),
+            ("phone_forecast.json", forecast),
+        ];
+        for (name, body) in &files {
+            let path = dir.join(name);
+            if std::env::var_os("HOOKECHO_WRITE_FIXTURES").is_some() {
+                std::fs::write(&path, body).unwrap();
+            }
+            assert_eq!(
+                &std::fs::read_to_string(&path).unwrap(),
+                body,
+                "{name}: the watch's fixture is stale; rerun with HOOKECHO_WRITE_FIXTURES=1"
+            );
+        }
+        let asked = std::fs::read_to_string(dir.join("forecast_request.json")).unwrap();
+        let r = ForecastRequest::parse(&asked).expect("the watch's request parses");
+        assert_eq!(r.span(), Span::H48);
+        assert_eq!(
+            r.lines(&[PointModel::Global(GlobalModel::Ecmwf)]),
+            vec![(Quick::Cape, PointModel::Global(GlobalModel::Ecmwf))]
+        );
     }
 }
