@@ -13,7 +13,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -56,14 +55,13 @@ fun WatchList(rows: List<Row>, static: Boolean = false, centre: Int = 1) {
     }
     // Opens with [centre] in the middle (the current choice in a picker), a crown turn from either way.
     val list = rememberScalingLazyListState(initialCenterItemIndex = centre.coerceIn(0, maxOf(0, rows.size - 1)))
-    // The scaling list takes no crown input by itself: crownScroll routes it there, smoothly and
-    // with a tick an item, and holds focus so the crown reaches this screen, not the map under it.
+    // The scaling list takes no crown input by itself: CrownScroll routes it there (from the
+    // activity, not through focus), with a tick an item.
+    CrownScroll(list)
     Scaffold(positionIndicator = { PositionIndicator(list) }) {
         ScalingLazyColumn(
             state = list,
-            modifier = Modifier
-                .fillMaxWidth()
-                .crownScroll(list),
+            modifier = Modifier.fillMaxWidth(),
         ) {
             rows.forEach { row -> item { row() } }
         }
@@ -116,6 +114,7 @@ fun SettingsScreen(
     onCentreSite: () -> Unit = {},
     onProducts: () -> Unit = {},
     relayed: Relayed? = null,
+    phone: PhoneActions = PhoneActions(),
 ) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
@@ -125,6 +124,7 @@ fun SettingsScreen(
                 onStorms = onStorms, stormCount = stormCount, onCentre = onCentre, onCentreSite = onCentreSite,
                 onProducts = onProducts,
                 relayed = relayed,
+                phone = phone,
             ),
         )
     }
@@ -152,6 +152,17 @@ fun phoneLinkText(r: Relayed?, now: java.time.Instant): String {
     return if (r.marks.isEmpty()) "Quiet · ${r.site} · $ago" else "${r.site} · ${r.marks.size} detections · $ago"
 }
 
+/** What the phone companion rows do; the defaults do nothing (off-device renders). */
+data class PhoneActions(
+    val now: java.time.Instant = java.time.Instant.now(),
+    /** Ask the Data Layer for the phone's latest relay now. */
+    val refresh: () -> Unit = {},
+    /** Centre the watch map where the phone's map is. */
+    val showPhoneView: () -> Unit = {},
+    /** Ask the phone to open the watch's current view. */
+    val openHere: () -> Unit = {},
+)
+
 /** "47.61, -122.33" or "not set". */
 fun formatPoint(lat: Double, lon: Double): String =
     if (lat.isNaN() || lon.isNaN()) "not set" else "%.2f, %.2f".format(lat, lon)
@@ -174,6 +185,7 @@ fun settingsRows(
     onCentreSite: () -> Unit = {},
     onProducts: () -> Unit = {},
     relayed: Relayed? = null,
+    phone: PhoneActions = PhoneActions(),
 ): List<Row> = listOf(
     // Quick moves first, so a turn or two of the crown reaches them.
     { ListHeader { Text("Go to") } },
@@ -273,8 +285,27 @@ fun settingsRows(
     { Toggle("Storm tracks", settings.storms) { onChange(settings.copy(storms = it)) } },
     { Toggle("Range rings", settings.rings) { onChange(settings.copy(rings = it)) } },
     { ListHeader { Text("Phone companion") } },
-    { ValueChip("Phone link", phoneLinkText(relayed, java.time.Instant.now())) {} },
-    { Toggle("Phone detections", settings.relay) { onChange(settings.copy(relay = it)) } },
+    // Tap the state to ask the Data Layer for the phone's latest at once.
+    { ValueChip("Phone link", phoneLinkText(relayed, phone.now) + " · tap to check", phone.refresh) },
+    {
+        ValueChip(
+            "Phone shows",
+            relayed?.let { phoneShowsText(it) }?.ifEmpty { null } ?: "Nothing yet",
+            phone.showPhoneView,
+        )
+    },
+    { ValueChip("Phone detections", relayed?.counts ?: "none yet", onStorms) },
+    { Toggle("Follow phone's map", settings.followPhone) { onChange(settings.copy(followPhone = it)) } },
+    {
+        Chip(
+            onClick = phone.openHere,
+            label = { Text("Open this map on phone") },
+            secondaryLabel = { Text("${site.id} at the watch's view") },
+            colors = ChipDefaults.primaryChipColors(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    },
+    { Toggle("Show phone detections", settings.relay) { onChange(settings.copy(relay = it)) } },
     {
         Toggle("Tornado alerts from phone", settings.notifyRelay) {
             onChange(settings.copy(notifyRelay = it))

@@ -49,7 +49,6 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -81,11 +80,23 @@ import kotlin.math.pow
  * sets your location there. NWS warning polygons are drawn over the radar. The buttons at the
  * bottom pause the loop, open the alerts (when any are in force) and open the settings, whose
  * "Go to" rows centre the map on you, the radar or a storm from the storms list. Every list
- * screen scrolls with the crown ([crownScroll]).
+ * screen scrolls with the crown ([CrownBus]).
  * Swipe-to-dismiss is off for this activity (a pan would close it); the crown press leaves, and
  * the settings screens swipe away as usual.
  */
 class MapActivity : ComponentActivity() {
+    /** Every crown turn goes to the screen on top ([CrownBus]), whatever Compose has focused. */
+    override fun dispatchGenericMotionEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.action == android.view.MotionEvent.ACTION_SCROLL &&
+            ev.isFromSource(android.view.InputDevice.SOURCE_ROTARY_ENCODER)
+        ) {
+            val px = -ev.getAxisValue(android.view.MotionEvent.AXIS_SCROLL) *
+                android.view.ViewConfiguration.get(this).scaledVerticalScrollFactor
+            if (CrownBus.dispatch(px)) return true
+        }
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
     private val radar by lazy { Radar() }
     /** Bumped when the permission dialog is answered, so Automatic tries for a fix again. */
     private val locationAnswered = mutableIntStateOf(0)
@@ -174,6 +185,8 @@ private fun WatchApp(
     var clock by remember { mutableStateOf(Instant.now()) }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { Relay.load(context) }
+        // Catch up at once from the Data Layer, in case the listener missed the latest.
+        Relay.pull(context)
         while (true) {
             delay(60_000)
             clock = Instant.now()
@@ -220,6 +233,11 @@ private fun WatchApp(
         )
     }
 
+    // Follow the phone's map: recentre when the phone's centre moves (the watch keeps its zoom).
+    val phoneCentre = relayed?.takeIf { settings.followPhone && it.fresh(clock) }?.phoneCentre
+    LaunchedEffect(phoneCentre?.toList()) {
+        phoneCentre?.let { view = View(it[0], it[1], view.zoom) }
+    }
     BackHandler(enabled = screen != Screen.Map) {
         screen = when (screen) {
             Screen.Sites, Screen.Products -> Screen.Settings
@@ -281,6 +299,23 @@ private fun WatchApp(
             onStorms = { screen = Screen.Storms },
             stormCount = storms?.let { it.cells.size + it.rotations.size + relayMarks.size },
             relayed = relayed,
+            phone = PhoneActions(
+                now = clock,
+                refresh = {
+                    Relay.pull(context) { r ->
+                        clock = Instant.now()
+                        toast(context, if (r == null) "Nothing from the phone yet" else "Phone: ${phoneLinkText(r, Instant.now())}")
+                    }
+                },
+                showPhoneView = {
+                    relayed?.phoneCentre?.let { c -> showOnMap(c[0], c[1]) } ?: toast(context, "The phone has not sent its map yet")
+                },
+                openHere = {
+                    Relay.openOnPhone(context, gotoLink(site.id, view.lat, view.lon, view.zoom)) { n ->
+                        toast(context, if (n == 0) "No phone connected" else "Sent to your phone")
+                    }
+                },
+            ),
             onCentre = { here?.let { showOnMap(it[0], it[1]) } ?: showOnMap(site.lat, site.lon) },
             onCentreSite = { showOnMap(site.lat, site.lon) },
             here = here,
@@ -338,6 +373,10 @@ private fun WatchApp(
         )
     }
 }
+
+/** A short note at the bottom of the screen, for an action's outcome. */
+fun toast(context: android.content.Context, text: String) =
+    android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
 
 /** Storm cells and their tracks: magenta, apart from every radar and warning colour. */
 private val STORM = Color(0xFFFF4FD8)
@@ -460,28 +499,28 @@ private fun MapScreen(
         }
     }
 
+    // The crown: frames or zoom (see crownFrames), handed over by the activity (CrownBus).
+    CrownInput { px ->
+        val n = loop?.frames?.size ?: 0
+        if (crownFrames && n > 1) {
+            // Clockwise is later; the ends stop rather than wrap, so one can feel them.
+            val d = frameSteps.feed(px)
+            if (d != 0) {
+                val to = (frame + d).coerceIn(0, n - 1)
+                if (to != frame) tick()
+                frame = to
+            }
+        } else {
+            // Zoom as before (a level each 180 px), with a tick each half level.
+            onZoom(-px / 180.0)
+            if (zoomTicks.feed(px) != 0) tick()
+        }
+    }
     Box(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
             .onSizeChanged { size = it }
-            .onRotaryScrollEvent {
-                val n = loop?.frames?.size ?: 0
-                if (crownFrames && n > 1) {
-                    // Clockwise is later; the ends stop rather than wrap, so one can feel them.
-                    val d = frameSteps.feed(it.verticalScrollPixels)
-                    if (d != 0) {
-                        val to = (frame + d).coerceIn(0, n - 1)
-                        if (to != frame) tick()
-                        frame = to
-                    }
-                } else {
-                    // Zoom as before (a level each 180 px), with a tick each half level.
-                    onZoom(-it.verticalScrollPixels / 180.0)
-                    if (zoomTicks.feed(it.verticalScrollPixels) != 0) tick()
-                }
-                true
-            }
             .focusRequester(focus)
             .focusable()
             .pointerInput(site.id) {

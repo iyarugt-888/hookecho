@@ -33,7 +33,21 @@ data class Relayed(
     val elevationDeg: Double?,
     val received: Instant,
     val marks: List<RelayMark>,
+    /** What the phone shows: product short name ("REF"), map centre, and live or archive. */
+    val phoneProduct: String? = null,
+    val phoneCentre: DoubleArray? = null,
+    val phoneLive: Boolean? = null,
 ) {
+    /** "1 tornado · 1 debris · 2 couplets", or "no detections". */
+    val counts: String get() {
+        val parts = listOfNotNull(
+            marks.count { it.kind == RelayKind.Tornado }.takeIf { it > 0 }?.let { "$it tornado" },
+            marks.count { it.kind == RelayKind.Debris }.takeIf { it > 0 }?.let { "$it debris" },
+            marks.count { it.kind == RelayKind.Couplet }.takeIf { it > 0 }?.let { if (it == 1) "1 couplet" else "$it couplets" },
+        )
+        return if (parts.isEmpty()) "no detections" else parts.joinToString(" · ")
+    }
+
     /**
      * Whether it still describes now: received within [STALE] and from a volume no older than
      * [STALE] plus a volume's length. A phone that closed HookEcho stops sending; the marks go.
@@ -100,6 +114,13 @@ object Relay {
             elevationDeg = o.optDouble("elevation_deg").takeUnless { it.isNaN() },
             received = received,
             marks = marks,
+            phoneProduct = o.optJSONObject("view")?.optString("product")?.takeIf { it.isNotEmpty() },
+            phoneCentre = o.optJSONObject("view")?.let { v ->
+                val lat = v.optDouble("lat")
+                val lon = v.optDouble("lon")
+                if (lat.isNaN() || lon.isNaN()) null else doubleArrayOf(lat, lon)
+            },
+            phoneLive = o.optJSONObject("view")?.takeIf { it.has("live") }?.optBoolean("live"),
         )
     }.getOrNull()
 
@@ -121,9 +142,73 @@ object Relay {
         return parse(o.optString("json"), Instant.ofEpochSecond(o.optLong("received"))).also { state.value = it }
     }
 
+    /**
+     * Catch up from the Data Layer: the latest item the phone put is kept there, so a watch
+     * whose listener missed it (asleep, just installed) has it at once. [done] gets the relay or
+     * null (no phone, nothing sent yet), on the main thread.
+     */
+    fun pull(context: Context, done: (Relayed?) -> Unit = {}) {
+        runCatching {
+            com.google.android.gms.wearable.Wearable.getDataClient(context.applicationContext).dataItems
+                .addOnSuccessListener { items ->
+                    var got: Pair<Relayed, String>? = null
+                    for (item in items) {
+                        if (item.uri.path != RelayListener.PATH) continue
+                        val map = com.google.android.gms.wearable.DataMapItem.fromDataItem(item).dataMap
+                        val json = map.getString("json") ?: continue
+                        val sent = map.getLong("sent").takeIf { it > 0 }?.let(Instant::ofEpochMilli) ?: Instant.now()
+                        val r = parse(json, sent) ?: continue
+                        if (got == null || r.received > got.first.received) got = r to json
+                    }
+                    items.release()
+                    val current = state.value
+                    if (got != null && (current == null || got.first.received > current.received)) {
+                        accept(context, got.second, got.first.received)
+                    }
+                    done(state.value)
+                }
+                .addOnFailureListener { done(state.value) }
+        }.onFailure { done(state.value) }
+    }
+
+    /**
+     * Ask HookEcho on the phone to open [link] (`hookecho://goto/SITE,lon,lat,zoom`). [done] gets
+     * how many phones it reached (0: none connected).
+     */
+    fun openOnPhone(context: Context, link: String, done: (Int) -> Unit) {
+        runCatching {
+            val app = context.applicationContext
+            com.google.android.gms.wearable.Wearable.getNodeClient(app).connectedNodes
+                .addOnSuccessListener { nodes ->
+                    val client = com.google.android.gms.wearable.Wearable.getMessageClient(app)
+                    nodes.forEach { client.sendMessage(it.id, PATH_OPEN, link.toByteArray(Charsets.UTF_8)) }
+                    done(nodes.size)
+                }
+                .addOnFailureListener { done(0) }
+        }.onFailure { done(0) }
+    }
+
+    /** The phone's message path for "open this view" (`WatchRequests.kt` on the phone). */
+    const val PATH_OPEN = "/hookecho/open"
+
     private inline fun JSONArray.forEachObject(f: (JSONObject) -> Unit) {
         for (i in 0 until length()) optJSONObject(i)?.let { runCatching { f(it) } }
     }
+}
+
+/** The phone's link to a view: `hookecho://goto/SITE,lon,lat,zoom` (the app's own format). */
+fun gotoLink(site: String, lat: Double, lon: Double, zoom: Double): String =
+    "hookecho://goto/%s,%.4f,%.4f,%.1f".format(java.util.Locale.ROOT, site, lon, lat, zoom)
+
+/** "KTLX · REF 0.5° · live", "KTLX · VEL 1.3° · archive 23:08Z": what the phone shows. */
+fun phoneShowsText(r: Relayed): String {
+    val what = listOfNotNull(r.site.ifEmpty { null }, r.phoneProduct?.let { p -> p + (r.elevationDeg?.let { " %.1f°".format(java.util.Locale.ROOT, it) } ?: "") })
+    val time = when (r.phoneLive) {
+        true -> "live"
+        false -> r.volumeTime?.let { "archive " + java.time.format.DateTimeFormatter.ofPattern("HH:mm'Z'").withZone(java.time.ZoneOffset.UTC).format(it) } ?: "archive"
+        null -> null
+    }
+    return (what + listOfNotNull(time)).joinToString(" · ")
 }
 
 /** "Tornado likely 12 km SW": the tile's and a notification's one line about a mark. */

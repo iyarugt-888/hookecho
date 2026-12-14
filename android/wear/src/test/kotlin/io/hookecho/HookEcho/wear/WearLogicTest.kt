@@ -392,8 +392,29 @@ class WearLogicTest {
                       {"lat":35.9,"lon":-96.9,"confidence":0.5,"range_km":80.0,"tilts":1,"vrot_kt":30.0,"sense":"anticyclonic"}],
           "algorithms":{"debris":"1","rotation":"1"},
           "tornado_id":{"verdicts":[{"lat":35.405,"lon":-97.605,"tier":"Tornado likely","score":0.82,"reasons":["couplet 48 kt","TDS on 3 tilts"]}],"lineage":{}},
-          "note":"HookEcho heuristics, not NWS products"}}
+          "note":"HookEcho heuristics, not NWS products"},
+         "view":{"product":"REF","lat":35.3,"lon":-97.3,"live":true}}
     """.trimIndent()
+
+    @Test
+    fun thePhoneLinkCarriesThePhoneMapAndALinkBack() {
+        val got = Instant.parse("2026-12-13T23:10:00Z")
+        val r = Relay.parse(relayJson, got)!!
+        assertEquals("REF", r.phoneProduct)
+        assertEquals(35.3, r.phoneCentre!![0], 1e-9)
+        assertEquals(-97.3, r.phoneCentre!![1], 1e-9)
+        assertEquals(true, r.phoneLive)
+        assertEquals("KTLX · REF 0.5° · live", phoneShowsText(r))
+        assertEquals("KTLX · REF 0.5° · archive 23:08Z", phoneShowsText(r.copy(phoneLive = false)))
+        assertEquals("1 tornado · 1 debris · 2 couplets", r.counts)
+        assertEquals("no detections", r.copy(marks = emptyList()).counts)
+        assertEquals("hookecho://goto/KTLX,-97.3000,35.3000,8.0", gotoLink("KTLX", 35.3, -97.3, 8.0))
+        // Older phones send no "view": the rest still parses.
+        val old = Relay.parse(relayJson.replace(""""view":{"product":"REF","lat":35.3,"lon":-97.3,"live":true}""", """"x":0"""), got)!!
+        assertNull(old.phoneCentre)
+        assertNull(old.phoneProduct)
+        assertEquals(4, old.marks.size)
+    }
 
     @Test
     fun aRelayFromThePhoneParsesIntoMarksMostSeriousFirst() {

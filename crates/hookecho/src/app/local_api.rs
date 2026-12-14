@@ -56,6 +56,7 @@ fn relay_payload(
     site: &str,
     volume_time_utc: Option<String>,
     elevation_deg: Option<f32>,
+    view: serde_json::Value,
     detections: serde_json::Value,
 ) -> String {
     json!({
@@ -63,6 +64,7 @@ fn relay_payload(
         "site": site,
         "volume_time_utc": volume_time_utc,
         "elevation_deg": elevation_deg,
+        "view": view,
         "detections": detections,
     })
     .to_string()
@@ -73,6 +75,11 @@ impl HookEchoApp {
     /// forwarded. Once a frame; a no-op with the API off.
     pub(crate) fn tick_local_api(&mut self, ctx: &egui::Context) {
         self.tick_watch_relay();
+        if cfg!(target_os = "android") && self.settings.watch_relay {
+            // egui repaints only on input or animation: an idle phone would otherwise stop
+            // checking, and the watch would hear of a new detection only at the next touch.
+            ctx.request_repaint_after(RELAY_CHECK);
+        }
         let want = self
             .settings
             .local_api
@@ -155,10 +162,21 @@ impl HookEchoApp {
         let (Some(site), Some(vol)) = (v.site.as_deref(), v.volume.as_ref()) else {
             return;
         };
+        let (lon, lat) =
+            crate::render::mercator::world_to_lonlat(v.camera.center.0, v.camera.center.1);
+        // What the phone shows, so the watch can follow it: product, map centre, live or not.
+        // The centre is rounded to ~100 m so a still map does not count as a change.
+        let view = json!({
+            "product": v.moment.short_name(),
+            "lat": (lat * 1000.0).round() / 1000.0,
+            "lon": (lon * 1000.0).round() / 1000.0,
+            "live": v.timeline.following,
+        });
         let payload = relay_payload(
             site,
             Some(vol.time.to_rfc3339()),
             vol.elevations.get(v.tilt).copied(),
+            view,
             self.local_api_detections(),
         );
         if !relay_due(
@@ -387,12 +405,14 @@ mod relay_tests {
             "KTLX",
             Some("2026-12-13T23:08:11+00:00".into()),
             Some(0.5),
+            json!({ "product": "REF", "lat": 35.3, "lon": -97.3, "live": true }),
             json!({ "debris": [], "rotation": [], "tornado_id": null }),
         );
         let parsed: serde_json::Value = serde_json::from_str(&a).unwrap();
         assert_eq!(parsed["v"], 1);
         assert_eq!(parsed["site"], "KTLX");
         assert_eq!(parsed["elevation_deg"], 0.5);
+        assert_eq!(parsed["view"]["product"], "REF");
         assert!(parsed["detections"]["debris"].is_array());
         assert!(relay_due(None, &a, t0), "the first payload goes");
         assert!(!relay_due(Some((&a, t0)), &a, t0 + Duration::from_secs(60)));
@@ -400,7 +420,13 @@ mod relay_tests {
             relay_due(Some((&a, t0)), &a, t0 + RELAY_HEARTBEAT),
             "heartbeat"
         );
-        let b = relay_payload("KTLX", None, None, json!({ "debris": [{ "lat": 35.0 }] }));
+        let b = relay_payload(
+            "KTLX",
+            None,
+            None,
+            json!({}),
+            json!({ "debris": [{ "lat": 35.0 }] }),
+        );
         assert!(
             relay_due(Some((&a, t0)), &b, t0 + Duration::from_secs(2)),
             "a change goes at once"

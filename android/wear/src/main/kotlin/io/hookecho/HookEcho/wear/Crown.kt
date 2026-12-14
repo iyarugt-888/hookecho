@@ -1,16 +1,13 @@
 package io.hookecho.HookEcho.wear
 
 import android.view.HapticFeedbackConstants
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.platform.LocalView
 import androidx.wear.compose.foundation.lazy.ScalingLazyListState
 import kotlinx.coroutines.launch
@@ -46,43 +43,46 @@ fun rememberTick(): () -> Unit {
 }
 
 /**
- * Crown scrolling for a scaling list: the list follows the crown pixel for pixel, with a tick each
- * item's height turned, and focus taken on entry so the crown reaches this screen and not the one
- * under it.
+ * Where the crown goes. The activity hands every crown turn here ([MapActivity]'s
+ * `dispatchGenericMotionEvent`) and the screen on top takes it: no Compose focus involved, so a
+ * list scrolls the moment it shows, whatever holds focus (focus requests can fail quietly while a
+ * screen is still being attached, which left the settings deaf to the crown).
  */
-@Composable
-fun Modifier.crownScroll(list: ScalingLazyListState): Modifier {
-    val scope = rememberCoroutineScope()
-    val focus = remember { FocusRequester() }
-    val tick = rememberTick()
-    val steps = remember { CrownSteps(LIST_TICK_PX) }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    return this
-        .onRotaryScrollEvent { e ->
-            if (steps.feed(e.verticalScrollPixels) != 0) tick()
-            scope.launch { list.scrollBy(e.verticalScrollPixels) }
-            true
-        }
-        .focusRequester(focus)
-        .focusable()
+object CrownBus {
+    private val handlers = ArrayList<(Float) -> Unit>()
+
+    /** Give [px] of crown travel (positive clockwise) to the newest handler; false when none. */
+    fun dispatch(px: Float): Boolean {
+        val h = synchronized(handlers) { handlers.lastOrNull() } ?: return false
+        h(px)
+        return true
+    }
+
+    fun push(h: (Float) -> Unit) = synchronized(handlers) { handlers += h }
+
+    fun remove(h: (Float) -> Unit) = synchronized(handlers) { handlers.remove(h) }
 }
 
-/**
- * The crown as discrete steps (frames of a loop, choices in a list): [onStep] gets ±1 per
- * [stepPx] turned, with a tick each.
- */
+/** Take the crown while this is composed: [onPx] gets each turn (latest lambda, so state is current). */
 @Composable
-fun Modifier.crownSteps(stepPx: Float, enabled: Boolean = true, onStep: (Int) -> Unit): Modifier {
+fun CrownInput(onPx: (Float) -> Unit) {
+    val latest by rememberUpdatedState(onPx)
+    DisposableEffect(Unit) {
+        val h: (Float) -> Unit = { latest(it) }
+        CrownBus.push(h)
+        onDispose { CrownBus.remove(h) }
+    }
+}
+
+/** Crown scrolling for a scaling list: it follows the crown pixel for pixel, a tick an item. */
+@Composable
+fun CrownScroll(list: ScalingLazyListState) {
+    val scope = rememberCoroutineScope()
     val tick = rememberTick()
-    val steps = remember(stepPx) { CrownSteps(stepPx) }
-    return onRotaryScrollEvent { e ->
-        if (!enabled) return@onRotaryScrollEvent false
-        val n = steps.feed(e.verticalScrollPixels)
-        if (n != 0) {
-            tick()
-            onStep(n)
-        }
-        true
+    val steps = remember { CrownSteps(LIST_TICK_PX) }
+    CrownInput { px ->
+        if (steps.feed(px) != 0) tick()
+        scope.launch { list.scrollBy(px) }
     }
 }
 

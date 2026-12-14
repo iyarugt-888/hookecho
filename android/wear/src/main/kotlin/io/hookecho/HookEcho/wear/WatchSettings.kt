@@ -61,6 +61,8 @@ data class WatchSettings(
     val relay: Boolean = true,
     /** Buzz for a relayed tornado or debris signature near "me". */
     val notifyRelay: Boolean = true,
+    /** Keep the watch map centred where the phone's map is (as the phone relays it). */
+    val followPhone: Boolean = false,
     /** The last map view, restored on open. */
     val lat: Double = Double.NaN,
     val lon: Double = Double.NaN,
@@ -122,6 +124,7 @@ data class WatchSettings(
                 notifyWarnings = p.getBoolean("notifyWarnings", d.notifyWarnings),
                 relay = p.getBoolean("relay", d.relay),
                 notifyRelay = p.getBoolean("notifyRelay", d.notifyRelay),
+                followPhone = p.getBoolean("followPhone", d.followPhone),
                 lat = p.getFloat("lat", Float.NaN).toDouble(),
                 lon = p.getFloat("lon", Float.NaN).toDouble(),
                 zoom = p.getFloat("zoom", d.zoom.toFloat()).toDouble()
@@ -151,6 +154,7 @@ data class WatchSettings(
                 .putBoolean("notifyWarnings", s.notifyWarnings)
                 .putBoolean("relay", s.relay)
                 .putBoolean("notifyRelay", s.notifyRelay)
+                .putBoolean("followPhone", s.followPhone)
                 .putFloat("lat", s.lat.toFloat())
                 .putFloat("lon", s.lon.toFloat())
                 .putFloat("zoom", s.zoom.toFloat())
