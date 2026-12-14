@@ -5,6 +5,7 @@ import org.json.JSONObject
 /** Small connected RPCs. The point payload itself keeps the Rust v1 schema. */
 object PointLink {
     const val CAPABILITY = "hookecho_point_v2"
+    const val REGIONAL = "hookecho_regional_v2"
     const val REQUEST = "/hookecho/v2/request"
     const val RESPONSE = "/hookecho/v2/response"
     const val CANCEL = "/hookecho/v2/cancel"
@@ -33,7 +34,10 @@ object PointLink {
         require(q.getInt("hours") in listOf(24, 48, 120))
         val models = q.getJSONArray("models")
         val products = q.getJSONArray("products")
-        require(models.length() == 1 && models.getString(0) in listOf("hrrr", "gfs"))
+        val ids = (0 until models.length()).map { models.getString(it) }
+        require(ids.size in 1..3 && ids.distinct().size == ids.size)
+        require(ids.all { it in listOf("hrrr", "gfs", "rap", "nam-nest") })
+        require(ids.size == 1 || products.length() == 1)
         val names = (0 until products.length()).map { products.getString(it) }
         names.size in 1..8 && names.distinct().size == names.size && names.all { it in fields }
     }.getOrDefault(false)

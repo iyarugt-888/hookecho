@@ -64,13 +64,15 @@ internal object PointClient {
         val app = context.applicationContext
         status("Finding phone…")
         try {
+            val models = request.optJSONArray("models")
+            val regional = models != null && (models.length() > 1 || models.optString(0) in listOf("rap", "nam-nest"))
             val node = withContext(Dispatchers.IO) {
                 val capability = Wearable.getCapabilityClient(app)
-                    .getCapability(PointLink.CAPABILITY, CapabilityClient.FILTER_REACHABLE)
+                    .getCapability(if (regional) PointLink.REGIONAL else PointLink.CAPABILITY, CapabilityClient.FILTER_REACHABLE)
                 Tasks.await(capability, 8, TimeUnit.SECONDS).nodes
                     .sortedWith(compareBy({ !it.isNearby }, { it.id })).firstOrNull()?.id
             }
-            if (node == null && service == "metar") {
+            if (node == null && (service == "metar" || regional)) {
                 status("Connect an updated phone")
                 return
             }

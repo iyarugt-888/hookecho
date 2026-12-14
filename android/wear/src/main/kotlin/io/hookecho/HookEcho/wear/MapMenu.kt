@@ -46,6 +46,7 @@ enum class MapAction(val label: String) {
     Centre("Centre here"),
     Forecast("Forecast here"),
     Observations("METAR here"),
+    Places("Saved places"),
     Home("Set location"),
     NearestRadar("Nearest radar"),
     OpenOnPhone("Open on phone"),

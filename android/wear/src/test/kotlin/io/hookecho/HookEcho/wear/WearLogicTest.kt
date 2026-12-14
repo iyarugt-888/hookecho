@@ -811,4 +811,88 @@ class WearLogicTest {
         assertNull(reports(body, 35.5, -98.0, SpeedUnit.Knots))
         assertNull(reports(body.put("v", 2), 35.47, -98.0, SpeedUnit.Knots))
     }
+
+    @Test
+    fun hourlyPrecipitationNeverBridgesMissingSamplesOrRunResets() {
+        val now = Instant.parse("2026-12-14T16:00:00Z")
+        val f = PhoneData.parseForecast(File("src/test/resources/phone_forecast_bg_okc.json").readText(), now)!!
+        val total = f.lines.first { it.product == "precip" }
+        val hourly = f.chartLines(HOURLY_PRECIP).single()
+        assertNull(hourly.values.first())
+        assertTrue(hourly.values.drop(1).all { it == 0.0 })
+        val line = total.copy(times = LongArray(7) { now.epochSecond + it * 3600L },
+            values = listOf(1.0, 1.3, null, 2.0, 0.0, 0.5, 2.0))
+        val derived = line.hourlyPrecip()!!
+        assertEquals(0.3, derived.values[1]!!, 0.001)
+        assertEquals(listOf(null, null, null, 0.5, 1.5), derived.values.drop(2))
+        assertTrue(derived.precipWindow(now, java.time.ZoneOffset.UTC).contains("17:00"))
+        assertNull(line.copy(unit = "in").hourlyPrecip())
+        assertNull(line.copy(times = LongArray(7) { now.epochSecond + it * 10800L }).hourlyPrecip())
+        assertNull(line.copy(run = null).hourlyPrecip())
+    }
+
+    @Test
+    fun savedRadarPlacesAreBoundedAndPreservePointAndSite() {
+        val sites = listOf(Site("KATX", "Seattle", "WA", 48.19, -122.5))
+        val places = List(13) { SavedPlace("KATX", 47.6 + it / 100.0, -122.33, 8.5) }
+        assertEquals(places.take(12), SavedPlace.decode(SavedPlace.encode(places), sites))
+        assertEquals(places.take(1), SavedPlace.decode(SavedPlace.encode(listOf(places[0], places[0])), sites))
+        assertTrue(SavedPlace.decode("broken", sites).isEmpty())
+        assertTrue(SavedPlace.decode(SavedPlace.encode(listOf(places[0].copy(lat = 95.0))), sites).isEmpty())
+        assertTrue(SavedPlace.decode(SavedPlace.encode(places), emptyList()).isEmpty())
+    }
+
+    @Test
+    fun warningsKeepIndependentCoverageAndExpireDuringOutages() {
+        val now = Instant.parse("2026-12-10T18:00:00Z")
+        val a = Alert("w", "Flood Warning", "", "Severe", "Immediate", "WA", now.plusSeconds(450), "", "")
+        assertEquals(now.plusSeconds(450), PointWarning.top(listOf(a), now)?.until)
+        assertNull(PointWarning.top(listOf(a), now.plusSeconds(450)))
+        assertNull(PointWarning.top(emptyList(), now))
+        val open = Alert("w", "Flood Warning", "", "Severe", "Immediate", "WA", null, "", "")
+        assertEquals(now.plusSeconds(900), PointWarning.top(listOf(open), now)?.until)
+        val initial = WatchAlerts().refreshed(listOf(a), emptyList(), now)
+        val partial = initial.refreshed(null, emptyList(), now.plusSeconds(300))
+        assertEquals("Point unavailable", partial.notice)
+        assertEquals(listOf(a), partial.active(now.plusSeconds(301)).all)
+        assertTrue(partial.active(now.plusSeconds(450)).all.isEmpty())
+        assertNull(partial.refreshed(emptyList(), emptyList(), now.plusSeconds(500)).notice)
+        assertNull(NwsAlerts.parseResponse("{}"))
+        assertNull(NwsAlerts.parseResponse("""{"features":[{}]}"""))
+        assertTrue(NwsAlerts.parseResponse("""{"features":[]}""")!!.isEmpty())
+        assertEquals(wa, NwsAlerts.parseResponse(File("src/test/resources/nws_alerts_wa_20261210.json").readText()))
+    }
+
+    @Test
+    fun regionalChoicesSendOnlyTheChosenModel() {
+        for (group in listOf(ForecastGroup.Nest, ForecastGroup.Rapid)) {
+            val q = ForecastAsk(35.3, -97.3, 24, false, null, group)
+            val body = org.json.JSONObject(q.request())
+            assertTrue(io.hookecho.HookEcho.PointLink.valid(body))
+            assertEquals(group.model, body.getJSONArray("models").getString(0))
+            assertFalse(io.hookecho.HookEcho.PointLink.valid(body.put("models", org.json.JSONArray().put("invalid"))))
+        }
+    }
+
+    @Test
+    fun onlyOneVariableCanBeComparedAndUnitsMustAgree() {
+        val overview = ForecastAsk(35.3, -97.3, 48, false, null)
+        val ask = overview.comparing(CompareSet.Global, "t2m")
+        assertEquals(listOf("hrrr", "nam-nest", "gfs"), ask.models)
+        assertEquals(listOf("t2m"), ask.products)
+        assertFalse(ask.phoneModels)
+        assertTrue(overview.comparing(CompareSet.Workspace, "t2m").phoneModels)
+        assertTrue(ask.id != overview.comparing(CompareSet.Nest, "t2m").id)
+        val q = org.json.JSONObject(ask.request())
+        assertTrue(io.hookecho.HookEcho.PointLink.valid(q))
+        q.getJSONArray("products").put("cape")
+        assertFalse(io.hookecho.HookEcho.PointLink.valid(q))
+        val f = PhoneData.parseForecast(forecastJson, Instant.parse("2026-12-14T00:00:00Z"))!!
+        val line = f.lines.first().copy(product = "t2m", model = "hrrr", unit = "°C")
+        val reply = f.copy(id = ask.id, hours = ask.hours, lat = ask.lat, lon = ask.lon,
+            lines = listOf(line, line.copy(model = "gfs")))
+        assertTrue(ask.matches(reply))
+        assertFalse(ask.matches(reply.copy(lines = listOf(line, line.copy(model = "gfs", unit = "°F")))))
+        assertFalse(ask.matches(reply.copy(lines = listOf(line.copy(model = "rap")))))
+    }
 }

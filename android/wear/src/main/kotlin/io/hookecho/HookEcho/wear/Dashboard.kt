@@ -43,19 +43,23 @@ internal fun Dashboard(
         val rows = mutableListOf<Row>(
             { ListHeader { Text("HookEcho") } },
             { ValueChip("Radar · ${site.id}", site.city, dismiss) },
-            { ValueChip("NWS alerts", alerts.all.firstOrNull()?.event ?: "No reports loaded") { go(MapAction.Alerts) } },
+            { ValueChip("NWS alerts", alerts.all.firstOrNull()?.event ?: alerts.notice ?: "No active alerts") { go(MapAction.Alerts) } },
             {
                 ValueChip("Cell trends", cells?.let {
                     "${it.site} · ${it.cells.size} · " + if (it.fresh(now)) "recent" else "cached"
                 } ?: "From phone") { go(MapAction.Cells) }
             },
+            { ValueChip("Saved places", "Radar · forecasts · METAR") { go(MapAction.Places) } },
             { ValueChip("Observations", "Nearby METARs") { go(MapAction.Observations) } },
-            { ValueChip("Forecasts", "HRRR · GFS") { go(MapAction.Forecast) } },
+            { ValueChip("Forecasts", "HRRR · RAP · NAM · GFS") { go(MapAction.Forecast) } },
             { ValueChip("Environment", "CAPE · moisture · heights", environment) },
         )
         forecast?.let { f ->
             rows += { ListHeader { Text(formatPoint(f.lat, f.lon)) } }
             rows += { Text(ForecastTile.header(f, now)) }
+            f.chartLines(HOURLY_PRECIP).firstOrNull()?.let { hourly ->
+                rows += { ValueChip("Hourly precip", hourly.precipWindow(now)) { onBackground(HOURLY_PRECIP) } }
+            }
             for (line in f.lines.filter { it.values.any { v -> v != null } }.take(4)) {
                 rows += {
                     GraphRow(ForecastTile.shortName(line.product), forecastLineText(line),

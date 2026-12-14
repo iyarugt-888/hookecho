@@ -1,5 +1,6 @@
 <resources>
     <string-array name="android_wear_capabilities">
         <item>hookecho_point_v2</item>
+        <item>hookecho_regional_v2</item>
     </string-array>
 </resources>

@@ -320,6 +320,45 @@ class ScreenshotTest {
         forecastChartFromThePhone()
     }
 
+    @Test
+    fun savedPlaces() {
+        val place = SavedPlace("KATX", 47.61, -122.33, 8.5)
+        round {
+            WatchList(savedRows(listOf(place), place.copy(lat = 47.75), listOf(katx), {}, {}), static = true)
+        }
+    }
+
+    @Test
+    fun smallSavedPlaces() {
+        smallRound()
+        savedPlaces()
+    }
+
+    @Test
+    fun partialAlerts() {
+        round {
+            WatchList(alertRows(WatchAlerts(area = alerts, notice = "Point unavailable"),
+                Instant.parse("2026-12-10T18:00:00Z")) {}, static = true, centre = 1)
+        }
+    }
+
+    @Test
+    fun compareModels() {
+        round { WatchList(comparisonRows("cape") {}, static = true) }
+    }
+
+    @Test
+    fun smallCompareModels() {
+        smallRound()
+        compareModels()
+    }
+
+    @Test
+    fun smallPartialAlerts() {
+        smallRound()
+        partialAlerts()
+    }
+
     private fun smallRound() {
         paparazzi.unsafeUpdateConfig(deviceConfig = DeviceConfig.WEAR_OS_SMALL_ROUND.copy(
             screenWidth = 384, screenHeight = 384, xdpi = 320, ydpi = 320, density = Density.XHIGH, screenRound = ScreenRound.ROUND,

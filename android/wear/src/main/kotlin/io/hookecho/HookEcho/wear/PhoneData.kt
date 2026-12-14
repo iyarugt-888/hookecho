@@ -85,7 +85,7 @@ data class PhoneForecast(
         lines.any { it.values.any { value -> value != null } } &&
         lines.filter { it.values.isNotEmpty() }.all { line ->
             val init = line.run ?: return@all false
-            init <= now && Duration.between(init, now).toHours() < (if (line.model == "hrrr") 6 else 18) &&
+            init <= now && Duration.between(init, now).toHours() < (if (line.model in listOf("hrrr", "rap")) 6 else 18) &&
                 line.times.any { it >= now.epochSecond }
         }
 

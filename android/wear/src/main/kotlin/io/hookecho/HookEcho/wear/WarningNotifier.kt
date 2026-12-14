@@ -5,7 +5,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.app.Notification
@@ -35,6 +34,7 @@ object WarningNotifier {
         a.event to listOf(NwsAlerts.remaining(a.expires, now), a.area).filter { it.isNotBlank() }.joinToString(" · ")
 
     /** Notify the fresh warnings in [alerts] (the ones at "me") when the setting allows it. */
+    @Synchronized
     fun check(context: Context, settings: WatchSettings, alerts: List<Alert>) {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val seen = p.getStringSet(SEEN, emptySet()).orEmpty()
@@ -61,8 +61,8 @@ object WarningNotifier {
         }
         val open = PendingIntent.getActivity(
             context,
-            0,
-            Intent(context, MapActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            93,
+            MapActivity.alertsIntent(context),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val (title, body) = text(a)

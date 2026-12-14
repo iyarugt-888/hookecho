@@ -24,7 +24,29 @@ data class WatchAlerts(
     val here: List<Alert> = emptyList(),
     /** In force in the site's state (warnings with polygons are drawn on the map). */
     val area: List<Alert> = emptyList(),
+    val notice: String? = null,
+    val hereAt: Instant? = null,
+    val areaAt: Instant? = null,
 ) {
+    fun refreshed(point: List<Alert>?, state: List<Alert>?, now: Instant): WatchAlerts {
+        val missing = listOfNotNull(if (point == null) "Point" else null, if (state == null) "State" else null)
+        return WatchAlerts(
+            point ?: here, state ?: area,
+            missing.takeIf { it.isNotEmpty() }?.joinToString(" + ", postfix = " unavailable"),
+            if (point != null) now else hereAt, if (state != null) now else areaAt,
+        )
+    }
+
+    fun active(now: Instant): WatchAlerts {
+        fun valid(items: List<Alert>, at: Instant?): List<Alert> {
+            if (at != null && now > at.plusSeconds(900)) return emptyList()
+            return items.filter { (it.expires ?: Instant.MAX) > now }
+        }
+        val stale = listOfNotNull(hereAt, areaAt).any { now > it.plusSeconds(600) }
+        return copy(here = valid(here, hereAt), area = valid(area, areaAt),
+            notice = notice ?: if (stale) "Update overdue" else null)
+    }
+
     /** Everything once, "here" first. */
     val all: List<Alert> get() = NwsAlerts.rank(here) + NwsAlerts.rank(area.filter { a -> here.none { it.id == a.id } })
 
@@ -34,23 +56,34 @@ data class WatchAlerts(
 
 /** The alerts list's rows: a header, then one chip per alert ("here" ones marked), or "none". */
 fun alertRows(alerts: WatchAlerts, now: Instant, onOpen: (Alert) -> Unit): List<Row> {
-    val header: Row = { ListHeader { Text("NWS alerts") } }
+    val header: Row = {
+        if (alerts.notice == null || alerts.all.isEmpty()) ListHeader { Text("NWS alerts") }
+        else androidx.compose.foundation.layout.Column(
+            Modifier.padding(top = 9.dp, bottom = 3.dp),
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+        ) {
+            Text("NWS alerts", fontSize = 13.sp)
+            Text(alerts.notice, color = Color(0xFFFFC94D), fontSize = 10.sp, textAlign = TextAlign.Center)
+        }
+    }
     val all = alerts.all
     if (all.isEmpty()) {
         val none: Row = {
-            Text("No alerts in force.", textAlign = TextAlign.Center, modifier = Modifier.padding(12.dp))
+            Text(alerts.notice ?: "No alerts in force.", textAlign = TextAlign.Center, modifier = Modifier.padding(12.dp))
         }
         return listOf(header, none)
     }
     return listOf(header) + all.map { a ->
         val atHome = alerts.here.any { it.id == a.id }
+        val checked = if (atHome) alerts.hereAt else alerts.areaAt
+        val cached = checked != null && now > checked.plusSeconds(300)
         val row: Row = {
             CrownChip(
                 onClick = { onOpen(a) },
                 label = { Text(a.event, color = Color(NwsAlerts.color(a.event))) },
                 secondaryLabel = {
                     Text(
-                        (if (atHome) "Here · " else "") + NwsAlerts.remaining(a.expires, now) + " · " + a.area,
+                        (if (cached) "Cached · " else "") + (if (atHome) "Here · " else "") + NwsAlerts.remaining(a.expires, now) + " · " + a.area,
                         maxLines = 2,
                     )
                 },

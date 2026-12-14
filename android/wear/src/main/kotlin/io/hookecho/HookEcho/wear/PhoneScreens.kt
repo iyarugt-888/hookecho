@@ -200,22 +200,56 @@ enum class ForecastGroup(val title: String, val model: String, val fields: List<
     Overview("HRRR forecast", "hrrr", PhoneData.OVERVIEW),
     Environment("HRRR environment", "hrrr", listOf("cape", "td2m", "rh2m", "pwat", "t850", "z500")),
     Surface("HRRR surface", "hrrr", listOf("vis", "tcdc", "snod", "wind10m", "gust", "precip")),
+    Rapid("RAP forecast", "rap", listOf("t2m", "td2m", "wind10m", "cape", "pwat", "z500")),
+    Nest("NAM 3 km nest", "nam-nest", listOf("t2m", "td2m", "wind10m", "cape", "refc", "precip")),
     Global("GFS forecast", "gfs", listOf("t2m", "td2m", "wind10m", "mslp", "precip", "z500")),
 }
 
-/** Where the forecast is for, and what it reads: the screen's own choices. */
+enum class CompareSet(val title: String, val ids: List<String>) {
+    Rapid("HRRR + RAP", listOf("hrrr", "rap")),
+    Nest("HRRR + Nest", listOf("hrrr", "nam-nest")),
+    Global("HRRR, Nest, GFS", listOf("hrrr", "nam-nest", "gfs")),
+    Workspace("Phone selection", listOf("phone")),
+}
+
+internal fun comparisonRows(product: String, select: (CompareSet) -> Unit): List<Row> {
+    val header: Row = { ListHeader { Text("Compare · " + ForecastTile.shortName(product)) } }
+    return listOf(header) + CompareSet.values().map { choice ->
+        val row: Row = {
+            ValueChip(choice.title, if (choice == CompareSet.Workspace) "Open phone app" else if (choice == CompareSet.Rapid) "Background · one field" else "NAM Nest · background") {
+                select(choice)
+            }
+        }
+        row
+    }
+}
+
+@Composable
+internal fun CompareScreen(product: String, dismiss: () -> Unit, select: (CompareSet) -> Unit) {
+    SwipeToDismissBox(onDismissed = dismiss) { behind ->
+        if (!behind) WatchList(comparisonRows(product, select))
+    }
+}
+
+/** Cache identity includes the model set, field, span and point. */
 data class ForecastAsk(val lat: Double, val lon: Double, val hours: Int, val phoneModels: Boolean, val product: String?,
     val group: ForecastGroup = ForecastGroup.Overview,
+    val comparison: CompareSet? = null,
 ) {
+    fun comparing(choice: CompareSet, slug: String) = copy(
+        phoneModels = choice == CompareSet.Workspace, comparison = choice, product = slug,
+    )
+
     fun matches(f: PhoneForecast): Boolean =
         f.id == id && f.hours == hours && kotlin.math.abs(lat - f.lat) <= 0.00051 &&
             kotlin.math.abs(lon - f.lon) <= 0.00051 && f.lines.isNotEmpty() &&
+            (comparison == null || f.lines.map { it.unit }.distinct().size == 1) &&
             f.lines.all { it.product in products && (phoneModels || it.model in models) }
-    /** The models asked for: the HRRR, or the phone's forecast-window models. */
-    val models: List<String> get() = if (phoneModels) listOf("phone") else listOf(group.model)
+    /** Explicit model selection or the foreground workspace. */
+    val models: List<String> get() = comparison?.ids ?: if (phoneModels) listOf("phone") else listOf(group.model)
 
-    /** One product in the phone's models, or the overview in the HRRR. */
-    val products: List<String> get() = if (phoneModels && product != null) listOf(product) else group.fields
+    /** One field for comparison, otherwise the selected product group. */
+    val products: List<String> get() = if ((phoneModels || comparison != null) && product != null) listOf(product) else group.fields
 
     /** The same ask gets the same id, so the phone's answer is matched to it (and a stored one reused). */
     val id: String get() = "w" + Integer.toHexString(listOf("%.3f".format(java.util.Locale.ROOT, lat), "%.3f".format(java.util.Locale.ROOT, lon), hours, models, products).hashCode())
@@ -270,6 +304,10 @@ fun ForecastScreen(
             }
             row
         }.orEmpty()
+        val hourly = f?.chartLines(HOURLY_PRECIP)?.firstOrNull()
+        val timing: List<Row> = if (hourly == null) emptyList() else listOf({
+            ValueChip("Hourly precip", hourly.precipWindow(now)) { onProduct(HOURLY_PRECIP) }
+        })
         val controls: List<Row> = listOf(
             { Setting("Span", hoursLabel(ask.hours), onHours) },
             { Setting("Where", whereLabel, onWhere) },
@@ -295,7 +333,7 @@ fun ForecastScreen(
             row
         }
         androidx.compose.runtime.key(ask.group) {
-            WatchList(listOf(header, state) + products + controls + groups + bg)
+            WatchList(listOf(header, state) + timing + products + controls + groups + bg)
         }
     }
 }

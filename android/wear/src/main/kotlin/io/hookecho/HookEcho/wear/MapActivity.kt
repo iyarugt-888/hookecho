@@ -99,6 +99,7 @@ class MapActivity : ComponentActivity() {
 
     private val radar by lazy { Radar() }
     /** Bumped when the forecast tile opens the app, so it shows the forecast screen. */
+    private val openAlerts = mutableIntStateOf(0)
     private val openTemperature = mutableIntStateOf(0)
     private val openForecast = mutableIntStateOf(0)
 
@@ -106,12 +107,17 @@ class MapActivity : ComponentActivity() {
         super.onNewIntent(intent)
         if (intent.getStringExtra(EXTRA_SCREEN) == SCREEN_FORECAST) openForecast.intValue++
         if (intent.getStringExtra(EXTRA_SCREEN) == SCREEN_TEMPERATURE) openTemperature.intValue++
+        if (intent.getStringExtra(EXTRA_SCREEN) == SCREEN_ALERTS) openAlerts.intValue++
     }
 
     companion object {
         /** Which screen a launch opens on: [SCREEN_FORECAST] from the forecast tile. */
         const val EXTRA_SCREEN = "screen"
         const val SCREEN_TEMPERATURE = "temperature"
+        const val SCREEN_ALERTS = "alerts"
+        fun alertsIntent(context: android.content.Context) = android.content.Intent(context, MapActivity::class.java)
+            .putExtra(EXTRA_SCREEN, SCREEN_ALERTS)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
         const val SCREEN_FORECAST = "forecast"
     }
     /** Bumped when the permission dialog is answered, so Automatic tries for a fix again. */
@@ -137,6 +143,7 @@ class MapActivity : ComponentActivity() {
         }
         if (intent?.getStringExtra(EXTRA_SCREEN) == SCREEN_FORECAST) openForecast.intValue++
         if (intent?.getStringExtra(EXTRA_SCREEN) == SCREEN_TEMPERATURE) openTemperature.intValue++
+        if (intent?.getStringExtra(EXTRA_SCREEN) == SCREEN_ALERTS) openAlerts.intValue++
         setContent {
             MaterialTheme {
                 WatchApp(
@@ -157,6 +164,7 @@ class MapActivity : ComponentActivity() {
                     refreshNow = { RefreshWorker.runNow(this) },
                     locationAnswered = locationAnswered.intValue,
                     openForecast = openForecast.intValue,
+                    openAlerts = openAlerts.intValue,
                     openTemperature = openTemperature.intValue,
                 )
             }
@@ -169,7 +177,7 @@ class MapActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { Map, Dashboard, Observations, Settings, Sites, Alerts, Alert, Storms, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Archive }
+private enum class Screen { Map, Dashboard, Places, Place, Observations, Settings, Sites, Alerts, Alert, Storms, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive }
 
 @Composable
 private fun WatchApp(
@@ -183,6 +191,7 @@ private fun WatchApp(
     refreshNow: () -> Unit,
     locationAnswered: Int,
     openForecast: Int = 0,
+    openAlerts: Int = 0,
     openTemperature: Int = 0,
 ) {
     var settings by remember { mutableStateOf(load()) }
@@ -202,7 +211,6 @@ private fun WatchApp(
         fresh()?.let { fix = it }
     }
     val here = settings.home(fix)
-    var alerts by remember { mutableStateOf(WatchAlerts()) }
     var opened by remember { mutableStateOf<Alert?>(null) }
     val scope = rememberCoroutineScope()
     // Detections relayed by HookEcho on the phone (tornado ID, debris, couplets): the stored one
@@ -230,15 +238,29 @@ private fun WatchApp(
             ?: sites.firstOrNull { it.id == "KTLX" } ?: sites.first()
     }
     // NWS alerts: at "me" and across the site's state, every five minutes while the app is open.
-    LaunchedEffect(site.state, here?.let { "%.2f,%.2f".format(it[0], it[1]) }) {
+    val pointUrl = here?.let { NwsAlerts.pointUrl(it[0], it[1]) }
+    var feed by remember(site.state, pointUrl) { mutableStateOf(WatchAlerts(notice = "Checking NWS…")) }
+    val alerts = remember(feed, clock) { feed.active(clock) }
+    LaunchedEffect(openAlerts) {
+        if (openAlerts > 0) open(Screen.Alerts)
+    }
+    LaunchedEffect(site.state, pointUrl, openAlerts) {
+        WarningComplication.refresh(context)
         while (true) {
-            val got = withContext(Dispatchers.IO) {
-                val area = NwsAlerts.fetch(NwsAlerts.areaUrl(site.state))
-                val atHome = here?.let { NwsAlerts.fetch(NwsAlerts.pointUrl(it[0], it[1])) }
-                if (area == null && atHome == null) null else WatchAlerts(atHome.orEmpty(), area.orEmpty())
+            val (point, area) = withContext(Dispatchers.IO) {
+                val requested = Instant.now()
+                val local = if (pointUrl == null) emptyList() else NwsAlerts.fetch(pointUrl)
+                if (pointUrl != null && local != null) {
+                    WarningComplication.publish(context, pointUrl, local, requested)
+                }
+                local to NwsAlerts.fetch(NwsAlerts.areaUrl(site.state))
             }
-            if (got != null) alerts = got
-            delay(if (got == null) 60_000 else 300_000)
+            val checked = Instant.now()
+            clock = checked
+            feed = feed.refreshed(point, area, checked).let {
+                if (pointUrl == null && area != null) it.copy(notice = "State only · ${site.state}") else it
+            }
+            delay(if (point == null || area == null) 60_000 else 300_000)
         }
     }
     // The radar's storm cells (NST, a few kB, plus NMD rotation), every volume or so while open:
@@ -263,6 +285,15 @@ private fun WatchApp(
         )
     }
 
+    val store = remember(context) { SavedPlace.store(context) }
+    var places by remember { mutableStateOf(SavedPlace.decode(store.getString("points", "[]") ?: "[]", sites)) }
+    var selectedPlace by remember { mutableStateOf(SavedPlace(site.id, view.lat, view.lon, view.zoom)) }
+    var candidate by remember { mutableStateOf(selectedPlace) }
+    fun savePlaces(items: List<SavedPlace>) {
+        places = items
+        store.edit().putString("points", SavedPlace.encode(items)).apply()
+    }
+
     // The phone's graphs: its storm cells and the forecasts it read for the watch.
     val phoneCells by PhoneData.cells.collectAsState()
     val forecasts by PhoneData.forecasts.collectAsState()
@@ -274,6 +305,7 @@ private fun WatchApp(
     var forecastAtMap by remember { mutableStateOf(false) }
     var chartProduct by remember { mutableStateOf("t2m") }
     var compare by remember { mutableStateOf(false) }
+    var comparison by remember { mutableStateOf(CompareSet.Workspace) }
     var link by remember { mutableStateOf<String?>(null) }
     var group by remember { mutableStateOf(ForecastGroup.Overview) }
     var askAgain by remember { mutableIntStateOf(0) }
@@ -339,10 +371,10 @@ private fun WatchApp(
         Screen.Forecast -> overview
         Screen.ForecastChart -> when {
             chartFromBackground && compare -> background?.let {
-                ForecastAsk(it.lat, it.lon, it.hours, phoneModels = true, product = chartProduct)
+                ForecastAsk(it.lat, it.lon, it.hours, false, null).comparing(comparison, chartProduct)
             }
             chartFromBackground -> null
-            compare -> overview.copy(phoneModels = true, product = chartProduct)
+            compare -> overview.comparing(comparison, chartProduct)
             else -> overview
         }
         else -> null
@@ -376,6 +408,10 @@ private fun WatchApp(
     // The long-press menu's choices for the point pressed.
     val mapAction: (MapAction, Double, Double) -> Unit = { action, lat, lon ->
         when (action) {
+            MapAction.Places -> {
+                candidate = SavedPlace(site.id, lat, lon, view.zoom)
+                open(Screen.Places)
+            }
             MapAction.Centre -> view = View(lat, lon, view.zoom)
             MapAction.Observations -> {
                 stationPoint = doubleArrayOf(Math.round(lat * 1000) / 1000.0, Math.round(lon * 1000) / 1000.0)
@@ -411,6 +447,25 @@ private fun WatchApp(
     val saved = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     saved.SaveableStateProvider(screen.name) {
         when (screen) {
+            Screen.Places -> androidx.wear.compose.material.SwipeToDismissBox(onDismissed = dismiss) { behind ->
+                if (!behind) WatchList(savedRows(places, candidate, sites,
+                    save = { savePlaces(listOf(candidate) + places) },
+                    open = { selectedPlace = it; open(Screen.Place) },
+                ))
+            }
+            Screen.Place -> {
+                val p = selectedPlace
+                PlaceActions(p, dismiss,
+                    show = {
+                        view = View(p.lat, p.lon, p.zoom)
+                        update(settings.copy(site = p.radar, lat = p.lat, lon = p.lon, zoom = p.zoom, followPhone = false))
+                        open(Screen.Map)
+                    },
+                    forecast = { mapAction(MapAction.Forecast, p.lat, p.lon) },
+                    stations = { mapAction(MapAction.Observations, p.lat, p.lon) },
+                    remove = { savePlaces(places - p); dismiss() },
+                )
+            }
             Screen.Observations -> Observations(stationPoint[0], stationPoint[1], clock, settings.speedUnit, dismiss)
             Screen.Dashboard -> Dashboard(
                 site, alerts, phoneCells, background, clock,
@@ -492,7 +547,7 @@ private fun WatchApp(
                     },
                 ),
                 onAlerts = { open(Screen.Alerts) },
-                alertCount = alerts.all.size,
+                alertCount = alerts.all.size.takeIf { alerts.notice == null || it > 0 },
                 onStorms = { open(Screen.Storms) },
                 stormCount = storms?.let { it.cells.size + it.rotations.size + relayMarks.size },
                 relayed = relayed,
@@ -621,7 +676,7 @@ private fun WatchApp(
                 ask = overview,
                 forecast = forecasts[overview.id],
                 whereLabel = when {
-                    forecastPin != null -> "Pressed point"
+                    forecastPin != null -> "Selected point"
                     !forecastAtMap && here != null -> "My location"
                     else -> "Map centre"
                 },
@@ -647,27 +702,40 @@ private fun WatchApp(
                 onAgain = { askAgain++ },
                 onDismiss = dismiss,
             )
+            Screen.Comparison -> CompareScreen(chartProduct, dismiss) {
+                comparison = it
+                compare = true
+                dismiss()
+            }
             Screen.ForecastChart -> {
                 val ask = wanted ?: overview
                 val source = if (chartFromBackground && !compare) background else forecasts[ask.id]?.takeIf(ask::matches)
-                val lines = source?.lines?.filter { it.product == chartProduct }.orEmpty()
+                val lines = source?.chartLines(chartProduct).orEmpty()
                 val first = lines.firstOrNull()
+                val available = lines.filter { line -> line.values.any { it != null } }
+                val expected = if (compare && !ask.phoneModels) ask.models.size else lines.size
                 ChartScreen(
                     title = first?.label ?: chartProduct,
                     subtitle = when {
                         first == null -> link ?: if (compare) "Asking the phone's models…" else "Waiting for the phone…"
+                        available.isEmpty() -> first.why ?: if (first.loading) "Loading…" else "Field unavailable"
                         source?.fresh(clock) != true -> "Cached · " + ForecastTile.runLabel(first.run)
                         lines.size == 1 -> forecastLineText(first)
-                        else -> lines.count { !it.loading }.let { "${lines.size} models · $it read" }
+                        else -> "${available.size}/$expected models · ${formatPoint(ask.lat, ask.lon)}"
                     },
-                    series = lines.filter { it.values.isNotEmpty() }.map(::forecastSeries),
+                    series = available.map { line ->
+                        if (!compare || line.run == null) forecastSeries(line) else {
+                            val run = DateTimeFormatter.ofPattern("HH'Z'").withZone(ZoneOffset.UTC).format(line.run)
+                            forecastSeries(line.copy(modelLabel = "${line.modelLabel} $run"))
+                        }
+                    },
                     unit = first?.unit ?: "",
                     decimals = first?.decimals ?: 0,
                     startAt = Instant.now().epochSecond,
                     now = Instant.now().epochSecond,
                     onDismiss = dismiss,
-                    action = (if (compare && chartFromBackground) "HRRR" else if (compare) group.model.uppercase() else "Phone's models") to {
-                        compare = !compare
+                    action = if (chartProduct == HOURLY_PRECIP) null else (if (compare && chartFromBackground) "HRRR" else if (compare) group.model.uppercase() else "Compare…") to {
+                        if (compare) compare = false else open(Screen.Comparison)
                     },
                 )
             }

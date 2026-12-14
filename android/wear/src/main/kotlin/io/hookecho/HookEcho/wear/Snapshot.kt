@@ -75,7 +75,17 @@ object Snapshot {
         val settings = WatchSettings.load(context)
         val sites = loadSites(context)
         val site = pickSite(context, settings, sites)
-        val home = homePoint(context, settings, site)
+        val position = settings.home(autoPosition(context))
+        val home = position ?: doubleArrayOf(site.lat, site.lon)
+        // Warning delivery must not depend on an available radar volume.
+        val url = NwsAlerts.pointUrl(home[0], home[1])
+        val requested = Instant.now()
+        val atHome = NwsAlerts.fetch(url)?.filter { (it.expires ?: Instant.MAX) > Instant.now() }
+        val alert = atHome?.let { NwsAlerts.rank(it).firstOrNull()?.event }
+        if (atHome != null && position != null) {
+            WarningComplication.publish(context, url, atHome, requested)
+            runCatching { WarningNotifier.check(context, settings, atHome) }
+        }
         Radar().use { radar ->
             // The tile's number is the strongest echo near home: correlation has no "strongest", so
             // a watch set to CC shows reflectivity at a glance.
@@ -86,13 +96,6 @@ object Snapshot {
             val loop = radar.render(view, SIZE, SIZE) ?: return false
             val scan = loop.times.lastOrNull() ?: return false
             val strongest = radar.strongestNear(home[0], home[1], NEAR_KM)
-            // The alert at the home point (zone-based ones included); offline just means none shown.
-            val atHome = NwsAlerts.fetch(NwsAlerts.pointUrl(home[0], home[1]))
-            val alert = atHome?.let { NwsAlerts.rank(it).firstOrNull()?.event }
-            // A buzz for a new warning here, only when "me" is a real position (not a site).
-            if (atHome != null && settings.home(autoPosition(context)) != null) {
-                runCatching { WarningNotifier.check(context, settings, atHome) }
-            }
             // The phone's most serious detection near home outranks the radar's own storm line.
             val relayLine = Relay.load(context)
                 ?.takeIf { settings.relay && it.fresh(java.time.Instant.now()) }

@@ -141,7 +141,7 @@ fun SettingsScreen(
     onSites: () -> Unit,
     onLocation: LocationActions,
     onAlerts: () -> Unit,
-    alertCount: Int,
+    alertCount: Int?,
     here: DoubleArray?,
     onRefreshNow: () -> Unit,
     onDismiss: () -> Unit,
@@ -237,7 +237,7 @@ fun settingsRows(
     onLocation: LocationActions,
     onRefreshNow: () -> Unit,
     onAlerts: () -> Unit = {},
-    alertCount: Int = 0,
+    alertCount: Int? = 0,
     here: DoubleArray? = null,
     onStorms: () -> Unit = {},
     /** Cells plus rotations tracked; null when storm tracks are off or not fetched yet. */
@@ -400,7 +400,7 @@ fun settingsRows(
         }
     },
     {
-        ValueChip("NWS alerts", if (alertCount == 0) "none in force" else "$alertCount in force", onAlerts)
+        ValueChip("NWS alerts", if (alertCount == null) "Check coverage" else if (alertCount == 0) "none in force" else "$alertCount in force", onAlerts)
     },
     {
         ValueChip("Tile refresh", "every ${settings.refreshMin} min") {

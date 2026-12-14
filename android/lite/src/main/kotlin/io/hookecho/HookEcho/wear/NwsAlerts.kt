@@ -42,13 +42,21 @@ object NwsAlerts {
     fun areaUrl(state: String) = "https://api.weather.gov/alerts/active?area=${state.uppercase(Locale.ROOT)}"
 
     /** Parse a GeoJSON alert collection; junk gives an empty list, never a crash on a wrist or a dash. */
-    fun parse(json: String): List<Alert> = runCatching {
-        val features = JSONObject(json).optJSONArray("features") ?: return emptyList()
-        (0 until features.length()).mapNotNull { i ->
-            val f = features.optJSONObject(i) ?: return@mapNotNull null
-            val p = f.optJSONObject("properties") ?: return@mapNotNull null
+    fun parse(json: String): List<Alert> = parseResponse(json).orEmpty()
+
+    /** Keep a successful empty collection distinct from a broken or refused feed. */
+    fun parseResponse(json: String): List<Alert>? = runCatching {
+        val features = JSONObject(json).getJSONArray("features")
+        var malformed = false
+        val valid = (0 until features.length()).mapNotNull { i ->
+            val f = features.optJSONObject(i)
+            val p = f?.optJSONObject("properties")
+            if (p == null || p.str("event").isBlank()) {
+                malformed = true
+                return@mapNotNull null
+            }
             if (p.optString("status", "Actual") != "Actual") return@mapNotNull null
-            val event = p.optString("event").ifBlank { return@mapNotNull null }
+            val event = p.getString("event")
             Alert(
                 id = p.optString("id"),
                 event = event,
@@ -61,8 +69,9 @@ object NwsAlerts {
                 instruction = p.str("instruction"),
                 polygons = polygons(f.optJSONObject("geometry")),
             )
-        }.let(::rank)
-    }.getOrDefault(emptyList())
+        }
+        if (malformed && valid.isEmpty()) null else rank(valid)
+    }.getOrNull()
 
     /** GeoJSON Polygon / MultiPolygon outer rings as `[lat, lon]` points. */
     fun polygons(geometry: JSONObject?): List<List<DoubleArray>> {
@@ -160,7 +169,7 @@ object NwsAlerts {
 
     /** Blocking fetch; null when offline or refused. */
     fun fetch(url: String): List<Alert>? = runCatching {
-        parse(String(Level3.get(url, USER_AGENT, "application/geo+json"), Charsets.UTF_8))
+        parseResponse(String(Level3.get(url, USER_AGENT, "application/geo+json"), Charsets.UTF_8))
     }.getOrNull()
 
     private fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k)

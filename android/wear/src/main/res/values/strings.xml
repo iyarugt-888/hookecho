@@ -5,4 +5,5 @@
     <string name="forecast_tile_label">HRRR forecast</string>
     <string name="complication_label">Radar near you</string>
     <string name="temperature_complication_label">HRRR tile temperature</string>
+    <string name="warning_complication_label">NWS warning at my location</string>
 </resources>
