@@ -158,6 +158,18 @@ jobs:
         working-directory: android
         run: ./gradlew testReleaseUnitTest --no-daemon
 
+      # The watch APK first: the phone build records its SHA-256 (BuildConfig.WEAR_APK_SHA256),
+      # so a phone tells its watch exactly which watch file belongs with it (WatchUpdateSync.kt).
+      - name: Assemble the Wear OS APK
+        working-directory: android
+        env:
+          HOOKECHO_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+        run: |
+          ./gradlew :wear:assembleRelease --no-daemon
+          sum=$(sha256sum wear/build/outputs/apk/release/wear-release.apk | cut -d' ' -f1)
+          echo "HOOKECHO_WEAR_SHA256=$sum" >> "$GITHUB_ENV"
+          echo "watch APK sha256 $sum"
+
       - name: Assemble release APK
         working-directory: android
         env:
@@ -180,6 +192,14 @@ jobs:
           unzip -l "$wear" | grep -q "lib/armeabi-v7a/libhookecho_lite.so"
           cp "$wear" HookEcho-wsv3-wearos.apk
           ls -lh HookEcho-wsv3-wearos.apk
+          # The phone was built with the watch APK's hash: the file shipped must be that file.
+          test "$(sha256sum HookEcho-wsv3-wearos.apk | cut -d' ' -f1)" = "$HOOKECHO_WEAR_SHA256" \
+            || { echo "::error::the watch APK changed after the phone recorded its SHA-256"; exit 1; }
+          # The watch updater reads these from the file before installing it.
+          aapt="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
+          "$aapt" dump xmltree --file AndroidManifest.xml HookEcho-wsv3-wearos.apk > /tmp/wear-manifest.txt
+          grep -q '"build-${{ github.run_number }}"' /tmp/wear-manifest.txt
+          grep -q '"sha-${{ github.sha }}"' /tmp/wear-manifest.txt
 
       # The packaging half of 16 KB support: uncompressed native libraries 16 KB zip-aligned.
       - name: Verify the APK is 16 KB zip-aligned
@@ -248,6 +268,25 @@ jobs:
           } > build.json
           cat build.json
           python3 -m json.tool build.json > /dev/null
+
+      # The watch updater installs the build its phone runs, which may no longer be the rolling
+      # release's: each build's watch APK and build.json also go on a release of their own that
+      # is never replaced (WatchUpdater.kt reads wsv3-build-N). The newest 30 are kept.
+      - name: Publish this build's own release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="wsv3-build-${{ github.run_number }}"
+          gh release delete "$tag" --yes --cleanup-tag || true
+          gh release create "$tag" dl/HookEcho-wsv3-wearos.apk dl/build.json \
+            --prerelease --latest=false \
+            --target "${{ github.sha }}" \
+            --title "WSV3 build #${{ github.run_number }} (watch update)" \
+            --notes "Fixed files of build #${{ github.run_number }} at ${{ github.sha }}, for the watch self-update. Not replaced; the newest 30 are kept."
+          gh release list --limit 200 --json tagName --jq '.[].tagName' \
+            | grep '^wsv3-build-[0-9]*$' | sort -t- -k3 -n -r | tail -n +31 \
+            | while read -r old; do gh release delete "$old" --yes --cleanup-tag || true; done
 
       - name: Replace the wsv3-latest pre-release
         env:

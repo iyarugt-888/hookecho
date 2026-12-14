@@ -173,6 +173,13 @@ pub fn configure_watch_forecast(_hours: u8, _fahrenheit: bool) {
     android_alerts::configure_watch_forecast(_hours, _fahrenheit);
 }
 
+/// The watch self-update settings' actions (`WatchUpdateSync.action`): "auto:on", "auto:off",
+/// "check", "retry", "refresh". Android only; they run in the background there.
+pub fn watch_update_action(_what: &str) {
+    #[cfg(target_os = "android")]
+    android_alerts::watch_update_action(_what);
+}
+
 pub fn send_to_watch(_path: &str, _json: &str) {
     #[cfg(target_os = "android")]
     android_alerts::send_to_watch(_path, _json);
@@ -916,6 +923,28 @@ mod android_alerts {
         );
         if let Err(e) = res {
             log::warn!("watch forecast schedule failed: {e:?}");
+        }
+    }
+
+    pub(super) fn watch_update_action(what: &str) {
+        let res = with_class(
+            "io.hookecho.HookEcho.WatchUpdateSync",
+            |env, class, activity| {
+                let what = env.new_string(what)?;
+                let res = env.call_static_method(
+                    class,
+                    "action",
+                    "(Landroid/content/Context;Ljava/lang/String;)V",
+                    &[JValue::Object(activity), JValue::Object(&what)],
+                );
+                if res.is_err() {
+                    let _ = env.exception_clear();
+                }
+                res.map(|_| ())
+            },
+        );
+        if let Err(e) = res {
+            log::warn!("watch update action failed: {e:?}");
         }
     }
 

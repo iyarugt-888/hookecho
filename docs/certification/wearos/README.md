@@ -92,3 +92,7 @@ The phone can read the latest HRRR at your location in the background, even with
 The tile image is a rendering test drawn from a real run of the background reader (HRRR 12Z on 14 Dec 2026 at Oklahoma City, `android/wear/src/test/resources/phone_forecast_bg_okc.json`). It was fetched by the ignored live test `the_background_forecast_reads_the_live_hrrr`. The forecast-chart image above now carries the zone stamp and midnight lines.
 
 Limits: Android decides when a periodic job runs, so a read can come up to about 15 minutes late, and later in battery saver. One read of 4 products takes 1–2 minutes on a phone network. It runs only when the phone has a network and the watch is paired.
+
+## Watch self-update (experimental)
+
+When the phone app is updated to a new CI build, the watch can download, verify and install its matching build itself, through Android's public PackageInstaller API. It is opt-in on both sides, and Android decides whether a tap is needed. See [self-update.md](self-update.md) for how it works, the settings, and the physical-device test steps for Pixel Watch 4 and Galaxy Watch 8 Classic.

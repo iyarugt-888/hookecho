@@ -73,6 +73,15 @@ pub fn watch_request_file() -> Option<PathBuf> {
     }
 }
 
+/// The watch self-update status, owned by `WatchUpdateSync.kt` (the phone's build, the sync
+/// switch, each watch's last report); Settings › Software updates reads it.
+pub fn watch_update_status() -> Option<PathBuf> {
+    match BASE.get() {
+        Some(b) => Some(b.join("watch_update_status.json")),
+        None => cache_dir().map(|c| c.join("watch_update_status.json")),
+    }
+}
+
 /// The background forecast's settings, shared with `ForecastWorker.kt` (which owns the file:
 /// interval, unit, the watch's chosen products and its last position).
 pub fn watch_forecast_config() -> Option<PathBuf> {

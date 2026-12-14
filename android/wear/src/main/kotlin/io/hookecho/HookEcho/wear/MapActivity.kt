@@ -119,6 +119,8 @@ class MapActivity : ComponentActivity() {
         val sites = loadSites(this)
         // The tile and complication stay fresh from first launch, not only after a settings change.
         RefreshWorker.schedule(this, WatchSettings.load(this).refreshMin, replace = false)
+        // Settle an update a killed process left half done, and catch up with the phone's build.
+        runCatching { WatchUpdater.resume(applicationContext) }
         val askLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             locationAnswered.value++
         }
@@ -412,6 +414,7 @@ private fun WatchApp(
             onProducts = { screen = Screen.Products },
             onArchive = { screen = Screen.Archive },
             tile = tileActions,
+            updates = rememberUpdateUi(LocalContext.current),
             onLocation = LocationActions(
                 setMode = { mode ->
                     if (mode == LocationMode.Auto) askLocation()

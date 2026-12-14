@@ -38,6 +38,17 @@ val cargoVersion: String =
 val cargoVersionCode: Int = cargoVersion.split(".", "-")
     .let { it[0].toInt() * 1_000_000 + it[1].toInt() * 10_000 + it[2].toInt() }
 
+// The CI build this is (the workflow run number) and its commit, as the Rust app has them
+// (HOOKECHO_BUILD, GITHUB_SHA). A local build has 0 and "": it is never offered a CI update
+// unless the watch's settings allow it. See WatchUpdater.kt (watch) and WatchUpdateSync.kt (phone).
+val hookechoBuild: Int = System.getenv("HOOKECHO_BUILD")?.trim()?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+val hookechoSha: String = System.getenv("GITHUB_SHA")?.trim()?.lowercase()
+    ?.takeIf { Regex("[0-9a-f]{40}").matches(it) } ?: ""
+// The SHA-256 of the watch APK built in the same CI run (the workflow builds it first and passes
+// it here), so the phone can tell its watch exactly which file matches it. Empty locally.
+val wearApkSha256: String = System.getenv("HOOKECHO_WEAR_SHA256")?.trim()?.lowercase()
+    ?.takeIf { Regex("[0-9a-f]{64}").matches(it) } ?: ""
+
 android {
     namespace = "io.hookecho.HookEcho"
     compileSdk = 35
@@ -50,6 +61,9 @@ android {
         targetSdk = 35
         versionCode = cargoVersionCode
         versionName = cargoVersion
+        buildConfigField("int", "HOOKECHO_BUILD", "$hookechoBuild")
+        buildConfigField("String", "HOOKECHO_SHA", "\"$hookechoSha\"")
+        buildConfigField("String", "WEAR_APK_SHA256", "\"$wearApkSha256\"")
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -58,6 +72,8 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    buildFeatures { buildConfig = true }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

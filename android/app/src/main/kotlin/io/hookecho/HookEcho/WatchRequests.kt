@@ -5,6 +5,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import com.google.android.gms.wearable.DataEvent
+import com.google.android.gms.wearable.DataEventBuffer
+import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
 import java.io.File
@@ -16,6 +19,16 @@ import java.io.File
  * service open it, so a notification offers the tap instead.
  */
 class WatchRequests : WearableListenerService() {
+    /** Each watch's self-update report (WatchUpdater.kt there); the item's host is the watch. */
+    override fun onDataChanged(events: DataEventBuffer) {
+        for (e in events) {
+            if (e.type != DataEvent.TYPE_CHANGED || e.dataItem.uri.path != WatchUpdateSync.PATH_STATUS) continue
+            val node = e.dataItem.uri.host ?: continue
+            val json = DataMapItem.fromDataItem(e.dataItem).dataMap.getString("json") ?: continue
+            WatchUpdateSync.onStatus(this, node, json)
+        }
+    }
+
     override fun onMessageReceived(event: MessageEvent) {
         if (event.path == PATH_FORECAST) return forecast(String(event.data, Charsets.UTF_8))
         if (event.path == PATH_BACKGROUND) return ForecastWorker.fromWatch(this, String(event.data, Charsets.UTF_8))

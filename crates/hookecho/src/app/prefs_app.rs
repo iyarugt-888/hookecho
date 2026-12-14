@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod watch_update_ui;
+
 impl HookEchoApp {
     /// The app's own commands — the ones that aren't a layer, product, tool or window, and so
     /// have no place in the action registry: view toggles, chase, capture, settings bundles.
@@ -470,6 +472,8 @@ impl HookEchoApp {
                         self.settings.save();
                     }
                 });
+                #[cfg(target_os = "android")]
+                watch_update_ui::section(ui);
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     let port = self.settings.local_api_port;

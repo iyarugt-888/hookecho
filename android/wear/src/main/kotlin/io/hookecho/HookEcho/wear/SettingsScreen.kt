@@ -69,7 +69,7 @@ fun WatchList(rows: List<Row>, static: Boolean = false, centre: Int = 1) {
 }
 
 @Composable
-private fun ValueChip(label: String, value: String, onClick: () -> Unit) {
+internal fun ValueChip(label: String, value: String, onClick: () -> Unit) {
     Chip(
         onClick = onClick,
         label = { Text(label) },
@@ -80,7 +80,7 @@ private fun ValueChip(label: String, value: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     ToggleChip(
         checked = checked,
         onCheckedChange = onChange,
@@ -117,6 +117,7 @@ fun SettingsScreen(
     phone: PhoneActions = PhoneActions(),
     onArchive: () -> Unit = {},
     tile: TileActions = TileActions(),
+    updates: UpdateUi = UpdateUi(),
 ) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
@@ -129,6 +130,7 @@ fun SettingsScreen(
                 phone = phone,
                 onArchive = onArchive,
                 tile = tile,
+                updates = updates,
             ),
         )
     }
@@ -210,6 +212,7 @@ fun settingsRows(
     phone: PhoneActions = PhoneActions(),
     onArchive: () -> Unit = {},
     tile: TileActions = TileActions(),
+    updates: UpdateUi = UpdateUi(),
 ): List<Row> = listOf<Row>(
     // Quick moves first, so a turn or two of the crown reaches them.
     { ListHeader { Text("Go to") } },
@@ -374,6 +377,7 @@ fun settingsRows(
             modifier = Modifier.fillMaxWidth(),
         )
     },
+) + updateRows(updates) + listOf<Row>(
     {
         Text(
             "Radar: NOAA NEXRAD Level 3 (Unidata bucket). Alerts: NWS. Map: USGS. No account; " +

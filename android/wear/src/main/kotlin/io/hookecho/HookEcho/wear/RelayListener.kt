@@ -12,6 +12,7 @@ import android.os.Build
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
+import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
 import java.time.Duration
 import java.time.Instant
@@ -26,6 +27,14 @@ class RelayListener : WearableListenerService() {
         for (e in events) {
             if (e.type != DataEvent.TYPE_CHANGED) continue
             val path = e.dataItem.uri.path
+            if (path == UpdateProtocol.PATH_UPDATE || path == UpdateProtocol.PATH_BUILD_INFO) {
+                val m = DataMapItem.fromDataItem(e.dataItem).dataMap
+                val body = m.getString("json") ?: continue
+                // Our own build-info comes back here too; only the phone's matters.
+                if (path == UpdateProtocol.PATH_UPDATE) WatchUpdater.onAnnouncement(applicationContext, body)
+                else if (m.getString("side") == "phone") WatchUpdater.onPhoneBuild(applicationContext, body)
+                continue
+            }
             if (path == PhoneData.PATH_CELLS || path == PhoneData.PATH_FORECAST || path == PhoneData.PATH_BACKGROUND) {
                 val m = DataMapItem.fromDataItem(e.dataItem).dataMap
                 val body = m.getString("json") ?: continue
@@ -48,6 +57,13 @@ class RelayListener : WearableListenerService() {
             if (r.marks.any { RelayAlarm.rank(it) > 0 }) RefreshWorker.runNow(applicationContext)
             else RefreshWorker.notifySurfaces(applicationContext)
         }
+    }
+
+    /** "check" or "retry" from the phone's Software updates settings. */
+    override fun onMessageReceived(event: MessageEvent) {
+        if (event.path != UpdateProtocol.PATH_COMMAND) return
+        val cmd = String(event.data, Charsets.UTF_8)
+        if (cmd == "check" || cmd == "retry") WatchUpdater.onCommand(applicationContext, cmd)
     }
 
     companion object {

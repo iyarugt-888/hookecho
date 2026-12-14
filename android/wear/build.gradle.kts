@@ -15,6 +15,13 @@ val cargoVersion: String =
 val cargoVersionCode: Int = cargoVersion.split(".", "-")
     .let { it[0].toInt() * 1_000_000 + it[1].toInt() * 10_000 + it[2].toInt() }
 
+// The CI build this is (the workflow run number) and its commit, as the Rust app has them
+// (HOOKECHO_BUILD, GITHUB_SHA). A local build has 0 and "": it is never offered a CI update
+// unless the watch's settings allow it. See WatchUpdater.kt (watch) and WatchUpdateSync.kt (phone).
+val hookechoBuild: Int = System.getenv("HOOKECHO_BUILD")?.trim()?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+val hookechoSha: String = System.getenv("GITHUB_SHA")?.trim()?.lowercase()
+    ?.takeIf { Regex("[0-9a-f]{40}").matches(it) } ?: ""
+
 android {
     namespace = "io.hookecho.HookEcho.wear"
     compileSdk = 35
@@ -29,13 +36,22 @@ android {
         targetSdk = 35
         versionCode = cargoVersionCode
         versionName = cargoVersion
+        buildConfigField("int", "HOOKECHO_BUILD", "$hookechoBuild")
+        buildConfigField("String", "HOOKECHO_SHA", "\"$hookechoSha\"")
+        // The same, readable from an APK file before it is installed (WatchUpdater checks a
+        // download is the watch build it asked for, not the phone's or another run's).
+        manifestPlaceholders["hookechoBuild"] = "$hookechoBuild"
+        manifestPlaceholders["hookechoSha"] = hookechoSha
         ndk {
             // Wear OS ships both: some watches still run a 32-bit userspace.
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
 
     kotlinOptions { jvmTarget = "17" }

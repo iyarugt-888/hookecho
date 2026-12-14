@@ -93,6 +93,22 @@ class ScreenshotTest {
         }
     }
 
+    @Test
+    fun softwareUpdates() {
+        // Illustrative state: Android asked to confirm although unattended install was requested.
+        val t = Announcement(812, "0123456789abcdef0123456789abcdef01234567", "0.9.0", 90000)
+        val u = UpdateUi(
+            state = UpdateState(Phase.WaitingConfirm, "Android asked for confirmation", t, lastStatus = -1, lastStatusText = "PENDING_USER_ACTION"),
+            config = UpdateConfig(auto = true, unattended = true),
+            installed = "#800 · fedcba9 · 0.9.0 · code 90000",
+            available = t,
+            authorized = true,
+            phoneConnected = true,
+            sdk = 34,
+        )
+        round { WatchList(updateRows(u).take(6), static = true) }
+    }
+
     // Real NWS alerts for Washington (2026-12-10): the Mason County Flood Warning polygon and twelve
     // zone-based alerts.
     private val alerts = NwsAlerts.parse(java.io.File("src/test/resources/nws_alerts_wa_20261210.json").readText())
