@@ -150,14 +150,18 @@ fun ChartScreen(
     action: Pair<String, () -> Unit>? = null,
 ) {
     val times = remember(series) { ChartMath.times(series) }
-    var cursor by remember(times.size, startAt) {
+    var cursor by remember(times.size, title) {
         mutableIntStateOf(if (startAt != null) ChartMath.nearest(times, startAt) else maxOf(0, times.size - 1))
     }
     val tick = rememberTick()
     val buzz = rememberExitBuzz()
     val steps = remember { CrownSteps(CHART_STEP_PX) }
     val exit = remember { EdgeExit() }
-    CrownInput { px ->
+    // Keep the cursor in place while reading more than three comparison models.
+    var firstLine by remember(title, series.size) { mutableIntStateOf(0) }
+    val more = action != null && firstLine + 3 < series.size
+    val activate: (() -> Unit)? = if (more) ({ firstLine += 3 }) else action?.second
+    CrownInput(onSelect = activate) { px ->
         // Back past the first point closes the chart.
         if (px < 0 && cursor == 0) {
             if (exit.push(px)) {
@@ -180,13 +184,13 @@ fun ChartScreen(
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
         Column(
-            Modifier.fillMaxSize().padding(top = 16.dp, start = 14.dp, end = 14.dp, bottom = 4.dp),
+            Modifier.fillMaxSize().padding(top = 16.dp, start = 22.dp, end = 22.dp, bottom = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            Text(title, modifier = Modifier.fillMaxWidth(0.76f), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             subtitle?.let { Text(it, fontSize = 10.sp, color = Color(0xFFB0B0B0), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             val t = times.getOrNull(cursor)
-            Box(Modifier.fillMaxWidth().height(if (action != null) 84.dp else 100.dp).padding(top = 4.dp)) {
+            Box(Modifier.fillMaxWidth().height(if (action != null) 59.dp else 88.dp).padding(top = 4.dp)) {
                 LineChart(
                     series = series,
                     unit = unit,
@@ -209,7 +213,7 @@ fun ChartScreen(
             } else {
                 val rel = now?.let { " · ${ChartMath.relative(t, it)}" } ?: ""
                 Text(ChartMath.timeLabel(t) + rel, fontSize = 11.sp, color = Color(0xFFE0E0E0))
-                series.take(if (action != null) 3 else 4).forEach { s ->
+                series.drop(firstLine).take(if (action != null) 3 else 4).forEach { s ->
                     val v = ChartMath.valueAt(s, t)
                     Text(
                         "${s.label}  ${v?.let { ChartMath.format(it, unit, decimals) } ?: "—"}",
@@ -222,7 +226,7 @@ fun ChartScreen(
                 }
             }
             action?.let { (label, go) ->
-                CompactChip(onClick = go, label = { Text(label, fontSize = 10.sp) }, colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.padding(top = 2.dp))
+                CompactChip(onClick = activate ?: go, label = { Text("↻ ↺ ↻ " + if (more) "More models" else label, fontSize = 10.sp) }, colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.padding(top = 2.dp))
             }
         }
     }
@@ -280,7 +284,10 @@ fun LineChart(
             // the zone itself sits at the bottom right.
             for (m in ChartMath.midnights(t0, times.last())) {
                 drawLine(Color(0x22FFFFFF), Offset(x(m), 0f), Offset(x(m), size.height), 1f)
-                drawContext.canvas.nativeCanvas.drawText(ChartMath.dayLabel(m), x(m) + 3f, paint.textSize, paint)
+                val day = ChartMath.dayLabel(m)
+                if (x(m) + 3f + paint.measureText(day) <= right) {
+                    drawContext.canvas.nativeCanvas.drawText(day, x(m) + 3f, paint.textSize, paint)
+                }
             }
             val zone = ChartMath.zoneLabel(times.last())
             drawContext.canvas.nativeCanvas.drawText(zone, right - paint.measureText(zone), size.height - 2f, paint)

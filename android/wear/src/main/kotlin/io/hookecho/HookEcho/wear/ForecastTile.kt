@@ -54,10 +54,14 @@ object ForecastTile {
         else -> current + slug
     }
 
+    fun runLabel(run: Instant?): String = run?.let {
+        DateTimeFormatter.ofPattern("dd MMM HH'Z'").withZone(java.time.ZoneOffset.UTC).format(it)
+    } ?: "run unknown"
+
     /** "HRRR 12Z · 2 h ago · every 4 h": the tile's header. */
     fun header(f: PhoneForecast, now: Instant): String {
         val run = f.run?.let { DateTimeFormatter.ofPattern("HH'Z'").withZone(java.time.ZoneOffset.UTC).format(it) }
-        val age = Duration.between(f.received, now).toMinutes().coerceAtLeast(0)
+        val age = Duration.between(f.generated, now).toMinutes().coerceAtLeast(0)
         val ago = when {
             age < 2 -> "now"
             age < 90 -> "$age min ago"
@@ -85,13 +89,15 @@ object ForecastTile {
         text.textSize = 15 * s
         text.color = 0xFFB0B0B0.toInt()
         c.drawText(header(f, now), size / 2f, 62 * s, text)
+        text.textSize = 12 * s
+        c.drawText(formatPoint(f.lat, f.lon), size / 2f, 78 * s, text)
         val rows = products.take(MAX).mapNotNull { p -> f.lines.firstOrNull { it.product == p } }
         if (rows.isEmpty()) {
             text.textSize = 18 * s
             c.drawText("No values yet", size / 2f, size / 2f, text)
             return bmp
         }
-        val top = 78 * s
+        val top = 84 * s
         val bottom = size - 58 * s
         val rowH = (bottom - top) / rows.size
         val left = 54 * s
@@ -108,7 +114,7 @@ object ForecastTile {
             val y0 = top + i * rowH
             val series = forecastSeries(l)
             val ts = ChartMath.times(listOf(series))
-            val atNow = ts.getOrNull(ChartMath.nearest(ts, nowS))?.let { ChartMath.valueAt(series, it) }
+            val atNow = ts.getOrNull(ChartMath.nearest(ts, nowS))?.takeIf { kotlin.math.abs(it - nowS) <= 5400 }?.let { ChartMath.valueAt(series, it) }
             // Name and value now on the left; the line across the rest.
             c.drawText(shortName(l.product), left, y0 + 16 * s, label)
             c.drawText(atNow?.let { ChartMath.format(it, l.unit, l.decimals) } ?: "—", left, y0 + 38 * s, value)
@@ -157,20 +163,28 @@ object ForecastTile {
     fun png(context: Context): File? = File(context.filesDir, PNG).takeIf { it.exists() }
 
     /** Redraw the tile's image from the latest forecast and the chosen products, then the tile. */
-    fun refresh(context: Context) {
+    @Synchronized
+    fun refresh(context: Context, notify: Boolean = true) {
         PhoneData.load(context)
         val settings = WatchSettings.load(context)
         val bmp = render(PhoneData.background.value, settings.tileProducts, Instant.now())
         val tmp = File(context.filesDir, "$PNG.tmp")
         tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         tmp.renameTo(File(context.filesDir, PNG))
-        TileService.getUpdater(context).requestUpdate(ForecastTileService::class.java)
+        if (notify) {
+            TileService.getUpdater(context).requestUpdate(ForecastTileService::class.java)
+            androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
+                .create(context, android.content.ComponentName(context, TemperatureComplication::class.java))
+                .requestUpdateAll()
+        }
     }
 }
 
 class ForecastTileService : TileService() {
     override fun onTileRequest(requestParams: RequestBuilders.TileRequest): ListenableFuture<TileBuilders.Tile> {
-        if (ForecastTile.png(this) == null) runCatching { ForecastTile.refresh(this) }
+        if (System.currentTimeMillis() - (ForecastTile.png(this)?.lastModified() ?: 0L) >= 15 * 60_000L) {
+            runCatching { ForecastTile.refresh(this, notify = false) }
+        }
         val png = ForecastTile.png(this)
         val open = ModifiersBuilders.Clickable.Builder()
             .setId("forecast")

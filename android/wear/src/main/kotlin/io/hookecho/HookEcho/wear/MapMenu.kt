@@ -1,6 +1,10 @@
 package io.hookecho.HookEcho.wear
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -26,9 +30,23 @@ import androidx.wear.compose.material.Text
 /** What a long press on the map offers for the point pressed. */
 enum class MapAction(val label: String) {
     Reading("Reading here"),
+    Dashboard("Dashboard"),
+    PanX("Cursor east/west"),
+    PanY("Cursor north/south"),
+    Zoom("Zoom"),
+    Frames("Scrub scans"),
+    Loop("Play / pause"),
+    Products("Products"),
+    Tilt("Elevation"),
+    Sites("Radar sites"),
+    Storms("Storm tracks"),
+    Cells("Cell trends"),
+    Alerts("NWS alerts"),
+    Settings("Settings & layers"),
     Centre("Centre here"),
-    Forecast("HRRR forecast here"),
-    Home("Set as my location"),
+    Forecast("Forecast here"),
+    Observations("METAR here"),
+    Home("Set location"),
     NearestRadar("Nearest radar"),
     OpenOnPhone("Open on phone"),
     Earlier("1 h earlier"),
@@ -56,14 +74,22 @@ class MapMenuState(val at: Offset, val lat: Double, val lon: Double, val options
 private const val WHEEL = 2
 
 /**
- * The long-press menu: a pin where the finger was, and on the right a short wheel of options
+ * The long-press menu: a pin where the finger was, and a short wheel of options
  * centred on the one the crown is on (the brightest). Turn the crown to move along it; tap an
  * option to do it (tapping the chosen one, or any other); turn back past the first, or tap the
  * map, to close.
  */
 @Composable
-fun MapMenu(menu: MapMenuState, onPick: (MapAction) -> Unit, onClose: () -> Unit) {
-    Box(Modifier.fillMaxSize().clickable(onClick = onClose)) {
+fun MapMenu(menu: MapMenuState, onPick: (MapAction) -> Unit, onClose: () -> Unit, onMove: (Int) -> Unit = {}) {
+    val move by rememberUpdatedState(onMove)
+    Box(Modifier.fillMaxSize().clickable(onClick = onClose).pointerInput(Unit) {
+        val drag = CrownSteps(20.dp.toPx())
+        detectVerticalDragGestures(onDragStart = { drag.reset() }) { change, amount ->
+            change.consume()
+            val n = drag.feed(-amount)
+            if (n != 0) move(n)
+        }
+    }) {
         val r = with(LocalDensity.current) { 6.dp.toPx() }
         Canvas(Modifier.fillMaxSize()) {
             drawCircle(Color.Black, r + 2f, menu.at)
@@ -72,14 +98,13 @@ fun MapMenu(menu: MapMenuState, onPick: (MapAction) -> Unit, onClose: () -> Unit
         }
         Column(
             Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 10.dp)
-                .widthIn(max = 132.dp)
-                .background(Color(0xE6101214), RoundedCornerShape(16.dp))
+                .align(Alignment.Center)
+                .widthIn(max = 152.dp)
+                .background(Color(0xFA101214), RoundedCornerShape(16.dp))
                 .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.End,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("%.2f, %.2f".format(menu.lat, menu.lon), fontSize = 9.sp, color = Color(0xFF9E9E9E), modifier = Modifier.padding(bottom = 2.dp))
+            Text("%.2f, %.2f".format(menu.lat, menu.lon), fontSize = 9.sp, color = Color(0xFFBFC4C8), modifier = Modifier.padding(bottom = 2.dp))
             for (i in (menu.index - WHEEL)..(menu.index + WHEEL)) {
                 val a = menu.options.getOrNull(i)
                 if (a == null) {
@@ -90,19 +115,19 @@ fun MapMenu(menu: MapMenuState, onPick: (MapAction) -> Unit, onClose: () -> Unit
                 val d = Math.abs(i - menu.index)
                 Text(
                     a.label,
-                    fontSize = if (chosen) 14.sp else 12.sp,
+                    fontSize = if (chosen) 13.sp else 12.sp,
                     fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal,
                     color = if (chosen) Color.Black else Color.White,
-                    textAlign = TextAlign.End,
+                    textAlign = TextAlign.Center,
                     maxLines = 1,
                     modifier = Modifier
-                        .alpha(if (d == 0) 1f else if (d == 1) 0.75f else 0.4f)
+                        .alpha(if (d == 0) 1f else if (d == 1) 0.75f else 0.58f)
                         .background(if (chosen) Color(0xFFFFC94D) else Color.Transparent, RoundedCornerShape(8.dp))
                         .clickable { onPick(a) }
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
-            Text("${menu.index + 1}/${menu.options.size} · crown", fontSize = 9.sp, color = Color(0xFF9E9E9E), modifier = Modifier.padding(top = 2.dp))
+            Text("${menu.index + 1}/${menu.options.size} · ↻ ↺ ↻ select", fontSize = 9.sp, color = Color(0xFFBFC4C8), modifier = Modifier.padding(top = 2.dp))
         }
         Box(Modifier.size(0.dp))
     }

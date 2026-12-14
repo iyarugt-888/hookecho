@@ -53,7 +53,9 @@ data class Relayed(
      * [STALE] plus a volume's length. A phone that closed HookEcho stops sending; the marks go.
      */
     fun fresh(now: Instant): Boolean =
-        Duration.between(received, now) <= Relay.STALE &&
+        phoneLive != false && received <= now.plusSeconds(60) &&
+            (volumeTime == null || volumeTime <= now.plusSeconds(60)) &&
+            Duration.between(received, now) <= Relay.STALE &&
             (volumeTime == null || Duration.between(volumeTime, now) <= Relay.STALE.plusMinutes(10))
 
     /** The most serious mark: tornado verdicts by tier, then debris, then couplets. */
@@ -125,8 +127,11 @@ object Relay {
     }.getOrNull()
 
     /** Keep a payload received now: parse, store, publish. Returns it, or null if unreadable. */
+    @Synchronized
     fun accept(context: Context, json: String, received: Instant = Instant.now()): Relayed? {
         val r = parse(json, received) ?: return null
+        val previous = load(context)
+        if (previous != null && previous.received >= received) return null
         runCatching {
             File(context.filesDir, FILE).writeText(JSONObject().put("received", received.epochSecond).put("json", json).toString())
         }
@@ -156,7 +161,8 @@ object Relay {
                         if (item.uri.path != RelayListener.PATH) continue
                         val map = com.google.android.gms.wearable.DataMapItem.fromDataItem(item).dataMap
                         val json = map.getString("json") ?: continue
-                        val sent = map.getLong("sent").takeIf { it > 0 }?.let(Instant::ofEpochMilli) ?: Instant.now()
+                        val sent = map.getLong("sent").takeIf { it > 0 }?.let(Instant::ofEpochMilli) ?: continue
+                        if (sent > Instant.now().plusSeconds(60)) continue
                         val r = parse(json, sent) ?: continue
                         if (got == null || r.received > got.first.received) got = r to json
                     }

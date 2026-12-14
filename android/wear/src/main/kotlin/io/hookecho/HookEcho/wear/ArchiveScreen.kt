@@ -21,7 +21,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.CompactChip
 import androidx.wear.compose.material.SwipeToDismissBox
@@ -97,13 +96,33 @@ fun ArchiveScreen(
     var field by remember { mutableStateOf(TimeField.Day) }
     val tick = rememberTick()
     val steps = remember { CrownSteps(LIST_TICK_PX) }
-    CrownInput { px ->
+    val fields = listOf(TimeField.Day, TimeField.Month, TimeField.Year, TimeField.Hour, TimeField.Minute)
+    val choices = fields.map { it.label } + "Load" + (if (current != null) listOf("Live") else emptyList()) + "Cancel"
+    var index by remember { mutableStateOf(0) }
+    var adjusting by remember { mutableStateOf(false) }
+    fun edit(part: TimeField) {
+        index = fields.indexOf(part)
+        field = part
+        adjusting = true
+        steps.reset()
+    }
+    CrownInput(onSelect = {
+        steps.reset()
+        when {
+            adjusting -> adjusting = false
+            index < fields.size -> edit(fields[index])
+            choices[index] == "Load" -> onLoad(t)
+            choices[index] == "Live" -> onLive()
+            else -> onDismiss()
+        }
+    }) { px ->
         val n = steps.feed(px)
         if (n != 0) {
-            val next = ArchiveTime.step(t, field, n, now, zone)
-            if (next != t) {
-                t = next
-                tick()
+            tick()
+            if (adjusting) t = ArchiveTime.step(t, field, n, now, zone)
+            else {
+                index = (index + n).coerceIn(choices.indices)
+                fields.getOrNull(index)?.let { field = it }
             }
         }
     }
@@ -111,32 +130,34 @@ fun ArchiveScreen(
         if (background) return@SwipeToDismissBox
         val z: ZonedDateTime = t.atZone(zone)
         Column(
-            Modifier.fillMaxSize().padding(top = 26.dp, start = 16.dp, end = 16.dp),
+            Modifier.fillMaxSize().padding(top = 20.dp, start = 16.dp, end = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("Archive", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Text("Tap a part, turn the crown", fontSize = 10.sp, color = Color(0xFFB0B0B0))
-            Spacer(Modifier.height(8.dp))
+            Text("↻ ↺ ↻ " + if (adjusting) "Finish ${field.label}" else choices[index], fontSize = 10.sp, color = Color(0xFFB0B0B0))
+            Spacer(Modifier.height(3.dp))
             Text(z.format(DateTimeFormatter.ofPattern("EEEE", Locale.getDefault())), fontSize = 11.sp, color = Color(0xFFB0B0B0))
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Part(z.dayOfMonth.toString(), field == TimeField.Day) { field = TimeField.Day }
-                Part(z.format(DateTimeFormatter.ofPattern("MMM", Locale.getDefault())), field == TimeField.Month) { field = TimeField.Month }
-                Part(z.year.toString(), field == TimeField.Year) { field = TimeField.Year }
+                Part(z.dayOfMonth.toString(), index < fields.size && field == TimeField.Day) { edit(TimeField.Day) }
+                Part(z.format(DateTimeFormatter.ofPattern("MMM", Locale.getDefault())), index < fields.size && field == TimeField.Month) { edit(TimeField.Month) }
+                Part(z.year.toString(), index < fields.size && field == TimeField.Year) { edit(TimeField.Year) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Part("%02d".format(z.hour), field == TimeField.Hour, big = true) { field = TimeField.Hour }
+                Part("%02d".format(z.hour), index < fields.size && field == TimeField.Hour, big = true) { edit(TimeField.Hour) }
                 Text(":", fontSize = 24.sp)
-                Part("%02d".format(z.minute), field == TimeField.Minute, big = true) { field = TimeField.Minute }
+                Part("%02d".format(z.minute), index < fields.size && field == TimeField.Minute, big = true) { edit(TimeField.Minute) }
                 Text(" " + z.format(DateTimeFormatter.ofPattern("z", Locale.getDefault())), fontSize = 11.sp, color = Color(0xFFB0B0B0))
             }
-            Spacer(Modifier.height(6.dp))
-            Chip(
-                onClick = { onLoad(t) },
-                label = { Text("Load this time") },
-                colors = ChipDefaults.primaryChipColors(),
-            )
-            if (current != null) {
-                CompactChip(onClick = onLive, label = { Text("Back to live") }, colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.padding(top = 4.dp))
+            Spacer(Modifier.height(2.dp))
+            Row {
+                CompactChip(
+                    onClick = { onLoad(t) },
+                    label = { Text("Load") },
+                    colors = ChipDefaults.primaryChipColors(),
+                )
+                if (current != null) {
+                    CompactChip(onClick = onLive, label = { Text("Live") }, colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.padding(start = 4.dp))
+                }
             }
         }
     }
@@ -150,7 +171,7 @@ private fun Part(text: String, selected: Boolean, big: Boolean = false, onClick:
         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
         color = if (selected) Color.Black else Color.White,
         modifier = Modifier
-            .background(if (selected) Color(0xFFFFC94D) else Color(0x33FFFFFF), RoundedCornerShape(8.dp))
+            .background(if (selected) Color(0xFFFFC94D) else Color(0x33FFFFFF), RoundedCornerShape(3.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 1.dp),
     )

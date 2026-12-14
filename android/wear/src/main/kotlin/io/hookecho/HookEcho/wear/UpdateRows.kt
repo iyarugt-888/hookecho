@@ -68,7 +68,7 @@ fun updateRows(u: UpdateUi): List<Row> {
     )
     if (u.state.phase == Phase.WaitingConfirm) {
         rows += {
-            Chip(
+            CrownChip(
                 onClick = u.confirm,
                 label = { Text("Confirm install") },
                 secondaryLabel = { Text("Android asked to confirm") },

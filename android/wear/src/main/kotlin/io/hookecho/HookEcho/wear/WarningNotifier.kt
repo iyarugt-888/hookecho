@@ -68,7 +68,7 @@ object WarningNotifier {
         val (title, body) = text(a)
         val n = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_radar)
-            .setContentTitle(title)
+            .setContentTitle("NWS · $title")
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(listOf(body, a.headline, a.instruction).filter { it.isNotBlank() }.joinToString("\n\n")))
             .setColor(NwsAlerts.color(a.event))

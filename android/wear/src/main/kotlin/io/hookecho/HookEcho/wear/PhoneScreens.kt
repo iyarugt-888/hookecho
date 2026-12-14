@@ -8,6 +8,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -47,7 +51,7 @@ fun forecastChipText(lines: List<ForecastLine>, now: Long): String {
     val l = lines.firstOrNull { it.values.any { v -> v != null } } ?: return lines.firstOrNull()?.let(::forecastLineText) ?: ""
     val s = forecastSeries(l)
     val at = ChartMath.times(listOf(s)).let { ts -> ts.getOrNull(ChartMath.nearest(ts, now)) }
-    val current = at?.let { ChartMath.valueAt(s, it) }?.let { "now " + ChartMath.format(it, l.unit, l.decimals) }
+    val current = at?.takeIf { kotlin.math.abs(it - now) <= 5400 }?.let { ChartMath.valueAt(s, it) }?.let { "now " + ChartMath.format(it, l.unit, l.decimals) }
     val more = if (lines.any { it.loading }) "loading" else null
     return listOfNotNull(current, ChartMath.spread(s, l.unit, l.decimals), more).joinToString(" · ")
 }
@@ -55,6 +59,7 @@ fun forecastChipText(lines: List<ForecastLine>, now: Long): String {
 /** A list row with a small graph under its two lines; tap for the full chart. */
 @Composable
 fun GraphRow(title: String, detail: String, series: List<ChartSeries>, titleColor: Color = Color.White, onClick: () -> Unit) {
+    CrownAction(onClick)
     Column(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
@@ -94,17 +99,24 @@ fun PhoneCellsScreen(
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
         val now = Instant.now()
-        val header: Row = { ListHeader { Text("Phone's storm cells") } }
+        var nearby by rememberSaveable { mutableStateOf(false) }
+        val header: Row = { ListHeader { Text("Phone · SCIT cells") } }
+        val order: Row = {
+            ValueChip("Rank by", if (nearby) "Nearest first" else "Severity") { nearby = !nearby }
+        }
+        val age = cells?.time?.let { ageText(it, now) } ?: "unknown scan time"
+        val stamp = (if (cells?.fresh(now) == true) "" else "Cached · ") + age
         val rows: List<Row> = when {
             cells == null -> listOf(header, note("Nothing from the phone yet. Open HookEcho on your phone with Send detections to my watch on."))
-            cells.cells.isEmpty() -> listOf(header, note("${cells.site}: no storm cells tracked · ${ageText(cells.received, now)}"))
-            else -> listOf(header, note("${cells.site} · ${cells.cells.size} cells · ${ageText(cells.received, now)}")) +
-                cells.cells.map { c ->
+            cells.cells.isEmpty() -> listOf(header, note("${cells.site}: no storm cells tracked · $stamp"))
+            else -> listOf(header, note("${cells.site} · ${cells.cells.size} cells · $stamp")) +
+                (if (here == null) emptyList() else listOf(order)) +
+                (if (here != null && nearby) cells.cells.sortedBy { MapMath.km(here[0], here[1], it.lat, it.lon) } else cells.cells).map { c ->
                     val row: Row = {
                         val sev = c.severity?.let { " · $it" } ?: ""
                         GraphRow(
                             title = "Cell ${c.id}$sev",
-                            detail = listOf(cellSummary(c), whereText(doubleArrayOf(c.lat, c.lon), here, site)).filter { it.isNotEmpty() }.joinToString(" · "),
+                            detail = listOf(whereText(doubleArrayOf(c.lat, c.lon), here, site), cellSummary(c)).filter { it.isNotEmpty() }.joinToString(" · "),
                             series = (c.chartable.firstOrNull()?.let { listOf(trendSeries(c, it)) }).orEmpty(),
                             titleColor = severityColor(c.severity),
                         ) { onOpen(c) }
@@ -126,10 +138,17 @@ fun PhoneCellScreen(
     onTrend: (TrendKind) -> Unit,
     onShow: (Double, Double) -> Unit,
     onDismiss: () -> Unit,
+    scan: Instant?,
+    now: Instant,
 ) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
-        WatchList(phoneCellRows(cell, site, here, unit, onTrend, onShow))
+        val rows = phoneCellRows(cell, site, here, unit, onTrend, onShow).toMutableList()
+        val approach = if (scan != null && here != null) cell.approach(here, scan, now) else null
+        val label = approach?.let { "SCIT estimate · closest %.0f km in ~%d min within track".format(it.km, it.minutes) }
+        rows.add(2, note(listOfNotNull(scan?.let { "Scan " + ageText(it, now) } ?: "Unknown scan time",
+            label, "Experimental · check NWS warnings").joinToString(" · ")))
+        WatchList(rows)
     }
 }
 
@@ -158,7 +177,7 @@ fun phoneCellRows(
         }
         val noTrend: List<Row> = if (trends.isEmpty()) listOf(note("Trends start once the phone has two scans of this cell.")) else emptyList()
         val show: Row = {
-            Chip(
+            CrownChip(
                 onClick = { onShow(cell.lat, cell.lon) },
                 label = { Text("Show on map") },
                 colors = ChipDefaults.primaryChipColors(),
@@ -177,13 +196,26 @@ fun phoneCellRows(
         return listOf(header, where) + trends + noTrend + listOf(show) + attrs
 }
 
+enum class ForecastGroup(val title: String, val model: String, val fields: List<String>) {
+    Overview("HRRR forecast", "hrrr", PhoneData.OVERVIEW),
+    Environment("HRRR environment", "hrrr", listOf("cape", "td2m", "rh2m", "pwat", "t850", "z500")),
+    Surface("HRRR surface", "hrrr", listOf("vis", "tcdc", "snod", "wind10m", "gust", "precip")),
+    Global("GFS forecast", "gfs", listOf("t2m", "td2m", "wind10m", "mslp", "precip", "z500")),
+}
+
 /** Where the forecast is for, and what it reads: the screen's own choices. */
-data class ForecastAsk(val lat: Double, val lon: Double, val hours: Int, val phoneModels: Boolean, val product: String?) {
+data class ForecastAsk(val lat: Double, val lon: Double, val hours: Int, val phoneModels: Boolean, val product: String?,
+    val group: ForecastGroup = ForecastGroup.Overview,
+) {
+    fun matches(f: PhoneForecast): Boolean =
+        f.id == id && f.hours == hours && kotlin.math.abs(lat - f.lat) <= 0.00051 &&
+            kotlin.math.abs(lon - f.lon) <= 0.00051 && f.lines.isNotEmpty() &&
+            f.lines.all { it.product in products && (phoneModels || it.model in models) }
     /** The models asked for: the HRRR, or the phone's forecast-window models. */
-    val models: List<String> get() = if (phoneModels) listOf("phone") else listOf("hrrr")
+    val models: List<String> get() = if (phoneModels) listOf("phone") else listOf(group.model)
 
     /** One product in the phone's models, or the overview in the HRRR. */
-    val products: List<String> get() = if (phoneModels && product != null) listOf(product) else PhoneData.OVERVIEW
+    val products: List<String> get() = if (phoneModels && product != null) listOf(product) else group.fields
 
     /** The same ask gets the same id, so the phone's answer is matched to it (and a stored one reused). */
     val id: String get() = "w" + Integer.toHexString(listOf("%.3f".format(java.util.Locale.ROOT, lat), "%.3f".format(java.util.Locale.ROOT, lon), hours, models, products).hashCode())
@@ -205,7 +237,8 @@ fun ForecastScreen(
     ask: ForecastAsk,
     forecast: PhoneForecast?,
     whereLabel: String,
-    sent: Int?,
+    link: String?,
+    onGroup: (ForecastGroup) -> Unit,
     onProduct: (String) -> Unit,
     onHours: () -> Unit,
     onWhere: () -> Unit,
@@ -217,16 +250,16 @@ fun ForecastScreen(
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
         val now = Instant.now()
-        val header: Row = { ListHeader { Text("HRRR forecast") } }
-        val f = forecast?.takeIf { it.id == ask.id }
-        val state: Row = note(
-            when {
-                sent == 0 && f == null -> "No phone connected. HookEcho on the phone reads the models."
-                f == null -> "Asking your phone… (HookEcho opens there if it is closed)"
-                f.done -> "From your phone · ${ageText(f.received, now)}"
-                else -> "Phone reading · ${f.lines.count { !it.loading }}/${f.lines.size} done"
-            },
-        )
+        val header: Row = { ListHeader { Text(ask.group.title) } }
+        val f = forecast?.takeIf(ask::matches)
+        val run = f?.run?.let { java.time.format.DateTimeFormatter.ofPattern("dd MMM HH'Z'").withZone(java.time.ZoneOffset.UTC).format(it) }
+        val state = note(listOfNotNull(
+            link?.takeUnless { it.startsWith("Open HookEcho") && f?.fresh(now) == true },
+            f?.let { (if (it.fresh(now)) "Phone" else "Cached") + " · " + ageText(it.generated, now) },
+            run?.let { "Run $it" },
+            f?.takeUnless { it.done }?.let { "${it.lines.count { l -> !l.loading }}/${it.lines.size} settled" },
+            formatPoint(ask.lat, ask.lon),
+        ).joinToString(" · "))
         val products: List<Row> = f?.products?.map { (product, lines) ->
             val row: Row = {
                 GraphRow(
@@ -244,7 +277,7 @@ fun ForecastScreen(
         )
         // The phone's background forecast (the tile's): at its own place, every few hours.
         val bg: List<Row> = backgroundForecast?.takeIf { it.lines.isNotEmpty() }?.let { b ->
-            listOf(note("Background · ${ForecastTile.header(b, now)}")) + b.products.map { (product, lines) ->
+            listOf(note("Background · ${formatPoint(b.lat, b.lon)} · ${ForecastTile.header(b, now)}")) + b.products.map { (product, lines) ->
                 val row: Row = {
                     GraphRow(
                         title = lines.first().label.ifEmpty { product },
@@ -255,13 +288,21 @@ fun ForecastScreen(
                 row
             }
         }.orEmpty()
-        WatchList(listOf(header, state) + products + controls + bg)
+        val groups = ForecastGroup.values().filter { it != ask.group }.map { group ->
+            val row: Row = {
+                Setting(group.title, group.fields.joinToString(" · ") { ForecastTile.shortName(it) }) { onGroup(group) }
+            }
+            row
+        }
+        androidx.compose.runtime.key(ask.group) {
+            WatchList(listOf(header, state) + products + controls + groups + bg)
+        }
     }
 }
 
 @Composable
 private fun Setting(label: String, value: String, onClick: () -> Unit) {
-    Chip(
+    CrownChip(
         onClick = onClick,
         label = { Text(label) },
         secondaryLabel = { Text(value) },

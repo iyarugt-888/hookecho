@@ -1,18 +1,19 @@
 package io.hookecho.HookEcho.wear
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Color
+import androidx.wear.compose.material.ChipColors
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -29,7 +30,6 @@ import androidx.wear.compose.material.SwipeToDismissBox
 import androidx.wear.compose.material.Switch
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.ToggleChip
-import kotlinx.coroutines.launch
 
 /** Next value in [choices] after [current] (wrapping), for the tap-to-cycle chips. */
 fun <T> cycle(choices: List<T>, current: T): T =
@@ -50,27 +50,63 @@ fun WatchList(rows: List<Row>, static: Boolean = false, centre: Int = 1) {
             Modifier.fillMaxSize().padding(top = 24.dp, start = 10.dp, end = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-        ) { rows.forEach { it() } }
+        ) {
+            rows.forEachIndexed { i, row ->
+                FocusRow(i == centre, row)
+            }
+        }
         return
     }
     // Opens with [centre] in the middle (the current choice in a picker), a crown turn from either way.
     val list = rememberScalingLazyListState(initialCenterItemIndex = centre.coerceIn(0, maxOf(0, rows.size - 1)))
     // The scaling list takes no crown input by itself: CrownScroll routes it there (from the
     // activity, not through focus), with a tick an item.
-    CrownScroll(list)
+    val target = remember { RowTarget() }
+    CrownScroll(list, onSelect = {
+        if (!list.isScrollInProgress) target.action?.invoke()
+    })
     Scaffold(positionIndicator = { PositionIndicator(list) }) {
         ScalingLazyColumn(
             state = list,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            rows.forEach { row -> item { row() } }
+            rows.forEachIndexed { index, row ->
+                item {
+                    val focused = list.centerItemIndex == index
+                    CompositionLocalProvider(LocalTarget provides if (focused) target else null) {
+                        FocusRow(focused, row)
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
+private fun FocusRow(focused: Boolean, row: Row) {
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = 6.dp)
+            .then(if (focused) Modifier.border(1.dp, Color(0xFFFFC94D), RoundedCornerShape(22.dp)) else Modifier)
+            .padding(2.dp),
+        contentAlignment = Alignment.Center,
+    ) { row() }
+}
+
+@Composable
+internal fun CrownChip(
+    onClick: () -> Unit,
+    label: @Composable RowScope.() -> Unit,
+    colors: ChipColors,
+    modifier: Modifier,
+    secondaryLabel: (@Composable RowScope.() -> Unit)? = null,
+) {
+    CrownAction(onClick)
+    Chip(onClick = onClick, label = label, secondaryLabel = secondaryLabel, colors = colors, modifier = modifier)
+}
+
+@Composable
 internal fun ValueChip(label: String, value: String, onClick: () -> Unit) {
-    Chip(
+    CrownChip(
         onClick = onClick,
         label = { Text(label) },
         secondaryLabel = { Text(value) },
@@ -81,6 +117,7 @@ internal fun ValueChip(label: String, value: String, onClick: () -> Unit) {
 
 @Composable
 internal fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    CrownAction { onChange(!checked) }
     ToggleChip(
         checked = checked,
         onCheckedChange = onChange,
@@ -238,7 +275,7 @@ fun settingsRows(
         )
     },
     // The phone's graphs: forecast lines and cell trends it computes, drawn here.
-    { ValueChip("HRRR forecast", "Graphs from your phone for here", phone.forecast) },
+    { ValueChip("Forecasts", "HRRR · GFS · environment", phone.forecast) },
     { ValueChip("Cell trends", phone.cellsText ?: "From your phone · none yet", phone.cells) },
     { ListHeader { Text("Radar settings") } },
     {
@@ -264,6 +301,7 @@ fun settingsRows(
             onSites,
         )
     },
+    { Toggle("Start on dashboard", settings.dashboard) { onChange(settings.copy(dashboard = it)) } },
     { Toggle("Loop", settings.loop) { onChange(settings.copy(loop = it)) } },
     {
         ValueChip("Frames", "${settings.frames}") {
@@ -301,7 +339,7 @@ fun settingsRows(
         ) { onLocation.setMode(cycle(LocationMode.entries, settings.locationMode)) }
     },
     {
-        Chip(
+        CrownChip(
             onClick = onLocation.setToMapCentre,
             label = { Text("Set location here") },
             secondaryLabel = { Text("the map's centre · or long-press the map") },
@@ -310,7 +348,7 @@ fun settingsRows(
         )
     },
     {
-        Chip(
+        CrownChip(
             onClick = onLocation.locateNow,
             label = { Text("Locate me now") },
             secondaryLabel = { Text("fresh fix · switches to Automatic") },
@@ -322,7 +360,7 @@ fun settingsRows(
     { Toggle("Storm tracks", settings.storms) { onChange(settings.copy(storms = it)) } },
     { Toggle("Range rings", settings.rings) { onChange(settings.copy(rings = it)) } },
     { ListHeader { Text("Forecast tile") } },
-    { ValueChip("Phone reads the HRRR", everyLabel(settings.forecastEveryH) + " · tap to change", tile.every) },
+    { ValueChip("Phone reads the HRRR", everyLabel(settings.forecastEveryH) + " · select to change", tile.every) },
     { ValueChip("Read one now", "Your phone reads it and sends it", tile.now) },
 ) + ForecastTile.PRODUCTS.map { (slug, name) ->
     val row: Row = { Toggle("Graph: $name", slug in settings.tileProducts) { tile.toggle(slug) } }
@@ -330,7 +368,7 @@ fun settingsRows(
 } + listOf<Row>(
     { ListHeader { Text("Phone companion") } },
     // Tap the state to ask the Data Layer for the phone's latest at once.
-    { ValueChip("Phone link", phoneLinkText(relayed, phone.now) + " · tap to check", phone.refresh) },
+    { ValueChip("Phone link", phoneLinkText(relayed, phone.now) + " · select to check", phone.refresh) },
     {
         ValueChip(
             "Phone shows",
@@ -341,7 +379,7 @@ fun settingsRows(
     { ValueChip("Phone detections", relayed?.counts ?: "none yet", onStorms) },
     { Toggle("Follow phone's map", settings.followPhone) { onChange(settings.copy(followPhone = it)) } },
     {
-        Chip(
+        CrownChip(
             onClick = phone.openHere,
             label = { Text("Open this map on phone") },
             secondaryLabel = { Text("${site.id} at the watch's view") },
@@ -370,7 +408,7 @@ fun settingsRows(
         }
     },
     {
-        Chip(
+        CrownChip(
             onClick = onRefreshNow,
             label = { Text("Refresh tile now") },
             colors = ChipDefaults.primaryChipColors(),
@@ -424,7 +462,7 @@ fun siteRows(
     val header: List<Row> = listOf(
         { ListHeader { Text("Site") } },
         {
-            Chip(
+            CrownChip(
                 onClick = { onPick("") },
                 label = { Text("Nearest to me") },
                 secondaryLabel = { Text(if (current.isEmpty()) "selected" else "follows the watch") },
@@ -433,7 +471,7 @@ fun siteRows(
             )
         },
         {
-            Chip(
+            CrownChip(
                 onClick = { onPick(PHONE_SITE) },
                 label = { Text("Same as phone") },
                 secondaryLabel = {
@@ -453,7 +491,7 @@ fun siteRows(
     return header + Sites.nearest(sites, around[0], around[1], 30).map { s ->
         val km = MapMath.km(around[0], around[1], s.lat, s.lon)
         val row: Row = {
-            Chip(
+            CrownChip(
                 onClick = { onPick(s.id) },
                 label = { Text("${s.id} · ${s.city}") },
                 secondaryLabel = { Text("${s.state} · %.0f km".format(km)) },

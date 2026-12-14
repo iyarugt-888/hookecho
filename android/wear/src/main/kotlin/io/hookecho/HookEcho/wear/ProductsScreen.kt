@@ -50,7 +50,7 @@ fun ProductsScreen(current: Product, onPick: (Product) -> Unit, onDismiss: () ->
             rows += { ListHeader { Text(title) } }
             for (p in ps) {
                 rows += {
-                    Chip(
+                    CrownChip(
                         onClick = { onPick(p) },
                         label = { Text("${p.label} · ${p.short}") },
                         secondaryLabel = { Text(productBlurb(p), maxLines = 2) },

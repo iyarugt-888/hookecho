@@ -71,7 +71,7 @@ fun StormsScreen(
             val head: Row = { Text(relayHeader(r, java.time.Instant.now()), fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(4.dp)) }
             listOf(head) + r.marks.sortedWith(compareBy({ it.kind.ordinal }, { -it.tier })).map { m ->
                 val row: Row = {
-                    Chip(
+                    CrownChip(
                         onClick = { onShow(m.lat, m.lon) },
                         label = {
                             Text(
@@ -94,7 +94,7 @@ fun StormsScreen(
         // The phone's cells with their trend graphs, a tap away.
         val cellsRow: List<Row> = phoneCells?.let { n ->
             listOf<Row>({
-                Chip(
+                CrownChip(
                     onClick = onPhoneCells,
                     label = { Text("Cell trends") },
                     secondaryLabel = { Text("$n cells from your phone · graphs") },
@@ -114,7 +114,7 @@ fun StormsScreen(
         } else {
             fromPhone + entries.map { e ->
                 val row: Row = {
-                    Chip(
+                    CrownChip(
                         onClick = { onShow(e.lat, e.lon) },
                         label = {
                             Text(

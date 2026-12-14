@@ -38,7 +38,7 @@ class RelayListener : WearableListenerService() {
             if (path == PhoneData.PATH_CELLS || path == PhoneData.PATH_FORECAST || path == PhoneData.PATH_BACKGROUND) {
                 val m = DataMapItem.fromDataItem(e.dataItem).dataMap
                 val body = m.getString("json") ?: continue
-                val at = m.getLong("sent").takeIf { it > 0 }?.let(Instant::ofEpochMilli) ?: Instant.now()
+                val at = m.getLong("sent").takeIf { it > 0 }?.let(Instant::ofEpochMilli) ?: continue
                 val kept = PhoneData.accept(applicationContext, path, body, minOf(at, Instant.now()))
                 // A new background forecast: redraw the forecast tile.
                 if (kept && path == PhoneData.PATH_BACKGROUND) runCatching { ForecastTile.refresh(applicationContext) }
@@ -49,7 +49,7 @@ class RelayListener : WearableListenerService() {
             val json = map.getString("json") ?: continue
             // When the phone sent it, not when it arrived: a relay held while the watch was out
             // of reach is as old as it is, not new.
-            val sent = map.getLong("sent").takeIf { it > 0 }?.let(Instant::ofEpochMilli) ?: Instant.now()
+            val sent = map.getLong("sent").takeIf { it > 0 }?.let(Instant::ofEpochMilli) ?: continue
             val r = Relay.accept(applicationContext, json, minOf(sent, Instant.now())) ?: continue
             runCatching { RelayAlarm.check(applicationContext, r) }
             // Something serious: rebuild the tile's snapshot so its line names it; otherwise
@@ -61,6 +61,7 @@ class RelayListener : WearableListenerService() {
 
     /** "check" or "retry" from the phone's Software updates settings. */
     override fun onMessageReceived(event: MessageEvent) {
+        if (event.path == io.hookecho.HookEcho.PointLink.RESPONSE) return PointClient.receive(event)
         if (event.path != UpdateProtocol.PATH_COMMAND) return
         val cmd = String(event.data, Charsets.UTF_8)
         if (cmd == "check" || cmd == "retry") WatchUpdater.onCommand(applicationContext, cmd)
@@ -91,7 +92,7 @@ object RelayAlarm {
 
     /** The mark to buzz for now, or null: the most serious one near [home] that clears the rules. */
     fun due(r: Relayed, home: DoubleArray, lastRank: Int, lastAt: Instant?, now: Instant): RelayMark? {
-        if (!r.fresh(now)) return null
+        if (r.volumeTime == null || !r.fresh(now)) return null
         val m = r.marks.filter { rank(it) > 0 && MapMath.km(home[0], home[1], it.lat, it.lon) <= NEAR_KM }
             .maxByOrNull { rank(it) } ?: return null
         val quiet = lastAt == null || Duration.between(lastAt, now) >= QUIET
@@ -134,7 +135,7 @@ object RelayAlarm {
         )
         val n = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_radar)
-            .setContentTitle(relayLine(m, home[0], home[1]))
+            .setContentTitle("Experimental · " + relayLine(m, home[0], home[1]))
             .setContentText(m.detail)
             .setStyle(Notification.BigTextStyle().bigText("${m.detail}\n\nHookEcho heuristics from your phone, not an NWS warning."))
             .setColor(0xFFFF1744.toInt())

@@ -444,6 +444,9 @@ class WearLogicTest {
         val t = Instant.parse("2026-12-13T23:10:00Z")
         val r = Relay.parse(relayJson, t)!!
         val home = doubleArrayOf(35.45, -97.55) // ~7 km from the marks
+        assertNull(RelayAlarm.due(r.copy(phoneLive = false), home, 0, null, t))
+        assertNull(RelayAlarm.due(r.copy(volumeTime = t.plusSeconds(120)), home, 0, null, t))
+        assertNull(RelayAlarm.due(r.copy(volumeTime = null), home, 0, null, t))
         val first = RelayAlarm.due(r, home, 0, null, t)!!
         assertEquals(RelayKind.Tornado, first.kind) // likely (3) ties debris (3); either is right
         assertEquals(3, RelayAlarm.rank(first))
@@ -689,6 +692,10 @@ class WearLogicTest {
         assertEquals(Instant.parse("2026-12-14T12:00:00Z"), f.run)
         assertEquals("HRRR 12Z · 2 h ago · every 4 h", ForecastTile.header(f, t.plusSeconds(7200)))
         assertEquals("Temp", ForecastTile.shortName("t2m"))
+        assertEquals("36°F", f.temperature(t)?.text)
+        assertNull(f.temperature(t.plusSeconds(7200)))
+        assertNull(f.copy(done = false).temperature(t))
+        assertNull(f.copy(lines = f.lines.drop(1)).temperature(t))
         // Picking graphs: add to the end, remove, never more than four, never none.
         val four = listOf("t2m", "cape", "refc", "precip")
         assertEquals(four, ForecastTile.toggle(four, "gust"))
@@ -698,5 +705,110 @@ class WearLogicTest {
         assertEquals(ForecastTile.DEFAULT, WatchSettings().tileProducts)
         assertEquals("Every 4 h", everyLabel(4))
         assertEquals("Off", everyLabel(0))
+    }
+
+    @Test
+    fun crownSelectionRequiresRestAndThreeStrokes() {
+        val g = CrownGesture()
+        assertEquals(0f, g.feed(38f, 0).move, 0f)
+        assertEquals(0f, g.feed(-38f, 125).move, 0f)
+        assertTrue(g.feed(22f, 260).select)
+        assertEquals(30f, g.feed(30f, 300).move, 0f)
+        assertFalse(g.feed(-30f, 340).select)
+        assertFalse(g.feed(30f, 380).select)
+        g.feed(42f, 1200)
+        assertEquals(42f, g.expire().move, 0f)
+        assertFalse(g.feed(-44f, 1710).select)
+        assertFalse(g.feed(18f, 1800).select)
+        assertEquals(400f, g.feed(400f, 2800).move, 0f)
+        g.feed(50f, 3500)
+        g.feed(-50f, 3600)
+        assertFalse(g.feed(44f, 4100).select)
+    }
+
+    @Test
+    fun topHandlerOwnsTheCrownAndHistoryReturnsToActualParent() {
+        val routes = RouteHistory("map")
+        routes.open("dashboard")
+        routes.open("cells")
+        routes.open("trend")
+        assertEquals("cells", routes.back())
+        assertEquals("dashboard", routes.back())
+        assertEquals("map", routes.open("map"))
+        assertEquals("map", routes.back())
+        val hits = mutableListOf<String>()
+        val root: (Float) -> Unit = { hits.add("root") }
+        val child: (Float) -> Unit = { hits.add("child") }
+        CrownBus.push(root)
+        CrownBus.push(child)
+        try {
+            CrownBus.dispatch(100f)
+            CrownBus.remove(child)
+            CrownBus.dispatch(-20f)
+            assertEquals(listOf("child", "root"), hits)
+        } finally {
+            CrownBus.remove(child)
+            CrownBus.remove(root)
+        }
+    }
+
+    @Test
+    fun rpcRepliesAreBoundToOneSourceAttemptAndService() {
+        val a = PointAttempt("peer", "abc", "point")
+        val reply = io.hookecho.HookEcho.PointLink.envelope("abc", "point", 1).put("stage", "processing")
+        assertFalse(a.advance("other", reply))
+        assertTrue(a.advance("peer", reply))
+        assertFalse(a.advance("peer", reply.put("stage", "queued")))
+        assertTrue(a.advance("peer", reply.put("stage", "partial")))
+        assertFalse(a.advance("peer", reply.put("stage", "done")))
+        assertFalse(PointAttempt("peer", "next", "point").advance("peer", reply))
+    }
+
+    @Test
+    fun rejectBadPointsExpiredRunsAndMalformedForecasts() {
+        val now = Instant.parse("2026-12-14T00:00:00Z")
+        val ask = ForecastAsk(35.3, -97.3, 48, false, null)
+        val f = PhoneData.parseForecast(forecastJson, now)!!
+        val single = f.copy(id = ask.id, lat = ask.lat, lon = ask.lon, hours = ask.hours, done = true,
+            lines = listOf(f.lines.first().copy(run = now.minusSeconds(72000))))
+        assertTrue(ask.matches(single))
+        assertFalse(ask.matches(single.copy(lat = 36.0)))
+        assertFalse(ask.copy(group = ForecastGroup.Global).matches(single))
+        assertFalse(single.fresh(now))
+        assertNull(PhoneData.keep(mapOf(single.id to single), single))
+        assertNull(PhoneData.parseForecast(org.json.JSONObject(forecastJson).put("lon", 200).toString(), now))
+        assertNull(PhoneData.parseForecast(forecastJson.padEnd(100001), now))
+        assertNull(PhoneData.parseForecast("{}", now))
+        val malformed = org.json.JSONObject(forecastJson)
+        malformed.getJSONArray("lines").getJSONObject(0).put("v", org.json.JSONArray())
+        assertNull(PhoneData.parseForecast(malformed.toString(), now))
+    }
+
+    @Test
+    fun closestApproachIsClippedToUnexpiredTrack() {
+        val scan = Instant.parse("2026-12-14T00:00:00Z")
+        val cells = PhoneData.parseCells(cellsJson, scan.plusSeconds(3600))!!
+        assertFalse(cells.fresh(scan.plusSeconds(3600)))
+        val c = cells.cells.first().copy(lat = 35.0, lon = -97.1, track = listOf(Triple(20, 35.0, -96.9)))
+        val here = doubleArrayOf(35.0, -97.0)
+        val closest = c.approach(here, scan, scan.plusSeconds(120))!!
+        assertEquals(8, closest.minutes)
+        assertEquals(0.0, closest.km, 0.01)
+        assertEquals(0, c.approach(here, scan, scan.plusSeconds(720))!!.minutes)
+        assertNull(c.approach(here, scan, scan.plusSeconds(960)))
+        assertNull(c.copy(track = emptyList()).approach(here, scan, scan))
+    }
+
+    @Test
+    fun stationReportsKeepObservationTimeAndMissingWinds() {
+        val body = org.json.JSONObject("""{"v":1,"lat":35.47,"lon":-98,"stations":[
+            {"icao":"KRQO","lat":35.47,"lon":-98,"temp_c":34,"dew_c":19,"time":1797271522,"category":"VFR"}]}""")
+        val report = reports(body, 35.47, -98.0, SpeedUnit.Knots)!!.single()
+        assertEquals("KRQO", report.station)
+        assertEquals(1797271522L, report.time.epochSecond)
+        assertFalse(report.summary.contains("kt"))
+        assertTrue(report.summary.contains("VFR"))
+        assertNull(reports(body, 35.5, -98.0, SpeedUnit.Knots))
+        assertNull(reports(body.put("v", 2), 35.47, -98.0, SpeedUnit.Knots))
     }
 }

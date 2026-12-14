@@ -1,6 +1,9 @@
 package io.hookecho.HookEcho.wear
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.runtime.compositionLocalOf
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -56,7 +59,11 @@ object CrownBus {
     fun dispatch(px: Float): Boolean {
         // Just after a screen closed by the crown: the rest of that turn is swallowed, so one
         // spin closes one screen and does not run on into the screen beneath (or zoom the map).
-        if (System.currentTimeMillis() < quietUntil) return true
+        if (!px.isFinite() || px == 0f) return true
+        if (System.nanoTime() / 1_000_000 < quietUntil) {
+            quiet(180)
+            return true
+        }
         val h = synchronized(handlers) { handlers.lastOrNull() } ?: return false
         h(px)
         return true
@@ -64,7 +71,7 @@ object CrownBus {
 
     /** Swallow the crown for [ms]. */
     fun quiet(ms: Long = EXIT_QUIET_MS) {
-        quietUntil = System.currentTimeMillis() + ms
+        quietUntil = maxOf(quietUntil, System.nanoTime() / 1_000_000 + ms)
     }
 
     fun push(h: (Float) -> Unit) = synchronized(handlers) { handlers += h }
@@ -74,12 +81,55 @@ object CrownBus {
 
 /** Take the crown while this is composed: [onPx] gets each turn (latest lambda, so state is current). */
 @Composable
-fun CrownInput(onPx: (Float) -> Unit) {
+fun CrownInput(onSelect: (() -> Unit)? = null, onPx: (Float) -> Unit) {
     val latest by rememberUpdatedState(onPx)
+    val select by rememberUpdatedState(onSelect)
+    val scope = rememberCoroutineScope()
+    val view = LocalView.current
     DisposableEffect(Unit) {
-        val h: (Float) -> Unit = { latest(it) }
+        val gesture = CrownGesture()
+        var timer: Job? = null
+        val h: (Float) -> Unit = { px ->
+            timer?.cancel()
+            val previous = gesture.phase
+            val result = if (select == null) CrownGesture.Result(px) else gesture.feed(px, System.nanoTime() / 1_000_000)
+            if (gesture.phase == 2 && previous != 2) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            if (result.select) {
+                CrownBus.quiet()
+                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                select?.invoke()
+            } else if (result.move != 0f) {
+                latest(result.move)
+            } else if (gesture.phase != 0) {
+                timer = scope.launch {
+                    delay(CrownGesture.WINDOW)
+                    val delta = gesture.expire().move
+                    if (delta != 0f && view.hasWindowFocus()) latest(delta)
+                }
+            }
+        }
         CrownBus.push(h)
-        onDispose { CrownBus.remove(h) }
+        onDispose {
+            timer?.cancel()
+            CrownBus.remove(h)
+        }
+    }
+}
+
+internal class RowTarget {
+    var action: (() -> Unit)? = null
+}
+
+internal val LocalTarget = compositionLocalOf<RowTarget?> { null }
+
+@Composable
+internal fun CrownAction(action: () -> Unit) {
+    val target = LocalTarget.current ?: return
+    val latest by rememberUpdatedState(action)
+    DisposableEffect(target) {
+        val callback: () -> Unit = { latest() }
+        target.action = callback
+        onDispose { if (target.action === callback) target.action = null }
     }
 }
 
@@ -122,19 +172,22 @@ fun rememberExitBuzz(): () -> Unit {
  * Turning on up past the top closes the screen ([onExit], back by default).
  */
 @Composable
-fun CrownScroll(list: ScalingLazyListState, onExit: (() -> Unit)? = rememberBack()) {
+fun CrownScroll(list: ScalingLazyListState, onExit: (() -> Unit)? = rememberBack(), onSelect: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val tick = rememberTick()
     val buzz = rememberExitBuzz()
     val steps = remember { CrownSteps(LIST_TICK_PX) }
     val exit = remember { EdgeExit() }
-    CrownInput { px ->
+    val leaving = remember(list) { java.util.concurrent.atomic.AtomicBoolean() }
+    CrownInput(onSelect) { px ->
         if (steps.feed(px) != 0) tick()
         scope.launch {
+            if (leaving.get()) return@launch
             val used = list.scrollBy(px)
             // Up, and the list hardly moved: it is at the top.
             if (px < 0 && used > px * 0.5f) {
                 if (onExit != null && exit.push(px - used)) {
+                    leaving.set(true)
                     buzz()
                     CrownBus.quiet()
                     onExit()

@@ -73,6 +73,7 @@ data class WatchSettings(
     val lat: Double = Double.NaN,
     val lon: Double = Double.NaN,
     val zoom: Double = 7.0,
+    val dashboard: Boolean = false,
 ) {
     /** Whether a position (by hand or the watch's own) may stand for "me". */
     val useLocation: Boolean get() = locationMode != LocationMode.Off
@@ -105,6 +106,7 @@ data class WatchSettings(
             val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val d = WatchSettings()
             return WatchSettings(
+                dashboard = p.getBoolean("dashboard", false),
                 site = p.getString("site", d.site) ?: d.site,
                 // Before the product choice there was one switch: on meant velocity.
                 product = Product.saved(p.getString("product", null), p.getBoolean("velocity", false)),
@@ -145,6 +147,7 @@ data class WatchSettings(
         fun save(context: Context, s: WatchSettings) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString("site", s.site)
+                .putBoolean("dashboard", s.dashboard)
                 .putString("product", s.product.name)
                 .putInt("tilt", s.tilt)
                 .putBoolean("loop", s.loop)

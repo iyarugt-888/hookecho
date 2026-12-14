@@ -87,6 +87,48 @@ class ScreenshotTest {
     }
 
     @Test
+    fun cursor() {
+        val frame = res("/katx_n0b_20261209_172721.png")!!
+        val loop = Loop(katx, Product.Reflectivity, view, 456, 456, listOf(frame), listOf(Instant.parse("2026-12-09T17:27:21Z")))
+        round {
+            Box(Modifier.fillMaxSize()) {
+                MapFace(
+                    settings = WatchSettings(), site = katx, here = null, view = view, loop = loop, frame = 0,
+                    tile = { _, z, x, y -> res("/tiles/${z}_${x}_$y.jpg") }, tilesVersion = 0, reading = null, status = "",
+                    onSettings = {}, onToggleLoop = {}, now = Instant.parse("2026-12-09T17:38:21Z"), clockText = "5:38",
+                )
+                CrownOverlay(MapAction.PanY)
+            }
+        }
+    }
+
+    @Test
+    fun smallCursor() {
+        smallRound()
+        cursor()
+    }
+
+    @Test
+    fun observations() {
+        // KRQO fields from wxdata's METAR parser test, fixed preview time.
+        val at = Instant.parse("2026-12-14T18:00:00Z")
+        val report = StationReport("KRQO", at, 0.0, "34°C · Td 19°C · S 11 kt · VFR", "")
+        round {
+            WatchList(listOf(
+                { androidx.wear.compose.material.ListHeader { androidx.wear.compose.material.Text("NOAA · METAR") } },
+                { StationRow(report, at.plusSeconds(600)) {} },
+                { ValueChip("35.47, -98.00", "Refresh nearby") {} },
+            ), static = true)
+        }
+    }
+
+    @Test
+    fun smallObservations() {
+        smallRound()
+        observations()
+    }
+
+    @Test
     fun radarSettings() {
         round {
             WatchList(settingsRows(WatchSettings(), katx, {}, {}, LocationActions(), {}, here = doubleArrayOf(47.61, -122.33)), static = true)
@@ -245,5 +287,42 @@ class ScreenshotTest {
                 MapMenu(MapMenuState(Offset(150f, 200f), 47.75, -122.25, mapMenuOptions(false), index = 2), onPick = {}, onClose = {})
             }
         }
+    }
+
+    @Test
+    fun dashboard() {
+        round(500) {
+            Dashboard(katx, WatchAlerts(area = alerts), null, null, Instant.parse("2026-12-10T18:00:00Z"), {}, {}, {}, static = true)
+        }
+    }
+
+    @Test
+    fun smallDashboard() {
+        smallRound()
+        dashboard()
+    }
+
+    @Test
+    fun smallCommands() {
+        smallRound()
+        longPressMenu()
+    }
+
+    @Test
+    fun smallArchive() {
+        smallRound()
+        archivePicker()
+    }
+
+    @Test
+    fun smallChart() {
+        smallRound()
+        forecastChartFromThePhone()
+    }
+
+    private fun smallRound() {
+        paparazzi.unsafeUpdateConfig(deviceConfig = DeviceConfig.WEAR_OS_SMALL_ROUND.copy(
+            screenWidth = 384, screenHeight = 384, xdpi = 320, ydpi = 320, density = Density.XHIGH, screenRound = ScreenRound.ROUND,
+        ))
     }
 }

@@ -45,7 +45,7 @@ fun alertRows(alerts: WatchAlerts, now: Instant, onOpen: (Alert) -> Unit): List<
     return listOf(header) + all.map { a ->
         val atHome = alerts.here.any { it.id == a.id }
         val row: Row = {
-            Chip(
+            CrownChip(
                 onClick = { onOpen(a) },
                 label = { Text(a.event, color = Color(NwsAlerts.color(a.event))) },
                 secondaryLabel = {
@@ -99,7 +99,7 @@ fun AlertScreen(alert: Alert, onShow: (() -> Unit)?, onDismiss: () -> Unit) {
             rows.add(
                 2,
                 {
-                    Chip(
+                    CrownChip(
                         onClick = onShow,
                         label = { Text("Show on map") },
                         colors = ChipDefaults.primaryChipColors(),
