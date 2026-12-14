@@ -469,4 +469,122 @@ class WearLogicTest {
         assertEquals("", wantedSite("", "KFWS"))
         assertFalse(WatchSettings(site = PHONE_SITE).site.isEmpty())
     }
+
+    /** As `cells_payload` in crates/hookecho/src/app/watch_link.rs writes it. */
+    private val cellsJson = """
+        {"v":1,"site":"KTLX","time_utc":"2026-12-14T00:00:00+00:00","cells":[
+         {"id":"B2","lat":35.1,"lon":-97.2,"severity":70,"hail_in":1.75,"mvt_deg":45.0,"mvt_kt":30.0,"max_dbz":62.0,
+          "max_dbz_hgt_kft":18.5,"top_kft":45.0,"base_kft":null,"base_below":true,"vil":55.0,"range_nm":20.0,"az_deg":200.0,
+          "fcst_err_nm":1.2,"mean_err_nm":null,"poh":100,"posh":80,"tvs":"TVS","meso":null,
+          "track":[[15,35.15,-97.15],[30,35.2,-97.1]],
+          "trend":{"t":[1765670100,1765670400],"dbz":[58.0,62.0],"top":[null,45.0],"vil":[40.0,55.0],"severity":[50.0,70.0],"dbz_hgt":[null,null]}},
+         {"id":"A1","lat":35.4,"lon":-97.6,"severity":null,"hail_in":null,"mvt_deg":null,"mvt_kt":null,"max_dbz":45.0,
+          "max_dbz_hgt_kft":null,"top_kft":null,"base_kft":null,"base_below":false,"vil":null,"range_nm":null,"az_deg":null,
+          "fcst_err_nm":null,"mean_err_nm":null,"poh":null,"posh":null,"tvs":null,"meso":null,"track":[],
+          "trend":{"t":[],"dbz":[],"top":[],"vil":[],"severity":[],"dbz_hgt":[]}}]}
+    """.trimIndent()
+
+    @Test
+    fun thePhonesCellsParseWithEveryAttributeAndTrend() {
+        val t = Instant.parse("2026-12-14T00:01:00Z")
+        val c = PhoneData.parseCells(cellsJson, t)!!
+        assertEquals("KTLX", c.site)
+        assertEquals(Instant.parse("2026-12-14T00:00:00Z"), c.time)
+        assertEquals(2, c.cells.size)
+        val b = c.cells[0]
+        assertEquals("B2", b.id)
+        assertEquals(70, b.severity)
+        assertEquals(100, b.poh)
+        assertEquals("TVS", b.tvs)
+        assertNull(b.meso)
+        assertNull(b.a("base_kft"))
+        assertEquals(2, b.track.size)
+        assertEquals(listOf(58.0, 62.0), b.trends[TrendKind.Reflectivity])
+        assertEquals(listOf(null, 45.0), b.trends[TrendKind.Top])
+        // Top has one value only: not a chart. Peak height has none.
+        assertEquals(listOf(TrendKind.Reflectivity, TrendKind.Vil, TrendKind.Severity), b.chartable)
+        assertEquals("62 dBZ · VIL 55 · top 45 kft · hail 1.75 in · TVS", cellSummary(b))
+        val attrs = cellAttributes(b, SpeedUnit.Knots).toMap()
+        assertEquals("70 / 100", attrs["Severity"])
+        assertEquals("NE 30 kt", attrs["Movement"])
+        assertEquals("—", attrs["Cell base"])
+        assertEquals("—", attrs["Mesocyclone"])
+        assertEquals(16, cellAttributes(b, SpeedUnit.Knots).size)
+        assertTrue(c.cells[1].chartable.isEmpty())
+        assertTrue(c.fresh(t.plusSeconds(600)))
+        assertNull(PhoneData.parseCells("""{"v":9}""", t))
+    }
+
+    /** As `forecast_payload` in watch_link.rs writes it. */
+    private val forecastJson = """
+        {"v":1,"id":"w1","lat":35.3,"lon":-97.3,"hours":48,"now":1765670400,"done":false,"lines":[
+         {"product":"t2m","label":"Temperature (2 m)","unit":"°F","decimals":0,"model":"hrrr","model_label":"HRRR",
+          "color":"#ffa03c","run":"2026-12-13T18:00:00+00:00","status":"done","why":null,"expected":3,
+          "t":[1765666800,1765670400,1765674000],"v":[50.1,null,47.0]},
+         {"product":"t2m","label":"Temperature (2 m)","unit":"°F","decimals":0,"model":"nam-nest","model_label":"NAM Nest",
+          "color":"#50a5f5","run":null,"status":"loading","why":null,"expected":0,"t":[],"v":[]},
+         {"product":"cape","label":"Surface CAPE","unit":"J/kg","decimals":0,"model":"hrrr","model_label":"HRRR",
+          "color":"#ffa03c","run":null,"status":"not_offered","why":"outside its grid","expected":0,"t":[],"v":[]}]}
+    """.trimIndent()
+
+    @Test
+    fun aForecastFromThePhoneParsesIntoLinesByProduct() {
+        val t = Instant.parse("2026-12-14T00:00:00Z")
+        val f = PhoneData.parseForecast(forecastJson, t)!!
+        assertEquals("w1", f.id)
+        assertFalse(f.done)
+        assertEquals(listOf("t2m", "cape"), f.products.map { it.first })
+        val hrrr = f.lines[0]
+        assertEquals(0xFFFFA03CL, hrrr.color)
+        assertEquals(listOf(50.1, null, 47.0), hrrr.values)
+        assertEquals("HRRR · 18Z run", forecastLineText(hrrr))
+        assertEquals("NAM Nest · reading…", forecastLineText(f.lines[1]))
+        assertEquals("HRRR · not offered: outside its grid", forecastLineText(f.lines[2]))
+        // The chip: the value nearest now (a gap there reads from the nearest step with one).
+        assertEquals("now 47°F · 47–50°F · loading", forecastChipText(f.products[0].second, 1765674000))
+        // Answers are kept by ask, newest few, and an older copy never replaces a newer one.
+        val kept = PhoneData.keep(emptyMap(), f)!!
+        assertNull(PhoneData.keep(kept, f.copy(received = t.minusSeconds(5))))
+        assertEquals(2, PhoneData.keep(kept, f.copy(id = "w2"))!!.size)
+    }
+
+    @Test
+    fun chartArithmetic() {
+        val a = ChartSeries("HRRR", 0xFFFFFFFF, longArrayOf(100, 200, 300), listOf(10.0, null, 20.0))
+        val b = ChartSeries("GFS", 0xFFFFFFFF, longArrayOf(200, 400), listOf(15.0, 30.0))
+        assertEquals(listOf(100L, 200L, 300L, 400L), ChartMath.times(listOf(a, b)).toList())
+        val (lo, hi) = ChartMath.range(listOf(a, b))!!
+        assertTrue(lo < 10.0 && hi > 30.0)
+        assertNull(ChartMath.range(listOf(ChartSeries("x", 0, longArrayOf(1), listOf(null)))))
+        val flat = ChartMath.range(listOf(ChartSeries("x", 0, longArrayOf(1), listOf(5.0))))!!
+        assertTrue(flat.first < 5.0 && flat.second > 5.0)
+        assertNull(ChartMath.valueAt(a, 200))
+        assertEquals(15.0, ChartMath.valueAt(b, 200)!!, 0.0)
+        assertEquals(2, ChartMath.nearest(longArrayOf(100, 200, 300, 400), 290))
+        assertEquals("72°F", ChartMath.format(72.4, "°F", 0))
+        assertEquals("1012 hPa", ChartMath.format(1012.0, "hPa", 0))
+        assertEquals("45", ChartMath.format(45.0, "", 0))
+        assertEquals("now", ChartMath.relative(1000, 1100))
+        assertEquals("+3 h", ChartMath.relative(10_800, 0))
+        assertEquals("−25 min", ChartMath.relative(0, 1500))
+        assertEquals("10–20°F", ChartMath.spread(a, "°F", 0))
+    }
+
+    @Test
+    fun theSameForecastAskHasTheSameIdAndRequest() {
+        val a = ForecastAsk(35.30001, -97.3, 48, phoneModels = false, product = null)
+        assertEquals(a.id, ForecastAsk(35.3, -97.29999, 48, false, "cape").id)
+        assertEquals(PhoneData.OVERVIEW, a.products)
+        assertEquals(listOf("hrrr"), a.models)
+        val c = a.copy(phoneModels = true, product = "cape")
+        assertTrue(c.id != a.id)
+        assertEquals(listOf("cape"), c.products)
+        val r = org.json.JSONObject(c.request())
+        assertEquals(c.id, r.getString("id"))
+        assertEquals("phone", r.getJSONArray("models").getString(0))
+        assertEquals(48, r.getInt("hours"))
+        assertEquals(35.3, r.getDouble("lat"), 1e-9)
+        assertEquals("48 h", hoursLabel(48))
+        assertEquals("5 days", hoursLabel(120))
+    }
 }

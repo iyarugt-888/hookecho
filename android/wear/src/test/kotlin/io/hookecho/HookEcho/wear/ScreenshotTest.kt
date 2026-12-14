@@ -140,4 +140,58 @@ class ScreenshotTest {
             WatchList(siteRows(sites, doubleArrayOf(47.61, -122.33), "KATX") {}, static = true)
         }
     }
+
+    /** A 48 h temperature run in three models, read by the phone (values are illustrative). */
+    private fun forecastLines(): List<ChartSeries> {
+        val t0 = Instant.parse("2026-12-14T00:00:00Z").epochSecond
+        val hours = (0..48 step 1).toList()
+        fun line(label: String, color: Long, shift: Double, every: Int) = ChartSeries(
+            label, color,
+            hours.filter { it % every == 0 }.map { t0 + it * 3600L }.toLongArray(),
+            hours.filter { it % every == 0 }.map { h -> 58 + shift + 14 * Math.sin((h - 9) / 24.0 * 2 * Math.PI) - h * 0.15 },
+        )
+        return listOf(
+            line("HRRR", 0xFFFFA03C, 0.0, 1),
+            line("NAM Nest", 0xFF50A5F5, -2.0, 1),
+            line("GFS", 0xFF8CE68C, 1.5, 3),
+        )
+    }
+
+    @Test
+    fun forecastChartFromThePhone() {
+        val t0 = Instant.parse("2026-12-14T00:00:00Z").epochSecond
+        round(500) {
+            ChartScreen(
+                title = "Temperature (2 m)",
+                subtitle = "3 models · 3 read",
+                series = forecastLines(),
+                unit = "°F",
+                decimals = 0,
+                startAt = t0 + 15 * 3600,
+                now = t0 + 2 * 3600,
+                onDismiss = {},
+                action = "HRRR only" to {},
+            )
+        }
+    }
+
+    @Test
+    fun phoneCellConsole() {
+        val t0 = Instant.parse("2026-12-14T00:00:00Z").epochSecond
+        val times = LongArray(12) { t0 + it * 300L }
+        val cell = PhoneCell(
+            id = "B2", lat = 47.9, lon = -122.1, severity = 72,
+            attrs = mapOf("max_dbz" to 63.0, "vil" to 58.0, "top_kft" to 44.5, "hail_in" to 1.75, "mvt_deg" to 45.0, "mvt_kt" to 32.0),
+            baseBelow = false, poh = 100, posh = 80, tvs = "TVS", meso = null, track = emptyList(),
+            trendTimes = times,
+            trends = mapOf(
+                TrendKind.Reflectivity to times.indices.map { 50.0 + it * 1.2 },
+                TrendKind.Vil to times.indices.map { 30.0 + it * 2.5 },
+                TrendKind.Severity to times.indices.map { 20.0 + it * it * 0.4 },
+            ),
+        )
+        round {
+            WatchList(phoneCellRows(cell, katx, doubleArrayOf(47.6, -122.3), SpeedUnit.Knots, onTrend = {}, onShow = { _, _ -> }).take(5), static = true)
+        }
+    }
 }

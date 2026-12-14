@@ -3,6 +3,8 @@
 //! displayed volume changes, which is what an event stream reports), and answer the questions the
 //! server forwards — a sample at a point, a screenshot.
 
+mod watch_link;
+
 use super::{HookEchoApp, ShotDest, ToastKind};
 use crate::local_api::{Handle, Request, Snapshot};
 use serde_json::json;
@@ -75,6 +77,7 @@ impl HookEchoApp {
     /// forwarded. Once a frame; a no-op with the API off.
     pub(crate) fn tick_local_api(&mut self, ctx: &egui::Context) {
         self.tick_watch_relay();
+        self.tick_watch_link(ctx);
         if cfg!(target_os = "android") && self.settings.watch_relay {
             // egui repaints only on input or animation: an idle phone would otherwise stop
             // checking, and the watch would hear of a new detection only at the next touch.
@@ -186,7 +189,7 @@ impl HookEchoApp {
         ) {
             return;
         }
-        crate::platform::send_to_watch(&payload);
+        crate::platform::send_to_watch("/hookecho/detections", &payload);
         st.sent = Some((payload, now));
     }
 

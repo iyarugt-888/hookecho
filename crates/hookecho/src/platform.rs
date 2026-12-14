@@ -166,9 +166,9 @@ pub fn set_background_alerts(_enabled: bool) {
 
 /// Hand the watch relay's JSON to `WatchRelay.send` (Android: the Wearable Data Layer, to a
 /// paired watch running HookEcho). A no-op everywhere else.
-pub fn send_to_watch(_json: &str) {
+pub fn send_to_watch(_path: &str, _json: &str) {
     #[cfg(target_os = "android")]
-    android_alerts::send_to_watch(_json);
+    android_alerts::send_to_watch(_path, _json);
 }
 
 /// Tell the Android alert stack to poll on the relaxed schedule (or back on the normal one).
@@ -887,14 +887,19 @@ mod android_alerts {
     }
 
     /// `WatchRelay.send(Context, String)`: put the relay payload on the Wearable Data Layer.
-    pub(super) fn send_to_watch(json: &str) {
+    pub(super) fn send_to_watch(path: &str, json: &str) {
         let res = with_class("io.hookecho.HookEcho.WatchRelay", |env, class, activity| {
+            let path = env.new_string(path)?;
             let body = env.new_string(json)?;
             let res = env.call_static_method(
                 class,
-                "send",
-                "(Landroid/content/Context;Ljava/lang/String;)V",
-                &[JValue::Object(activity), JValue::Object(&body)],
+                "sendAt",
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V",
+                &[
+                    JValue::Object(activity),
+                    JValue::Object(&path),
+                    JValue::Object(&body),
+                ],
             );
             if res.is_err() {
                 let _ = env.exception_clear();

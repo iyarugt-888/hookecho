@@ -147,7 +147,7 @@ class MapActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { Map, Settings, Sites, Alerts, Alert, Storms, Products }
+private enum class Screen { Map, Settings, Sites, Alerts, Alert, Storms, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart }
 
 @Composable
 private fun WatchApp(
@@ -185,8 +185,10 @@ private fun WatchApp(
     var clock by remember { mutableStateOf(Instant.now()) }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { Relay.load(context) }
+        withContext(Dispatchers.IO) { PhoneData.load(context) }
         // Catch up at once from the Data Layer, in case the listener missed the latest.
         Relay.pull(context)
+        PhoneData.pull(context)
         while (true) {
             delay(60_000)
             clock = Instant.now()
@@ -233,6 +235,35 @@ private fun WatchApp(
         )
     }
 
+    // The phone's graphs: its storm cells and the forecasts it read for the watch.
+    val phoneCells by PhoneData.cells.collectAsState()
+    val forecasts by PhoneData.forecasts.collectAsState()
+    var cellId by remember { mutableStateOf<String?>(null) }
+    var trend by remember { mutableStateOf(TrendKind.Reflectivity) }
+    var forecastHours by remember { mutableIntStateOf(48) }
+    /** The forecast is for me (or the map's centre when I am not known), or for the map's centre. */
+    var forecastAtMap by remember { mutableStateOf(false) }
+    var chartProduct by remember { mutableStateOf("t2m") }
+    var compare by remember { mutableStateOf(false) }
+    /** Phones the last ask reached; null before any. */
+    var forecastSent by remember { mutableStateOf<Int?>(null) }
+    var askAgain by remember { mutableIntStateOf(0) }
+    val forecastPoint = if (!forecastAtMap && here != null) here else doubleArrayOf(view.lat, view.lon)
+    val overview = ForecastAsk(forecastPoint[0], forecastPoint[1], forecastHours, phoneModels = false, product = null)
+    val wanted = when (screen) {
+        Screen.Forecast -> overview
+        Screen.ForecastChart -> if (compare) overview.copy(phoneModels = true, product = chartProduct) else overview
+        else -> null
+    }
+    // Ask the phone for what is on screen, unless a finished answer to the same ask is fresh.
+    LaunchedEffect(wanted?.id, askAgain) {
+        val ask = wanted ?: return@LaunchedEffect
+        val have = PhoneData.forecasts.value[ask.id]
+        val fresh = have != null && have.done && java.time.Duration.between(have.received, Instant.now()) < Relay.STALE
+        if (fresh && askAgain == 0) return@LaunchedEffect
+        PhoneData.requestForecast(context, ask.request()) { forecastSent = it }
+    }
+
     // Follow the phone's map: recentre when the phone's centre moves (the watch keeps its zoom).
     val phoneCentre = relayed?.takeIf { settings.followPhone && it.fresh(clock) }?.phoneCentre
     LaunchedEffect(phoneCentre?.toList()) {
@@ -242,6 +273,9 @@ private fun WatchApp(
         screen = when (screen) {
             Screen.Sites, Screen.Products -> Screen.Settings
             Screen.Alert -> Screen.Alerts
+            Screen.PhoneCell -> Screen.PhoneCells
+            Screen.CellTrend -> Screen.PhoneCell
+            Screen.ForecastChart -> Screen.Forecast
             else -> Screen.Map
         }
     }
@@ -315,6 +349,9 @@ private fun WatchApp(
                         toast(context, if (n == 0) "No phone connected" else "Sent to your phone")
                     }
                 },
+                forecast = { screen = Screen.Forecast },
+                cells = { screen = Screen.PhoneCells },
+                cellsText = phoneCells?.let { "${it.cells.size} cells · ${it.site} · graphs" },
             ),
             onCentre = { here?.let { showOnMap(it[0], it[1]) } ?: showOnMap(site.lat, site.lon) },
             onCentreSite = { showOnMap(site.lat, site.lon) },
@@ -370,7 +407,85 @@ private fun WatchApp(
             unit = settings.speedUnit,
             onShow = showOnMap,
             onDismiss = { screen = Screen.Map },
+            phoneCells = phoneCells?.takeIf { it.fresh(clock) && it.cells.isNotEmpty() }?.cells?.size,
+            onPhoneCells = { screen = Screen.PhoneCells },
         )
+        Screen.PhoneCells -> PhoneCellsScreen(
+            cells = phoneCells,
+            site = site,
+            here = here,
+            onOpen = {
+                cellId = it.id
+                screen = Screen.PhoneCell
+            },
+            onDismiss = { screen = Screen.Map },
+        )
+        Screen.PhoneCell, Screen.CellTrend -> {
+            // The cell as the phone last sent it: a newer table updates the console in place.
+            val cell = phoneCells?.cells?.firstOrNull { it.id == cellId }
+            if (cell == null) {
+                LaunchedEffect(Unit) { screen = Screen.PhoneCells }
+            } else if (screen == Screen.PhoneCell) {
+                PhoneCellScreen(
+                    cell = cell,
+                    site = site,
+                    here = here,
+                    unit = settings.speedUnit,
+                    onTrend = {
+                        trend = it
+                        screen = Screen.CellTrend
+                    },
+                    onShow = showOnMap,
+                    onDismiss = { screen = Screen.PhoneCells },
+                )
+            } else {
+                ChartScreen(
+                    title = "Cell ${cell.id} · ${trend.label}",
+                    subtitle = phoneCells?.let { "${it.site} · crown to read each scan" },
+                    series = listOf(trendSeries(cell, trend)),
+                    unit = trend.unit,
+                    decimals = if (trend == TrendKind.Top || trend == TrendKind.DbzHeight) 1 else 0,
+                    startAt = null,
+                    now = null,
+                    onDismiss = { screen = Screen.PhoneCell },
+                )
+            }
+        }
+        Screen.Forecast -> ForecastScreen(
+            ask = overview,
+            forecast = forecasts[overview.id],
+            whereLabel = if (!forecastAtMap && here != null) "My location" else "Map centre",
+            sent = forecastSent,
+            onProduct = {
+                chartProduct = it
+                compare = false
+                screen = Screen.ForecastChart
+            },
+            onHours = { forecastHours = FORECAST_HOURS[(FORECAST_HOURS.indexOf(forecastHours) + 1) % FORECAST_HOURS.size] },
+            onWhere = { forecastAtMap = !forecastAtMap },
+            onAgain = { askAgain++ },
+            onDismiss = { screen = Screen.Map },
+        )
+        Screen.ForecastChart -> {
+            val ask = wanted ?: overview
+            val lines = forecasts[ask.id]?.lines?.filter { it.product == chartProduct }.orEmpty()
+            val first = lines.firstOrNull()
+            ChartScreen(
+                title = first?.label ?: chartProduct,
+                subtitle = when {
+                    first == null -> if (compare) "Asking the phone's models…" else "Waiting for the phone…"
+                    lines.size == 1 -> forecastLineText(first)
+                    else -> lines.count { !it.loading }.let { "${lines.size} models · $it read" }
+                },
+                series = lines.filter { it.values.isNotEmpty() }.map(::forecastSeries),
+                unit = first?.unit ?: "",
+                decimals = first?.decimals ?: 0,
+                startAt = Instant.now().epochSecond,
+                now = Instant.now().epochSecond,
+                onDismiss = { screen = Screen.Forecast },
+                action = (if (compare) "HRRR only" else "Phone's models") to { compare = !compare },
+            )
+        }
     }
 }
 

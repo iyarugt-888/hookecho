@@ -25,7 +25,7 @@ const REF_LEAD: u16 = 12;
 /// How long a finished line is reused for the same point, product and span.
 const CACHE_SECS: u64 = 900;
 /// How far before now the graph starts.
-const BACK_H: i64 = 3;
+pub(super) const BACK_H: i64 = 3;
 /// At most this many models are read at once.
 pub(crate) const MAX_MODELS: usize = 6;
 const MS_TO_KT: f32 = 1.943_844;
@@ -490,10 +490,10 @@ impl Span {
 }
 
 /// A value (or a gap) per valid time.
-type Series = Vec<(DateTime<Utc>, Option<f32>)>;
+pub(super) type Series = Vec<(DateTime<Utc>, Option<f32>)>;
 
 /// A fetch's progress, as it sends it.
-enum LineMsg {
+pub(super) enum LineMsg {
     Run(DateTime<Utc>, usize),
     Points(Series),
     /// The model has no such product (or does not cover the point).
@@ -541,8 +541,22 @@ impl Line {
         }
     }
 
+    /// A line whose fetch is under way, fed by `rx` (the watch link's; not on the web).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn loading(rx: std::sync::mpsc::Receiver<LineMsg>) -> Self {
+        Line {
+            rx: Some(rx),
+            ..Line::settled(LineStatus::Loading)
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn settled_with(status: LineStatus) -> Self {
+        Line::settled(status)
+    }
+
     /// Take what the fetch sent since last frame.
-    fn drain(&mut self) {
+    pub(super) fn drain(&mut self) {
         let Some(rx) = &self.rx else { return };
         loop {
             match rx.try_recv() {
@@ -636,7 +650,7 @@ impl PointModels {
 
 /// Read one model's run at the point: its inventory, the product in it, then each lead.
 #[allow(clippy::too_many_arguments)]
-async fn fetch_line(
+pub(super) async fn fetch_line(
     http: reqwest::Client,
     model: PointModel,
     product: Product,
@@ -1241,7 +1255,7 @@ impl PointModels {
 }
 
 /// Decimals a value in `unit` is shown with.
-fn decimals(unit: &str) -> usize {
+pub(super) fn decimals(unit: &str) -> usize {
     match unit {
         "g/kg" | "in" | "mm/h" | "km" | "mm" => 1,
         _ => 0,

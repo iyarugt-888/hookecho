@@ -24,7 +24,16 @@ import java.time.Instant
 class RelayListener : WearableListenerService() {
     override fun onDataChanged(events: DataEventBuffer) {
         for (e in events) {
-            if (e.type != DataEvent.TYPE_CHANGED || e.dataItem.uri.path != PATH) continue
+            if (e.type != DataEvent.TYPE_CHANGED) continue
+            val path = e.dataItem.uri.path
+            if (path == PhoneData.PATH_CELLS || path == PhoneData.PATH_FORECAST) {
+                val m = DataMapItem.fromDataItem(e.dataItem).dataMap
+                val body = m.getString("json") ?: continue
+                val at = m.getLong("sent").takeIf { it > 0 }?.let(Instant::ofEpochMilli) ?: Instant.now()
+                PhoneData.accept(applicationContext, path, body, minOf(at, Instant.now()))
+                continue
+            }
+            if (path != PATH) continue
             val map = DataMapItem.fromDataItem(e.dataItem).dataMap
             val json = map.getString("json") ?: continue
             // When the phone sent it, not when it arrived: a relay held while the watch was out

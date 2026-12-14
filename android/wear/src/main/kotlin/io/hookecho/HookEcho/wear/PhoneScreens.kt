@@ -1,0 +1,260 @@
+package io.hookecho.HookEcho.wear
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.wear.compose.material.Chip
+import androidx.wear.compose.material.ChipDefaults
+import androidx.wear.compose.material.ListHeader
+import androidx.wear.compose.material.SwipeToDismissBox
+import androidx.wear.compose.material.Text
+import java.time.Duration
+import java.time.Instant
+
+/** A cell's trend line, ready to chart. */
+fun trendSeries(c: PhoneCell, k: TrendKind): ChartSeries =
+    ChartSeries(k.label, k.color, c.trendTimes, c.trends[k].orEmpty())
+
+/** A forecast line, ready to chart. */
+fun forecastSeries(l: ForecastLine): ChartSeries = ChartSeries(l.modelLabel, l.color, l.times, l.values)
+
+/** "HRRR 18Z run · 31/51 leads": a forecast line's state in words. */
+fun forecastLineText(l: ForecastLine): String {
+    val run = l.run?.let { java.time.format.DateTimeFormatter.ofPattern("HH'Z' 'run'").withZone(java.time.ZoneOffset.UTC).format(it) }
+    val state = when (l.status) {
+        "loading" -> if (l.expected > 0) "${l.values.size}/${l.expected} leads" else "reading…"
+        "not_offered" -> "not offered${l.why?.let { ": $it" } ?: ""}"
+        "failed" -> "failed"
+        else -> null
+    }
+    return listOfNotNull(l.modelLabel, run, state).joinToString(" · ")
+}
+
+/** "now 72°F · 65–88°F" for a product's chip, from its first line with values. */
+fun forecastChipText(lines: List<ForecastLine>, now: Long): String {
+    val l = lines.firstOrNull { it.values.any { v -> v != null } } ?: return lines.firstOrNull()?.let(::forecastLineText) ?: ""
+    val s = forecastSeries(l)
+    val at = ChartMath.times(listOf(s)).let { ts -> ts.getOrNull(ChartMath.nearest(ts, now)) }
+    val current = at?.let { ChartMath.valueAt(s, it) }?.let { "now " + ChartMath.format(it, l.unit, l.decimals) }
+    val more = if (lines.any { it.loading }) "loading" else null
+    return listOfNotNull(current, ChartMath.spread(s, l.unit, l.decimals), more).joinToString(" · ")
+}
+
+/** A list row with a small graph under its two lines; tap for the full chart. */
+@Composable
+fun GraphRow(title: String, detail: String, series: List<ChartSeries>, titleColor: Color = Color.White, onClick: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF202124))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Text(title, fontSize = 13.sp, color = titleColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(detail, fontSize = 10.sp, color = Color(0xFFB0B0B0), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        LineChart(series, "", 0, cursor = null, now = null, labels = false, modifier = Modifier.fillMaxWidth().height(24.dp).padding(top = 3.dp))
+    }
+}
+
+/** Severity colour, as the phone's table shades it: grey, yellow, orange, red. */
+fun severityColor(s: Int?): Color = when {
+    s == null -> Color(0xFFE0E0E0)
+    s >= 70 -> Color(0xFFFF4D4D)
+    s >= 45 -> Color(0xFFFF8C3C)
+    s >= 25 -> Color(0xFFFFE066)
+    else -> Color(0xFFE0E0E0)
+}
+
+private fun ageText(received: Instant, now: Instant): String {
+    val m = Duration.between(received, now).toMinutes().coerceAtLeast(0)
+    return if (m == 0L) "now" else "$m min ago"
+}
+
+/** The phone's storm cells, most severe first; tap one for its console. */
+@Composable
+fun PhoneCellsScreen(
+    cells: PhoneCells?,
+    site: Site,
+    here: DoubleArray?,
+    onOpen: (PhoneCell) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    SwipeToDismissBox(onDismissed = onDismiss) { background ->
+        if (background) return@SwipeToDismissBox
+        val now = Instant.now()
+        val header: Row = { ListHeader { Text("Phone's storm cells") } }
+        val rows: List<Row> = when {
+            cells == null -> listOf(header, note("Nothing from the phone yet. Open HookEcho on your phone with Send detections to my watch on."))
+            cells.cells.isEmpty() -> listOf(header, note("${cells.site}: no storm cells tracked · ${ageText(cells.received, now)}"))
+            else -> listOf(header, note("${cells.site} · ${cells.cells.size} cells · ${ageText(cells.received, now)}")) +
+                cells.cells.map { c ->
+                    val row: Row = {
+                        val sev = c.severity?.let { " · $it" } ?: ""
+                        GraphRow(
+                            title = "Cell ${c.id}$sev",
+                            detail = listOf(cellSummary(c), whereText(doubleArrayOf(c.lat, c.lon), here, site)).filter { it.isNotEmpty() }.joinToString(" · "),
+                            series = (c.chartable.firstOrNull()?.let { listOf(trendSeries(c, it)) }).orEmpty(),
+                            titleColor = severityColor(c.severity),
+                        ) { onOpen(c) }
+                    }
+                    row
+                }
+        }
+        WatchList(rows)
+    }
+}
+
+/** One cell's console: each trend as a graph (tap for the crown-read chart), then every attribute. */
+@Composable
+fun PhoneCellScreen(
+    cell: PhoneCell,
+    site: Site,
+    here: DoubleArray?,
+    unit: SpeedUnit,
+    onTrend: (TrendKind) -> Unit,
+    onShow: (Double, Double) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    SwipeToDismissBox(onDismissed = onDismiss) { background ->
+        if (background) return@SwipeToDismissBox
+        WatchList(phoneCellRows(cell, site, here, unit, onTrend, onShow))
+    }
+}
+
+/** The cell console's rows: where, each trend graph, Show on map, every attribute. */
+fun phoneCellRows(
+    cell: PhoneCell,
+    site: Site,
+    here: DoubleArray?,
+    unit: SpeedUnit,
+    onTrend: (TrendKind) -> Unit,
+    onShow: (Double, Double) -> Unit,
+): List<Row> {
+        val header: Row = { ListHeader { Text("Cell ${cell.id}", color = severityColor(cell.severity)) } }
+        val where: Row = { note(whereText(doubleArrayOf(cell.lat, cell.lon), here, site))() }
+        val trends: List<Row> = cell.chartable.map { k ->
+            val row: Row = {
+                val s = trendSeries(cell, k)
+                val last = s.values.lastOrNull { it != null }
+                GraphRow(
+                    title = "${k.label} trend",
+                    detail = listOfNotNull(last?.let { ChartMath.format(it, k.unit, 0) }, ChartMath.spread(s, k.unit, 0)).joinToString(" · "),
+                    series = listOf(s),
+                ) { onTrend(k) }
+            }
+            row
+        }
+        val noTrend: List<Row> = if (trends.isEmpty()) listOf(note("Trends start once the phone has two scans of this cell.")) else emptyList()
+        val show: Row = {
+            Chip(
+                onClick = { onShow(cell.lat, cell.lon) },
+                label = { Text("Show on map") },
+                colors = ChipDefaults.primaryChipColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        val attrs: List<Row> = cellAttributes(cell, unit).map { (label, value) ->
+            val row: Row = {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 1.dp)) {
+                    Text(label, fontSize = 10.sp, color = Color(0xFF9E9E9E))
+                    Text(value, fontSize = 14.sp)
+                }
+            }
+            row
+        }
+        return listOf(header, where) + trends + noTrend + listOf(show) + attrs
+}
+
+/** Where the forecast is for, and what it reads: the screen's own choices. */
+data class ForecastAsk(val lat: Double, val lon: Double, val hours: Int, val phoneModels: Boolean, val product: String?) {
+    /** The models asked for: the HRRR, or the phone's forecast-window models. */
+    val models: List<String> get() = if (phoneModels) listOf("phone") else listOf("hrrr")
+
+    /** One product in the phone's models, or the overview in the HRRR. */
+    val products: List<String> get() = if (phoneModels && product != null) listOf(product) else PhoneData.OVERVIEW
+
+    /** The same ask gets the same id, so the phone's answer is matched to it (and a stored one reused). */
+    val id: String get() = "w" + Integer.toHexString(listOf("%.3f".format(java.util.Locale.ROOT, lat), "%.3f".format(java.util.Locale.ROOT, lon), hours, models, products).hashCode())
+
+    fun request(): String = forecastRequest(id, lat, lon, products, models, hours)
+}
+
+/** The span chip's choices, hours. */
+val FORECAST_HOURS = listOf(24, 48, 120)
+
+fun hoursLabel(h: Int) = if (h % 24 == 0 && h > 48) "${h / 24} days" else "$h h"
+
+/**
+ * The model forecast at a point, read by the phone: the HRRR overview (one graph a product), or
+ * one product in every model the phone's forecast window has ticked.
+ */
+@Composable
+fun ForecastScreen(
+    ask: ForecastAsk,
+    forecast: PhoneForecast?,
+    whereLabel: String,
+    sent: Int?,
+    onProduct: (String) -> Unit,
+    onHours: () -> Unit,
+    onWhere: () -> Unit,
+    onAgain: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    SwipeToDismissBox(onDismissed = onDismiss) { background ->
+        if (background) return@SwipeToDismissBox
+        val now = Instant.now()
+        val header: Row = { ListHeader { Text("HRRR forecast") } }
+        val f = forecast?.takeIf { it.id == ask.id }
+        val state: Row = note(
+            when {
+                sent == 0 && f == null -> "No phone connected. HookEcho on the phone reads the models."
+                f == null -> "Asking your phone… (HookEcho opens there if it is closed)"
+                f.done -> "From your phone · ${ageText(f.received, now)}"
+                else -> "Phone reading · ${f.lines.count { !it.loading }}/${f.lines.size} done"
+            },
+        )
+        val products: List<Row> = f?.products?.map { (product, lines) ->
+            val row: Row = {
+                GraphRow(
+                    title = lines.first().label.ifEmpty { product },
+                    detail = forecastChipText(lines, now.epochSecond),
+                    series = lines.filter { it.values.isNotEmpty() }.map(::forecastSeries),
+                ) { onProduct(product) }
+            }
+            row
+        }.orEmpty()
+        val controls: List<Row> = listOf(
+            { Setting("Span", hoursLabel(ask.hours), onHours) },
+            { Setting("Where", whereLabel, onWhere) },
+            { Setting("Ask phone again", "%.2f, %.2f".format(ask.lat, ask.lon), onAgain) },
+        )
+        WatchList(listOf(header, state) + products + controls)
+    }
+}
+
+@Composable
+private fun Setting(label: String, value: String, onClick: () -> Unit) {
+    Chip(
+        onClick = onClick,
+        label = { Text(label) },
+        secondaryLabel = { Text(value) },
+        colors = ChipDefaults.secondaryChipColors(),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+private fun note(text: String): Row = {
+    Text(text, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp))
+}

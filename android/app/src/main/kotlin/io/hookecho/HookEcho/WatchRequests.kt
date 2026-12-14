@@ -17,6 +17,7 @@ import java.io.File
  */
 class WatchRequests : WearableListenerService() {
     override fun onMessageReceived(event: MessageEvent) {
+        if (event.path == PATH_FORECAST) return forecast(String(event.data, Charsets.UTF_8))
         if (event.path != PATH_OPEN) return
         val link = String(event.data, Charsets.UTF_8)
         if (!link.startsWith("hookecho://goto/")) return
@@ -28,7 +29,33 @@ class WatchRequests : WearableListenerService() {
         runCatching { notify(open, link) }
     }
 
+    /**
+     * The watch wants model forecast lines at a point: hand the request to the app through
+     * `watch_forecast.txt` (written whole, then renamed, so the app never reads half of it). The
+     * app reads the models while it is on screen; when it is not, a notification asks for a tap.
+     */
+    private fun forecast(json: String) {
+        if (json.length > 4096 || !json.trimStart().startsWith("{")) return
+        runCatching {
+            val tmp = File(filesDir, "watch_forecast.tmp")
+            tmp.writeText(json)
+            tmp.renameTo(File(filesDir, "watch_forecast.txt"))
+        }
+        if (MainActivity.visible) return
+        val open = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        runCatching { startActivity(open) }
+        runCatching {
+            post(open, "Your watch asked for a forecast", "Open HookEcho so the phone can read the models")
+        }
+    }
+
     private fun notify(open: Intent, link: String) {
+        val site = link.removePrefix("hookecho://goto/").substringBefore(",")
+        post(open, "Open $site from your watch", "Tap to show the watch's view in HookEcho")
+    }
+
+    private fun post(open: Intent, title: String, text: String) {
         val nm = getSystemService(NotificationManager::class.java) ?: return
         if (nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(
@@ -36,13 +63,12 @@ class WatchRequests : WearableListenerService() {
             )
         }
         val pi = PendingIntent.getActivity(this, 7, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val site = link.removePrefix("hookecho://goto/").substringBefore(",")
         nm.notify(
             0x7A7C,
             Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-                .setContentTitle("Open $site from your watch")
-                .setContentText("Tap to show the watch's view in HookEcho")
+                .setContentTitle(title)
+                .setContentText(text)
                 .setContentIntent(pi)
                 .setAutoCancel(true)
                 .setTimeoutAfter(5 * 60_000L)
@@ -52,6 +78,7 @@ class WatchRequests : WearableListenerService() {
 
     companion object {
         const val PATH_OPEN = "/hookecho/open"
+        const val PATH_FORECAST = "/hookecho/forecast-request"
         private const val CHANNEL = "from_watch"
     }
 }

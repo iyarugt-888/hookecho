@@ -1,0 +1,271 @@
+package io.hookecho.HookEcho.wear
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.wear.compose.material.CompactChip
+import androidx.wear.compose.material.ChipDefaults
+import androidx.wear.compose.material.SwipeToDismissBox
+import androidx.wear.compose.material.Text
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/** One line on a chart: a value (or a gap) per time, epoch seconds. */
+class ChartSeries(val label: String, val color: Long, val times: LongArray, val values: List<Double?>)
+
+/** The arithmetic behind the charts, kept apart from drawing so it can be tested. */
+object ChartMath {
+    /** The value range every series fits in, padded a little; a flat line gets a unit either side. */
+    fun range(series: List<ChartSeries>): Pair<Double, Double>? {
+        val all = series.flatMap { it.values.filterNotNull() }
+        if (all.isEmpty()) return null
+        var lo = all.min()
+        var hi = all.max()
+        if (hi - lo < 1e-9) {
+            lo -= 1.0
+            hi += 1.0
+        }
+        val pad = (hi - lo) * 0.08
+        return (lo - pad) to (hi + pad)
+    }
+
+    /** Every time any series has, in order: the steps the crown walks. */
+    fun times(series: List<ChartSeries>): LongArray =
+        series.flatMap { it.times.filter { t -> t > 0 } }.distinct().sorted().toLongArray()
+
+    /** The series' value at exactly [t], or null (a gap, or no sample then). */
+    fun valueAt(s: ChartSeries, t: Long): Double? {
+        val i = s.times.indexOf(t)
+        return if (i < 0) null else s.values.getOrNull(i)
+    }
+
+    /** The step nearest [t] (for "now" on a forecast, or a tap). */
+    fun nearest(times: LongArray, t: Long): Int {
+        if (times.isEmpty()) return 0
+        var best = 0
+        for (i in times.indices) if (Math.abs(times[i] - t) < Math.abs(times[best] - t)) best = i
+        return best
+    }
+
+    /** A value in the chart's unit: "72°F", "1012 hPa", "0.25 in", "45" for a bare score. */
+    fun format(v: Double, unit: String, decimals: Int): String {
+        val n = String.format(Locale.ROOT, "%.${decimals}f", v)
+        return when {
+            unit.isEmpty() -> n
+            unit.startsWith("°") || unit == "%" -> "$n$unit"
+            else -> "$n $unit"
+        }
+    }
+
+    /** "Tue 15:00": a step's time on the watch's clock. */
+    fun timeLabel(t: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+        DateTimeFormatter.ofPattern("EEE HH:mm", Locale.getDefault()).withZone(zone).format(Instant.ofEpochSecond(t))
+
+    /** How far [t] is from [now]: "now", "+3 h", "−25 min". */
+    fun relative(t: Long, now: Long): String {
+        val m = (t - now) / 60
+        return when {
+            Math.abs(m) < 5 -> "now"
+            Math.abs(m) < 90 -> (if (m > 0) "+" else "−") + "${Math.abs(m)} min"
+            else -> (if (m > 0) "+" else "−") + "${Math.round(Math.abs(m) / 60.0)} h"
+        }
+    }
+
+    /** Lowest and highest, for a chip: "65–88°F". */
+    fun spread(s: ChartSeries, unit: String, decimals: Int): String? {
+        val v = s.values.filterNotNull()
+        if (v.isEmpty()) return null
+        val lo = String.format(Locale.ROOT, "%.${decimals}f", v.min())
+        return "$lo–${format(v.max(), unit, decimals)}"
+    }
+}
+
+/**
+ * A chart filling the round screen, read with the crown: each detent moves the cursor one step
+ * (a model lead, a radar volume) and the readout under it gives the time and every line's value
+ * there. A tap on the chart puts the cursor where it lands. [action] is an optional chip under
+ * the readout (switch models).
+ */
+@Composable
+fun ChartScreen(
+    title: String,
+    subtitle: String?,
+    series: List<ChartSeries>,
+    unit: String,
+    decimals: Int,
+    startAt: Long?,
+    now: Long?,
+    onDismiss: () -> Unit,
+    action: Pair<String, () -> Unit>? = null,
+) {
+    val times = remember(series) { ChartMath.times(series) }
+    var cursor by remember(times.size, startAt) {
+        mutableIntStateOf(if (startAt != null) ChartMath.nearest(times, startAt) else maxOf(0, times.size - 1))
+    }
+    val tick = rememberTick()
+    val steps = remember { CrownSteps(CHART_STEP_PX) }
+    CrownInput { px ->
+        val n = steps.feed(px)
+        if (n != 0 && times.isNotEmpty()) {
+            val next = (cursor + n).coerceIn(0, times.size - 1)
+            if (next != cursor) {
+                cursor = next
+                tick()
+            }
+        }
+    }
+    SwipeToDismissBox(onDismissed = onDismiss) { background ->
+        if (background) return@SwipeToDismissBox
+        Column(
+            Modifier.fillMaxSize().padding(top = 16.dp, start = 14.dp, end = 14.dp, bottom = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            subtitle?.let { Text(it, fontSize = 10.sp, color = Color(0xFFB0B0B0), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            val t = times.getOrNull(cursor)
+            Box(Modifier.fillMaxWidth().height(if (action != null) 84.dp else 100.dp).padding(top = 4.dp)) {
+                LineChart(
+                    series = series,
+                    unit = unit,
+                    decimals = decimals,
+                    cursor = t,
+                    now = now,
+                    modifier = Modifier.fillMaxSize().pointerInput(times) {
+                        detectTapGestures { p ->
+                            if (times.isEmpty()) return@detectTapGestures
+                            val frac = ((p.x - size.width * CHART_LEFT) / (size.width * (1 - CHART_LEFT - CHART_RIGHT))).coerceIn(0f, 1f)
+                            val at = times.first() + ((times.last() - times.first()) * frac).toLong()
+                            cursor = ChartMath.nearest(times, at)
+                            tick()
+                        }
+                    },
+                )
+            }
+            if (t == null) {
+                Text("No values yet", fontSize = 11.sp)
+            } else {
+                val rel = now?.let { " · ${ChartMath.relative(t, it)}" } ?: ""
+                Text(ChartMath.timeLabel(t) + rel, fontSize = 11.sp, color = Color(0xFFE0E0E0))
+                series.take(if (action != null) 3 else 4).forEach { s ->
+                    val v = ChartMath.valueAt(s, t)
+                    Text(
+                        "${s.label}  ${v?.let { ChartMath.format(it, unit, decimals) } ?: "—"}",
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                        color = Color(s.color),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            action?.let { (label, go) ->
+                CompactChip(onClick = go, label = { Text(label, fontSize = 10.sp) }, colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.padding(top = 2.dp))
+            }
+        }
+    }
+}
+
+/** Fractions of the width the value labels and the right margin take. */
+private const val CHART_LEFT = 0.16f
+private const val CHART_RIGHT = 0.03f
+
+/** Crown travel for one chart step: a little under a list tick, so a long run is quick to cross. */
+const val CHART_STEP_PX = 40f
+
+/** The chart itself: grid with three value labels, each line (gaps break it), now, the cursor. */
+@Composable
+fun LineChart(
+    series: List<ChartSeries>,
+    unit: String,
+    decimals: Int,
+    cursor: Long?,
+    now: Long?,
+    modifier: Modifier = Modifier,
+    labels: Boolean = true,
+) {
+    val times = remember(series) { ChartMath.times(series) }
+    val range = remember(series) { ChartMath.range(series) }
+    val paint = remember {
+        android.graphics.Paint().apply {
+            color = android.graphics.Color.rgb(150, 150, 150)
+            isAntiAlias = true
+        }
+    }
+    Canvas(modifier) {
+        if (times.isEmpty() || range == null) return@Canvas
+        val (lo, hi) = range
+        val left = if (labels) size.width * CHART_LEFT else 0f
+        val right = size.width * (1 - CHART_RIGHT)
+        val t0 = times.first()
+        val span = maxOf(1L, times.last() - t0)
+        fun x(t: Long) = left + (right - left) * ((t - t0).toFloat() / span)
+        fun y(v: Double) = (size.height * (1 - (v - lo) / (hi - lo))).toFloat()
+        val grid = Color(0x33FFFFFF)
+        if (labels) {
+            paint.textSize = 9.sp.toPx()
+            for (k in 0..2) {
+                val v = lo + (hi - lo) * (0.15 + 0.35 * k)
+                val yy = y(v)
+                drawLine(grid, Offset(left, yy), Offset(right, yy), 1f)
+                drawContext.canvas.nativeCanvas.drawText(
+                    String.format(Locale.ROOT, "%.${decimals}f", v), 0f, yy + paint.textSize / 3, paint,
+                )
+            }
+        }
+        if (now != null && now in t0..times.last()) {
+            drawLine(Color(0x88FFFFFF), Offset(x(now), 0f), Offset(x(now), size.height), 1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
+        }
+        for (s in series) {
+            val path = Path()
+            var pen = false
+            var lone: Offset? = null
+            for (i in s.times.indices) {
+                val v = s.values.getOrNull(i)
+                val tt = s.times[i]
+                if (v == null || tt <= 0) {
+                    pen = false
+                    continue
+                }
+                val p = Offset(x(tt), y(v))
+                if (pen) path.lineTo(p.x, p.y) else path.moveTo(p.x, p.y)
+                lone = if (pen) null else p
+                pen = true
+            }
+            drawPath(path, Color(s.color), style = Stroke(width = 2.2f * density / 2f + 1.5f))
+            lone?.let { drawCircle(Color(s.color), 2.5f, it) }
+        }
+        if (cursor != null) {
+            val cx = x(cursor)
+            drawLine(Color.White, Offset(cx, 0f), Offset(cx, size.height), 1.5f)
+            for (s in series) {
+                ChartMath.valueAt(s, cursor)?.let { v -> drawCircle(Color(s.color), 4f, Offset(cx, y(v))) }
+            }
+        }
+    }
+}

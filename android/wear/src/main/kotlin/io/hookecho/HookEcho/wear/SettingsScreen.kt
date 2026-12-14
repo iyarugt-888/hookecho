@@ -161,6 +161,12 @@ data class PhoneActions(
     val showPhoneView: () -> Unit = {},
     /** Ask the phone to open the watch's current view. */
     val openHere: () -> Unit = {},
+    /** The HRRR forecast here, read by the phone. */
+    val forecast: () -> Unit = {},
+    /** The phone's storm cells with their trend graphs. */
+    val cells: () -> Unit = {},
+    /** "12 cells · KTLX", or null with nothing from the phone. */
+    val cellsText: String? = null,
 )
 
 /** "47.61, -122.33" or "not set". */
@@ -203,6 +209,9 @@ fun settingsRows(
             onStorms,
         )
     },
+    // The phone's graphs: forecast lines and cell trends it computes, drawn here.
+    { ValueChip("HRRR forecast", "Graphs from your phone for here", phone.forecast) },
+    { ValueChip("Cell trends", phone.cellsText ?: "From your phone · none yet", phone.cells) },
     { ListHeader { Text("Radar settings") } },
     {
         ValueChip("Product", "${settings.product.label} (${settings.code})", onProducts)

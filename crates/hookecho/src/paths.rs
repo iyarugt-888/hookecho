@@ -64,6 +64,15 @@ pub fn goto_file() -> Option<PathBuf> {
     }
 }
 
+/// The watch's latest forecast request (`WatchRequests.kt` writes it, the app consumes it): what
+/// the watch wants graphed and where, as JSON.
+pub fn watch_request_file() -> Option<PathBuf> {
+    match BASE.get() {
+        Some(b) => Some(b.join("watch_forecast.txt")),
+        None => cache_dir().map(|c| c.join("watch_forecast.txt")),
+    }
+}
+
 /// Where the last panic's report is written, next to the settings so it survives a restart and
 /// works the same on Android (see [`crate::crash`]).
 pub fn crash_file() -> Option<PathBuf> {

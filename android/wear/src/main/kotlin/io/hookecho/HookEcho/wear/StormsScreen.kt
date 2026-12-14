@@ -59,6 +59,8 @@ fun StormsScreen(
     unit: SpeedUnit,
     onShow: (Double, Double) -> Unit,
     onDismiss: () -> Unit,
+    phoneCells: Int? = null,
+    onPhoneCells: () -> Unit = {},
 ) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
@@ -89,8 +91,20 @@ fun StormsScreen(
                 row
             }
         }.orEmpty()
-        val rows: List<Row> = if (entries.isEmpty() && fromPhone.isEmpty()) {
-            listOf(header, {
+        // The phone's cells with their trend graphs, a tap away.
+        val cellsRow: List<Row> = phoneCells?.let { n ->
+            listOf<Row>({
+                Chip(
+                    onClick = onPhoneCells,
+                    label = { Text("Cell trends") },
+                    secondaryLabel = { Text("$n cells from your phone · graphs") },
+                    colors = ChipDefaults.primaryChipColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            })
+        }.orEmpty()
+        val body: List<Row> = if (entries.isEmpty() && fromPhone.isEmpty()) {
+            listOf({
                 Text(
                     if (storms == null) "Storm tracks not loaded yet." else "No storm cells tracked.",
                     textAlign = TextAlign.Center,
@@ -98,7 +112,7 @@ fun StormsScreen(
                 )
             })
         } else {
-            listOf(header) + fromPhone + entries.map { e ->
+            fromPhone + entries.map { e ->
                 val row: Row = {
                     Chip(
                         onClick = { onShow(e.lat, e.lon) },
@@ -120,6 +134,6 @@ fun StormsScreen(
                 row
             }
         }
-        WatchList(rows)
+        WatchList(listOf(header) + cellsRow + body)
     }
 }

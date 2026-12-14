@@ -121,7 +121,13 @@ class MainActivity : GameActivity() {
     /** The foreground resets Android 15's `dataSync` window: restart a service it stopped. */
     override fun onResume() {
         super.onResume()
+        visible = true
         AlertService.resumeIfStoppedByOs(this)
+    }
+
+    override fun onPause() {
+        visible = false
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -141,5 +147,9 @@ class MainActivity : GameActivity() {
 
     companion object {
         const val EXTRA_GOTO = "hookecho.goto"
+
+        /** On screen, so the Rust side is running frames and will see a watch request. */
+        @Volatile
+        var visible = false
     }
 }
