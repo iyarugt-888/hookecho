@@ -34,4 +34,22 @@ class ForecastWorkerTest {
         val fixture = File("../wear/src/test/resources/phone_forecast_bg_okc.json").readText()
         assertEquals("bg", JSONObject(fixture).getString("id"))
     }
+
+    @Test
+    fun workerInputSurvivesSerializationAndRejectsLegacyDefaults() {
+        val now = 1800000000000L
+        val token = java.util.UUID.randomUUID().toString()
+        val q = JSONObject(ForecastWorker.request(35.3, -97.3, listOf("cape", "pwat"))).put("id", "w123")
+        val o = PointLink.envelope(token, "environment", now).put("body", q)
+        val bytes = o.toString().toByteArray()
+        val restored = PointLink.decode(bytes, now, 4096)!!
+        assertEquals(token, restored.getString("token"))
+        assertEquals(true, PointLink.valid(restored.getJSONObject("body")))
+        assertNull(PointLink.decode(bytes, now + PointLink.TTL + 1))
+        assertNull(PointLink.decode(bytes, now, 10))
+        assertNull(PointLink.decode(o.put("version", 3).toString().toByteArray(), now))
+        assertEquals(false, PointLink.valid(q.put("lat", 100)))
+        assertEquals(false, PointLink.valid(q.put("lat", 35).put("products", org.json.JSONArray("[\"unknown\"]"))))
+        assertNull(ForecastWorker.Config(watchLat = -91.0, watchLon = 5.0).watchPosition())
+    }
 }

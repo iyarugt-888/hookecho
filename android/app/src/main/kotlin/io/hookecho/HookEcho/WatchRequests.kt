@@ -30,6 +30,8 @@ class WatchRequests : WearableListenerService() {
     }
 
     override fun onMessageReceived(event: MessageEvent) {
+        if (event.path == PointLink.REQUEST || event.path == PointLink.CANCEL) return PointWorker.receive(this, event)
+        if (event.data.size > 4096) return
         if (event.path == PATH_FORECAST) return forecast(String(event.data, Charsets.UTF_8))
         if (event.path == PATH_BACKGROUND) return ForecastWorker.fromWatch(this, String(event.data, Charsets.UTF_8))
         if (event.path != PATH_OPEN) return
@@ -45,16 +47,26 @@ class WatchRequests : WearableListenerService() {
 
     /**
      * The watch wants model forecast lines at a point: hand the request to the app through
-     * `watch_forecast.txt` (written whole, then renamed, so the app never reads half of it). The
+     * a bounded inbox (written whole, then renamed, so the app never reads half of it). The
      * app reads the models while it is on screen; when it is not, a notification asks for a tap.
      */
+    @Synchronized
     private fun forecast(json: String) {
         if (json.length > 4096 || !json.trimStart().startsWith("{")) return
         runCatching {
-            val tmp = File(filesDir, "watch_forecast.tmp")
+            val dir = File(filesDir, "watch_requests").apply { mkdirs() }
+            val now = System.currentTimeMillis()
+            val pending = dir.listFiles().orEmpty().filter {
+                if (now - it.lastModified() < 900_000) true else {
+                    it.delete()
+                    false
+                }
+            }
+            if (pending.size >= 6 || pending.any { it.readText() == json }) return
+            val tmp = File.createTempFile("$now-", ".tmp", dir)
             tmp.writeText(json)
-            tmp.renameTo(File(filesDir, "watch_forecast.txt"))
-        }
+            check(tmp.renameTo(File(dir, "${tmp.nameWithoutExtension}.json")))
+        }.getOrElse { return }
         if (MainActivity.visible) return
         val open = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)

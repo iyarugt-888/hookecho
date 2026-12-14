@@ -20,6 +20,7 @@ dependencies {
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
     // Android Auto: the weather-category car screen (radar map, nearby echo, NWS alerts).
     implementation(project(":auto"))
+    implementation(project(":lite"))
     // JVM unit tests for the Android-free pieces (Geo.kt's warning-polygon tests). CI runs them
     // with `testReleaseUnitTest` before assembling the APK.
     testImplementation("junit:junit:4.13.2")

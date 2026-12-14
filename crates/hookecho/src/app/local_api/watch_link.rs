@@ -5,8 +5,8 @@
 //! every few minutes regardless): the same cells, attributes and trend samples the cell console
 //! graphs, so the watch draws the same lines from the same numbers.
 //!
-//! A forecast is asked for by the watch: `WatchRequests.kt` writes its request to
-//! `watch_forecast.txt` and the app picks it up within a second. Each product is read for each
+//! Explicit v2 point requests go straight through JNI. Legacy requests and comparisons
+//! using the foreground model selection wait in the watch_requests directory. Each product is read for each
 //! model exactly as the forecast window's "Models at this point" reads it
 //! (`point_models::fetch_line`): the same run, leads and display units. The lines go back as
 //! `/hookecho/forecast` while they arrive, so the watch's graph fills in as the phone's does.
@@ -96,7 +96,7 @@ impl ForecastRequest {
             .filter_map(|s| Quick::ALL.into_iter().find(|q| q.slug() == s))
             .collect();
         products.dedup();
-        if products.is_empty() {
+        if products.is_empty() && self.products.is_empty() {
             products.push(Quick::Temp2m);
         }
         let mut models: Vec<PointModel> = Vec::new();
@@ -113,7 +113,7 @@ impl ForecastRequest {
             seen.push(*m);
             new
         });
-        if models.is_empty() {
+        if models.is_empty() && self.models.is_empty() {
             models.push(PointModel::Regional(wxdata::hrrr::Model::Hrrr));
         }
         products
@@ -127,6 +127,7 @@ impl ForecastRequest {
 struct ForecastJob {
     req: ForecastRequest,
     started: Instant,
+    generated: DateTime<Utc>,
     lines: Vec<(Quick, PointModel, Line)>,
     sent: Option<(Instant, String)>,
 }
@@ -305,8 +306,16 @@ impl HookEchoApp {
             .is_none_or(|t| now.duration_since(t) >= REQUEST_POLL)
         {
             link.request_polled = Some(now);
-            if let Some(req) = take_request() {
-                self.start_watch_forecast(link, ctx, req);
+            let busy = link.job.as_ref().is_some_and(|j| {
+                j.started.elapsed() < BACKGROUND_LIMIT
+                    && j.lines
+                        .iter()
+                        .any(|(_, _, l)| l.status == LineStatus::Loading)
+            });
+            if !busy {
+                if let Some(req) = take_request() {
+                    self.start_watch_forecast(link, ctx, req);
+                }
             }
         }
         self.drive_watch_forecast(link, ctx, now);
@@ -403,6 +412,7 @@ impl HookEchoApp {
         link.job = Some(ForecastJob {
             req,
             started: Instant::now(),
+            generated: now,
             lines,
             sent: None,
         });
@@ -442,7 +452,7 @@ impl HookEchoApp {
                 points: &l.points,
             })
             .collect();
-        let payload = forecast_payload(&job.req, fahrenheit, &out, Utc::now());
+        let payload = forecast_payload(&job.req, fahrenheit, &out, job.generated);
         if job.sent.as_ref().is_some_and(|(_, p)| *p == payload) {
             return;
         }
@@ -480,16 +490,72 @@ const BACKGROUND_LIMIT: Duration = Duration::from_secs(480);
 /// message. Blocking: it runs its own runtime, on the worker's thread, with the app closed.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn background_forecast(req: &ForecastRequest, fahrenheit: bool) -> String {
+    background_point(req, fahrenheit, false, None)
+}
+
+// PointWorker serializes interactive calls. Periodic work has no token and never
+// consumes this signal. A stop arriving just before runtime creation also works.
+static CANCELLED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_hookecho_HookEcho_ForecastWorker_nativeCancel<'l>(
+    mut env: jni::JNIEnv<'l>,
+    _class: jni::objects::JClass<'l>,
+    token: jni::objects::JString<'l>,
+) {
+    if let (Ok(value), Ok(mut slot)) = (env.get_string(&token), CANCELLED.lock()) {
+        *slot = Some(value.into());
+    }
+}
+
+fn background_point(
+    req: &ForecastRequest,
+    fahrenheit: bool,
+    observations: bool,
+    token: Option<&str>,
+) -> String {
     let Ok(rt) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
     else {
         return String::new();
     };
-    rt.block_on(async {
+    let fetch = async {
         let http = crate::platform::http_timeouts(reqwest::Client::builder())
             .build()
             .unwrap_or_default();
+        if observations {
+            let (lat, lon) = (req.lat, req.lon);
+            let Ok(mut reports) = wxdata::metar::fetch_bbox(
+                &http,
+                (lat - 1.0).max(-90.0),
+                (lon - 1.5).max(-180.0),
+                (lat + 1.0).min(90.0),
+                (lon + 1.5).min(180.0),
+            )
+            .await
+            else {
+                return String::new();
+            };
+            let km = |o: &wxdata::metar::SurfaceOb| {
+                wxdata::platform::distance_km((lat, lon), (o.lat, o.lon))
+            };
+            reports.retain(|o| !o.icao.is_empty() && o.obs_time.is_some() && km(o) <= 100.0);
+            reports.sort_by(|a, b| km(a).total_cmp(&km(b)));
+            let stations: Vec<_> = reports.iter().take(8).map(|o| json!({
+                "icao": o.icao, "lat": o.lat, "lon": o.lon, "time": o.obs_time,
+                "temp_c": o.temp_c, "dew_c": o.dewp_c, "category": o.flt_cat,
+                "direction": o.wdir_deg, "gust_kt": o.wgst_kt,
+                // The source parser defaults a missing speed to zero. Only show
+                // calm if the report actually contains the calm group.
+                "wind_kt": (o.wspd_kt > 0.0 || o.raw.contains("00000KT")).then_some(o.wspd_kt),
+                "raw": o.raw,
+            })).collect();
+            return json!({"v":1, "id":req.id, "lat":lat, "lon":lon, "done":true,
+                "now":Utc::now().timestamp(), "stations":stations})
+            .to_string();
+        }
         // Nothing repaints in the background; the fetch only asks a context that is not drawn.
         let ctx = egui::Context::default();
         let span = req.span();
@@ -535,6 +601,22 @@ pub(crate) fn background_forecast(req: &ForecastRequest, fahrenheit: bool) -> St
             })
             .collect();
         forecast_payload(req, fahrenheit, &out, Utc::now())
+    };
+    let Some(token) = token else {
+        return rt.block_on(fetch);
+    };
+    rt.block_on(async {
+        tokio::select! {
+            value = fetch => value,
+            _ = async {
+                loop {
+                    if CANCELLED.lock().is_ok_and(|slot| slot.as_deref() == Some(token)) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+            } => String::new(),
+        }
     })
 }
 
@@ -554,7 +636,14 @@ pub extern "system" fn Java_io_hookecho_HookEcho_ForecastWorker_nativeForecast<'
         .unwrap_or_default();
     let out = std::panic::catch_unwind(|| {
         ForecastRequest::parse(&text)
-            .map(|r| background_forecast(&r, fahrenheit != 0))
+            .map(|r| {
+                let body = serde_json::from_str::<Value>(&text).unwrap_or_default();
+                if let Some(token) = body["token"].as_str() {
+                    background_point(&r, fahrenheit != 0, body["service"] == "metar", Some(token))
+                } else {
+                    background_forecast(&r, fahrenheit != 0)
+                }
+            })
             .unwrap_or_default()
     })
     .unwrap_or_default();
@@ -563,12 +652,12 @@ pub extern "system" fn Java_io_hookecho_HookEcho_ForecastWorker_nativeForecast<'
         .unwrap_or(std::ptr::null_mut())
 }
 
+mod inbox;
+
 /// The watch's request, if one is waiting; the file is consumed.
 fn take_request() -> Option<ForecastRequest> {
     let path = crate::paths::watch_request_file()?;
-    let text = std::fs::read_to_string(&path).ok()?;
-    let _ = std::fs::remove_file(&path);
-    ForecastRequest::parse(&text)
+    ForecastRequest::parse(&inbox::take(&path, FORECAST_REUSE)?)
 }
 
 #[cfg(test)]
@@ -654,6 +743,17 @@ mod tests {
             ..d
         };
         assert_eq!(big.lines(&phone).len(), MAX_LINES);
+    }
+
+    #[test]
+    fn explicit_unknown_products_or_empty_phone_selection_do_not_become_hrrr_temperature() {
+        for body in [
+            r#"{"lat":35,"lon":-97,"models":["phone"]}"#,
+            r#"{"lat":35,"lon":-97,"models":["unknown"]}"#,
+            r#"{"lat":35,"lon":-97,"products":["unknown"]}"#,
+        ] {
+            assert!(ForecastRequest::parse(body).unwrap().lines(&[]).is_empty());
+        }
     }
 
     #[test]

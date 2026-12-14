@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit
  * forecast window's model code, the same leads and units), loaded from the app's library here, so
  * nothing is computed twice in two languages.
  *
- * Where: the phone's last known position, else the watch's (it sends it with its choices), else
+ * Where: the watch’s configured point, else the phone’s last known position, else
  * nothing is read. What: the products the watch's tile shows ([Config.products]).
  */
 class ForecastWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
@@ -37,7 +37,8 @@ class ForecastWorker(context: Context, params: WorkerParameters) : Worker(contex
         val context = applicationContext
         val cfg = Config.load(context)
         if (cfg.hours == 0 && !inputData.getBoolean(KEY_NOW, false)) return Result.success()
-        val at = phonePosition(context) ?: cfg.watchPosition() ?: return Result.success()
+        val watch = cfg.watchPosition()
+        val at = watch ?: phonePosition(context) ?: return Result.success()
         val request = request(at[0], at[1], cfg.products)
         val json = runCatching {
             System.loadLibrary("hookecho")
@@ -45,7 +46,7 @@ class ForecastWorker(context: Context, params: WorkerParameters) : Worker(contex
         }.onFailure { Log.w("HookEcho", "background forecast: ${it.message}") }.getOrNull()
         if (json.isNullOrEmpty()) return if (runAttemptCount < 2) Result.retry() else Result.success()
         val out = runCatching {
-            JSONObject(json).put("every_h", cfg.hours).put("where", if (phonePosition(context) != null) "phone" else "watch").toString()
+            JSONObject(json).put("every_h", cfg.hours).put("where", if (watch == null) "phone" else "watch").toString()
         }.getOrDefault(json)
         runCatching { File(context.filesDir, LAST).writeText(out) }
         WatchRelay.sendAt(context, PATH, out)
@@ -60,7 +61,7 @@ class ForecastWorker(context: Context, params: WorkerParameters) : Worker(contex
         val watchLat: Double = Double.NaN,
         val watchLon: Double = Double.NaN,
     ) {
-        fun watchPosition(): DoubleArray? = if (watchLat.isNaN() || watchLon.isNaN()) null else doubleArrayOf(watchLat, watchLon)
+        fun watchPosition(): DoubleArray? = if (watchLat !in -90.0..90.0 || watchLon !in -180.0..180.0) null else doubleArrayOf(watchLat, watchLon)
 
         fun json(): String = JSONObject()
             .put("hours", hours)
@@ -115,6 +116,9 @@ class ForecastWorker(context: Context, params: WorkerParameters) : Worker(contex
 
         @JvmStatic
         external fun nativeForecast(request: String, fahrenheit: Boolean): String
+
+        @JvmStatic
+        external fun nativeCancel(token: String)
 
         /** From the app's settings (Rust, `platform::configure_watch_forecast`). */
         @JvmStatic
