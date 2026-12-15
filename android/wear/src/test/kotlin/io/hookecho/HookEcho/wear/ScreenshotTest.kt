@@ -112,14 +112,24 @@ class ScreenshotTest {
     fun observations() {
         // KRQO fields from wxdata's METAR parser test, fixed preview time.
         val at = Instant.parse("2026-12-14T18:00:00Z")
-        val report = StationReport("KRQO", at, 0.0, "34°C · Td 19°C · S 11 kt · VFR", "")
-        round {
-            WatchList(listOf(
-                { androidx.wear.compose.material.ListHeader { androidx.wear.compose.material.Text("NOAA · METAR") } },
-                { StationRow(report, at.plusSeconds(600)) {} },
-                { ValueChip("35.47, -98.00", "Refresh nearby") {} },
-            ), static = true)
-        }
+        val report = testStation()
+        round { WatchList(stationRows(stationOrigin, report, listOf(report), at.plusSeconds(600), SpeedUnit.Knots, {}, {}, {}, {}), static=true) }
+    }
+    // Layout-only stations and history for checking symbol spacing and chart gaps.
+    @Test fun stationPlot(){
+        val station=testStation()
+        val rows=listOf(station,
+            station.copy(point=View(35.68,-98.21,8.0),km=30.0,category="MVFR",direction=270.0,speed=25.0),
+            station.copy(point=View(35.25,-97.82,8.0),km=29.5,category="IFR",direction=65.0,speed=15.0),
+            station.copy(point=View(35.37,-98.38,8.0),km=36.1,category="LIFR",direction=190.0,speed=5.0))
+        round { StationFace(stationOrigin,rows,0,stationTime.plusSeconds(600),SpeedUnit.Knots){} }
+    }
+    @Test fun smallStationPlot(){smallRound(); stationPlot()}
+    @Test fun stationChart(){
+        val history=listOf(8,7,6,5,2,1,0).map{testStation().copy(time=stationTime.minusSeconds(it*3600L),temp=34.0-it,dew=19.0+it*.25)}
+        round { ChartScreen("KRQO","METAR · past 24h",StationField.Thermal.lines(history,SpeedUnit.Knots),"°C",1,null,null,{}) }
+    }
+    @Test fun smallStationChart(){smallRound(); stationChart()
     }
 
     @Test

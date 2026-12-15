@@ -37,7 +37,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** One line on a chart: a value (or a gap) per time, epoch seconds. */
-class ChartSeries(val label: String, val color: Long, val times: LongArray, val values: List<Double?>)
+class ChartSeries(val label: String, val color: Long, val times: LongArray, val values: List<Double?>, val maxGapSeconds: Long = Long.MAX_VALUE)
 
 /** The arithmetic behind the charts, kept apart from drawing so it can be tested. */
 object ChartMath {
@@ -266,7 +266,9 @@ fun LineChart(
         val t0 = times.first()
         val span = maxOf(1L, times.last() - t0)
         fun x(t: Long) = left + (right - left) * ((t - t0).toFloat() / span)
-        fun y(v: Double) = (size.height * (1 - (v - lo) / (hi - lo))).toFloat()
+        // Reserve a separate time axis so the bottom series never hides the zone.
+        val bottom = if (labels) (size.height - 11.sp.toPx()).coerceAtLeast(size.height * .65f) else size.height
+        fun y(v: Double) = (bottom * (1 - (v - lo) / (hi - lo))).toFloat()
         val grid = Color(0x33FFFFFF)
         if (labels) {
             paint.textSize = 9.sp.toPx()
@@ -282,18 +284,21 @@ fun LineChart(
         if (labels) {
             // Local midnights: a faint line and the day's name, so the axis reads in local time;
             // the zone itself sits at the bottom right.
+            val zone = ChartMath.zoneLabel(times.last())
+            val zoneStart = right - paint.measureText(zone)
+            var occupied = left
             for (m in ChartMath.midnights(t0, times.last())) {
-                drawLine(Color(0x22FFFFFF), Offset(x(m), 0f), Offset(x(m), size.height), 1f)
+                drawLine(Color(0x22FFFFFF), Offset(x(m), 0f), Offset(x(m), bottom), 1f)
                 val day = ChartMath.dayLabel(m)
-                if (x(m) + 3f + paint.measureText(day) <= right) {
-                    drawContext.canvas.nativeCanvas.drawText(day, x(m) + 3f, paint.textSize, paint)
+                if (x(m) >= occupied && x(m) + 7f + paint.measureText(day) <= zoneStart) {
+                    occupied = x(m) + paint.measureText(day) + 7f
+                    drawContext.canvas.nativeCanvas.drawText(day, x(m) + 3f, size.height - 2f, paint)
                 }
             }
-            val zone = ChartMath.zoneLabel(times.last())
-            drawContext.canvas.nativeCanvas.drawText(zone, right - paint.measureText(zone), size.height - 2f, paint)
+            drawContext.canvas.nativeCanvas.drawText(zone, zoneStart, size.height - 2f, paint)
         }
         if (now != null && now in t0..times.last()) {
-            drawLine(Color(0x88FFFFFF), Offset(x(now), 0f), Offset(x(now), size.height), 1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
+            drawLine(Color(0x88FFFFFF), Offset(x(now), 0f), Offset(x(now), bottom), 1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
         }
         for (s in series) {
             val path = Path()
@@ -307,6 +312,10 @@ fun LineChart(
                     continue
                 }
                 val p = Offset(x(tt), y(v))
+                if (s.maxGapSeconds != Long.MAX_VALUE) {
+                    if (i > 0 && tt - s.times[i - 1] > s.maxGapSeconds) pen = false
+                    drawCircle(Color(s.color), 2.5f, p)
+                }
                 if (pen) path.lineTo(p.x, p.y) else path.moveTo(p.x, p.y)
                 lone = if (pen) null else p
                 pen = true
@@ -316,7 +325,7 @@ fun LineChart(
         }
         if (cursor != null) {
             val cx = x(cursor)
-            drawLine(Color.White, Offset(cx, 0f), Offset(cx, size.height), 1.5f)
+            drawLine(Color.White, Offset(cx, 0f), Offset(cx, bottom), 1.5f)
             for (s in series) {
                 ChartMath.valueAt(s, cursor)?.let { v -> drawCircle(Color(s.color), 4f, Offset(cx, y(v))) }
             }

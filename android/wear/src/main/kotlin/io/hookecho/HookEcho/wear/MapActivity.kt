@@ -469,7 +469,9 @@ private fun WatchApp(
                 )
             }
             Screen.Weather -> WeatherStudio(analysisView, site.id, settings.basemap, dismiss)
-            Screen.Observations -> Observations(stationPoint[0], stationPoint[1], clock, settings.speedUnit, dismiss)
+            Screen.Observations -> Observations(stationPoint[0], stationPoint[1], clock, settings.speedUnit, dismiss, showOnMap) { lat, lon ->
+                mapAction(MapAction.Forecast, lat, lon)
+            }
             Screen.Dashboard -> Dashboard(
                 site, alerts, phoneCells, background, clock,
                 go = { action ->

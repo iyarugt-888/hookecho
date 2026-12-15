@@ -1,112 +1,247 @@
 package io.hookecho.HookEcho.wear
 
-import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material.ListHeader
-import androidx.wear.compose.material.SwipeToDismissBox
 import androidx.wear.compose.material.Text
+import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.File
-import java.time.Instant
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-
-internal data class StationReport(val station: String, val time: Instant, val km: Double, val summary: String, val raw: String)
-
-internal fun reports(body: JSONObject, lat: Double, lon: Double, unit: SpeedUnit): List<StationReport>? = runCatching {
-    require(body.getInt("v") == 1 && kotlin.math.abs(body.getDouble("lat") - lat) < 1e-6 &&
-        kotlin.math.abs(body.getDouble("lon") - lon) < 1e-6)
-    val stations = body.getJSONArray("stations")
-    require(stations.length() <= 8)
-    List(stations.length()) { i ->
-        val o = stations.getJSONObject(i)
-        require(o.getDouble("lat") in -90.0..90.0 && o.getDouble("lon") in -180.0..180.0)
-        require(o.getLong("time") in 1L..4102444800L)
-        val km = MapMath.km(lat, lon, o.getDouble("lat"), o.getDouble("lon"))
-        require(km in 0.0..100.1)
-        fun field(name: String) = o.optDouble(name).takeIf { it.isFinite() }
-        val direction = field("direction")?.let { compassName(it.toFloat()) }
-        val summary = listOfNotNull(
-            field("temp_c")?.let { "%.1f°C".format(it) },
-            field("dew_c")?.let { "Td %.1f°C".format(it) },
-            field("wind_kt")?.let { listOfNotNull(direction, formatKnots(it.toFloat(), unit)).joinToString(" ") },
-            field("gust_kt")?.let { "G " + formatKnots(it.toFloat(), unit) },
-            o.optString("category").takeIf { it.isNotBlank() },
-        ).joinToString(" · ")
-        StationReport(o.getString("icao"), Instant.ofEpochSecond(o.getLong("time")), km, summary, o.optString("raw"))
-    }
-}.getOrNull()
 
 @Composable
-internal fun Observations(lat: Double, lon: Double, now: Instant, unit: SpeedUnit, dismiss: () -> Unit) {
+internal fun Observations(
+    lat: Double,
+    lon: Double,
+    now: Instant,
+    unit: SpeedUnit,
+    dismiss: () -> Unit,
+    show: (Double, Double) -> Unit,
+    forecast: (Double, Double) -> Unit,
+) {
     val context = LocalContext.current
+    val origin = View(lat, lon, 8.0)
     val key = "w" + Integer.toHexString(listOf(lat, lon).hashCode())
-    var retry by remember { mutableIntStateOf(0) }
-    var status by remember { mutableStateOf<String?>(null) }
-    var data by remember(key) { mutableStateOf<List<StationReport>?>(null) }
-    var expanded by rememberSaveable(key) { mutableStateOf("") }
-    LaunchedEffect(key, retry) {
-        val cache = File(context.filesDir, "stations.json")
-        val previous = withContext(Dispatchers.IO) { runCatching { JSONObject(cache.readText()) }.getOrNull() }
-        data = previous?.let { reports(it, lat, lon, unit) }
-        if (retry == 0 && data != null && now.epochSecond - previous!!.optLong("now") in 0..299) return@LaunchedEffect
+    val archive = remember(origin, unit) { StationArchive(context.filesDir, origin, unit) }
+    var retry by remember(archive) { mutableIntStateOf(0) }
+    var status by remember(archive) { mutableStateOf<String?>("Reading cache…") }
+    var batches by remember(archive) { mutableStateOf(emptyList<StationBatch>()) }
+    val latest by rememberUpdatedState(now)
+    LaunchedEffect(archive, retry) {
+        if (batches.isEmpty())
+            batches = withContext(Dispatchers.IO) { archive.load(latest.epochSecond) }
+        val previous = batches.lastOrNull()
+        if (retry == 0 && previous != null && latest.epochSecond - previous.fetched in 0..299) {
+            status = null
+            return@LaunchedEffect
+        }
         val point = JSONObject().put("id", key).put("lat", lat).put("lon", lon)
         PointClient.exchange(context, point, "metar", false, { status = it }) { body ->
             if (body.optString("id") != key) return@exchange false
-            val result = reports(body, lat, lon, unit) ?: return@exchange false
-            data = result
-            withContext(Dispatchers.IO) { runCatching { cache.writeText(body.toString()) } }
+            val updated =
+                withContext(Dispatchers.IO) {
+                    archive.merge(batches, body, Instant.now().epochSecond)?.also {
+                        runCatching { archive.save(it) }
+                    }
+                } ?: return@exchange false
+            batches = updated
             true
         }
     }
-    SwipeToDismissBox(onDismissed = dismiss) { behind ->
-        if (behind) return@SwipeToDismissBox
-        val rows = mutableListOf<Row>(
-            { ListHeader { Text("NOAA · METAR") } },
-        )
-        for (r in data.orEmpty()) {
-            rows += {
-                StationRow(r, now) {
-                    expanded = if (expanded == r.station) "" else r.station
+    val data = batches.lastOrNull()?.rows.orEmpty()
+    // Keep the displayed stations stable if a background reply arrives during inspection.
+    var frozen by remember(archive) { mutableStateOf(emptyList<StationBatch>()) }
+    var index by remember { mutableIntStateOf(0) }
+    var plot by remember { mutableStateOf(false) }
+    var detail by remember { mutableStateOf(false) }
+    var chart by remember { mutableStateOf<StationField?>(null) }
+    val holder = rememberSaveableStateHolder()
+    fun back() {
+        when {
+            chart != null -> chart = null
+            detail -> detail = false
+            plot -> plot = false
+            else -> dismiss()
+        }
+    }
+    BackHandler { back() }
+    val fixed = frozen.lastOrNull()?.rows.orEmpty()
+    if (detail && index in fixed.indices) {
+        val r = fixed[index]
+        val history =
+            remember(frozen, index, now.epochSecond / 60) {
+                stationHistory(frozen, r, now.epochSecond)
+            }
+        val field = chart
+        if (field != null) {
+            val lines = remember(field, history, unit) { field.lines(history, unit) }
+            if (lines.isNotEmpty()) {
+                ChartScreen(
+                    r.station,
+                    "METAR · past 24h",
+                    lines,
+                    field.unit(unit),
+                    1,
+                    null,
+                    null,
+                    ::back,
+                )
+                return
+            }
+        }
+        holder.SaveableStateProvider("detail-${r.station}") {
+            WeatherMenu(
+                "station",
+                stationRows(
+                    origin,
+                    r,
+                    history,
+                    now,
+                    unit,
+                    { chart = it },
+                    { show(r.point.lat, r.point.lon) },
+                    { forecast(r.point.lat, r.point.lon) },
+                    ::back,
+                ),
+                ::back,
+            )
+        }
+        return
+    }
+    if (plot && index in fixed.indices) {
+        StationPlot(origin, fixed, index, now, unit, { index = it }, { detail = true }, ::back)
+        return
+    }
+    val rows =
+        buildList<Row> {
+            add { ListHeader { Text("NOAA · METAR") } }
+            if (data.isNotEmpty())
+                pick("Station plot", "Wind · flight rules") {
+                    frozen = batches
+                    index = 0
+                    plot = true
+                }
+            val refresh: Row = {
+                ValueChip(
+                    formatPoint(lat, lon),
+                    status ?: if (data.isEmpty()) "No reports · retry" else "Refresh nearby",
+                ) {
+                    retry++
                 }
             }
-            if (expanded == r.station) rows += {
-                Text(r.raw.ifBlank { "Raw report unavailable" }, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp))
+            if (status != null || data.isEmpty()) add(refresh)
+            data.forEachIndexed { i, r ->
+                add {
+                    StationRow(r, now) {
+                        frozen = batches
+                        index = i
+                        detail = true
+                    }
+                }
+            }
+            if (status == null && data.isNotEmpty()) add(refresh)
+            if (data.isNotEmpty())
+                info(
+                    "North up · outer ring shows range from the query point. Green VFR, blue MVFR, red IFR, magenta LIFR, grey unknown. Dim marks are stale or future."
+                )
+            pick("Back", "Exit stations", dismiss)
+        }
+    holder.SaveableStateProvider("stations") { WeatherMenu("stations", rows, dismiss) }
+}
+
+internal fun stationRows(
+    origin: View,
+    r: StationReport,
+    history: List<StationReport>,
+    now: Instant,
+    unit: SpeedUnit,
+    chart: (StationField) -> Unit,
+    show: () -> Unit,
+    forecast: () -> Unit,
+    back: () -> Unit,
+) =
+    buildList<Row> {
+        add { ListHeader { Text("${r.station} · METAR") } }
+        add {
+            Column(Modifier.fillMaxWidth(.86f).padding(vertical = 5.dp)) {
+                Text(
+                    "${reportClock.format(r.time)} · ${r.age(now)}",
+                    fontSize = 12.sp,
+                    color = if (r.recent(now)) Color(0xFF95CBFF) else Color(0xFFFFC94D),
+                )
+                val temperatures =
+                    listOfNotNull(
+                        r.temp?.let { "${decimal(it)}°C" },
+                        r.dew?.let { "Td ${decimal(it)}°C" },
+                    )
+                if (temperatures.isNotEmpty())
+                    Text(temperatures.joinToString(" · "), fontSize = 13.sp)
+                r.humidity?.let {
+                    Text("RH ${decimal(it)}% · Δ ${decimal(r.temp!!-r.dew!!)}°C", fontSize = 12.sp)
+                }
+                Text(r.windLabel(unit), fontSize = 12.sp)
+                r.category?.let { Text(it, color = flightColor(it), fontSize = 12.sp) }
             }
         }
-        val refresh: Row = {
-            ValueChip(formatPoint(lat, lon), status ?: if (data.isNullOrEmpty()) "No reports · retry" else "Refresh nearby") { retry++ }
+        info(measure(origin, r.point).label("km") + " from query")
+        info(
+            "Observed " +
+                java.time.format.DateTimeFormatter.ofPattern("MMM d HH:mm'Z'")
+                    .withZone(java.time.ZoneOffset.UTC)
+                    .format(r.time)
+        )
+        for (field in StationField.values()) {
+            val lines = field.lines(history, unit)
+            if (lines.any { it.values.filterNotNull().size >= 2 })
+                pick(field.title, "24h · saved reports") { chart(field) }
         }
-        rows.add(if (status != null || data.isNullOrEmpty()) 1 else rows.size, refresh)
-        WatchList(rows)
+        info("Charts use reports collected here. Gaps over 90 min are left open.")
+        pick("Show on radar", formatPoint(r.point.lat, r.point.lon), show)
+        pick("Forecast here", r.station, forecast)
+        info("Raw METAR")
+        r.raw
+            .ifBlank { "Raw report unavailable" }
+            .chunked(80)
+            .forEach { part ->
+                add {
+                    Text(part, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp))
+                }
+            }
+        pick("Back", "Stations", back)
     }
-}
 
 @Composable
 internal fun StationRow(report: StationReport, now: Instant, expand: () -> Unit) {
-    val minutes = (now.epochSecond - report.time.epochSecond) / 60
-    val recent = report.time <= now && minutes in 0..90
-    val age = if (recent) "${minutes}m" else "stale"
-    val time = DateTimeFormatter.ofPattern("HH:mm'Z'").withZone(ZoneOffset.UTC).format(report.time)
+    val age = report.age(now)
+    val recent = report.recent(now)
+    val time = reportClock.format(report.time)
     CrownAction(expand)
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0xFF202124))
-        .clickable(onClick = expand).padding(horizontal = 14.dp, vertical = 7.dp)) {
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF202124))
+            .clickable(onClick = expand)
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+    ) {
         Text("${report.station} · %.0f km".format(report.km), fontSize = 14.sp)
-        Text("$time · $age", fontSize = 11.sp, color = if (recent) Color(0xFF95CBFF) else Color(0xFFFFC94D))
+        Text(
+            "$time · $age",
+            fontSize = 11.sp,
+            color = if (recent) Color(0xFF95CBFF) else Color(0xFFFFC94D),
+        )
         Text(report.summary.ifBlank { "Open raw report" }, fontSize = 12.sp)
     }
 }
