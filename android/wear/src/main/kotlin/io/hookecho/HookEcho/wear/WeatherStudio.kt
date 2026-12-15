@@ -44,9 +44,13 @@ internal fun MutableList<Row>.info(line: String) {
     add { Text(line, color = Color(0xffa9d7e9)) }
 }
 
-internal fun analysisRows(site: String, go: (String) -> Unit) =
+internal fun analysisRows(site: String, shortcut: MapShortcut? = null, go: (String) -> Unit) =
     buildList<Row> {
         add { ListHeader { Text("Phone analysis") } }
+        if (shortcut != null)
+            pick("★ " + fields.getValue(shortcut.field), shortcut.name + " · latest") {
+                go("shortcut")
+            }
         pick("Future radar", "Model maps") { go("models") }
         pick("Level II · $site", "Volume · gates") { go("volume") }
         pick("MRMS", "Regional mosaic") { go("mrms") }
@@ -78,6 +82,12 @@ internal fun cuts(manifest: JSONObject?, field: String): List<Pair<Int, Double>>
 @Composable
 internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: () -> Unit) {
     val context = LocalContext.current
+    val preferences = remember {
+        context.getSharedPreferences(ANALYSIS_PREFS, android.content.Context.MODE_PRIVATE)
+    }
+    var shortcut by remember {
+        mutableStateOf(MapShortcut.parse(preferences.getString("shortcut", null)))
+    }
     var stack by remember { mutableStateOf(listOf("home")) }
     val page = stack.last()
     var src by remember { mutableStateOf("hrrr") }
@@ -121,7 +131,17 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
     val b = payload?.body
     val holder = rememberSaveableStateHolder()
     if (page == "map") {
-        WeatherMap(query, base, cuts(volume, query.field), ::back)
+        WeatherMap(
+            query,
+            base,
+            volume,
+            shortcut,
+            { next ->
+                shortcut = next
+                preferences.edit().putString("shortcut", next?.id).apply()
+            },
+            ::back,
+        )
         return
     }
     if (page in listOf("thermal", "hodograph", "winds", "section") && b != null) {
@@ -180,8 +200,9 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
     when (page) {
         "home" -> {
             rows +=
-                analysisRows(site) {
-                    if (it == "volume")
+                analysisRows(site, shortcut) {
+                    if (it == "shortcut") shortcut?.let { saved -> load(saved.open(start, site)) }
+                    else if (it == "volume")
                         select(WeatherKey(start, site, "l2", "REF", "map-manifest"), it)
                     else go(it)
                 }
@@ -213,14 +234,7 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
         "mrms" -> {
             val mosaic = page == "mrms"
             header(if (mosaic) "MRMS" else modelNames.getValue(src))
-            val products =
-                when {
-                    mosaic -> listOf("refc", "low", "lowest")
-                    src == "hrrr15" -> listOf("refc")
-                    else ->
-                        listOf("refc", "temp", "dew", "cape", "srh", "pressure") +
-                            if (src == "hrrr") listOf("wind", "gust", "snow") else emptyList()
-                }
+            val products = mapProducts(if (mosaic) "mrms" else src)
             for (field in products) rows.pick(
                 fields.getValue(field),
                 when {

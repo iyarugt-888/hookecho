@@ -28,7 +28,7 @@ In a list, centre the action in the amber outline. A heading, note or paragraph 
 | Archive | Browse day, month, year, hour, minute, Load, Live when archived, Cancel. | Start or finish adjusting a field, then select a command. The wheel also offers ±1 hour in archive. |
 | Phone, tile, notification and update settings | Scroll settings rows. | Check relay, request an update, set interval, choose graphs or toggle notifications. |
 | Phone analysis, model, product, motion, cycle and lead pickers | Scroll, including saved positions within the analysis session. | Select a product, numeric component, run or sounding hour. Use Back or turn past the start. |
-| Forecast maps and MRMS | Step model hours, quarter hours or two-minute mosaic offsets. Zoom or pan in either axis. | Select opens controls. Pick Probe, Run, Play loop, Speed, Resolution, Latest or Back as available. A turn stops playback. Tap opens controls. Pinch and drag also work. |
+| Forecast maps and MRMS | Step model hours, quarter hours or two-minute mosaic offsets. Zoom or pan in either axis. | Select opens controls. Pick Product, Probe, Run, Play loop, Playback, Speed, Resolution, Pin shortcut, Latest or Back as available. A turn stops playback. Tap opens controls. Pinch and drag also work. |
 | Level II and gate probe | Scroll available moments. Step the available elevation cuts or move the map under the cursor. | Open controls, choose Probe and read value, range and azimuth. For storm-relative velocity enter signed east and north motion components first. |
 | Sounding, hodograph and section | Scroll indices, then step levels or move west to east across the section. | Select a plot. Select again to leave it. Drag also steps samples. |
 | SPC reports and area map | Browse Day 1–3, discussions, watches or hazard probabilities and scroll the returned areas and text. | Select an area and Show area where available. Select on the outline to change zoom or axis or return. The yellow point marks the original query. |
@@ -62,7 +62,15 @@ Open **Phone analysis** from the dashboard at your current point (map centre if 
 * HRRR, RAP and NAM Nest model soundings offer F+0 through F+18 from the latest successful run. Plots show temperature and dewpoint against AGL height, wind speed and direction, and the east/north wind hodograph. The profile calculation supplies surface, mixed-layer and most-unstable CAPE, surface CIN and LCL, 0–6 km bulk shear, 0–1 and 0–3 km SRH, fixed-layer STP and SCP, precipitable water, DCAPE and 0–3 km lapse rate. Missing values show a dash. These are model diagnostics. The composite indices use the existing fixed-layer formulas, distinct from effective-layer SPC indices.
 * SPC categorical outlooks for Days 1–3, Day 1 tornado, hail and wind probabilities, watches and mesoscale discussions use polygons within 500 km. Classification uses original rings and holes. Display outlines are simplified and may be omitted to fit the transfer budget. The list is capped at 20 areas, text at 1,200 characters each. Outlook timestamps appear when supplied. Bulletin timing may only be present in the text. Check fetch time and validity, especially for cached products. These reports never change NWS warning notifications.
 
-Watch places remain local. Palette and preference sync, a shortcut editor, additional tiles, full 3D, arbitrary cross-section bearings and multi-pane displays are outside this implementation.
+### Map controls and shortcuts
+
+* **Product** changes fields without leaving the map. It keeps the viewport, source, resolution, pinned run and lead. Level II uses the closest available elevation in the same volume and shows the target angle before selection. Use the volume list to enter a new storm motion or open a section.
+* **Pan E/W** and **Pan N/S** show the approximate indexed pixel value at the crosshair immediately, including on cached frames. The ≈ symbol indicates a value from the displayed grid. Palette endpoints can clip extreme values. A missing sample is distinct from zero. Outside frame means the cursor has left the available image. Use Probe for the underlying field or radar gate where available.
+* **Play loop** begins when two distinct frames are ready. The counter shows loaded and target frames. Playback offers Repeat or Bounce. Turn to stop and step through the buffered frames. For an automatically selected run, the first step pins the displayed cycle. Resolution, playback style and speed are watch-local preferences.
+* **Pin shortcut** adds one model or mosaic field above Future radar in Phone analysis. Replacing it requires confirmation. Unpin from the same field’s map controls. The shortcut stores only the source and field. Opening it uses the current point and asks for the latest cycle. The map marks model initializations older than six hours (12 hours for NAM Nest) as Old run. These are age indicators, independent of the selected forecast valid time.
+* Time mode shows F+hours or F+hours:minutes for model fields and a negative offset from the selected MRMS anchor for historical frames. During loading, Prior identifies the last image while the bottom label indicates the requested step.
+
+Watch places remain local. Palette and preference sync, additional tiles, full 3D, arbitrary cross-section bearings and multi-pane displays are outside this implementation.
 
 ## Data Layer and background execution
 
@@ -98,6 +106,7 @@ The watch keeps up to 40 validated replies in its cache directory and up to 12, 
 
 - [ ] With the phone locked, try an uncached sounding, Level II manifest, gate probe and large frame. Compare site, tilt, coordinates, time, palette and units against the same native source. Evict the phone process and repeat. Check asset delivery over Bluetooth and Wi-Fi.
 - [ ] Scrub through model hour and quarter-hour boundaries, switch runs, pan quickly and disconnect during playback. Confirm the previous image keeps its own timestamp, no silent cycle substitution occurs and reversing never navigates two screens. Test metered loop refusal and confirm playback stops when the watch sleeps.
+- [ ] Pin HRRR temperature, change the map centre, then reopen the shortcut. Check the location and cycle, cancel a replacement, and test an intentional replacement. Change fields at a pinned time and compare the approximate crosshair reading to Probe. Verify a sparse Level II cut list, repeat and bounce playback, and turning to stop while frames are loading.
 - [ ] Check an SPC area with a hole, a distant point and expired cached data. Compare sounding indices and storm-relative velocity against identical inputs. Confirm the NWS alert path still works independently. Measure memory after MRMS and a dense Level II scan.
 
 ## Off-device validation notes

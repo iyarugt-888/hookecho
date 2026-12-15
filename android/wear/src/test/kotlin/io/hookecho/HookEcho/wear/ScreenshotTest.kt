@@ -360,6 +360,8 @@ class ScreenshotTest {
     }
 
     @Test fun analysis() = round { WatchList(analysisRows("KATX") {}, static = true) }
+    @Test fun pinnedAnalysis() = round { WatchList(analysisRows("KATX",MapShortcut("hrrr","refc")) {}, static = true) }
+    @Test fun smallPinnedAnalysis() { smallRound(); pinnedAnalysis() }
     @Test fun smallAnalysis() { smallRound(); analysis() }
 
     // Synthetic instrument test only. No fixture data is compiled into the watch.
@@ -374,7 +376,7 @@ class ScreenshotTest {
     @Test fun hodograph() = profile("hodograph")
     @Test fun smallHodograph() { smallRound(); hodograph() }
 
-    @Test fun forecastMap() {
+    private fun mapPattern(mode: String) {
         // Test pattern for palette, projection, timeline labels and round insets.
         val k = WeatherKey(view,"KATX","hrrr","temp",run=1728000000L,lead=120)
         val bytes = java.io.ByteArrayOutputStream()
@@ -389,8 +391,11 @@ class ScreenshotTest {
             .put("unit","°C").put("projection","EPSG:3857").put("sha",digest(packed))
             .put("pixels",java.util.Base64.getEncoder().encodeToString(packed))
         val frame = WeatherResult(k,b,true)
-        round { WeatherFace(k,Basemap.None,frame,"Time",null,null,{},{}) }
+        round { WeatherFace(k,Basemap.None,frame,mode,null,null,{},{}) }
     }
+    @Test fun forecastMap() = mapPattern("Time")
+    @Test fun mapSample() = mapPattern("Pan E/W")
+    @Test fun smallMapSample() { smallRound(); mapSample() }
     @Test fun smallForecastMap() { smallRound(); forecastMap() }
 
     @Test fun section() {

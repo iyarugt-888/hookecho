@@ -198,7 +198,7 @@ internal data class WeatherKey(
 internal fun digest(data: ByteArray) =
     MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
 
-internal fun unpack(b: JSONObject): Pair<IntArray, IntArray> {
+internal fun unpack(b: JSONObject): Triple<IntArray, IntArray, ByteArray> {
     val n = b.getInt("size")
     require(n in setOf(192, 256, 384))
     val bytes = Base64.getDecoder().decode(b.getString("pixels"))
@@ -208,22 +208,25 @@ internal fun unpack(b: JSONObject): Pair<IntArray, IntArray> {
         val codes = ByteArray(n * n)
         stream.readFully(codes)
         require(stream.read() == -1 && lut[0] == 0)
-        return lut to IntArray(codes.size) { lut[codes[it].toInt() and 255] }
+        return Triple(lut, IntArray(codes.size) { lut[codes[it].toInt() and 255] }, codes)
     }
 }
 
 internal class WeatherResult(val key: WeatherKey, val body: JSONObject, val cached: Boolean) {
     val image: Bitmap?
     val palette: IntArray
+    val indices: ByteArray
 
     init {
         require(key.matches(body, Instant.now().epochSecond))
         if (key.service == "map-frame" && key.field != "section") {
-            val (lut, colors) = unpack(body)
+            val (lut, colors, samples) = unpack(body)
+            indices = samples
             palette = lut
             image = Bitmap.createBitmap(colors, key.size, key.size, Bitmap.Config.ARGB_8888)
         } else {
             palette = IntArray(0)
+            indices = ByteArray(0)
             image = null
         }
     }

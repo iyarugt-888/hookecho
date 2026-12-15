@@ -110,4 +110,62 @@ class WeatherTest {
         assertFalse(a.advance("phone", r))
         assertFalse(a.advance("phone", r.put("stage", "processing")))
     }
+
+    @Test
+    fun inPlaceProductChangePreservesContextAndUsesClosestAvailableCut() {
+        val volume =
+            JSONObject("""{"cuts":{"REF":[[0,0.5],[1,0.9],[2,1.4]],"VEL":[[0,0.5],[2,1.4]]}}""")
+        val radar = k.copy(source = "l2", field = "REF", lead = 2)
+        assertEquals(radar.copy(field = "VEL"), radar.switchField("VEL", volume))
+        assertEquals(0, radar.copy(lead = 1).switchField("VEL", volume).lead)
+        assertEquals(k.copy(field = "temp"), k.switchField("temp", null))
+        assertFalse("srv" in mapProducts("l2", volume))
+        assertTrue("vil" in mapProducts("l2", volume))
+        assertEquals(listOf("refc"), mapProducts("hrrr15"))
+        assertTrue(runCatching { k.copy(source = "rap").switchField("gust", null) }.isFailure)
+    }
+
+    @Test
+    fun rasterSamplesUseViewportAndRespectMissingAndOutside() {
+        val a = ByteArray(k.size * k.size)
+        val center = k.size * k.size / 2 + k.size / 2
+        val b = body().put("unit", "dBZ")
+        assertEquals("No sample", k.sampleLabel(a, k.view, b))
+        a[center] = 255.toByte()
+        assertEquals("≈94.5 dBZ", k.sampleLabel(a, k.view, b))
+        a[center + 1] = 2
+        assertEquals("≈-32.0 dBZ", k.sampleLabel(a, MapMath.pan(k.view, -3.0, 0.0), b))
+        assertEquals("Outside frame", k.sampleLabel(a, MapMath.pan(k.view, 301.0, 0.0), b))
+    }
+
+    @Test
+    fun playbackDirectionAndGrowingBuffer() {
+        val cursor = LoopCursor(false)
+        assertEquals(
+            listOf(0, 1, 2, 1, 0, 1),
+            listOf(1, 2, 3, 3, 3, 3).map { cursor.advance(it, true) },
+        )
+        val mosaic = LoopCursor(true)
+        assertEquals(listOf(2, 1, 0, 2), List(4) { mosaic.advance(3, false) })
+    }
+
+    @Test
+    fun staleRunAndObservationAreDistinctFromReceipt() {
+        assertEquals("Old run ", k.freshness(body(), run + 21601, true))
+        assertEquals("Old ", k.copy(source = "mrms").freshness(body(), run + 4501, false))
+        assertEquals("Saved ", k.freshness(body(), run + 600, true))
+        assertEquals("F+1:15", k.copy(source = "hrrr15", lead = 75).positionLabel())
+        assertEquals("−6 min", k.copy(source = "mrms", lead = -6).positionLabel())
+    }
+
+    @Test
+    fun shortcutUsesCurrentPointAndLatestCycle() {
+        val pinned = MapShortcut.parse("hrrr/temp")!!
+        val moved = k.view.copy(lat = 34.0)
+        assertEquals(WeatherKey(moved, "KTLX", "hrrr", "temp"), pinned.open(moved, "KTLX"))
+        for (id in
+            listOf(null, "hrrr15/temp", "rap/snow", "l2/REF", "hrrr/temp/0", "bad")) assertNull(
+            MapShortcut.parse(id)
+        )
+    }
 }
