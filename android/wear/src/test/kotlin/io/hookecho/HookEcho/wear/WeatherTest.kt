@@ -9,6 +9,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WeatherTest {
+    @Test
+    fun rulerUsesTrueBearingAndShortArc() {
+        val start = View(0.0, 179.0, 8.0)
+        val east = measure(start, View(0.0, -180.0, 10.0))
+        assertEquals(111.195, east.km, .001)
+        assertEquals("60.04 nmi · 90°T", east.label("nmi"))
+        assertEquals("69.09 mi · 90°T", east.label("mi"))
+        assertEquals(0, measure(start, start.copy(lat = 1.0)).bearing)
+        assertNull(measure(start, start).bearing)
+        assertNull(measure(start, start.copy(lon = -1.0)).bearing)
+    }
+
     private val run = 1728000000L
     private val k =
         WeatherKey(View(47.75, -122.25, 8.5), "KATX", "hrrr", "refc", run = run, lead = 60)

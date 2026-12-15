@@ -6,6 +6,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.wear.compose.material.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal val modelNames =
@@ -60,11 +62,15 @@ internal fun analysisRows(site: String, shortcut: MapShortcut? = null, go: (Stri
     }
 
 @Composable
-internal fun WeatherMenu(id: String, rows: List<Row>, back: () -> Unit) {
+internal fun WeatherMenu(id: String, rows: List<Row>, back: () -> Unit) =
+    WeatherMenu(id, rows, back, 1)
+
+@Composable
+internal fun WeatherMenu(id: String, rows: List<Row>, back: () -> Unit, centre: Int) {
     val holder = rememberSaveableStateHolder()
     key(id) {
         SwipeToDismissBox(onDismissed = back) { behind ->
-            if (!behind) holder.SaveableStateProvider(id) { WatchList(rows) }
+            if (!behind) holder.SaveableStateProvider(id) { WatchList(rows, centre = centre) }
         }
     }
 }
@@ -94,6 +100,7 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
     var src by remember { mutableStateOf("hrrr") }
     var query by remember { mutableStateOf(WeatherKey(start, site, src, "refc")) }
     var payload by remember { mutableStateOf<WeatherResult?>(null) }
+    var saved by remember { mutableStateOf<List<WeatherResult>?>(null) }
     var volume by remember { mutableStateOf<JSONObject?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
@@ -118,7 +125,17 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
         go(next)
     }
     BackHandler { back() }
+    val offline = "savedProfiles" in stack
     LaunchedEffect(stack, retry) {
+        if (page == "savedProfiles")
+            saved =
+                withContext(Dispatchers.IO) {
+                    savedSoundings(
+                        java.io.File(context.cacheDir, "weather-v1"),
+                        java.time.Instant.now().epochSecond,
+                    )
+                }
+        if (offline) return@LaunchedEffect
         if (
             page in listOf("volume", "report", "indices") &&
                 (payload == null || payload?.cached == true)
@@ -131,6 +148,10 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
     }
     val b = payload?.body
     val holder = rememberSaveableStateHolder()
+    if (page in listOf("motions", "layers", "temperatures") && b != null) {
+        SoundingTools(b, page, ::back)
+        return
+    }
     if (page == "recent") {
         RecentMaps(::back)
         return
@@ -150,7 +171,7 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
         return
     }
     if (page in listOf("thermal", "hodograph", "winds", "section") && b != null) {
-        ProfilePlot(page, b, ::back)
+        ProfilePlot(page, b, back = ::back)
         return
     }
     if (page == "polygon" && b != null) {
@@ -194,13 +215,14 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
         )
         status?.let { rows.info(it) }
         if (payload?.cached == true) rows.info("Cached · ${stamp(b!!.getLong("now"))}")
-        rows.pick(
-            "Refresh",
-            if (b == null) "Retry phone" else "Fetched ${stamp(b.getLong("now"))}",
-        ) {
-            payload = null
-            retry++
-        }
+        if (!offline)
+            rows.pick(
+                "Refresh",
+                if (b == null) "Retry phone" else "Fetched ${stamp(b.getLong("now"))}",
+            ) {
+                payload = null
+                retry++
+            }
     }
     when (page) {
         "home" -> {
@@ -214,9 +236,19 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
             rows.info(formatPoint(start.lat, start.lon))
             rows.info("Large phone downloads possible. Times in UTC.")
         }
+        "savedProfiles" ->
+            rows +=
+                profileHistoryRows(saved) {
+                    query = it.key
+                    status = null
+                    payload = it
+                    go("indices")
+                }
         "models",
         "profiles" -> {
             header(if (page == "models") "Model maps" else "Soundings")
+            if (page == "profiles")
+                rows.pick("Saved profiles", "Offline · past requests") { go("savedProfiles") }
             for ((id, name) in modelNames) {
                 if (page == "profiles" && id == "hrrr15") continue
                 rows.pick(
@@ -346,6 +378,9 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
                 rows.pick("Temp · dew", "Vertical profile") { go("thermal") }
                 rows.pick("Wind profile", "Height AGL") { go("winds") }
                 rows.pick("Hodograph", "u / v · kt") { go("hodograph") }
+                rows.pick("Storm motion", "Bunkers · custom SRH") { go("motions") }
+                rows.pick("Layer shear", "0–9 km · kt") { go("layers") }
+                rows.pick("Thermal levels", "Freezing · lapse rates") { go("temperatures") }
                 val values = b.getJSONObject("indices")
                 for ((code, label) in
                     mapOf(

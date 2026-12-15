@@ -376,12 +376,29 @@ class ScreenshotTest {
         val body = org.json.JSONObject().put("levels",levels).put("valid",1728003600L)
         round { ProfilePlot(which,body) {} }
     }
+    @Test fun savedProfiles() {
+        val key = WeatherKey(view, "KATX", "nam-nest", "profile", "sounding", lead=18)
+        val body = key.request().put("v",1).put("done",true).put("requestedRun",0)
+            .put("run",1728000000L).put("valid",1728000000L+18*3600).put("now",1728000100L)
+            .put("levels",plainsProfile().getJSONArray("levels")).put("indices",org.json.JSONObject())
+        val profile = WeatherResult(key, body, true)
+        round { WatchList(profileHistoryRows(listOf(profile)) {}, static=true) }
+    }
+    @Test fun smallSavedProfiles() { smallRound(); savedProfiles() }
+    @Test fun shearLayers() = round { WatchList(layerRows(SoundingAnalysis.read(plainsProfile())),static=true) }
+    @Test fun smallShearLayers() { smallRound(); shearLayers() }
+    @Test fun motionPicker() = round { WatchList(motionRows(SoundingAnalysis.read(plainsProfile())){},static=true) }
+    @Test fun smallMotionPicker(){smallRound(); motionPicker()}
+    @Test fun freezingLevels() = round { WatchList(temperatureRows(SoundingAnalysis.read(plainsProfile())),static=true) }
+    @Test fun smallFreezingLevels(){smallRound(); freezingLevels()}
+    @Test fun motionPlot() = round { ProfilePlot("hodograph",plainsProfile(),StormVector.towards(55,25)){} }
+    @Test fun smallMotionPlot(){smallRound(); motionPlot()}
     @Test fun thermal() = profile("thermal")
     @Test fun smallThermal() { smallRound(); thermal() }
     @Test fun hodograph() = profile("hodograph")
     @Test fun smallHodograph() { smallRound(); hodograph() }
 
-    private fun mapPattern(mode: String, saved: String? = null) {
+    private fun mapPattern(mode: String, saved: String? = null, ruler: Boolean = false) {
         // Test pattern for palette, projection, timeline labels and round insets.
         val k = WeatherKey(view,"KATX","hrrr","temp",run=1728000000L,lead=120)
         val bytes = java.io.ByteArrayOutputStream()
@@ -396,8 +413,11 @@ class ScreenshotTest {
             .put("unit","°C").put("projection","EPSG:3857").put("sha",digest(packed))
             .put("pixels",java.util.Base64.getEncoder().encodeToString(packed))
         val frame = WeatherResult(k,b,true)
-        round { WeatherFace(k,Basemap.None,frame,mode,null,null,{},{},offlinePosition=saved) }
+        round { WeatherFace(k,Basemap.None,frame,mode,null,null,{},{},offlinePosition=saved,
+            rulerOrigin=if (ruler) MapMath.pan(k.view,100.0,-65.0) else null) }
     }
+    @Test fun ruler() = mapPattern("Pan E/W", ruler=true)
+    @Test fun smallRuler() { smallRound(); ruler() }
     @Test fun offlineMap() = mapPattern("Frames","3/6")
     @Test fun smallOfflineMap() { smallRound(); mapPattern("Pan E/W","1/1") }
     @Test fun forecastMap() = mapPattern("Time")

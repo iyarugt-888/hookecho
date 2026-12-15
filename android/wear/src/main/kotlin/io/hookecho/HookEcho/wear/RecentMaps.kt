@@ -102,6 +102,20 @@ internal fun scanFrames(dir: File, now: Long): List<List<LocalFrame>> {
     )
 }
 
+internal fun MutableList<Row>.savedRow(title: String, date: String, point: String, open: () -> Unit) {
+    add {
+        CrownChip(
+            onClick = open,
+            label = { Text(title, fontSize = 12.sp) },
+            secondaryLabel = {
+                Text("$date\n$point", fontSize = 11.sp, color = Color(0xffa9d7e9))
+            },
+            colors = ChipDefaults.secondaryChipColors(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
 internal fun recentRows(series: List<List<LocalFrame>>?, open: (List<LocalFrame>) -> Unit) =
     buildList<Row> {
         add { ListHeader { Text("Recent maps") } }
@@ -112,21 +126,7 @@ internal fun recentRows(series: List<List<LocalFrame>>?, open: (List<LocalFrame>
                 val f = frames.last()
                 val point = formatPoint(f.key.view.lat, f.key.view.lon)
                 val count = if (frames.size == 1) "" else " · ×${frames.size}"
-                add {
-                    CrownChip(
-                        onClick = { open(frames) },
-                        label = { Text(f.title, fontSize = 12.sp) },
-                        secondaryLabel = {
-                            Text(
-                                "${f.date}$count\n$point",
-                                fontSize = 11.sp,
-                                color = Color(0xffa9d7e9),
-                            )
-                        },
-                        colors = ChipDefaults.secondaryChipColors(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                savedRow(f.title, "${f.date}$count", point) { open(frames) }
             }
         info("Offline · UTC · cache may be cleared by the system")
     }
@@ -214,10 +214,19 @@ private fun OfflineMap(series: List<LocalFrame>, dir: File, exit: () -> Unit) {
             if (window.hasWindowFocus()) index = (index + 1) % series.size else playing = false
         }
     }
+    var measuring by remember { mutableStateOf(false) }
+    if (measuring && frame != null) {
+        FrameRuler(requireNotNull(frame), view, Basemap.None) { measuring = false }
+        return
+    }
     if (controls) {
         val rows =
             buildList<Row> {
                 add { ListHeader { Text("Offline") } }
+                if (frame?.key == meta.key) pick("Measure", "Distance · bearing") {
+                    controls = false
+                    measuring = true
+                }
                 if (series.size > 1) {
                     pick("Frames", "${index+1} of ${series.size}") {
                         mode = "Frames"

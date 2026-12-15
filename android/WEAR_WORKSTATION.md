@@ -31,6 +31,10 @@ In a list, centre the action in the amber outline. A heading, note or paragraph 
 | Recent maps | Browse locally stored series by product, UTC time and coordinates. Use Frames to step through saved times or Level II tilts. | Select a series. Select again to play, pan, zoom, recenter, read the cursor position or return to the list. |
 | Forecast maps and MRMS | Step model hours, quarter hours or two-minute mosaic offsets. Zoom or pan in either axis. | Select opens controls. Pick Product, Probe, Run, Play loop, Playback, Speed, Resolution, Pin shortcut, Latest or Back as available. A turn stops playback. Tap opens controls. Pinch and drag also work. |
 | Level II and gate probe | Scroll available moments. Step the available elevation cuts or move the map under the cursor. | Open controls, choose Probe and read value, range and azimuth. For storm-relative velocity enter signed east and north motion components first. |
+| Measure on phone maps and Recent maps | Pan the endpoint east/west or north/south, or zoom around it. | Select to switch axis or zoom, move the origin, cycle distance units, reset or finish. Done restores the original map. |
+| Saved profiles | Scroll by model, forecast hour, UTC valid time and location. | Open the cached profile with the same tools as a live profile. |
+| Storm motion | Browse right, left, mean or custom motion. Scroll a custom bearing in 5° steps and speed in 1 kt steps. | Select a motion, confirm each edit or inspect its hodograph. Back out to cancel a pending edit. |
+| Layer shear and Thermal levels | Scroll readings. | Back returns to the sounding. |
 | Sounding, hodograph and section | Scroll indices, then step levels or move west to east across the section. | Select a plot. Select again to leave it. Drag also steps samples. |
 | SPC reports and area map | Browse Day 1–3, discussions, watches or hazard probabilities and scroll the returned areas and text. | Select an area and Show area where available. Select on the outline to change zoom or axis or return. The yellow point marks the original query. |
 
@@ -62,6 +66,18 @@ Open **Phone analysis** from the dashboard at your current point (map centre if 
 * Level II uses the latest complete volume at the selected radar. The manifest filters REF, VEL, SW, ZDR, PHI, CC and KDP by moment presence. A probe uses a binned sweep sample. Storm-relative velocity subtracts a user-supplied motion in m/s from the measured radial velocity. Aliasing can remain. Experimental VIL and echo tops use the existing multi-sweep derivation. The 120 km west–east section shows available beam centres from 0 to 60 kft above radar at 1.25 km intervals. The cursor reads the strongest displayed sample and its height. Blank gaps have no sample. Colours change at 20, 40, 50 and 60 dBZ.
 * HRRR, RAP and NAM Nest model soundings offer F+0 through F+18 from the latest successful run. Plots show temperature and dewpoint against AGL height, wind speed and direction, and the east/north wind hodograph. The profile calculation supplies surface, mixed-layer and most-unstable CAPE, surface CIN and LCL, 0–6 km bulk shear, 0–1 and 0–3 km SRH, fixed-layer STP and SCP, precipitable water, DCAPE and 0–3 km lapse rate. Missing values show a dash. These are model diagnostics. The composite indices use the existing fixed-layer formulas, distinct from effective-layer SPC indices.
 * SPC categorical outlooks for Days 1–3, Day 1 tornado, hail and wind probabilities, watches and mesoscale discussions use polygons within 500 km. Classification uses original rings and holes. Display outlines are simplified and may be omitted to fit the transfer budget. The list is capped at 20 areas, text at 1,200 characters each. Outlook timestamps appear when supplied. Bulletin timing may only be present in the text. Check fetch time and validity, especially for cached products. These reports never change NWS warning notifications.
+
+### Sounding analysis
+
+Open **Phone analysis → Soundings** and choose a model and hour or **Saved profiles**. Replay uses the existing 40-reply rolling cache, including only profiles with recorded zoom and matching request identity. A new response for the same request can replace an older run. Check the coordinates, run and valid time before interpreting the plots. These tools use the existing v1 sounding reply, with no extra phone work or new permission.
+
+* **Storm motion** follows HookEcho’s Bunkers calculation with 500 m samples through 6 km AGL and a perpendicular 7.5 m/s deviation. The orange filled and open circles mark the right and left estimates. Cyan marks the selected scenario. Directions are **toward** a true bearing. Custom speed ranges from 0 to 120 kt. The watch integrates storm-relative helicity in 250 m steps and uses the phone’s surface parcel for EHI and fixed-layer SCP and STP. Changing the scenario leaves the main indices, radar velocity correction and phone workspace untouched. These estimates cannot confirm storm motion or predict a tornado.
+* **Layer shear** gives the magnitude of the vector difference between endpoint winds. Colours match the hodograph segments from 0–1, 1–3, 3–6 and 6–9 km. Rings are 10 kt apart.
+* **Thermal levels** interpolates the highest cooling crossing at 0, −10, −20 and −30 °C, lists additional freezing crossings and shows lapse rates in °C/km. Heights are above ground. A dash means insufficient data or no crossing. Surface means all sampled levels were at or below the threshold.
+
+### Frame ruler
+
+Choose **Measure** on a loaded phone map or saved frame. The yellow origin starts at the cursor. Move the white crosshair and select **Start here** to move the origin. Distance cycles through km, mi and nmi. The readout uses great-circle distance and initial true bearing on a 6,371 km sphere. The straight line on the projected map is a visual guide. The ruler holds one weather frame, even when you pan beyond its bounds. Live basemaps can still load tiles. Offline replay uses no basemap.
 
 ### Offline replay
 
@@ -119,6 +135,8 @@ The watch keeps up to 40 validated replies in its cache directory and up to 12, 
 
 - [ ] Disconnect during a map request. Check the offline indicator, reconnect to the same phone and verify that the frame and metadata still match. Test a second paired device, permanent loss, a missing acknowledgement and leaving while reconnecting.
 - [ ] After loading loops at two locations and several Level II cuts, restart the watch app in airplane mode. Open Recent maps, check that runs and locations are separate, scrub, play, zoom, move the cursor, recenter and return. Verify saved labels and no outbound requests from replay. Repeat after cache eviction.
+- [ ] With the crown alone, compare a right mover with a custom 090° at 20 kt. Check the cyan marker, layer colours, thermal heights and unchanged main indices. Restart offline and reopen the same location and hour under Saved profiles. Check UTC times and absence of new requests.
+- [ ] Measure between landmarks on live and saved frames. Switch axes and units, move the origin, zoom, reset and finish. Verify the original frame and zoom return, with no extra weather fetch. Check legibility on a small round display.
 - [ ] With the phone locked, try an uncached sounding, Level II manifest, gate probe and large frame. Compare site, tilt, coordinates, time, palette and units against the same native source. Evict the phone process and repeat. Check asset delivery over Bluetooth and Wi-Fi.
 - [ ] Scrub through model hour and quarter-hour boundaries, switch runs, pan quickly and disconnect during playback. Confirm the previous image keeps its own timestamp, no silent cycle substitution occurs and reversing never navigates two screens. Test metered loop refusal and confirm playback stops when the watch sleeps.
 - [ ] Pin HRRR temperature, change the map centre, then reopen the shortcut. Check the location and cycle, cancel a replacement, and test an intentional replacement. Change fields at a pinned time and compare the approximate crosshair reading to Probe. Verify a sparse Level II cut list, repeat and bounce playback, and turning to stop while frames are loading.
@@ -132,6 +150,8 @@ Use the repository Android toolchain and matching debug keys. Build the lite JNI
 ./gradlew :app:assembleDebug :wear:assembleDebug :app:testDebugUnitTest :lite:testDebugUnitTest :wear:recordPaparazziDebug
 ./gradlew :wear:verifyPaparazziDebug
 ```
+
+The sounding parity test uses the synthetic Great Plains profile generated by the Rust supercell_profile test and its hypsometric heights. It checks motion, helicity, freezing height and lapse rate against Rust reference values.
 
 Paparazzi renders 456 px and 384 px round displays at 2× density. Comparison, sounding, section and forecast-map instrument previews use synthetic test curves or a colour ramp. They are layout checks only. The radar uses the KATX fixture, the tile uses the Oklahoma City HRRR response and the station row uses KRQO parser test fields. The static list previews exercise row content and emphasis without emulating native scaling or scrolling. Compare the images by eye before accepting new references. A successful verification against freshly recorded images checks repeatability only.
 

@@ -306,6 +306,11 @@ internal fun WeatherMap(
             else key.copy(service = "map-manifest", run = 0, lead = 0)
         fetchWeather(context, q, status = { detailStatus = it }) { detail = it.body }
     }
+    if (page == "ruler") {
+        val frozen = remember { requireNotNull(current) }
+        FrameRuler(frozen, key.view, base) { page = "" }
+        return
+    }
     if (page.isNotEmpty()) {
         val rows =
             buildList<Row> {
@@ -331,6 +336,7 @@ internal fun WeatherMap(
                             selected.run != 0L &&
                                 current?.let { it.key.pinned(it.body) == selected } == true
                         ) {
+                            pick("Measure", "Distance · bearing") { page = "ruler" }
                             if (key.field !in listOf("etop", "vil"))
                                 pick("Probe", formatPoint(key.view.lat, key.view.lon)) {
                                     page = "probe"
@@ -507,6 +513,8 @@ internal fun WeatherFace(
     controls: () -> Unit,
     loopTarget: Int = 0,
     offlinePosition: String? = null,
+    rulerOrigin: View? = null,
+    rulerUnit: String = "km",
 ) {
     val b = frame?.body
     var now by remember { mutableLongStateOf(Instant.now().epochSecond) }
@@ -538,6 +546,15 @@ internal fun WeatherFace(
                     alpha = .87f,
                 )
             }
+            rulerOrigin?.let { origin ->
+                val p = MapMath.toScreen(key.view, origin.lat, origin.lon, w, h)
+                val point = Offset(p[0].toFloat(), p[1].toFloat())
+                for (color in listOf(Color.Black, Color.Yellow)) {
+                    val width = if (color == Color.Black) 5f else 2f
+                    drawLine(color, point, center, width)
+                    drawCircle(color, 8f, point, style = Stroke(width))
+                }
+            }
         }
         Column(
             Modifier.align(Alignment.TopCenter).padding(top = 14.dp).fillMaxWidth(.73f),
@@ -555,7 +572,7 @@ internal fun WeatherFace(
                 val valid = b.getLong("valid")
                 val flag =
                     when {
-                        offlinePosition == null && loopSize == null && frame.key != key && frame.key.pinned(b) != key ->
+                        rulerOrigin == null && offlinePosition == null && loopSize == null && frame.key != key && frame.key.pinned(b) != key ->
                             "Prior "
                         ageFlag == "Old run " -> "Valid "
                         else -> ageFlag
@@ -575,7 +592,13 @@ internal fun WeatherFace(
                 val prefix = if (ageFlag == "Old run ") ageFlag else "Run "
                 Caption(prefix + stamp(b.getLong("run")))
             }
-            if (frame != null && b != null && status == null) {
+            if (rulerOrigin != null) {
+                if (b != null && !key.observed) {
+                    val prefix = if (ageFlag == "Old run ") ageFlag else "Run "
+                    Caption(prefix + stamp(b.getLong("run")))
+                }
+                Caption(measure(rulerOrigin, key.view).label(rulerUnit), true)
+            } else if (frame != null && b != null && status == null) {
                 Canvas(Modifier.fillMaxWidth(.8f).height(4.dp)) {
                     val dx = size.width / 254f
                     for (i in 2..255) drawRect(
@@ -596,6 +619,7 @@ internal fun WeatherFace(
                 else if (frame?.key == key) key.pinned(frame.body) else key
             Caption(
                 when {
+                    rulerOrigin != null -> "Ruler " + mode.removePrefix("Pan ")
                     offlinePosition != null -> if (mode=="Frames") "Saved $offlinePosition" else "Saved · $mode"
                     loopSize != null -> "▶ $loopSize/$loopTarget"
                     mode == TIME && position.run == 0L -> TIME
