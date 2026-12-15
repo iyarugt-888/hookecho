@@ -29,11 +29,11 @@ import org.json.JSONObject
 
 private const val TIME = "Time"
 private const val TILT = "Tilt"
-private const val EW = "Pan E/W"
-private const val NS = "Pan N/S"
-private const val ZOOM = "Zoom"
+internal const val EW = "Pan E/W"
+internal const val NS = "Pan N/S"
+internal const val ZOOM = "Zoom"
 
-private fun View.adjust(mode: String, px: Float) =
+internal fun View.adjust(mode: String, px: Float) =
     when (mode) {
         EW -> MapMath.pan(this, -px * 0.5, 0.0)
         NS -> MapMath.pan(this, 0.0, -px * 0.5)
@@ -506,6 +506,7 @@ internal fun WeatherFace(
     change: (View) -> Unit,
     controls: () -> Unit,
     loopTarget: Int = 0,
+    offlinePosition: String? = null,
 ) {
     val b = frame?.body
     var now by remember { mutableLongStateOf(Instant.now().epochSecond) }
@@ -554,7 +555,7 @@ internal fun WeatherFace(
                 val valid = b.getLong("valid")
                 val flag =
                     when {
-                        loopSize == null && frame.key != key && frame.key.pinned(b) != key ->
+                        offlinePosition == null && loopSize == null && frame.key != key && frame.key.pinned(b) != key ->
                             "Prior "
                         ageFlag == "Old run " -> "Valid "
                         else -> ageFlag
@@ -595,6 +596,7 @@ internal fun WeatherFace(
                 else if (frame?.key == key) key.pinned(frame.body) else key
             Caption(
                 when {
+                    offlinePosition != null -> if (mode=="Frames") "Saved $offlinePosition" else "Saved · $mode"
                     loopSize != null -> "▶ $loopSize/$loopTarget"
                     mode == TIME && position.run == 0L -> TIME
                     mode == TIME -> position.positionLabel()

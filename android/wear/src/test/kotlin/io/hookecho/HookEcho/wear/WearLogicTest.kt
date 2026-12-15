@@ -760,7 +760,7 @@ class WearLogicTest {
         assertFalse(a.advance("other", reply))
         assertTrue(a.advance("peer", reply))
         assertFalse(a.advance("peer", reply.put("stage", "queued")))
-        assertTrue(a.advance("peer", reply.put("stage", "partial")))
+        assertTrue(a.advance("peer", reply.put("stage", "partial").put("body",org.json.JSONObject())))
         assertFalse(a.advance("peer", reply.put("stage", "done")))
         assertFalse(PointAttempt("peer", "next", "point").advance("peer", reply))
     }

@@ -359,6 +359,11 @@ class ScreenshotTest {
         partialAlerts()
     }
 
+    @Test fun recentMaps() {
+        val f=LocalFrame(WeatherKey(view,"KATX","hrrr","refc",run=1728000000L,lead=60),1728003600L,1728000000L)
+        round { WatchList(recentRows(listOf(listOf(f.copy(valid=f.valid-3600,key=f.key.copy(lead=0)),f),listOf(f.copy(key=f.key.copy(field="temp"))))){},static=true) }
+    }
+    @Test fun smallRecentMaps(){ smallRound(); recentMaps() }
     @Test fun analysis() = round { WatchList(analysisRows("KATX") {}, static = true) }
     @Test fun pinnedAnalysis() = round { WatchList(analysisRows("KATX",MapShortcut("hrrr","refc")) {}, static = true) }
     @Test fun smallPinnedAnalysis() { smallRound(); pinnedAnalysis() }
@@ -376,7 +381,7 @@ class ScreenshotTest {
     @Test fun hodograph() = profile("hodograph")
     @Test fun smallHodograph() { smallRound(); hodograph() }
 
-    private fun mapPattern(mode: String) {
+    private fun mapPattern(mode: String, saved: String? = null) {
         // Test pattern for palette, projection, timeline labels and round insets.
         val k = WeatherKey(view,"KATX","hrrr","temp",run=1728000000L,lead=120)
         val bytes = java.io.ByteArrayOutputStream()
@@ -391,8 +396,10 @@ class ScreenshotTest {
             .put("unit","°C").put("projection","EPSG:3857").put("sha",digest(packed))
             .put("pixels",java.util.Base64.getEncoder().encodeToString(packed))
         val frame = WeatherResult(k,b,true)
-        round { WeatherFace(k,Basemap.None,frame,mode,null,null,{},{}) }
+        round { WeatherFace(k,Basemap.None,frame,mode,null,null,{},{},offlinePosition=saved) }
     }
+    @Test fun offlineMap() = mapPattern("Frames","3/6")
+    @Test fun smallOfflineMap() { smallRound(); mapPattern("Pan E/W","1/1") }
     @Test fun forecastMap() = mapPattern("Time")
     @Test fun mapSample() = mapPattern("Pan E/W")
     @Test fun smallMapSample() { smallRound(); mapSample() }

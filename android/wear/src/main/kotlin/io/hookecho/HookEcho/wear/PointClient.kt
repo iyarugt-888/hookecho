@@ -8,6 +8,8 @@ import com.google.android.gms.wearable.Wearable
 import io.hookecho.HookEcho.PointLink
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
 import org.json.JSONObject
 import java.time.Instant
 import java.util.UUID
@@ -17,12 +19,40 @@ import java.util.concurrent.TimeUnit
 /** A reply belongs to one attempt on one peer, even when an older request has the same cache key. */
 internal class PointAttempt(val node: String, val token: String, val service: String) {
     private var rank = -1
+    private var missed = 0
+    private var resent = false
+    enum class Check { Wait, Offline, Resume, Resend, Stop }
+
+    // Never redirect a pending request to a second device. Only replay an unacknowledged
+    // request or a cacheable analysis job, with its original WorkManager deduplication token.
+    fun check(reachable: Boolean): Check {
+        if (rank == 3) return Check.Stop
+        if (!reachable) {
+            missed++
+            return if (missed >= 4) Check.Stop else Check.Offline
+        }
+        val recovered = missed > 0
+        missed = 0
+        if (!resent && (rank < 0 || (recovered && service in PointLink.weather))) {
+            resent = true
+            return Check.Resend
+        }
+        if (rank < 0) return Check.Stop
+        return if (recovered) Check.Resume else Check.Wait
+    }
+
+    val acknowledged get() = rank >= 0
+    fun matches(source: String, reply: JSONObject) = source == node &&
+        reply.optString("token") == token && reply.optString("service") == service
+
     fun advance(source: String, reply: JSONObject): Boolean {
-        if (source != node || reply.optString("token") != token || reply.optString("service") != service) return false
+        if (!matches(source,reply)) return false
+        if (reply.optString("stage") in listOf("done","partial") && reply.optJSONObject("body") == null) return false
         val next = when (reply.optString("stage")) {
             "queued" -> 0
             "processing" -> 1
-            "done", "partial", "failed", "busy", "metered" -> 2
+            "receiving" -> 2
+            "done", "partial", "failed", "busy", "metered", "transferFailed" -> 3
             else -> return false
         }
         if (next <= rank) return false
@@ -32,18 +62,27 @@ internal class PointAttempt(val node: String, val token: String, val service: St
 }
 
 internal object PointClient {
-    private val pending = ConcurrentHashMap<String, Channel<Pair<String, JSONObject>>>()
+    private class Inbox(val attempt: PointAttempt) {
+        val channel = Channel<JSONObject>(8)
+        fun offer(node: String, reply: JSONObject) {
+            if (attempt.matches(node,reply)) channel.trySend(reply)
+        }
+    }
+    private val pending = ConcurrentHashMap<String, Inbox>()
 
     fun asset(context: Context, item: com.google.android.gms.wearable.DataItem) {
         val node = item.uri.host ?: return
+        val map = runCatching { com.google.android.gms.wearable.DataMapItem.fromDataItem(item).dataMap }.getOrNull() ?: return
+        val token = map.getString("token") ?: return
+        val inbox = pending[token] ?: return
+        if (node != inbox.attempt.node || inbox.attempt.service !in PointLink.weather) return
+        fun stage(name: String) = inbox.offer(node,PointLink.envelope(token,inbox.attempt.service,System.currentTimeMillis()).put("stage",name))
+        stage("receiving")
         runCatching {
-            val map = com.google.android.gms.wearable.DataMapItem.fromDataItem(item).dataMap
-            val token = map.getString("token") ?: return
-            val channel = pending[token] ?: return
-            val task = Wearable.getDataClient(context).getFdForAsset(map.getAsset("frame") ?: return)
+            val task = Wearable.getDataClient(context).getFdForAsset(requireNotNull(map.getAsset("frame")))
             val fd = Tasks.await(task, 12, TimeUnit.SECONDS)
             try {
-                val input = fd.inputStream ?: return
+                val input = fd.inputStream
                 val data = java.io.ByteArrayOutputStream()
                 val buf = ByteArray(8192)
                 while (true) {
@@ -52,17 +91,18 @@ internal object PointClient {
                     require(data.size() + n <= PointLink.MAX_FRAME)
                     data.write(buf, 0, n)
                 }
-                val o = PointLink.decode(data.toByteArray(), System.currentTimeMillis(), PointLink.MAX_FRAME) ?: return
-                if (o.getString("token") == token) channel.trySend(node to o)
+                val o = requireNotNull(PointLink.decode(data.toByteArray(), System.currentTimeMillis(), PointLink.MAX_FRAME))
+                require(inbox.attempt.matches(node,o) && o.optJSONObject("body") != null && o.optString("stage") in listOf("done","partial"))
+                inbox.offer(node,o)
             } finally {
                 fd.release()
             }
-        }
+        }.onFailure { stage("transferFailed") }
     }
 
     fun receive(event: MessageEvent) {
         val o = PointLink.decode(event.data, System.currentTimeMillis()) ?: return
-        pending[o.getString("token")]?.trySend(event.sourceNodeId to o)
+        pending[o.getString("token")]?.offer(event.sourceNodeId,o)
     }
 
     suspend fun request(context: Context, ask: ForecastAsk, status: (String?) -> Unit) {
@@ -79,6 +119,7 @@ internal object PointClient {
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     suspend fun exchange(
         context: Context,
         request: JSONObject,
@@ -93,14 +134,15 @@ internal object PointClient {
             val weather = service in PointLink.weather
             val models = request.optJSONArray("models")
             val regional = models != null && (models.length() > 1 || models.optString(0) in listOf("rap", "nam-nest"))
-            val node = withContext(Dispatchers.IO) {
-                val capability = Wearable.getCapabilityClient(app)
-                    .getCapability(if (weather) PointLink.MAPS else if (regional) PointLink.REGIONAL else PointLink.CAPABILITY, CapabilityClient.FILTER_REACHABLE)
-                Tasks.await(capability, 8, TimeUnit.SECONDS).nodes
-                    .sortedWith(compareBy({ !it.isNearby }, { it.id })).firstOrNull()?.id
+            val name = if (weather) PointLink.MAPS else if (regional) PointLink.REGIONAL else PointLink.CAPABILITY
+            suspend fun peers(filter: Int) = withContext(Dispatchers.IO) {
+                val capability = Wearable.getCapabilityClient(app).getCapability(name,filter)
+                Tasks.await(capability, 6, TimeUnit.SECONDS).nodes
             }
+            val node = peers(CapabilityClient.FILTER_REACHABLE)
+                .sortedWith(compareBy({ !it.isNearby }, { it.id })).firstOrNull()?.id
             if (node == null && (weather || service == "metar" || regional)) {
-                status("Connect an updated phone")
+                status(if (peers(CapabilityClient.FILTER_ALL).isNotEmpty()) "Phone offline · retry" else "Pair or update phone")
                 return
             }
             if (node == null || foreground) {
@@ -112,22 +154,49 @@ internal object PointClient {
             }
             val token = UUID.randomUUID().toString()
             val attempt = PointAttempt(node, token, service)
-            val channel = Channel<Pair<String, JSONObject>>(8)
+            val inbox = Inbox(attempt)
             val client = Wearable.getMessageClient(app)
             val rpc = PointLink.envelope(token, service, System.currentTimeMillis()).put("body", request)
-            pending[token] = channel
+            val bytes = rpc.toString().toByteArray()
+            require(bytes.size <= 4096)
+            pending[token] = inbox
             var finished = false
             try {
-                withContext(Dispatchers.IO) {
-                    Tasks.await(client.sendMessage(node, PointLink.REQUEST, rpc.toString().toByteArray()), 8, TimeUnit.SECONDS)
+                suspend fun send() = withContext(Dispatchers.IO) {
+                    runCatching {
+                        Tasks.await(client.sendMessage(node, PointLink.REQUEST, bytes), 8, TimeUnit.SECONDS)
+                    }.isSuccess
                 }
-                status("Sent · waiting for phone")
+                status(if (send()) "Sent · waiting for phone" else "Checking phone link…")
                 withTimeout(if (service == "metar") 60_000L else PointLink.TTL) {
-                    for ((source, reply) in channel) {
-                        if (!attempt.advance(source, reply)) continue
+                    var checking = false
+                    while (true) {
+                        val wait = if (checking || !attempt.acknowledged) 6000L else 15000L
+                        var reply = select<JSONObject?> { inbox.channel.onReceive { it }; onTimeout(wait) { null } }
+                        val online = reply == null && peers(CapabilityClient.FILTER_REACHABLE).any { it.id == node }
+                        // A terminal reply may have arrived while Play services resolved the peer.
+                        if (reply == null) reply = inbox.channel.tryReceive().getOrNull()
+                        if (reply == null) {
+                            checking = !online
+                            when (attempt.check(online)) {
+                                PointAttempt.Check.Wait -> Unit
+                                PointAttempt.Check.Offline -> status("Phone offline · reconnecting")
+                                PointAttempt.Check.Resume -> status("Reconnected · waiting")
+                                PointAttempt.Check.Resend -> status(if (send()) "Resent · waiting" else "Checking phone link…")
+                                PointAttempt.Check.Stop -> {
+                                    status(if (online) "No phone reply · retry" else "Phone offline · retry")
+                                    return@withTimeout
+                                }
+                            }
+                            continue
+                        }
+                        if (!attempt.advance(node, reply)) continue
+                        checking = false
                         when (reply.getString("stage")) {
                             "queued" -> status("Queued on phone")
                             "processing" -> status("Processing on phone")
+                            "receiving" -> status("Receiving frame…")
+                            "transferFailed" -> { status("Transfer failed · retry"); break }
                             "metered" -> { status("Loop needs unmetered phone"); break }
                             "busy" -> { status("Phone busy · retry"); break }
                             "failed" -> { status("Phone request failed"); break }
@@ -143,8 +212,8 @@ internal object PointClient {
                             }
                         }
                     }
+                    finished = true
                 }
-                finished = true
             } finally {
                 pending.remove(token)
                 if (!finished) runCatching {

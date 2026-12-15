@@ -284,7 +284,7 @@ internal suspend fun fetchWeather(
                     dir.mkdirs()
                     fun store(destination: File, payload: JSONObject) {
                         val tmp = File.createTempFile("frame", ".tmp", dir)
-                        tmp.writeText(payload.toString())
+                        tmp.writeText(payload.put("_watchZoom",key.view.zoom).toString())
                         tmp.renameTo(destination)
                     }
                     store(file, body)

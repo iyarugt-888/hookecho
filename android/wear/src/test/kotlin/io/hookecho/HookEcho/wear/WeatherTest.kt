@@ -106,6 +106,8 @@ class WeatherTest {
         val a = PointAttempt("phone", token, k.service)
         assertNotNull(PointLink.decode(r.toString().toByteArray(), 123))
         assertFalse(a.advance("other", r))
+        assertFalse(a.advance("phone", r))
+        r.put("body",JSONObject())
         assertTrue(a.advance("phone", r))
         assertFalse(a.advance("phone", r))
         assertFalse(a.advance("phone", r.put("stage", "processing")))

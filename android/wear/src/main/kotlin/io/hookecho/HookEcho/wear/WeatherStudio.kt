@@ -52,6 +52,7 @@ internal fun analysisRows(site: String, shortcut: MapShortcut? = null, go: (Stri
                 go("shortcut")
             }
         pick("Future radar", "Model maps") { go("models") }
+        pick("Recent maps", "Offline · saved frames") { go("recent") }
         pick("Level II · $site", "Volume · gates") { go("volume") }
         pick("MRMS", "Regional mosaic") { go("mrms") }
         pick("Soundings", "Profiles · indices") { go("profiles") }
@@ -130,6 +131,10 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
     }
     val b = payload?.body
     val holder = rememberSaveableStateHolder()
+    if (page == "recent") {
+        RecentMaps(::back)
+        return
+    }
     if (page == "map") {
         WeatherMap(
             query,
