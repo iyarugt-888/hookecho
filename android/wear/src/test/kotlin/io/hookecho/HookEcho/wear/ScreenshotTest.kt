@@ -359,6 +359,52 @@ class ScreenshotTest {
         partialAlerts()
     }
 
+    @Test fun analysis() = round { WatchList(analysisRows("KATX") {}, static = true) }
+    @Test fun smallAnalysis() { smallRound(); analysis() }
+
+    // Synthetic instrument test only. No fixture data is compiled into the watch.
+    private fun profile(which: String) {
+        val levels = org.json.JSONArray()
+        for (i in 0..24) levels.put(org.json.JSONArray(listOf(1000-i*35,i*500,24-i*3,20-i*4,5+i,i-6+kotlin.math.sin(i*.4)*6)))
+        val body = org.json.JSONObject().put("levels",levels).put("valid",1728003600L)
+        round { ProfilePlot(which,body) {} }
+    }
+    @Test fun thermal() = profile("thermal")
+    @Test fun smallThermal() { smallRound(); thermal() }
+    @Test fun hodograph() = profile("hodograph")
+    @Test fun smallHodograph() { smallRound(); hodograph() }
+
+    @Test fun forecastMap() {
+        // Test pattern for palette, projection, timeline labels and round insets.
+        val k = WeatherKey(view,"KATX","hrrr","temp",run=1728000000L,lead=120)
+        val bytes = java.io.ByteArrayOutputStream()
+        java.util.zip.DeflaterOutputStream(bytes).use { stream ->
+            stream.write(ByteArray(8))
+            for (i in 2..255) stream.write(byteArrayOf(i.toByte(),60,(255-i).toByte(),-1))
+            for (y in 0..255) for (x in 0..255) stream.write(2+(x+y)/3)
+        }
+        val packed = bytes.toByteArray()
+        val b = k.request().put("v",1).put("done",true).put("requestedRun",k.run)
+            .put("valid",k.run+7200).put("now",k.run).put("min",-65).put("max",61.5)
+            .put("unit","°C").put("projection","EPSG:3857").put("sha",digest(packed))
+            .put("pixels",java.util.Base64.getEncoder().encodeToString(packed))
+        val frame = WeatherResult(k,b,true)
+        round { WeatherFace(k,Basemap.None,frame,"Time",null,null,{},{}) }
+    }
+    @Test fun smallForecastMap() { smallRound(); forecastMap() }
+
+    @Test fun section() {
+        val sweeps=org.json.JSONArray()
+        for (i in 1..8) {
+            val cut=org.json.JSONArray()
+            for (j in 0..96) cut.put(org.json.JSONArray(listOf(i*(1+j*.05),65-kotlin.math.abs(j-48)-i*3)))
+            sweeps.put(cut)
+        }
+        val b=org.json.JSONObject().put("section",sweeps).put("valid",1728003600L)
+        round { ProfilePlot("section",b) {} }
+    }
+    @Test fun smallSection() { smallRound(); section() }
+
     private fun smallRound() {
         paparazzi.unsafeUpdateConfig(deviceConfig = DeviceConfig.WEAR_OS_SMALL_ROUND.copy(
             screenWidth = 384, screenHeight = 384, xdpi = 320, ydpi = 320, density = Density.XHIGH, screenRound = ScreenRound.ROUND,

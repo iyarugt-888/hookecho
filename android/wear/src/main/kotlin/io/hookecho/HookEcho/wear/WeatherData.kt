@@ -1,0 +1,309 @@
+package io.hookecho.HookEcho.wear
+
+import android.content.Context
+import android.graphics.Bitmap
+import io.hookecho.HookEcho.PointLink
+import java.io.DataInputStream
+import java.io.File
+import java.security.MessageDigest
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Base64
+import java.util.Locale
+import java.util.zip.InflaterInputStream
+import kotlin.math.abs
+import kotlinx.coroutines.*
+import org.json.JSONObject
+
+private val stampFormat =
+    DateTimeFormatter.ofPattern("dd HH:mm'Z'", Locale.US).withZone(ZoneOffset.UTC)
+
+internal fun stamp(sec: Long) = stampFormat.format(Instant.ofEpochSecond(sec))
+
+internal fun decimal(x: Double) = if (x.isFinite()) String.format(Locale.US, "%.1f", x) else "—"
+
+internal data class WeatherKey(
+    val view: View,
+    val site: String,
+    val source: String,
+    val field: String,
+    val service: String = "map-frame",
+    val run: Long = 0,
+    val lead: Int = 0,
+    val day: Int = 1,
+    val size: Int = 256,
+    val east: Int = 0,
+    val north: Int = 0,
+) {
+    val observed
+        get() = source == "mrms" || source == "l2"
+
+    val span
+        get() = 600.0 / MapMath.world(view.zoom)
+
+    val step
+        get() =
+            when (source) {
+                "mrms" -> 2
+                "hrrr15" -> 15
+                "l2" -> 1
+                else -> 60
+            }
+
+    val range
+        get() =
+            when (source) {
+                "mrms" -> -180..0
+                "hrrr15" -> 15..1080
+                "nam-nest" -> 0..3600
+                "rap" -> 0..(if (run / 3600 % 6 == 3L) 3060 else 1260)
+                else -> 0..(if (run / 3600 % 6 == 0L) 2880 else 1080)
+            }
+
+    fun move(n: Int, cuts: List<Int> = emptyList()): WeatherKey {
+        if (run == 0L) return this
+        return if (source == "l2") {
+            if (cuts.isEmpty()) this
+            else copy(lead = cuts[(cuts.indexOf(lead) + n).coerceIn(cuts.indices)])
+        } else copy(lead = (lead + n * step).coerceIn(range))
+    }
+
+    fun pinned(b: JSONObject): WeatherKey {
+        if (run != 0L || service != "map-frame") return this
+        val init = b.getLong("run")
+        return when (source) {
+            "mrms" -> copy(run = b.getLong("valid"))
+            "l2" -> copy(run = init)
+            else -> copy(run = init, lead = ((b.getLong("valid") - init) / 60).toInt())
+        }
+    }
+
+    fun request() =
+        JSONObject()
+            .put("id", "w" + hashCode().toUInt().toString(16))
+            .put("lat", view.lat)
+            .put("lon", view.lon)
+            .put("site", site)
+            .put("field", field)
+            .put("source", source)
+            .put("run", run)
+            .put("lead", lead)
+            .put("size", size)
+            .put("span", span)
+            .put("day", day)
+            .put("east", east)
+            .put("north", north)
+
+    fun matches(b: JSONObject, now: Long): Boolean =
+        runCatching {
+                val q = request()
+                require(
+                    b.getInt("v") == 1 && b.getBoolean("done") && b.getLong("now") in 1..now + 60
+                )
+                require(
+                    listOf("id", "site", "source", "field", "lead", "day", "east", "north").all {
+                        b.get(it).toString() == q.get(it).toString()
+                    }
+                )
+                require(
+                    b.getLong("requestedRun") == run &&
+                        abs(b.getDouble("lat") - view.lat) < 1e-6 &&
+                        abs(b.getDouble("lon") - view.lon) < 1e-6
+                )
+                if (service == "spc") {
+                    val items = b.getJSONArray("items")
+                    require(items.length() <= 20 && b.getInt("total") >= items.length())
+                    for (i in 0 until items.length()) {
+                        val f = items.getJSONObject(i)
+                        require(
+                            f.getDouble("km") in 0.0..500.0 && f.getString("title").isNotBlank()
+                        )
+                        val color = f.getJSONArray("color")
+                        require((0..2).all { color.getInt(it) in 0..255 })
+                        val rings = f.getJSONArray("rings")
+                        require(rings.length() <= 16)
+                        for (r in 0 until rings.length()) {
+                            val ring = rings.getJSONArray(r)
+                            require(ring.length() <= 100)
+                            for (p in 0 until ring.length()) {
+                                val pt = ring.getJSONArray(p)
+                                require(
+                                    pt.getInt(0) in -1800000..1800000 &&
+                                        pt.getInt(1) in -900000..900000
+                                )
+                            }
+                        }
+                    }
+                    return@runCatching true
+                }
+                if (service == "map-manifest")
+                    return@runCatching if (source == "l2")
+                        b.getLong("run") in 1..now + 60 && b.optJSONObject("cuts") != null
+                    else {
+                        val cycles = b.getJSONArray("cycles")
+                        cycles.length() in 1..6 &&
+                            (0 until cycles.length()).all {
+                                val cycle = cycles.getJSONArray(it)
+                                cycle.getLong(0) in 1..now + 60 && cycle.getInt(1) in 1..60
+                            }
+                    }
+                val init = b.getLong("run")
+                if (source != "mrms") require(init in 1..now + 60 && (run == 0L || init == run))
+                if (service == "sounding")
+                    return@runCatching b.getLong("valid") == init + lead * 3600 &&
+                        b.optJSONObject("indices") != null &&
+                        b.getJSONArray("levels").let { a ->
+                            a.length() in 2..512 &&
+                                (0 until a.length()).all {
+                                    val l = a.getJSONArray(it)
+                                    l.length() == 6 &&
+                                        l.getDouble(0) in 0.01..1150.0 &&
+                                        l.getDouble(1) in 0.0..100000.0
+                                }
+                        }
+                if (source == "l2" && service == "map-probe")
+                    return@runCatching b.getDouble("km").isFinite() && b.getDouble("az").isFinite()
+                val valid = b.getLong("valid")
+                when (source) {
+                    "mrms" ->
+                        require(
+                            valid in 1..now + 60 &&
+                                (run == 0L || abs(valid - run - lead * 60) <= 90)
+                        )
+                    "l2" -> require(valid == init)
+                    else -> {
+                        val pinned = pinned(b)
+                        require(
+                            pinned.lead in pinned.range &&
+                                pinned.lead % step == 0 &&
+                                valid == init + pinned.lead * 60
+                        )
+                    }
+                }
+                if (service == "map-probe") return@runCatching b.has("value")
+                if (field == "section")
+                    return@runCatching b.getJSONArray("section").let { a ->
+                        a.length() in 1..32 &&
+                            (0 until a.length()).all { a.getJSONArray(it).length() == 97 }
+                    }
+                b.getString("projection") == "EPSG:3857" &&
+                    b.getInt("size") == size &&
+                    abs(b.getDouble("span") - span) < 1e-10 &&
+                    b.getDouble("min") < b.getDouble("max")
+            }
+            .getOrDefault(false)
+}
+
+internal fun digest(data: ByteArray) =
+    MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
+
+internal fun unpack(b: JSONObject): Pair<IntArray, IntArray> {
+    val n = b.getInt("size")
+    require(n in setOf(192, 256, 384))
+    val bytes = Base64.getDecoder().decode(b.getString("pixels"))
+    require(bytes.size <= PointLink.MAX_FRAME && digest(bytes) == b.getString("sha"))
+    DataInputStream(InflaterInputStream(bytes.inputStream())).use { stream ->
+        val lut = IntArray(256) { Integer.rotateRight(stream.readInt(), 8) }
+        val codes = ByteArray(n * n)
+        stream.readFully(codes)
+        require(stream.read() == -1 && lut[0] == 0)
+        return lut to IntArray(codes.size) { lut[codes[it].toInt() and 255] }
+    }
+}
+
+internal class WeatherResult(val key: WeatherKey, val body: JSONObject, val cached: Boolean) {
+    val image: Bitmap?
+    val palette: IntArray
+
+    init {
+        require(key.matches(body, Instant.now().epochSecond))
+        if (key.service == "map-frame" && key.field != "section") {
+            val (lut, colors) = unpack(body)
+            palette = lut
+            image = Bitmap.createBitmap(colors, key.size, key.size, Bitmap.Config.ARGB_8888)
+        } else {
+            palette = IntArray(0)
+            image = null
+        }
+    }
+}
+
+// Persist only context-checked replies. Cached latest requests are previews while refreshing.
+internal suspend fun fetchWeather(
+    context: Context,
+    key: WeatherKey,
+    loop: Boolean = false,
+    status: (String?) -> Unit,
+    show: (WeatherResult) -> Unit,
+) {
+    val request = key.request()
+    if (!PointLink.valid(request, key.service)) {
+        status("Unsupported selection")
+        return
+    }
+    val dir = File(context.cacheDir, "weather-v1")
+    fun path(k: WeatherKey) = File(dir, digest(k.toString().toByteArray()))
+    val file = path(key)
+    val saved =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                    require(file.length() in 1..PointLink.MAX_FRAME.toLong())
+                    WeatherResult(key, JSONObject(file.readText()), true)
+                }
+                .getOrNull()
+        }
+    if (saved != null) {
+        show(saved)
+        if (key.run != 0L && key.service == "map-frame") {
+            status(null)
+            return
+        }
+    }
+    PointClient.exchange(context, request.put("unmetered", loop), key.service, false, status) { body
+        ->
+        val result =
+            withContext(Dispatchers.IO) {
+                val decoded =
+                    runCatching { WeatherResult(key, body, false) }.getOrNull()
+                        ?: return@withContext null
+                if (saved != null) {
+                    val old = saved.body
+                    if (
+                        body.getLong("now") < old.getLong("now") ||
+                            body.optLong("run") < old.optLong("run") ||
+                            (key.observed && body.optLong("valid") < old.optLong("valid"))
+                    )
+                        return@withContext null
+                }
+                ensureActive()
+                runCatching {
+                    dir.mkdirs()
+                    fun store(destination: File, payload: JSONObject) {
+                        val tmp = File.createTempFile("frame", ".tmp", dir)
+                        tmp.writeText(payload.toString())
+                        tmp.renameTo(destination)
+                    }
+                    store(file, body)
+                    // The auto-selected frame is also a valid pinned replay at its exact timestamp.
+                    val pinned = key.pinned(body)
+                    if (pinned != key) {
+                        val copy =
+                            JSONObject(body.toString())
+                                .put("lead", pinned.lead)
+                                .put("id", pinned.request().getString("id"))
+                                .put("requestedRun", pinned.run)
+                        if (pinned.matches(copy, Instant.now().epochSecond))
+                            store(path(pinned), copy)
+                    }
+                    dir.listFiles()
+                        ?.sortedByDescending { it.lastModified() }
+                        ?.drop(40)
+                        ?.forEach { it.delete() }
+                }
+                decoded
+            }
+        if (result != null) show(result)
+        result != null
+    }
+}

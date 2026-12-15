@@ -31,6 +31,7 @@ import androidx.wear.compose.material.Text
 enum class MapAction(val label: String) {
     Reading("Reading here"),
     Dashboard("Dashboard"),
+    Weather("Phone analysis"),
     PanX("Cursor east/west"),
     PanY("Cursor north/south"),
     Zoom("Zoom"),

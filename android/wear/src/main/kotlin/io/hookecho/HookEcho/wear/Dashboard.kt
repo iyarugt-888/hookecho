@@ -49,6 +49,7 @@ internal fun Dashboard(
                     "${it.site} · ${it.cells.size} · " + if (it.fresh(now)) "recent" else "cached"
                 } ?: "From phone") { go(MapAction.Cells) }
             },
+            { ValueChip("Phone analysis", "Maps · profiles · SPC") { go(MapAction.Weather) } },
             { ValueChip("Saved places", "Radar · forecasts · METAR") { go(MapAction.Places) } },
             { ValueChip("Observations", "Nearby METARs") { go(MapAction.Observations) } },
             { ValueChip("Forecasts", "HRRR · RAP · NAM · GFS") { go(MapAction.Forecast) } },

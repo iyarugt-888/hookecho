@@ -177,7 +177,7 @@ class MapActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { Map, Dashboard, Places, Place, Observations, Settings, Sites, Alerts, Alert, Storms, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive }
+private enum class Screen { Map, Dashboard, Places, Place, Observations, Settings, Sites, Alerts, Alert, Storms, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather }
 
 @Composable
 private fun WatchApp(
@@ -311,6 +311,7 @@ private fun WatchApp(
     var askAgain by remember { mutableIntStateOf(0) }
     var lastRetry by remember { mutableIntStateOf(0) }
     /** A point long-pressed on the map ("HRRR forecast here"), until "Where" is changed. */
+    var analysisView by remember { mutableStateOf(view) }
     var stationPoint by remember { mutableStateOf(doubleArrayOf(view.lat, view.lon)) }
     var forecastPin by remember { mutableStateOf<DoubleArray?>(null) }
     /** The chart shows the phone's background forecast rather than an asked-for one. */
@@ -413,6 +414,7 @@ private fun WatchApp(
                 open(Screen.Places)
             }
             MapAction.Centre -> view = View(lat, lon, view.zoom)
+            MapAction.Weather -> { analysisView = View(lat, lon, view.zoom); open(Screen.Weather) }
             MapAction.Observations -> {
                 stationPoint = doubleArrayOf(Math.round(lat * 1000) / 1000.0, Math.round(lon * 1000) / 1000.0)
                 open(Screen.Observations)
@@ -466,6 +468,7 @@ private fun WatchApp(
                     remove = { savePlaces(places - p); dismiss() },
                 )
             }
+            Screen.Weather -> WeatherStudio(analysisView, site.id, settings.basemap, dismiss)
             Screen.Observations -> Observations(stationPoint[0], stationPoint[1], clock, settings.speedUnit, dismiss)
             Screen.Dashboard -> Dashboard(
                 site, alerts, phoneCells, background, clock,
