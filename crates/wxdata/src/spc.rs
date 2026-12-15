@@ -337,6 +337,15 @@ pub async fn fetch_outlook_kind(
     day: u8,
     kind: OutlookKind,
 ) -> anyhow::Result<Vec<GeoFeature>> {
+    parse_outlook_kind(&outlook_body(client, day, kind).await?, day, kind)
+}
+
+/// Keep issuance, validity and expiration alongside the display geometry for mobile clients.
+pub async fn outlook_body(
+    client: &reqwest::Client,
+    day: u8,
+    kind: OutlookKind,
+) -> anyhow::Result<String> {
     let url = if day >= 4 {
         format!("{OUTLOOK_EXPER_BASE}/day{day}prob.lyr.geojson")
     } else {
@@ -351,7 +360,7 @@ pub async fn fetch_outlook_kind(
         .error_for_status()?
         .text()
         .await?;
-    parse_outlook_kind(&body, day, kind)
+    Ok(body)
 }
 
 /// Fetch one MCD's bulletin text. `None` on any failure: a discussion whose text will not load
@@ -502,6 +511,19 @@ mod tests {
             out[0].1.as_deref(),
             Some("https://www.spc.noaa.gov/products/md/md2032.txt")
         );
+    }
+
+    #[test]
+    fn point_classification_keeps_outlook_holes() {
+        let json = r#"{"type":"FeatureCollection","features":[
+            {"type":"Feature","geometry":{"type":"Polygon","coordinates":[
+              [[-100,34],[-96,34],[-96,38],[-100,38],[-100,34]],
+              [[-99,35],[-99,37],[-97,37],[-97,35],[-99,35]]]},
+              "properties":{"LABEL2":"SLGT","VALID":"202605011200"}}]}"#;
+        let areas = parse_outlook(json, 1).unwrap();
+        assert!(areas[0].contains(-99.5, 36.));
+        assert!(!areas[0].contains(-98., 36.));
+        assert!(areas[0].distance_km(-98., 36.) > 80.);
     }
 
     #[test]

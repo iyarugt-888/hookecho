@@ -11,6 +11,8 @@
 //! (`point_models::fetch_line`): the same run, leads and display units. The lines go back as
 //! `/hookecho/forecast` while they arrive, so the watch's graph fills in as the phone's does.
 
+#[cfg(target_os = "android")]
+mod weather;
 use crate::app::point_models::{self, Line, LineStatus, PointModel, Product, Quick, Series, Span};
 use crate::app::HookEchoApp;
 use crate::ui::cell_window::CellSample;
@@ -490,7 +492,7 @@ const BACKGROUND_LIMIT: Duration = Duration::from_secs(480);
 /// message. Blocking: it runs its own runtime, on the worker's thread, with the app closed.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn background_forecast(req: &ForecastRequest, fahrenheit: bool) -> String {
-    background_point(req, fahrenheit, false, None)
+    background_point(req, fahrenheit, false, None, None)
 }
 
 // PointWorker serializes interactive calls. Periodic work has no token and never
@@ -513,6 +515,7 @@ fn background_point(
     req: &ForecastRequest,
     fahrenheit: bool,
     observations: bool,
+    extra: Option<&Value>,
     token: Option<&str>,
 ) -> String {
     let Ok(rt) = tokio::runtime::Builder::new_current_thread()
@@ -525,6 +528,25 @@ fn background_point(
         let http = crate::platform::http_timeouts(reqwest::Client::builder())
             .build()
             .unwrap_or_default();
+        #[cfg(target_os = "android")]
+        if let Some(body) = extra {
+            if matches!(
+                body["service"].as_str(),
+                Some("map-frame" | "map-manifest" | "sounding" | "spc" | "map-probe")
+            ) {
+                return match tokio::time::timeout(
+                    Duration::from_secs(150),
+                    weather::query(&http, req, body),
+                )
+                .await
+                {
+                    Ok(Ok(v)) => v.to_string(),
+                    _ => String::new(),
+                };
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = extra;
         if observations {
             let (lat, lon) = (req.lat, req.lon);
             let Ok(mut reports) = wxdata::metar::fetch_bbox(
@@ -639,7 +661,13 @@ pub extern "system" fn Java_io_hookecho_HookEcho_ForecastWorker_nativeForecast<'
             .map(|r| {
                 let body = serde_json::from_str::<Value>(&text).unwrap_or_default();
                 if let Some(token) = body["token"].as_str() {
-                    background_point(&r, fahrenheit != 0, body["service"] == "metar", Some(token))
+                    background_point(
+                        &r,
+                        fahrenheit != 0,
+                        body["service"] == "metar",
+                        Some(&body),
+                        Some(token),
+                    )
                 } else {
                     background_forecast(&r, fahrenheit != 0)
                 }

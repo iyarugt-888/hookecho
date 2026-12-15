@@ -575,7 +575,7 @@ pub async fn fetch_wind(
 /// are relative to its Lambert grid ([`crate::grid_winds`]); they are turned on the native grid,
 /// before the regrid, from the message's own grid definition. The two components are fetched as
 /// separate messages and kept in order explicitly, so they can never swap.
-pub(crate) async fn fetch_wind_at_run(
+pub async fn fetch_wind_at_run(
     http: &reqwest::Client,
     run: DateTime<Utc>,
     fh: u8,
