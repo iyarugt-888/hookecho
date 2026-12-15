@@ -7,6 +7,35 @@ import org.junit.Test
 import java.io.File
 
 class ForecastWorkerTest {
+    @Test fun cacheSurvivesNewWorkerButNeverRelabelsAnOldResult() {
+        val dir = java.nio.file.Files.createTempDirectory("analysis").toFile()
+        try {
+            val q = JSONObject().put("service","map-frame").put("source","hrrr").put("lat",47).put("token","a")
+            val body = JSONObject().put("v",1).put("done",true).put("now",5000)
+            AnalysisCache(dir,q).save(body)
+            val retry = AnalysisCache(dir,q.put("token","b"))
+            assertEquals(5000,retry.read(5040)!!.getInt("now"))
+            assertNull(retry.read(5046))
+            assertNull(AnalysisCache(dir,q.put("lat",46)).read(5020))
+            q.put("run",3600)
+            AnalysisCache(dir,q).save(body)
+            assertEquals(5000,AnalysisCache(dir,q).read(7000)!!.getInt("now"))
+            assertNull(AnalysisCache(dir,q.put("source","rap")).read(7000))
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun weatherJobsSurviveSerializationAndRejectUnsupportedMotion() {
+        val body = JSONObject("""{"id":"wabc","lat":47.6,"lon":-122.3,"site":"KATX","source":"l2","field":"srv","lead":2,"run":1700000000,"span":0.01,"size":256}""")
+        assertEquals(false,PointLink.valid(body,"map-frame"))
+        body.put("east",5).put("north",-4)
+        val rpc = PointLink.envelope(java.util.UUID.randomUUID().toString(),"map-frame",1000).put("body",body)
+        val bytes = rpc.toString().toByteArray()
+        val decoded = PointLink.decode(bytes,2000,4096)!!
+        assertEquals(true,PointLink.valid(decoded.getJSONObject("body"),decoded.getString("service")))
+        assertNull(PointLink.decode(bytes,1001 + PointLink.TTL,4096))
+        assertNull(PointLink.decode(bytes,2000,bytes.size-1))
+    }
+
     @Test
     fun theSettingsFileRoundTripsAndFallsBackToDefaults() {
         val c = ForecastWorker.Config(hours = 4, fahrenheit = false, products = listOf("t2m", "gust"), watchLat = 35.3, watchLon = -97.3)

@@ -31,7 +31,15 @@ class PointWorker(context: Context, params: WorkerParameters) : Worker(context, 
             if (isStopped) return false
             val reply = rpc.reply(stage).put("body", body)
             val bytes = reply.toString().toByteArray()
-            require(bytes.size <= PointLink.LIMIT)
+            if (bytes.size > PointLink.LIMIT) {
+                require(rpc.getString("service") in PointLink.weather && bytes.size <= PointLink.MAX_FRAME)
+                // One replaceable synchronized asset per peer. Never put imagery in a Message.
+                val item = com.google.android.gms.wearable.PutDataMapRequest.create(PointLink.ASSET + node.hashCode().toUInt().toString(16))
+                item.dataMap.putString("token", token)
+                item.dataMap.putAsset("frame", com.google.android.gms.wearable.Asset.createFromBytes(bytes))
+                Tasks.await(Wearable.getDataClient(app).putDataItem(item.asPutDataRequest().setUrgent()), 20, TimeUnit.SECONDS)
+                return true
+            }
             Tasks.await(Wearable.getMessageClient(app).sendMessage(node, PointLink.RESPONSE, bytes), 6, TimeUnit.SECONDS)
             true
         }.getOrDefault(false)
@@ -41,6 +49,14 @@ class PointWorker(context: Context, params: WorkerParameters) : Worker(context, 
             Result.failure()
         }
         try {
+            val cache = if (rpc.getString("service") in PointLink.weather) AnalysisCache(app.cacheDir, point) else null
+            cache?.read(System.currentTimeMillis() / 1000)?.let { cached ->
+                return if (report("done", cached) || report("done", cached)) Result.success() else Result.failure()
+            }
+            if (point.optBoolean("unmetered") && app.getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered) {
+                report("metered")
+                return Result.failure()
+            }
             if (!report("processing")) return if (runAttemptCount < 1) Result.retry() else Result.failure()
             val result = runCatching {
                 System.loadLibrary("hookecho")
@@ -49,10 +65,11 @@ class PointWorker(context: Context, params: WorkerParameters) : Worker(context, 
                 JSONObject(ForecastWorker.nativeForecast(point.toString(), ForecastWorker.Config.load(app).fahrenheit))
             }.getOrNull()
             if (isStopped) return Result.failure()
-            if (result == null || result.toString().toByteArray().size > PointLink.LIMIT - 512) {
+            if (result == null || result.toString().toByteArray().size > PointLink.MAX_FRAME - 512) {
                 report("failed")
                 return Result.failure()
             }
+            cache?.save(result)
             val stage = if (result.optBoolean("done")) "done" else "partial"
             return if (report(stage, result) || report(stage, result)) Result.success() else Result.failure()
         } finally {

@@ -27,6 +27,10 @@ class RelayListener : WearableListenerService() {
         for (e in events) {
             if (e.type != DataEvent.TYPE_CHANGED) continue
             val path = e.dataItem.uri.path
+            if (path?.startsWith(io.hookecho.HookEcho.PointLink.ASSET) == true) {
+                PointClient.asset(applicationContext, e.dataItem)
+                continue
+            }
             if (path == UpdateProtocol.PATH_UPDATE || path == UpdateProtocol.PATH_BUILD_INFO) {
                 val m = DataMapItem.fromDataItem(e.dataItem).dataMap
                 val body = m.getString("json") ?: continue
