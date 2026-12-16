@@ -467,6 +467,19 @@ mod tests {
     }
 
     #[test]
+    fn watch_street_zoom_preserves_gate_alignment() {
+        // The watch renders at half resolution. At display zoom 17, 100 raster
+        // pixels east of KTLX should be ~195 m away, one 250 m range bin.
+        let mut r = Raster::new();
+        r.set_view(35.333, -97.278, 35.333, -97.278, 201, 1, 16.0);
+        assert_eq!(r.bin[100], 0);
+        assert_eq!(r.bin[200], 1);
+        assert!(r.slot[200].abs_diff(180) <= 1);
+        r.set_view(35.333, -97.278, 35.333, -97.278, 201, 1, 15.0);
+        assert_eq!(r.bin[200], 2);
+    }
+
+    #[test]
     fn a_real_velocity_product_renders_and_reads_values_folds_and_gaps() {
         let mut r = Raster::new();
         r.set_product(Product::Velocity);

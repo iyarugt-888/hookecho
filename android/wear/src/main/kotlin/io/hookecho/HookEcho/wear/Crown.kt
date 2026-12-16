@@ -53,6 +53,7 @@ fun rememberTick(): () -> Unit {
  */
 object CrownBus {
     private val handlers = ArrayList<(Float) -> Unit>()
+    private val motion = mutableMapOf<(Float) -> Unit, (PinchAction) -> Unit>()
     @Volatile private var quietUntil = 0L
 
     /** Give [px] of crown travel (positive clockwise) to the newest handler; false when none. */
@@ -76,12 +77,34 @@ object CrownBus {
 
     fun push(h: (Float) -> Unit) = synchronized(handlers) { handlers += h }
 
-    fun remove(h: (Float) -> Unit) = synchronized(handlers) { handlers.remove(h) }
+    internal fun push(h: (Float) -> Unit, pinch: (PinchAction) -> Unit) = synchronized(handlers) {
+        handlers += h
+        motion[h] = pinch
+    }
+
+    internal fun pinch(action: PinchAction): Boolean {
+        if (action == PinchAction.Off || System.nanoTime() / 1_000_000 < quietUntil) return false
+        val handler = synchronized(handlers) { handlers.lastOrNull()?.let { motion[it] } } ?: return false
+        handler(action)
+        return true
+    }
+
+    fun remove(h: (Float) -> Unit) = synchronized(handlers) {
+        motion.remove(h)
+        handlers.remove(h)
+    }
 }
 
 /** Take the crown while this is composed: [onPx] gets each turn (latest lambda, so state is current). */
 @Composable
-fun CrownInput(onSelect: (() -> Unit)? = null, onPx: (Float) -> Unit) {
+fun CrownInput(
+    onSelect: (() -> Unit)? = null,
+    onPinch: ((PinchAction) -> Unit)? = null,
+    pinchStep: Float = FRAME_STEP_PX,
+    onPx: (Float) -> Unit,
+) {
+    val motion by rememberUpdatedState(onPinch)
+    val step by rememberUpdatedState(pinchStep)
     val latest by rememberUpdatedState(onPx)
     val select by rememberUpdatedState(onSelect)
     val scope = rememberCoroutineScope()
@@ -108,7 +131,20 @@ fun CrownInput(onSelect: (() -> Unit)? = null, onPx: (Float) -> Unit) {
                 }
             }
         }
-        CrownBus.push(h)
+        CrownBus.push(h) { action ->
+            timer?.cancel()
+            gesture.expire()
+            if (view.hasWindowFocus()) {
+                val custom = motion
+                if (custom != null) custom(action)
+                else when (action) {
+                    PinchAction.Select -> select?.invoke()
+                    PinchAction.Next -> latest(step)
+                    PinchAction.Previous -> latest(-step)
+                    else -> Unit
+                }
+            }
+        }
         onDispose {
             timer?.cancel()
             CrownBus.remove(h)
@@ -126,7 +162,7 @@ internal val LocalTarget = compositionLocalOf<RowTarget?> { null }
 internal fun CrownAction(action: () -> Unit) {
     val target = LocalTarget.current ?: return
     val latest by rememberUpdatedState(action)
-    DisposableEffect(target) {
+    DisposableEffect(target, action) {
         val callback: () -> Unit = { latest() }
         target.action = callback
         onDispose { if (target.action === callback) target.action = null }
@@ -172,14 +208,14 @@ fun rememberExitBuzz(): () -> Unit {
  * Turning on up past the top closes the screen ([onExit], back by default).
  */
 @Composable
-fun CrownScroll(list: ScalingLazyListState, onExit: (() -> Unit)? = rememberBack(), onSelect: () -> Unit = {}) {
+fun CrownScroll(list: ScalingLazyListState, onExit: (() -> Unit)? = rememberBack(), onPinch: (PinchAction) -> Unit, onSelect: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val tick = rememberTick()
     val buzz = rememberExitBuzz()
     val steps = remember { CrownSteps(LIST_TICK_PX) }
     val exit = remember { EdgeExit() }
     val leaving = remember(list) { java.util.concurrent.atomic.AtomicBoolean() }
-    CrownInput(onSelect) { px ->
+    CrownInput(onSelect, onPinch) { px ->
         if (steps.feed(px) != 0) tick()
         scope.launch {
             if (leaving.get()) return@launch

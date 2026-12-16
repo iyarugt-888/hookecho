@@ -79,7 +79,7 @@ internal fun FrameRuler(frame: WeatherResult, start: View, base: Basemap, exit: 
         )
         return
     }
-    CrownInput({ controls = true }) { view = view.adjust(mode, it) }
+    CrownInput({ controls = true }, pinchStep = mapPinchStep(mode)) { view = view.adjust(mode, it) }
     WeatherFace(
         frame.key.copy(view = view),
         base,

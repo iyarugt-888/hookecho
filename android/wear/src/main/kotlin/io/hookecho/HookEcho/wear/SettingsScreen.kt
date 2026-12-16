@@ -1,5 +1,6 @@
 package io.hookecho.HookEcho.wear
 
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.RowScope
@@ -62,7 +63,25 @@ fun WatchList(rows: List<Row>, static: Boolean = false, centre: Int = 1) {
     // The scaling list takes no crown input by itself: CrownScroll routes it there (from the
     // activity, not through focus), with a tick an item.
     val target = remember { RowTarget() }
-    CrownScroll(list, onSelect = {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val confirmation = remember { PinchConfirmation() }
+    CrownScroll(list, onPinch = { action ->
+        if (!list.isScrollInProgress && rows.isNotEmpty()) {
+            when (action) {
+                PinchAction.Next, PinchAction.Previous -> {
+                    confirmation.clear()
+                    val next = (list.centerItemIndex + if (action == PinchAction.Next) 1 else -1).coerceIn(rows.indices)
+                    scope.launch { list.animateScrollToItem(next) }
+                }
+                PinchAction.Select -> target.action?.let { selected ->
+                    if (confirmation.confirm(selected, PinchGuard.serial, android.os.SystemClock.elapsedRealtime())) selected()
+                    else android.widget.Toast.makeText(context, "Repeat pinch to select", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                else -> Unit
+            }
+        }
+    }, onSelect = {
         if (!list.isScrollInProgress) target.action?.invoke()
     })
     Scaffold(positionIndicator = { PositionIndicator(list) }) {
@@ -305,7 +324,7 @@ fun settingsRows(
         )
     },
     { Toggle("Start on dashboard", settings.dashboard) { onChange(settings.copy(dashboard = it)) } },
-    { ValueChip("Pinch gesture", if (settings.pinchBack) "Back · experimental" else "Off · test motion", onPinch) },
+    { ValueChip("Pinch gesture", "2× ${settings.pinchDouble.label} · 3× ${settings.pinchTriple.label}", onPinch) },
     { Toggle("Loop", settings.loop) { onChange(settings.copy(loop = it)) } },
     {
         ValueChip("Frames", "${settings.frames}") {
@@ -362,6 +381,7 @@ fun settingsRows(
     },
     { Toggle("Warning polygons", settings.warnings) { onChange(settings.copy(warnings = it)) } },
     { Toggle("Storm tracks", settings.storms) { onChange(settings.copy(storms = it)) } },
+    { Toggle("Recent map reports", settings.surfaceReports) { onChange(settings.copy(surfaceReports = it)) } },
     { Toggle("Range rings", settings.rings) { onChange(settings.copy(rings = it)) } },
     { ListHeader { Text("Forecast tile") } },
     { ValueChip("Phone reads the HRRR", everyLabel(settings.forecastEveryH) + " · select to change", tile.every) },

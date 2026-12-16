@@ -75,7 +75,7 @@ pub extern "system" fn Java_io_hookecho_HookEcho_wear_LiteRaster_nativeSetView(
                 lon,
                 width as usize,
                 height as usize,
-                zoom.clamp(3.0, 14.0),
+                zoom.clamp(3.0, 17.0),
             );
         }
     }

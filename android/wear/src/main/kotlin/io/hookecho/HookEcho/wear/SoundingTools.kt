@@ -33,7 +33,7 @@ internal fun savedSoundings(dir: File, now: Long): List<WeatherResult> =
                     val b = JSONObject(file.readText())
                     require(b.optString("field") == "profile" && b.has("levels"))
                     val zoom = b.getDouble("_watchZoom")
-                    require(zoom in MapMath.MIN_ZOOM..MapMath.MAX_ZOOM)
+                    require(zoom in MapMath.MIN_ZOOM..WATCH_MAX_ZOOM)
                     val k =
                         WeatherKey(
                             View(b.getDouble("lat"), b.getDouble("lon"), zoom),

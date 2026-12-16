@@ -86,8 +86,8 @@ class ScreenshotTest {
         }
     }
 
-    @Test
-    fun cursor() {
+    @Test fun cursor() = cursorPreview(456)
+    private fun cursorPreview(width: Int) {
         val frame = res("/katx_n0b_20261209_172721.png")!!
         val loop = Loop(katx, Product.Reflectivity, view, 456, 456, listOf(frame), listOf(Instant.parse("2026-12-09T17:27:21Z")))
         round {
@@ -97,7 +97,7 @@ class ScreenshotTest {
                     tile = { _, z, x, y -> res("/tiles/${z}_${x}_$y.jpg") }, tilesVersion = 0, reading = null, status = "",
                     onSettings = {}, onToggleLoop = {}, now = Instant.parse("2026-12-09T17:38:21Z"), clockText = "5:38",
                 )
-                CrownOverlay(MapAction.PanY)
+                CrownOverlay(MapAction.PanY, view, width, "37.5 dBZ")
             }
         }
     }
@@ -105,7 +105,46 @@ class ScreenshotTest {
     @Test
     fun smallCursor() {
         smallRound()
-        cursor()
+        cursorPreview(384)
+    }
+
+    @Test fun streetZoom() = streetPreview(456)
+    @Test fun smallStreetZoom() { smallRound(); streetPreview(384) }
+
+    private fun streetPreview(width: Int) {
+        val ll = MapMath.unproject(10498.5 * 256, 22886.5 * 256, 16.0)
+        val close = View(ll[0], ll[1], 17.0)
+        round {
+            Box(Modifier.fillMaxSize()) {
+                MapBackdrop(close, Basemap.Topo, { _, z, x, y -> res("/tiles/${z}_${x}_$y.jpg") })
+                CrownOverlay(MapAction.Zoom, close, width, null)
+            }
+        }
+    }
+
+    @Test fun smallMapReports() { smallRound(); reportPreview(384) }
+    @Test fun mapReportsPreview() = reportPreview(456)
+    private fun reportPreview(width: Int) {
+        // Layout fixtures only. Real reports in production come from the last observation lists.
+        val reports = listOf(
+            ReportPin(Offset(width / 2f - 86, width / 2f), MapReport(view, "12.3 ft", "", 1)),
+            ReportPin(Offset(width / 2f + 60, width / 2f + 37), MapReport(view, "−12°C", "", 0)),
+        )
+        round {
+            Box(Modifier.fillMaxSize()) {
+                MapBackdrop(view, Basemap.Topo, { _, z, x, y -> res("/tiles/${z}_${x}_$y.jpg") })
+                ReportLayer(reports)
+                CrownOverlay(MapAction.Zoom, view, width, null)
+            }
+        }
+    }
+
+    @Test fun retainedTiles() {
+        val ll = MapMath.unproject(41.0 * 256, 89.0 * 256, 8.0)
+        round {
+            MapBackdrop(View(ll[0], ll[1], 7.99), Basemap.Topo, { _, _, _, _ -> null },
+                { _, z, x, y -> if (z == 8) res("/tiles/${z}_${x}_$y.jpg") else null })
+        }
     }
 
     @Test
@@ -470,7 +509,7 @@ class ScreenshotTest {
         round { ChartScreen("ACRT2", "Stage · ft", h.lines(false, 168), "ft", 2, h.obs.last().at, null, {}) }
     }
     @Test fun smallHydrograph() { smallRound(); hydrograph() }
-    @Test fun pinchTest() = round { WatchList(pinchRows(0, null, false, {}, {}, 1, {}), static = true) }
+    @Test fun pinchTest() = round { WatchList(pinchRows(2, 1, null, WatchSettings(pinchSensitivity=2, pinchDouble=PinchAction.Select, pinchTriple=PinchAction.Back), {}, {}), static = true) }
     @Test fun smallPinchTest() { smallRound(); pinchTest() }
 
     private fun smallRound() {

@@ -18,6 +18,8 @@ class Loop(
     val times: List<Instant>,
     /** Each frame's elevation angle, degrees; null for a volume product (tops, VIL, rain). */
     val elevations: List<Float?> = emptyList(),
+    /** Centre gate sampled under the raster lock, alongside its own rendered frame. */
+    val centreGates: List<Float> = emptyList(),
 )
 
 /**
@@ -127,9 +129,10 @@ class Radar : AutoCloseable {
         if (raster.frameCount == 0) return null
         val zoom = view.zoom - Math.log(scale.toDouble()) / Math.log(2.0)
         raster.setView(s, view.copy(zoom = zoom), w / scale, h / scale)
-        val bitmaps = (0 until raster.frameCount).mapNotNull { raster.render(it) }
+        val bitmaps = (0 until raster.frameCount).map { raster.render(it) ?: return null }
+        val gates = bitmaps.indices.map { raster.reading(it, raster.width / 2, raster.height / 2) }
         val elevations = (0 until raster.frameCount).map { raster.elevation(it) }
-        return Loop(s, product, view, w, h, bitmaps, times, elevations)
+        return Loop(s, product, view, w, h, bitmaps, times, elevations, gates)
     }
 
     /** When the newest held scan was taken, or null before a load. */

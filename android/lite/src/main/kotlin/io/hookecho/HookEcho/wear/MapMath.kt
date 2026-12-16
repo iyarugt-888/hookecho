@@ -69,8 +69,8 @@ object MapMath {
      * tile scaled by the fractional part so a fractional zoom from the crown stays sharp-ish and
      * lined up.
      */
-    fun tiles(view: View, width: Int, height: Int): List<TilePlacement> {
-        val z = floor(view.zoom).toInt()
+    fun tiles(view: View, width: Int, height: Int, maxLevel: Int = 20): List<TilePlacement> {
+        val z = floor(view.zoom).toInt().coerceAtMost(maxLevel)
         val scale = 2.0.pow(view.zoom - z)
         val size = 256.0 * scale
         val c = project(view.lat, view.lon, view.zoom)

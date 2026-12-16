@@ -28,7 +28,7 @@ In a list, centre the action in the amber outline. A heading, note or paragraph 
 | Gauge detail, crests and impacts | Scroll observation and forecast times, historical records and impact statements. | Open a hydrograph, mapped stages, records, impacts or radar at the gauge. |
 | Hydrograph | Step through observations and forecasts. Tap also places the cursor. | Cycle the observed lookback before opening the stage or flow chart. Turn past the first sample to close. |
 | CatFIM | Scroll published stages. In the map, rotation changes stage, zoom or cursor position. | Select a stage. Select again to change control, fit the extent, recenter, read impacts or return to stages. Touch pan and zoom work too. |
-| Pinch test | Scroll instructions and the counter. | Change sensitivity, opt into Back or leave. The test itself never navigates on motion. |
+| Pinch test | Scroll instructions and the counter. | Change sensitivity and assign double and triple actions independently. The test itself never navigates on motion. |
 | METAR reports | Scroll nearby stations by distance. | Open the plot, inspect one station or refresh the query point. |
 | Station plot | Step through the stations. Turn past the first to return. | Inspect the gold selection. Tap a dot to select it and tap again to inspect. |
 | Station details | Scroll observations, available charts, map and forecast actions and the raw report. | Open a chart, centre radar on the station or request a forecast for its coordinates. |
@@ -77,11 +77,31 @@ The watch uses the same NWPS and CatFIM schemas as wxdata river and flood_fim. N
 
 ## Experimental pinch navigation
 
-Open **Settings → Pinch gesture**. Hold the watch wrist still, then touch thumb to index finger twice on that hand about a quarter of a second apart. Wait two seconds between trials. Check the pair count. Tap or crown-select Sensitivity to cycle Low, Normal and High. Each change resets the count. Lower sensitivity if ordinary movement registers. Enable **Pinch to go back** only after testing.
+Open **Settings → Pinch gesture**. Hold the watch wrist still and touch thumb to index finger twice or three times on that hand about a quarter of a second apart. Wait two seconds between trials. The test counts both gestures without navigating. Changing sensitivity resets the counters. High retains the original threshold. Lower sensitivity if normal movement registers. Both actions default to Off. An existing Back assignment carries over to double pinch.
 
-The public [Android sensor list](https://developer.android.com/reference/android/hardware/Sensor) and [input keys](https://developer.android.com/reference/android/view/KeyEvent) expose no dedicated finger-contact event for this app. HookEcho estimates two short impulses 160–550 ms apart from the accelerometer and vetoes large rotations with the gyroscope. Noise, strap fit and device sampling can cause missed gestures and false triggers. System gestures can also consume the same motion. Only Back is dispatched. This never selects, confirms or sends anything. The test counts pairs without navigating. The feature defaults off and does not intercept reserved buttons or use accessibility services.
+Try **Double → Select** and **Triple → Back** with crown rotation, or **Double → Next** and **Triple → Select** for one-handed browsing. Previous steps in the opposite direction.
 
-Sensors run only in the focused, resumed test or enabled tool screens. The radar root is excluded. Sampling requests 100 Hz acceleration and 50 Hz rotation, which can increase battery use. No sensor data is stored or sent. Crown and touch interactions suppress recognition temporarily.
+| Context | Next or Previous | Select |
+|---|---|---|
+| Radar | Adjust zoom by half a level, pan by 45 px, or step scans or tilts | Open the wheel at the centre |
+| Radar wheel | Move the highlight | Choose the command. Use crown or touch for changing home, switching to nearest radar or sending to phone |
+| Lists and pickers | Move one row when stationary | Repeat on the same actionable row within five seconds. A turn, touch, focus change or changed action cancels confirmation |
+| Forecast maps, replay, CatFIM, station and area plots, ruler | Step the active control, including flood stage and forecast time | Open available controls |
+| Charts, profile and archive editor | Step the active axis or value | Use the screen’s crown selection action where available |
+
+Back dismisses one screen and leaves the root radar open. With a non-Back gesture enabled on radar, Back also closes the wheel. The test screen requires crown or touch to leave. Back alone keeps the sensor off on root radar.
+
+The public [Android sensor list](https://developer.android.com/reference/android/hardware/Sensor) and [input keys](https://developer.android.com/reference/android/view/KeyEvent) expose no dedicated finger-contact event here. HookEcho estimates impulses 160–550 ms apart. Enabling triples extends the double recognition delay from 185 to 560 ms to avoid firing both actions. Gyroscope motion, stale samples, input cooldown and a quiet period reject some unintended motions. Strap fit, walking and system gesture conflicts can still cause misses or false activations.
+
+Only focused, resumed screens with enabled actions and the test sample motion. Requested rates are 100 Hz acceleration and 50 Hz rotation. This costs battery. No sensor data is stored or sent.
+
+## Close zoom and radar readings
+
+Zoom spans levels 5–17. Level 17 magnifies USGS level 16 by 2×. Zooming does not increase radar, model or flood data resolution. The radar badge gives approximate ground width at centre latitude. In either Pan mode the crosshair shows coordinates and the centre gate from the matching rendered scan when available.
+
+In live Zoom mode, **Recent map reports** shows up to four labels from the last nearby gauge and station lists opened during this session. Tap a label for source and UTC time. These readings have their own observation times independent of loop time. METAR temperatures expire at 90 minutes and NWPS observed stages at two hours. Amber indicates action or flood stage. Stage is relative to gauge datum. Archive mode excludes these reports. The overlay requests no additional data.
+
+Visible USGS tiles share a 12 MiB memory cache and an app-private compressed cache capped at 8 MiB, 128 entries and seven days on disk reads. Changing views drops queued work. Two downloads can run at once. Cached parents and child quadrants fill gaps during zoom changes. A grid marks missing coverage. Failed requests retry after 1.2, 5 and 20 seconds and again on window refocus. Existing network reads may finish after a pan. Cold offline areas can still lack coverage.
 
 ## Nearby stations
 
@@ -173,7 +193,9 @@ The watch keeps up to 40 validated replies in its cache directory and up to 12, 
 - [ ] After loading loops at two locations and several Level II cuts, restart the watch app in airplane mode. Open Recent maps, check that runs and locations are separate, scrub, play, zoom, move the cursor, recenter and return. Verify saved labels and no outbound requests from replay. Repeat after cache eviction.
 - [ ] Near Austin, Texas, open ACRT2 from Flood gauges. Compare stage and timestamp with NWPS, inspect the last 7 and 30 days, then compare a historic crest and its date. Check the forecast colour and flow units.
 - [ ] Try ACRT2 at 30 ft if published. Change stages rapidly. Check the old extent disappears, the camera stays fixed, and reload, pan, zoom and fit work. Check a gauge with no maps. Disconnect and reopen a cached stage. Verify shading never appears under the wrong gauge or level.
-- [ ] On a Pixel Watch 4, count ten deliberate double pinches per sensitivity. Try walking, adjusting the strap, tapping, turning the crown and normal arm motion. Check for extra counts, missed pairs and system gesture conflicts. Test one-step Back in nested screens. Verify no activation, no effect on the root map and no sensor registration while backgrounded. Leave it off if unreliable.
+- [ ] Count ten double and ten triple pinches per sensitivity. Try walking, adjusting the strap, tapping and turning the crown. Verify triples never execute a double first. Check legacy Back, cancellation on focus loss, list confirmation, wheel protection, chart steps and background sensor shutdown.
+- [ ] Spin across integer zoom boundaries up to 17 and back on both USGS styles. Pan quickly during playback and compare the same landmark and gate across zooms. Disconnect and restore connectivity, refocus and check retries without turning the crown. Check memory and battery on a long session.
+- [ ] Open nearby gauges and METAR, return to radar and check labels against source time, tap details, expiry, archive exclusion and the settings toggle. Verify flood scenarios remain distinct from observations.
 - [ ] With the phone locked, open METAR at two saved places. Check direction and distance against the raw reports and map. Select overlapping stations by crown, open details, return and confirm selection. Try metric and imperial wind units.
 - [ ] Refresh after the next observation, then disconnect the phone. Reopen both places, verify the timestamps and chart gaps and check the radar and forecast links use the station coordinates. Confirm the alert point is unchanged.
 - [ ] With the crown alone, compare a right mover with a custom 090° at 20 kt. Check the cyan marker, layer colours, thermal heights and unchanged main indices. Restart offline and reopen the same location and hour under Saved profiles. Check UTC times and absence of new requests.
@@ -199,3 +221,5 @@ The river tests and previews use NOAA ACRT2 gauge metadata, the associated stage
 Paparazzi renders 456 px and 384 px round displays at 2× density. Comparison, sounding, section and forecast-map instrument previews use synthetic test curves or a colour ramp. They are layout checks only. The radar uses the KATX fixture, the tile uses the Oklahoma City HRRR response and the station row uses KRQO parser test fields with synthetic neighbours and history for plot and chart layout. The static list previews exercise row content and emphasis without emulating native scaling or scrolling. Compare the images by eye before accepting new references. A successful verification against freshly recorded images checks repeatability only.
 
 Run `cargo test -p hookecho-lite` for the standalone engine. The foreground inbox unit test can also be run independently using `rustc --edition 2021 --test` on a harness importing watch_link/inbox.rs as a module. The full application's native unit tests and live paired-device trials remain separate checks.
+
+Street zoom uses a real USGS Topo tile. The zoom-out preview supplies only the four cached child tiles. Report positions, labels and the cursor value in preview images are layout fixtures. Verify motion response, download timing and GPU behaviour on hardware.

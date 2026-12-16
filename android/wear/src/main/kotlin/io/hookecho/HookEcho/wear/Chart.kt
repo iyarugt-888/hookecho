@@ -164,7 +164,14 @@ fun ChartScreen(
     var firstLine by remember(title, series.size) { mutableIntStateOf(0) }
     val more = action != null && firstLine + 3 < series.size
     val activate: (() -> Unit)? = if (more) ({ firstLine += 3 }) else action?.second
-    CrownInput(onSelect = activate) { px ->
+    CrownInput(onSelect = activate, onPinch = { action ->
+        when (action) {
+            PinchAction.Select -> activate?.invoke()
+            PinchAction.Next -> if (cursor < times.lastIndex) cursor++
+            PinchAction.Previous -> if (cursor > 0) cursor--
+            else -> Unit
+        }
+    }) { px ->
         // Back past the first point closes the chart.
         if (px < 0 && cursor == 0) {
             if (exit.push(px)) {

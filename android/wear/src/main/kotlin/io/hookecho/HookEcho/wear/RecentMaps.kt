@@ -46,7 +46,7 @@ internal fun localFrame(b: JSONObject, now: Long): LocalFrame? =
             val zoom =
                 if (b.has("_watchZoom")) b.getDouble("_watchZoom")
                 else log2(600.0 / (256 * b.getDouble("span")))
-            require(zoom in MapMath.MIN_ZOOM..MapMath.MAX_ZOOM)
+            require(zoom in MapMath.MIN_ZOOM..WATCH_MAX_ZOOM)
             val key =
                 WeatherKey(
                     View(b.getDouble("lat"), b.getDouble("lon"), zoom),
@@ -262,7 +262,7 @@ private fun OfflineMap(series: List<LocalFrame>, dir: File, exit: () -> Unit) {
         playing = false
         controls = true
     }
-    CrownInput(::menu) { px ->
+    CrownInput(::menu, pinchStep = mapPinchStep(mode)) { px ->
         playing = false
         if (mode == "Frames") {
             val next = (index + steps.feed(px)).coerceIn(series.indices)

@@ -30,6 +30,7 @@ internal fun Observations(
     unit: SpeedUnit,
     dismiss: () -> Unit,
     show: (Double, Double) -> Unit,
+    publish: (List<StationReport>) -> Unit = {},
     forecast: (Double, Double) -> Unit,
 ) {
     val context = LocalContext.current
@@ -62,6 +63,7 @@ internal fun Observations(
         }
     }
     val data = batches.lastOrNull()?.rows.orEmpty()
+    LaunchedEffect(batches) { if (batches.isNotEmpty()) publish(data) }
     // Keep the displayed stations stable if a background reply arrives during inspection.
     var frozen by remember(archive) { mutableStateOf(emptyList<StationBatch>()) }
     var index by remember { mutableIntStateOf(0) }

@@ -56,7 +56,7 @@ internal fun FloodMap(
                                 zoom =
                                     (12 + log2(115.0 / max(1f, shape.extent))).coerceIn(
                                         MapMath.MIN_ZOOM,
-                                        MapMath.MAX_ZOOM,
+                                        WATCH_MAX_ZOOM,
                                     )
                             )
                         controls = false
@@ -67,6 +67,7 @@ internal fun FloodMap(
                     controls = false
                 }
                 info("Cursor " + formatPoint(view.lat, view.lon))
+                if (g.stage != null) info("Observed ${feet(g.stage)} · ${riverDate(g.time)}")
                 if (reply != null) info("Fetched " + riverDate(reply.fetched))
                 info(
                     "Modelled extent at gauge stage. No depth or safety information. Unshaded areas may flood."
@@ -82,7 +83,7 @@ internal fun FloodMap(
         )
         return
     }
-    CrownInput({ controls = true }) { px ->
+    CrownInput({ controls = true }, pinchStep = mapPinchStep(mode)) { px ->
         if (mode == STAGE) {
             val next = (index + steps.feed(px)).coerceIn(levels.indices)
             if (next != index) {
@@ -143,7 +144,7 @@ internal fun FloodFace(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Caption(status ?: level.name.replaceFirstChar { it.uppercase() })
-            Caption(mode, true)
+            Caption("$mode · Z${decimal(view.zoom)}", true)
         }
     }
 }

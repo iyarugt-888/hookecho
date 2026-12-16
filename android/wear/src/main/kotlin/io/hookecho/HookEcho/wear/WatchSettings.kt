@@ -53,6 +53,7 @@ data class WatchSettings(
     val storms: Boolean = true,
     /** Draw range rings every 50 km around the radar. */
     val rings: Boolean = false,
+    val surfaceReports: Boolean = true,
     /** Show the colour legend along the bottom of the map. */
     val legend: Boolean = true,
     /** Buzz with a notification when a new warning covers "me" (checked at each refresh). */
@@ -74,7 +75,8 @@ data class WatchSettings(
     val lon: Double = Double.NaN,
     val zoom: Double = 7.0,
     val dashboard: Boolean = false,
-    val pinchBack: Boolean = false,
+    val pinchDouble: PinchAction = PinchAction.Off,
+    val pinchTriple: PinchAction = PinchAction.Off,
     val pinchSensitivity: Int = 1,
 ) {
     /** Whether a position (by hand or the watch's own) may stand for "me". */
@@ -110,7 +112,8 @@ data class WatchSettings(
             return WatchSettings(
                 dashboard = p.getBoolean("dashboard", false),
                 pinchSensitivity = p.getInt("pinchSensitivity", 1).coerceIn(0, 2),
-                pinchBack = p.getBoolean("pinchBack", false),
+                pinchDouble = PinchAction.saved(p.getString("pinchDouble", null), if (p.getBoolean("pinchBack", false)) PinchAction.Back else PinchAction.Off),
+                pinchTriple = PinchAction.saved(p.getString("pinchTriple", null), PinchAction.Off),
                 site = p.getString("site", d.site) ?: d.site,
                 // Before the product choice there was one switch: on meant velocity.
                 product = Product.saved(p.getString("product", null), p.getBoolean("velocity", false)),
@@ -131,6 +134,7 @@ data class WatchSettings(
                 homeLon = p.getFloat("homeLon", Float.NaN).toDouble(),
                 warnings = p.getBoolean("warnings", d.warnings),
                 storms = p.getBoolean("storms", d.storms),
+                surfaceReports = p.getBoolean("surfaceReports", d.surfaceReports),
                 rings = p.getBoolean("rings", d.rings),
                 legend = p.getBoolean("legend", d.legend),
                 notifyWarnings = p.getBoolean("notifyWarnings", d.notifyWarnings),
@@ -144,7 +148,7 @@ data class WatchSettings(
                 lat = p.getFloat("lat", Float.NaN).toDouble(),
                 lon = p.getFloat("lon", Float.NaN).toDouble(),
                 zoom = p.getFloat("zoom", d.zoom.toFloat()).toDouble()
-                    .coerceIn(MapMath.MIN_ZOOM, MapMath.MAX_ZOOM),
+                    .coerceIn(MapMath.MIN_ZOOM, WATCH_MAX_ZOOM),
             )
         }
 
@@ -153,7 +157,8 @@ data class WatchSettings(
                 .putString("site", s.site)
                 .putBoolean("dashboard", s.dashboard)
                 .putInt("pinchSensitivity", s.pinchSensitivity)
-                .putBoolean("pinchBack", s.pinchBack)
+                .putString("pinchDouble", s.pinchDouble.name)
+                .putString("pinchTriple", s.pinchTriple.name)
                 .putString("product", s.product.name)
                 .putInt("tilt", s.tilt)
                 .putBoolean("loop", s.loop)
@@ -168,6 +173,7 @@ data class WatchSettings(
                 .putFloat("homeLon", s.homeLon.toFloat())
                 .putBoolean("warnings", s.warnings)
                 .putBoolean("storms", s.storms)
+                .putBoolean("surfaceReports", s.surfaceReports)
                 .putBoolean("rings", s.rings)
                 .putBoolean("legend", s.legend)
                 .putBoolean("notifyWarnings", s.notifyWarnings)

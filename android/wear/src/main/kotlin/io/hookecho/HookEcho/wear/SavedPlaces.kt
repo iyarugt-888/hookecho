@@ -24,7 +24,7 @@ internal data class SavedPlace(val radar: String, val lat: Double, val lon: Doub
                 val a = rows.optJSONArray(i) ?: return@mapNotNull null
                 val p = SavedPlace(a.optString(0), a.optDouble(1), a.optDouble(2), a.optDouble(3))
                 p.takeIf { it.lat in -85.1..85.1 && it.lon in -180.0..180.0 &&
-                    it.zoom in MapMath.MIN_ZOOM..MapMath.MAX_ZOOM && sites.any { site -> site.id == p.radar } }
+                    it.zoom in MapMath.MIN_ZOOM..WATCH_MAX_ZOOM && sites.any { site -> site.id == p.radar } }
             }.distinctBy { it.radar to it.point }
         }
 

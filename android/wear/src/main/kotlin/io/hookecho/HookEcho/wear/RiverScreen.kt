@@ -125,6 +125,7 @@ internal fun RiverScreen(
     now: Instant,
     show: (Double, Double) -> Unit,
     dismiss: () -> Unit,
+    publish: (List<Gauge>) -> Unit = {},
 ) {
     var stack by remember { mutableStateOf(listOf("Gauges")) }
     val page = stack.last()
@@ -188,6 +189,7 @@ internal fun RiverScreen(
             "Gauges" -> {
                 val (result, msg) =
                     riverLoad(nearbyUrl(origin), refresh, 300) { gauges(it, origin) }
+                LaunchedEffect(result) { result?.let { publish(it.value) } }
                 if (result != null)
                     rows +=
                         gaugeRows(result.value, origin, now.epochSecond) {

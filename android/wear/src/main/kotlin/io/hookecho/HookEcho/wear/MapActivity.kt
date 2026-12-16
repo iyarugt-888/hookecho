@@ -223,6 +223,8 @@ private fun WatchApp(
     // at once, then each new one as RelayListener receives it. Re-checked each minute for age.
     val context = LocalContext.current
     val relayed by Relay.latest.collectAsState()
+    var gauges by remember { mutableStateOf(emptyList<Gauge>()) }
+    var stations by remember { mutableStateOf(emptyList<StationReport>()) }
     var clock by remember { mutableStateOf(Instant.now()) }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { Relay.load(context) }
@@ -403,7 +405,10 @@ private fun WatchApp(
         phoneCentre?.let { view = View(it[0], it[1], view.zoom) }
     }
     BackHandler(enabled = screen != Screen.Map, onBack = dismiss)
-    if (settings.pinchBack && screen != Screen.Map && screen != Screen.Pinch) PinchNavigation(screen.name, settings.pinchSensitivity)
+    val pinchEnabled = listOf(settings.pinchDouble, settings.pinchTriple).any {
+        it != PinchAction.Off && (screen != Screen.Map || it != PinchAction.Back)
+    }
+    if (pinchEnabled && screen != Screen.Pinch) PinchNavigation(screen.name, settings, screen == Screen.Map)
     // Centre the map on a point (a storm, an alert, me) and go back to it, zoomed in at least to 8.
     val showOnMap: (Double, Double) -> Unit = { lat, lon ->
         view = View(lat, lon, maxOf(view.zoom, 8.0))
@@ -477,8 +482,8 @@ private fun WatchApp(
                 )
             }
             Screen.Weather -> WeatherStudio(analysisView, site.id, settings.basemap, dismiss)
-            Screen.Rivers -> RiverScreen(analysisView, settings.basemap, clock, showOnMap, dismiss)
-            Screen.Observations -> Observations(stationPoint[0], stationPoint[1], clock, settings.speedUnit, dismiss, showOnMap) { lat, lon ->
+            Screen.Rivers -> RiverScreen(analysisView, settings.basemap, clock, showOnMap, dismiss) { gauges = it }
+            Screen.Observations -> Observations(stationPoint[0], stationPoint[1], clock, settings.speedUnit, dismiss, showOnMap, { stations = it }) { lat, lon ->
                 mapAction(MapAction.Forecast, lat, lon)
             }
             Screen.Dashboard -> Dashboard(
@@ -504,6 +509,9 @@ private fun WatchApp(
                 dismiss = dismiss,
             )
             Screen.Map -> MapScreen(
+                reports = if (settings.surfaceReports && settings.archive == null) remember(gauges, stations, clock) {
+                    mapReports(gauges, stations, clock)
+                } else emptyList(),
                 settings = settings,
                 site = site,
                 here = here,
@@ -513,7 +521,7 @@ private fun WatchApp(
                 onAlerts = { open(Screen.Alerts) },
                 onSetHome = setHome,
                 onPan = { dx, dy -> view = MapMath.pan(view, dx, dy) },
-                onZoom = { dz -> view = MapMath.zoomBy(view, dz) },
+                onZoom = { dz -> view = watchZoom(view, dz) },
                 onViewSettled = { update(settings.copy(lat = it.lat, lon = it.lon, zoom = it.zoom, site = settings.site)) },
                 onSettings = { open(Screen.Settings) },
                 onToggleLoop = { update(settings.copy(loop = !settings.loop)) },
@@ -771,6 +779,7 @@ private const val RASTER_SCALE = 2
 
 @Composable
 private fun MapScreen(
+    reports: List<MapReport>,
     settings: WatchSettings,
     site: Site,
     here: DoubleArray?,
@@ -789,7 +798,10 @@ private fun MapScreen(
     onTilt: (Int) -> Unit,
     onMapAction: (MapAction, Double, Double) -> Unit = { _, _, _ -> },
 ) {
+    val context = LocalContext.current
     var size by remember { mutableStateOf(IntSize.Zero) }
+    val density = androidx.compose.ui.platform.LocalDensity.current.density
+    val pins = remember(reports, view, size, density) { projectReports(reports, view, size, density) }
     /** The long-press menu, while open. */
     var menu by remember { mutableStateOf<MapMenuState?>(null) }
     val menuSteps = remember { CrownSteps(LIST_TICK_PX) }
@@ -797,7 +809,6 @@ private fun MapScreen(
     var loop by remember { mutableStateOf<Loop?>(null) }
     var dataVersion by remember { mutableIntStateOf(0) }
     var frame by remember { mutableIntStateOf(0) }
-    var tilesVersion by remember { mutableIntStateOf(0) }
     var reading by remember { mutableStateOf<Pair<Offset, String>?>(null) }
     var status by remember { mutableStateOf("Loading ${site.id}…") }
     var legend by remember { mutableStateOf(IntArray(0)) }
@@ -820,8 +831,6 @@ private fun MapScreen(
     val tick = rememberTick()
     val frameSteps = remember { CrownSteps(FRAME_STEP_PX) }
     val zoomTicks = remember { CrownSteps(ZOOM_TICK_PX) }
-    val tiles = remember { BasemapTiles { tilesVersion++ } }
-    DisposableEffect(Unit) { onDispose { tiles.close() } }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
 
@@ -925,7 +934,7 @@ private fun MapScreen(
         }
     }
     BackHandler(menu != null) { menu = null }
-    CrownInput(onSelect = {
+    fun selectMap() {
         val m = menu
         if (m == null) {
             reading = null
@@ -933,6 +942,30 @@ private fun MapScreen(
             menuExit.reset()
             menu = MapMenuState(Offset(size.width / 2f, size.height / 2f), view.lat, view.lon, options())
         } else pick(m, m.chosen)
+    }
+    CrownInput(onSelect = ::selectMap, onPinch = { action ->
+        val m = menu
+        when (action) {
+            PinchAction.Back -> menu = null
+            PinchAction.Select -> {
+                if (m?.chosen in listOf(MapAction.Home, MapAction.OpenOnPhone, MapAction.NearestRadar)) {
+                    toast(context, "Confirm with crown or touch")
+                } else selectMap()
+            }
+            PinchAction.Next, PinchAction.Previous -> {
+                val d = if (action == PinchAction.Next) 1 else -1
+                if (m != null) menu = m.move(d)
+                else when (mode) {
+                    MapAction.Zoom -> onZoom(d * .5)
+                    MapAction.PanX -> onPan(-d * 45.0, 0.0)
+                    MapAction.PanY -> onPan(0.0, -d * 45.0)
+                    MapAction.Frames -> frame = (frame + d).coerceIn(0, (loop?.frames?.size ?: 1).coerceAtLeast(1) - 1)
+                    MapAction.Tilt -> onTilt((settings.shownTilt + d).coerceIn(0, settings.product.tilts - 1))
+                    else -> Unit
+                }
+            }
+            else -> Unit
+        }
     }) { px ->
         // An open long-press menu takes the crown: along its options, and back past the first
         // closes it.
@@ -996,7 +1029,7 @@ private fun MapScreen(
                     onPan(drag.x.toDouble(), drag.y.toDouble())
                 }
             }
-            .pointerInput(loop, frame, view, settings.product, settings.speedUnit, here, storms, relay) {
+            .pointerInput(loop, frame, view, settings.product, settings.speedUnit, here, storms, relay, pins, mode) {
                 detectTapGestures(
                     onDoubleTap = { onZoom(1.0) },
                     onLongPress = { p ->
@@ -1041,6 +1074,10 @@ private fun MapScreen(
                             reading = p to stormText(hit, sc, here, settings.speedUnit)
                             return@detectTapGestures
                         }
+                        if (mode == MapAction.Zoom) pins.minByOrNull { (p - it.at).getDistance() }?.takeIf { (p - it.at).getDistance() < 17.dp.toPx() }?.let {
+                            reading = p to it.report.detail
+                            return@detectTapGestures
+                        }
                         val l = loop ?: return@detectTapGestures
                         val at = MapMath.toScreen(l.view, ll[0], ll[1], size.width, size.height)
                         val raw = radar.reading(
@@ -1054,7 +1091,7 @@ private fun MapScreen(
             },
     ) {
         MapFace(
-            settings, site, here, view, loop, frame, { s, z, x, y -> tiles.get(s, z, x, y) }, tilesVersion,
+            settings, site, here, view, loop, frame, null, 0,
             reading, status, onSettings, onToggleLoop,
             legend = legend,
             crownFrames = crownFrames,
@@ -1065,12 +1102,17 @@ private fun MapScreen(
                 if (crownFrames && settings.loop) onToggleLoop()
                 hint = if (crownFrames) "Crown: frames" else "Crown: zoom"
             },
-            alerts = alerts, onAlerts = onAlerts, cachedTile = { s, z, x, y -> tiles.cached(s, z, x, y) },
+            alerts = alerts, onAlerts = onAlerts,
             storms = storms,
             relay = relay,
             fetching = fetching,
         )
-        if (menu == null && reading == null) CrownOverlay(mode)
+        if (menu == null && reading == null) {
+            if (mode == MapAction.Zoom) ReportLayer(pins)
+            val gate = loop?.takeIf { it.view == view && it.site == site && it.product == settings.product }
+                ?.centreGates?.getOrNull(frame)?.let { formatReading(it, settings.product, settings.speedUnit) }
+            CrownOverlay(mode, view, size.width, gate)
+        }
         menu?.let { m ->
             MapMenu(m, onPick = { pick(m, it) }, onClose = { menu = null }, onMove = { n -> menu = m.move(n) })
         }
@@ -1078,13 +1120,13 @@ private fun MapScreen(
 }
 
 @Composable
-internal fun androidx.compose.foundation.layout.BoxScope.CrownOverlay(mode: MapAction) {
+internal fun androidx.compose.foundation.layout.BoxScope.CrownOverlay(mode: MapAction, view: View, width: Int, gate: String?) {
     if (mode in listOf(MapAction.PanX, MapAction.PanY)) {
         Canvas(Modifier.fillMaxSize()) {
             for (color in listOf(Color.Black, Color.White)) {
-                val width = if (color == Color.Black) 5f else 2f
-                drawLine(color, center - Offset(16f, 0f), center + Offset(16f, 0f), width)
-                drawLine(color, center - Offset(0f, 16f), center + Offset(0f, 16f), width)
+                val strokeWidth = if (color == Color.Black) 5f else 2f
+                drawLine(color, center - Offset(16f, 0f), center + Offset(16f, 0f), strokeWidth)
+                drawLine(color, center - Offset(0f, 16f), center + Offset(0f, 16f), strokeWidth)
             }
         }
     }
@@ -1095,11 +1137,15 @@ internal fun androidx.compose.foundation.layout.BoxScope.CrownOverlay(mode: MapA
         MapAction.Frames -> "Scans"
         else -> mode.label
     }
-    Text(
-        "$badge · ↻ ↺ ↻ menu", fontSize = 10.sp, color = Color(0xFFFFD478),
-        modifier = Modifier.align(Alignment.TopCenter).padding(top = 32.dp)
-            .background(Color(0xCC101214), RoundedCornerShape(8.dp)).padding(horizontal = 5.dp),
-    )
+    val pan = mode == MapAction.PanX || mode == MapAction.PanY
+    Column(Modifier.align(Alignment.TopCenter).padding(top = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Caption("$badge · ${mapSpan(view, width)}", true)
+        if (pan) {
+            Caption("%.4f, %.4f".format(java.util.Locale.US, view.lat, view.lon))
+            if (gate != null) Caption(gate, true)
+        } else if (mode == MapAction.Zoom) Caption("Z${decimal(view.zoom)} · ↻ ↺ ↻ menu")
+    }
 }
 
 /**
@@ -1115,7 +1161,7 @@ fun MapFace(
     view: View,
     loop: Loop?,
     frame: Int,
-    tile: (Basemap, Int, Int, Int) -> Bitmap?,
+    tile: ((Basemap, Int, Int, Int) -> Bitmap?)?,
     tilesVersion: Int,
     reading: Pair<Offset, String>?,
     status: String,
@@ -1144,45 +1190,17 @@ fun MapFace(
     legend: IntArray = IntArray(0),
 ) {
     Box(Modifier.fillMaxSize()) {
+            MapBackdrop(view, settings.basemap, tile, cachedTile, tilesVersion)
             Canvas(Modifier.fillMaxSize()) {
                 val w = size.width.toInt()
                 val h = size.height.toInt()
-                if (w == 0) return@Canvas
-                @Suppress("UNUSED_EXPRESSION") tilesVersion
-                val dim = if (settings.basemap == Basemap.Topo) {
-                    ColorFilter.colorMatrix(ColorMatrix().apply { setToScale(0.42f, 0.45f, 0.5f, 1f) })
-                } else {
-                    ColorFilter.colorMatrix(ColorMatrix().apply { setToScale(0.6f, 0.6f, 0.6f, 1f) })
-                }
-                for (t in MapMath.tiles(view, w, h)) {
-                    val dstOffset = IntOffset(t.left.toInt(), t.top.toInt())
-                    val dstSize = IntSize(Math.ceil(t.size).toInt() + 1, Math.ceil(t.size).toInt() + 1)
-                    val bmp = tile(settings.basemap, t.z, t.x, t.y)
-                    if (bmp != null) {
-                        drawImage(bmp.asImageBitmap(), dstOffset = dstOffset, dstSize = dstSize, colorFilter = dim, filterQuality = FilterQuality.Low)
-                        continue
-                    }
-                    // Not here yet (a new zoom level): stretch the part of a held coarser tile that
-                    // covers this one, so the map never flashes to black while it loads.
-                    val parent = MapMath.ancestor(t.z, t.x, t.y, 4) { z, x, y -> cachedTile(settings.basemap, z, x, y) } ?: continue
-                    val (src, part) = parent
-                    val side = src.width / part.span
-                    drawImage(
-                        src.asImageBitmap(),
-                        srcOffset = IntOffset(part.col * side, part.row * side),
-                        srcSize = IntSize(side, side),
-                        dstOffset = dstOffset,
-                        dstSize = dstSize,
-                        colorFilter = dim,
-                        filterQuality = FilterQuality.Low,
-                    )
-                }
+                if (w == 0 || h == 0) return@Canvas
                 loop?.let { l ->
                     val img = l.frames.getOrNull(frame.coerceIn(0, l.frames.size - 1)) ?: return@let
                     val f = 2.0.pow(view.zoom - l.view.zoom)
                     val c = MapMath.toScreen(view, l.view.lat, l.view.lon, w, h)
-                    val dw = w * f
-                    val dh = h * f
+                    val dw = maxOf(1.0, l.width * f)
+                    val dh = maxOf(1.0, l.height * f)
                     drawImage(
                         img.asImageBitmap(),
                         dstOffset = IntOffset((c[0] - dw / 2).toInt(), (c[1] - dh / 2).toInt()),
@@ -1295,7 +1313,7 @@ fun MapFace(
                     val o = Offset(s[0].toFloat(), s[1].toFloat())
                     for (km in RING_KM) {
                         val r = (km * pxPerKm).toFloat()
-                        if (r < 6.dp.toPx()) continue
+                        if (r < 6.dp.toPx() || kotlin.math.abs((o - center).getDistance() - r) > size.maxDimension * .72f) continue
                         drawCircle(Color.Black.copy(alpha = 0.5f), r, o, style = Stroke(2.5.dp.toPx()))
                         drawCircle(Color.White.copy(alpha = 0.55f), r, o, style = Stroke(1.dp.toPx()))
                     }

@@ -106,7 +106,7 @@ fun ArchiveScreen(
         adjusting = true
         steps.reset()
     }
-    CrownInput(onSelect = {
+    CrownInput(pinchStep = LIST_TICK_PX, onSelect = {
         steps.reset()
         when {
             adjusting -> adjusting = false

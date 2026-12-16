@@ -11,8 +11,27 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlin.math.sqrt
 
-// Wrist acceleration is only a proxy for finger contact. Keep it out of the activation path.
-internal class PinchDetector(sensitivity: Int = 1) {
+enum class PinchAction(val label: String) {
+    Back("Back"),
+    Next("Next"),
+    Previous("Previous"),
+    Select("Select"),
+    Off("Off");
+
+    fun next() = values()[(ordinal + 1) % values().size]
+
+    companion object {
+        fun saved(name: String?, fallback: PinchAction) =
+            values().firstOrNull { it.name == name } ?: fallback
+    }
+}
+
+// The wrist measures motion, not contact. Only wait for a third impulse when enabled.
+internal class PinchDetector(sensitivity: Int = 1, private val triples: Boolean = false) {
+    var detected = 0
+        private set
+
+    private var second = -1L
     private val threshold =
         when (sensitivity) {
             0 -> 1.45f
@@ -26,6 +45,7 @@ internal class PinchDetector(sensitivity: Int = 1) {
 
     fun reset(t: Long) {
         first = -1
+        second = -1
         settle = -1
         ready = t + 400
         last = t
@@ -47,13 +67,20 @@ internal class PinchDetector(sensitivity: Int = 1) {
         last = t
         if (t < ready) return false
         if (settle >= 0) {
-            if (delta > .65f) {
+            if (triples && second >= 0 && t - second in 160..550 && delta >= threshold) {
+                second = -1
+                ready = t + 95
+                settle = t + 185
+                return false
+            }
+            if (delta > .65f || triples && delta >= threshold) {
                 reset(t)
                 return false
             }
             if (t >= settle) {
+                detected = if (second >= 0) 2 else 3
                 reset(t)
-                ready = t + 1400
+                ready = t + 850
                 return true
             }
             return false
@@ -70,35 +97,45 @@ internal class PinchDetector(sensitivity: Int = 1) {
             return false
         }
         ready = t + 95
-        settle = t + 185
+        second = t
+        settle = t + if (triples) 560 else 185
         return false
     }
 }
 
 internal object PinchGuard {
+    var serial = 0L
+        private set
+
     var until = 0L
         private set
 
     fun input() {
+        serial++
+        suppress()
+    }
+
+    fun suppress() {
         until = SystemClock.elapsedRealtime() + 650
     }
 }
 
 @Composable
-private fun MotionPair(
+private fun MotionGesture(
     route: String,
     sensitivity: Int,
+    triples: Boolean,
     status: (String?) -> Unit,
-    hit: () -> Unit,
+    hit: (Int) -> Unit,
 ) {
     val activity = LocalOnBackPressedDispatcherOwner.current as? ComponentActivity ?: return
     val view = LocalView.current
     val action by rememberUpdatedState(hit)
-    DisposableEffect(activity, view, route, sensitivity) {
+    DisposableEffect(activity, view, route, sensitivity, triples) {
         val manager = activity.getSystemService(SensorManager::class.java)
         val accel = manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         val gyro = manager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
-        val detector = PinchDetector(sensitivity)
+        val detector = PinchDetector(sensitivity, triples)
         var active = false
         var rotation = 0f
         var rotatedAt = -1L
@@ -137,12 +174,13 @@ private fun MotionPair(
                         detector.sample(t, sqrt(dx * dx + dy * dy + dz * dz), rotation) &&
                             view.hasWindowFocus()
                     ) {
-                        PinchGuard.input()
-                        action()
+                        PinchGuard.suppress()
+                        action(detector.detected)
                     }
                 }
             }
         fun stop() {
+            if (active) PinchGuard.input()
             active = false
             manager.unregisterListener(listener)
         }
@@ -180,24 +218,31 @@ private fun MotionPair(
 }
 
 @Composable
-internal fun PinchNavigation(route: String, sensitivity: Int) {
+internal fun PinchNavigation(route: String, settings: WatchSettings, root: Boolean) {
     val back = rememberBack()
     val buzz = rememberExitBuzz()
-    MotionPair(route, sensitivity, {}) {
-        CrownBus.quiet()
-        buzz()
-        back()
+    val tick = rememberTick()
+    MotionGesture(route, settings.pinchSensitivity, settings.pinchTriple != PinchAction.Off, {}) {
+        count ->
+        val action = if (count == 3) settings.pinchTriple else settings.pinchDouble
+        if (action == PinchAction.Back && !root) {
+            CrownBus.quiet()
+            buzz()
+            back()
+        } else if (action != PinchAction.Off && CrownBus.pinch(action)) {
+            CrownBus.quiet()
+            tick()
+        }
     }
 }
 
 internal fun pinchRows(
-    count: Int,
+    pairs: Int,
+    triples: Int,
     error: String?,
-    enabled: Boolean,
-    change: (Boolean) -> Unit,
+    s: WatchSettings,
+    update: (WatchSettings) -> Unit,
     back: () -> Unit,
-    sensitivity: Int,
-    tune: () -> Unit,
 ) =
     buildList<Row> {
         add {
@@ -205,37 +250,59 @@ internal fun pinchRows(
                 androidx.wear.compose.material.Text("Pinch test")
             }
         }
-        info(error ?: "Test pairs · $count")
-        pick("Sensitivity", listOf("Low", "Normal", "High")[sensitivity], tune)
-        info("Hold still. Tap thumb to index twice, about ¼ second apart.")
-        info("Wait two seconds and repeat. Lower sensitivity for false triggers.")
-        info("This detects wrist motion. Check for misses and false triggers before enabling Back.")
-        if (enabled || error == null) add { Toggle("Pinch to go back", enabled, change) }
-        info("Experimental · active in menus and tools only. No navigation on this test screen.")
+        info(error ?: "2× $pairs   ·   3× $triples")
+        pick("Double pinch", s.pinchDouble.label) {
+            update(s.copy(pinchDouble = s.pinchDouble.next()))
+        }
+        pick("Triple pinch", s.pinchTriple.label) {
+            update(s.copy(pinchTriple = s.pinchTriple.next()))
+        }
+        pick("Sensitivity", listOf("Low", "Normal", "High")[s.pinchSensitivity]) {
+            update(s.copy(pinchSensitivity = (s.pinchSensitivity + 1) % 3))
+        }
+        info(
+            "Tap thumb to index twice or three times, about ¼ second apart. Test here without navigating."
+        )
+        info(
+            "Select opens controls. Repeat to confirm a highlighted list item. Next and Previous step through maps, charts and lists."
+        )
+        info(
+            "On radar, Select opens the wheel. Back closes it. Motion can misfire. Set both actions to Off to disable."
+        )
         pick("Done", "Settings", back)
     }
 
 @Composable
 internal fun PinchLab(settings: WatchSettings, update: (WatchSettings) -> Unit, back: () -> Unit) {
-    var count by remember(settings.pinchSensitivity) { mutableIntStateOf(0) }
+    var pairs by remember(settings.pinchSensitivity) { mutableIntStateOf(0) }
+    var triples by remember(settings.pinchSensitivity) { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>("Checking sensors…") }
     val tick = rememberTick()
-    MotionPair("test", settings.pinchSensitivity, { error = it }) {
-        count++
+    MotionGesture("test", settings.pinchSensitivity, true, { error = it }) {
+        if (it == 3) triples++ else pairs++
         tick()
     }
-    WeatherMenu(
-        "pinch",
-        pinchRows(
-            count,
-            error,
-            settings.pinchBack,
-            { update(settings.copy(pinchBack = it)) },
-            back,
-            settings.pinchSensitivity,
-        ) {
-            update(settings.copy(pinchSensitivity = (settings.pinchSensitivity + 1) % 3))
-        },
-        back,
-    )
+    WeatherMenu("pinch", pinchRows(pairs, triples, error, settings, update, back), back)
+}
+
+// Confirmation expires when focus changes or any physical touch/crown input intervenes.
+internal class PinchConfirmation {
+    private var target: Any? = null
+    private var serial = -1L
+    private var at = 0L
+
+    fun clear() {
+        target = null
+    }
+
+    fun confirm(item: Any, input: Long, now: Long): Boolean {
+        if (item === target && serial == input && now - at in 850..5000) {
+            clear()
+            return true
+        }
+        target = item
+        serial = input
+        at = now
+        return false
+    }
 }

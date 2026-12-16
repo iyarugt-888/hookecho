@@ -21,7 +21,7 @@ class BasemapTiles(private val onLoaded: () -> Unit) {
 
     /** A tile, from the cache or (fetched in the background) null for now. */
     fun get(style: Basemap, z: Int, x: Int, y: Int): Bitmap? {
-        val url = url(style, z, x, y) ?: return null
+        val url = style.tileUrl(z, x, y) ?: return null
         cache.get(url)?.let { return it }
         if (pending.add(url)) {
             pool.execute {
@@ -38,17 +38,7 @@ class BasemapTiles(private val onLoaded: () -> Unit) {
     }
 
     /** A tile only if it is already held; never fetches (the stand-in while a new zoom loads). */
-    fun cached(style: Basemap, z: Int, x: Int, y: Int): Bitmap? = url(style, z, x, y)?.let { cache.get(it) }
-
-    private fun url(style: Basemap, z: Int, x: Int, y: Int): String? {
-        val service = when (style) {
-            Basemap.Topo -> "USGSTopo"
-            Basemap.Relief -> "USGSShadedReliefOnly"
-            Basemap.None -> return null
-        }
-        // ArcGIS tile URLs are z/y/x, not z/x/y.
-        return "https://basemap.nationalmap.gov/arcgis/rest/services/$service/MapServer/tile/$z/$y/$x"
-    }
+    fun cached(style: Basemap, z: Int, x: Int, y: Int): Bitmap? = style.tileUrl(z, x, y)?.let { cache.get(it) }
 
     fun close() = pool.shutdownNow()
 }
@@ -61,4 +51,14 @@ enum class Basemap(val label: String) {
     Relief("Shaded relief"),
     /** No basemap: radar on black, the cheapest on battery and data. */
     None("None"),
+}
+
+fun Basemap.tileUrl(z: Int, x: Int, y: Int): String? {
+    val service = when (this) {
+        Basemap.Topo -> "USGSTopo"
+        Basemap.Relief -> "USGSShadedReliefOnly"
+        Basemap.None -> return null
+    }
+    // ArcGIS tile URLs are z/y/x, not z/x/y.
+    return "https://basemap.nationalmap.gov/arcgis/rest/services/$service/MapServer/tile/$z/$y/$x"
 }

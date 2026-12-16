@@ -41,7 +41,7 @@ internal fun ProfilePlot(
             tick()
         }
     }
-    CrownInput(back) { move(steps.feed(it)) }
+    CrownInput(back, pinchStep = 42f) { move(steps.feed(it)) }
     val levels =
         remember(b) {
             if (section) emptyList()

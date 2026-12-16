@@ -84,10 +84,11 @@ object Level3 {
      * GET with timeouts and a size cap, so a bad link cannot pin a watch or a car screen.
      * [userAgent] and [accept] let the car name itself to api.weather.gov, which asks for both.
      */
-    fun get(url: String, userAgent: String = USER_AGENT, accept: String? = null, maxBytes: Int = MAX_BYTES): ByteArray {
+    fun get(url: String, userAgent: String = USER_AGENT, accept: String? = null, maxBytes: Int = MAX_BYTES,
+            connectMs: Int = 10_000, readMs: Int = 15_000): ByteArray {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 10_000
-        c.readTimeout = 15_000
+        c.connectTimeout = connectMs
+        c.readTimeout = readMs
         c.setRequestProperty("User-Agent", userAgent)
         if (accept != null) c.setRequestProperty("Accept", accept)
         try {

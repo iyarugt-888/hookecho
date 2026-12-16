@@ -33,11 +33,13 @@ internal const val EW = "Pan E/W"
 internal const val NS = "Pan N/S"
 internal const val ZOOM = "Zoom"
 
+internal fun mapPinchStep(mode: String) = if (mode == ZOOM) -210f else FRAME_STEP_PX
+
 internal fun View.adjust(mode: String, px: Float) =
     when (mode) {
         EW -> MapMath.pan(this, -px * 0.5, 0.0)
         NS -> MapMath.pan(this, 0.0, -px * 0.5)
-        else -> MapMath.zoomBy(this, -px / 420.0)
+        else -> watchZoom(this, -px / 420.0)
     }
 
 @Composable
@@ -59,19 +61,16 @@ internal fun GeoCanvas(
     menu: () -> Unit,
     layer: DrawScope.(Int, Int) -> Unit,
 ) {
-    var version by remember { mutableIntStateOf(0) }
-    val tiles = remember { BasemapTiles { version++ } }
-    DisposableEffect(Unit) { onDispose { tiles.close() } }
+    MapBackdrop(view, base)
     val current by rememberUpdatedState(view)
     val tap by rememberUpdatedState(menu)
     Canvas(
         Modifier.fillMaxSize()
-            .background(Color(0xff07101b))
             .pointerInput(Unit) { detectTapGestures { tap() } }
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, scale, _ ->
                     change(
-                        MapMath.zoomBy(
+                        watchZoom(
                             MapMath.pan(current, pan.x.toDouble(), pan.y.toDouble()),
                             log2(scale.toDouble()),
                         )
@@ -81,18 +80,6 @@ internal fun GeoCanvas(
     ) {
         val w = size.width.toInt()
         val h = size.height.toInt()
-        @Suppress("UNUSED_EXPRESSION") version
-        if (base != Basemap.None)
-            for (t in MapMath.tiles(view, w, h)) {
-                val tile = tiles.get(base, t.z, t.x, t.y) ?: continue
-                val side = ceil(t.size).toInt()
-                drawImage(
-                    tile.asImageBitmap(),
-                    dstOffset = IntOffset(t.left.roundToInt(), t.top.roundToInt()),
-                    dstSize = IntSize(side, side),
-                    alpha = .53f,
-                )
-            }
         layer(w, h)
         for (c in listOf(Color.Black, Color.White)) {
             val d = if (c == Color.Black) 5f else 2f
@@ -123,7 +110,7 @@ internal fun AreaMap(start: View, base: Basemap, feature: JSONObject, back: () -
         }
         return
     }
-    CrownInput({ controls = true }) { view = view.adjust(mode, it) }
+    CrownInput({ controls = true }, pinchStep = mapPinchStep(mode)) { view = view.adjust(mode, it) }
     val path =
         remember(feature, view) {
             val rings = feature.getJSONArray("rings")
@@ -470,7 +457,7 @@ internal fun WeatherMap(
     CrownInput({
         stopLoop()
         controls()
-    }) { px ->
+    }, pinchStep = mapPinchStep(mode)) { px ->
         stopLoop()
         val target = current?.takeIf { it.key == key }?.let { key.pinned(it.body) } ?: key
         if (mode == TIME || mode == TILT) {
