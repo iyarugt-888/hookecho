@@ -13,6 +13,11 @@ In a list, centre the action in the amber outline. A heading, note or paragraph 
 | Radar map | Zoom, scrub scans, move the crosshair east/west or north/south, or step supported tilts. The badge names the mode. | Open the wheel at centre. A long press opens it at the touched point. |
 | Map layers | Choose a model or MRMS and step its timeline. | Open controls for valid times, products, playback, radar overlay when eligible and return to radar. |
 | Command wheel | Move through commands. Vertical drag also works. | Choose mode, play/pause, read the radar gate, centre, set home, pick nearest radar, forecast, METAR, send view to phone or open a screen. Close or turn past the start to cancel. |
+| Today | Scroll conditions, point alerts, precipitation, radar, hours, days, station, maps and settings. | Choose a row with ↻ ↺ ↻. Turn past the start for Back. |
+| Hourly and rain | Step through available hours. | Select the window to cycle 12, 24 and 48 hours. Select a period for wind, HRRR amount and map shortcuts. Request a 24-hour model download with a separate confirmation. |
+| Daily and periods | Browse up to seven watch-local dates. | Open the day for NWS periods or available forecast hours. |
+| Station and charts | Browse reports and step sample times. | Select temperature, wind or pressure for history. Reverse past the first sample to return. |
+| Today settings | Choose a saved place and interval or cycle units and threshold. | Select an interval to replace the subscription. Stop updates requires confirmation. |
 | Dashboard | Browse radar, NWS alerts, cells, observations, forecasts, environment, cached graphs, archive and settings. | Open a row. Radar returns to the map. Settings can choose dashboard launch. |
 | Radar sites and products | Browse the site list or grouped products. | Pick to return to radar. Back cancels to the caller. |
 | Elevation and layers | Step elevation on map or scroll to tilt, basemap, opacity, markers and overlays in settings. | Select to cycle a value or toggle a layer. Whole-volume products have no tilt mode. |
@@ -48,6 +53,25 @@ In a list, centre the action in the amber outline. A heading, note or paragraph 
 | SPC reports and area map | Browse Day 1–3, discussions, watches or hazard probabilities and scroll the returned areas and text. | Select an area and Show area where available. Select on the outline to change zoom or axis or return. The yellow point marks the original query. |
 
 The route stack preserves the actual caller. Compose saves list state while navigating nested routes within the activity. Recreating the activity may restart navigation. The OS controls app launch, permission dialogs, package installation, notification taps, tiles and complication placement. Plan to use touch for those. Direct finger gestures such as arbitrary long press and two-dimensional drag remain optional shortcuts.
+
+## Today and the phone weather service
+
+Radar remains the default. Settings → Start screen cycles through Radar, Dashboard and Today. Open **Today here** at the radar cursor or open Today from a saved place. The dashboard, Today tile and daily complications prefer the subscribed point, then the last Today point. Without either, opening Today uses the watch location when available or the displayed map centre. Check the coordinates next to Live radar. Opening live radar leaves archive mode, sets the nearest radar site and stops following the phone map. The alert home stays unchanged.
+
+The optional pinch actions Today, Radar and Radar ↔ layer work with double or triple pinch. The toggle uses the last layer in this radar session or HRRR composite. Existing select and back gestures remain available. System tile and watch-face placement, system permissions and tapping a tile or complication are handled by Wear OS. All new in-app commands are reachable by crown.
+
+**Sources and timing**
+
+- The phone reuses the Rust point forecast and station clients. NWS provides periods, hourly probability of measurable precipitation and station observations when available. Open-Meteo supplies fallback forecast hours where the NWS point lookup fails. The watch groups them by its local calendar date and shows the range of available hours. A partial day may miss the actual high or low. Daily ranges and issuance times can differ from the local time at a distant saved point.
+- The tile bars span the current and following eleven hourly bins. The threshold summary finds the first qualifying forecast interval. It does not predict an exact onset. Hourly forecast age uses the source generation time when supplied, otherwise the phone fetch time. The watch flags hourly data at three hours and daily data after twelve hours. Only station reports up to 90 minutes old supply the header. The station page shows the original report time and an approximate three-hour station pressure change when a sample is within 30 minutes of the comparison time.
+- HRRR amounts use a single matching point and run less than six hours old. Adjacent accumulated precipitation samples must be exactly one hour apart and nondecreasing. Each amount ends at the next hour. Full-window totals require every interval, including the entire current hour. Snow can contribute liquid equivalent. Use **Get HRRR amounts** to request just the precipitation field. Forecast radar at a selected hour requires an exactly matching model time in the available cycle list. A listed frame can still be unavailable.
+- The Today tile and the precipitation chance and wind forecast complications use the watch cache. Complication validity ends at the hour boundary or the forecast freshness limit. Wear OS schedules updates and can leave gaps. Point alerts in Today come from the watch's NWS client. They do not alter the alert home or create new notifications.
+
+**Opt-in updates**
+
+Save the point from the radar menu, then choose Settings → Today → Phone updates → place → interval. One point per watch, off by default. The choices are 30, 60, 120, 240 and 360 minutes. Turn updates off before deleting the subscribed place. This works independently of periodic HRRR downloads. WorkManager requires a network connection and Android may postpone work. A saved setting records a local Data Layer submission, without confirmation of remote execution. Reapply it if the paired phone changes. The last successful data remains available while offline.
+
+The interactive service uses the existing v2 token, cancellation and status envelopes, service `daily-weather`, capability `hookecho_daily_v1`, and v1 body. Coordinates are rounded to 0.001 degrees. The phone runs the two independent lookups concurrently under the interactive worker permit. A missing section can be filled from the same point's older cache with original timestamps. Up to eight atomic JSON entries are kept, each capped at 80 KiB. The phone keeps one periodic WorkManager job per requesting node, independent of the activity. Its v1 DataItems are `/hookecho/daily/config` and `/hookecho/daily/snapshot/<watch-node>`. Config carries coordinates, point ID, phone node ID, interval and monotonic revision. The watch checks both nodes, revision, schema and location. Disabling retains a revision to reject old configurations. Snapshot age never uses Data Layer receipt time.
 
 ## Local times and chart shortcuts
 
@@ -194,6 +218,12 @@ The watch keeps up to 40 validated replies in its cache directory and up to 12, 
 
 ## Pixel Watch 4 45 mm and paired phone acceptance checks
 
+- [ ] Install matching phone and watch builds. Verify radar starts by default. Using only the crown, save two places, browse Today at each, select an hour, open future radar, check the valid time and return to live radar.
+- [ ] Set Today as the start screen. Add the tile and two complications. Verify their point, local 12-hour times, temperature, wind, percentage, expiry at the next hour and behavior after changing time zones.
+- [ ] Subscribe to one saved place. Lock the phone, dismiss its activity and allow a scheduled run. Check source timestamps after process recreation and reconnect. Switch points during a request and verify that an old response cannot replace the new point. Disable and check cancellation on the phone.
+- [ ] Compare the station timestamp, wind, dewpoint, pressure and hourly chances with the same NWS grid and station. Verify gaps, partial fallback days and stale labels offline. Confirm the 24-hour HRRR download and compare two adjacent accumulation samples. Check that browsing tiles causes no model requests or new notifications.
+- [ ] Try both pinch assignments for Today and radar/layer switching. Check independent radar with the phone disconnected, and verify unchanged warning settings.
+
 - [ ] Set the watch to a 24-hour system clock. Verify that the app still shows 4:30 pm for 16:30 local time. Check noon, midnight, archive am/pm adjustments, forecast tile, first refresh after changing zones and a daylight saving transition.
 - [ ] From both the wheel and dashboard open Map layers. Test HRRR composite and a temperature overlay with a recent reflectivity scan. Check the distinct times, correct placement, expiry, tap and pinch controls, return to radar, and no overlay on an archive or shifted view.
 - [ ] Pick a local time on HRRR 15 min, change the run, try MRMS, disconnect the phone and verify stale labels, retry and independent radar. Confirm normal chart scrubbing, jump to high and low, model paging and Back with the crown alone.
@@ -237,7 +267,7 @@ The sounding parity test uses the synthetic Great Plains profile generated by th
 
 The river tests and previews use NOAA ACRT2 gauge metadata, the associated stageflow history and the CatFIM 30 ft extent. The map preview leaves out network basemap tiles. Pinch tests inject motion samples and cannot establish physical recognition accuracy.
 
-Paparazzi renders 456 px and 384 px round displays at 2× density. Comparison, sounding, section and forecast-map instrument previews use synthetic test curves or a colour ramp. They are layout checks only. The radar uses the KATX fixture, the tile uses the Oklahoma City HRRR response and the station row uses KRQO parser test fields with synthetic neighbours and history for plot and chart layout. The static list previews exercise row content and emphasis without emulating native scaling or scrolling. Compare the images by eye before accepting new references. A successful verification against freshly recorded images checks repeatability only.
+Today previews use synthetic hourly and station values for layout tests. Paparazzi renders 456 px and 384 px round displays at 2× density. Comparison, sounding, section and forecast-map instrument previews use synthetic test curves or a colour ramp. They are layout checks only. The radar uses the KATX fixture, the tile uses the Oklahoma City HRRR response and the station row uses KRQO parser test fields with synthetic neighbours and history for plot and chart layout. The static list previews exercise row content and emphasis without emulating native scaling or scrolling. Compare the images by eye before accepting new references. A successful verification against freshly recorded images checks repeatability only.
 
 Run `cargo test -p hookecho-lite` for the standalone engine. The foreground inbox unit test can also be run independently using `rustc --edition 2021 --test` on a harness importing watch_link/inbox.rs as a module. The full application's native unit tests and live paired-device trials remain separate checks.
 

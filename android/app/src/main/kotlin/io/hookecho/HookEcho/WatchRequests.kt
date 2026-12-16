@@ -22,6 +22,12 @@ class WatchRequests : WearableListenerService() {
     /** Each watch's self-update report (WatchUpdater.kt there); the item's host is the watch. */
     override fun onDataChanged(events: DataEventBuffer) {
         for (e in events) {
+            if(e.type==DataEvent.TYPE_CHANGED && e.dataItem.uri.path==DailyConfig.CONFIG){
+                val node=e.dataItem.uri.host ?: continue
+                val config=DailyConfig.parse(DataMapItem.fromDataItem(e.dataItem).dataMap.getString("config")) ?: continue
+                DailyWorker.configure(this,node,config)
+                continue
+            }
             if (e.type != DataEvent.TYPE_CHANGED || e.dataItem.uri.path != WatchUpdateSync.PATH_STATUS) continue
             val node = e.dataItem.uri.host ?: continue
             val json = DataMapItem.fromDataItem(e.dataItem).dataMap.getString("json") ?: continue

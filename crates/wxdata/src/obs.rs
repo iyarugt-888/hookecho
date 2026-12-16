@@ -26,6 +26,7 @@ pub struct Observation {
 #[derive(Debug, Clone)]
 pub struct StationObs {
     pub station_id: String,
+    pub coordinates: Option<(f64, f64)>,
     pub name: String,
     pub obs: Vec<Observation>,
 }
@@ -134,6 +135,7 @@ pub async fn fetch_nearest(
 
     let stations = get(stations_url).await?;
     let candidates = station_ids(&stations, TRY_STATIONS)?;
+    let features: serde_json::Value = serde_json::from_str(&stations)?;
 
     let cutoff = chrono::Utc::now() - STALE;
     let mut best: Option<StationObs> = None;
@@ -149,7 +151,15 @@ pub async fn fetch_nearest(
         };
         let obs = parse_observations(&obs_json)?;
         let newest = obs.first().and_then(|o| o.time);
+        let coordinates = features["features"].as_array().and_then(|rows| {
+            let row = rows.iter().find(|r| {
+                r["properties"]["stationIdentifier"].as_str() == Some(station_id.as_str())
+            })?;
+            let xy = &row["geometry"]["coordinates"];
+            Some((xy[0].as_f64()?, xy[1].as_f64()?))
+        });
         let candidate = StationObs {
+            coordinates,
             station_id,
             name,
             obs,

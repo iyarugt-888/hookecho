@@ -184,12 +184,28 @@ object ForecastTile {
     }
 }
 
-class ForecastTileService : TileService() {
+open class ForecastTileService : TileService() {
+    protected open val today = false
+    private fun image() = if (today) File(filesDir, "today.png").takeIf { it.exists() } else ForecastTile.png(this)
+
     override fun onTileRequest(requestParams: RequestBuilders.TileRequest): ListenableFuture<TileBuilders.Tile> {
+        if (today) return CallbackToFutureAdapter.getFuture { completion ->
+            executor.execute {
+                runCatching {
+                    TodayTile.write(this)
+                    buildTile()
+                }.onSuccess { completion.set(it) }.onFailure { completion.setException(it) }
+            }
+            "today-tile"
+        }
         if (System.currentTimeMillis() - (ForecastTile.png(this)?.lastModified() ?: 0L) >= 15 * 60_000L) {
             runCatching { ForecastTile.refresh(this, notify = false) }
         }
-        val png = ForecastTile.png(this)
+        return done(buildTile())
+    }
+
+    private fun buildTile(): TileBuilders.Tile {
+        val png = image()
         val open = ModifiersBuilders.Clickable.Builder()
             .setId("forecast")
             .setOnClick(
@@ -198,7 +214,7 @@ class ForecastTileService : TileService() {
                         ActionBuilders.AndroidActivity.Builder()
                             .setPackageName(packageName)
                             .setClassName(MapActivity::class.java.name)
-                            .addKeyToExtraMapping(MapActivity.EXTRA_SCREEN, ActionBuilders.stringExtra(MapActivity.SCREEN_FORECAST))
+                            .addKeyToExtraMapping(MapActivity.EXTRA_SCREEN, ActionBuilders.stringExtra(if (today) MapActivity.SCREEN_TODAY else MapActivity.SCREEN_FORECAST))
                             .build(),
                     )
                     .build(),
@@ -224,11 +240,11 @@ class ForecastTileService : TileService() {
             .setFreshnessIntervalMillis(30 * 60_000L)
             .setTileTimeline(TimelineBuilders.Timeline.fromLayoutElement(root.build()))
             .build()
-        return done(tile)
+        return tile
     }
 
     override fun onTileResourcesRequest(requestParams: RequestBuilders.ResourcesRequest): ListenableFuture<ResourceBuilders.Resources> {
-        val png = ForecastTile.png(this)
+        val png = image()
         val res = ResourceBuilders.Resources.Builder().setVersion(png?.lastModified()?.toString() ?: "none")
         if (png != null) {
             res.addIdToImageMapping(
@@ -252,6 +268,7 @@ class ForecastTileService : TileService() {
         CallbackToFutureAdapter.getFuture { it.set(value); "forecast-tile" }
 
     private companion object {
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
         const val IMAGE = "forecast"
     }
 }

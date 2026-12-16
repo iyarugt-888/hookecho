@@ -7,9 +7,11 @@ object PointLink {
     const val CAPABILITY = "hookecho_point_v2"
     const val REGIONAL = "hookecho_regional_v2"
     const val MAPS = "hookecho_maps_v1"
+    const val DAILY="daily-weather"
+    const val DAILY_CAPABILITY="hookecho_daily_v1"
     const val ASSET = "/hookecho/v2/frame/"
     const val MAX_FRAME = 384 * 1024
-    val weather = setOf("map-frame", "map-probe", "map-manifest", "sounding", "spc")
+    val weather = setOf(DAILY, "map-frame", "map-probe", "map-manifest", "sounding", "spc")
     const val REQUEST = "/hookecho/v2/request"
     const val RESPONSE = "/hookecho/v2/response"
     const val CANCEL = "/hookecho/v2/cancel"
@@ -35,6 +37,7 @@ object PointLink {
         require(q.getString("id").matches(Regex("w[0-9a-f]{1,8}")))
         require(q.getDouble("lat") in -90.0..90.0 && q.getDouble("lon") in -180.0..180.0)
         if (service == "metar") return@runCatching true
+        if(service==DAILY) return@runCatching DailyPoint.of(q.getDouble("lat"),q.getDouble("lon")).matches(q)
         if (service in weather) return@runCatching validWeather(q, service)
         require(q.getInt("hours") in listOf(24, 48, 120))
         val models = q.getJSONArray("models")

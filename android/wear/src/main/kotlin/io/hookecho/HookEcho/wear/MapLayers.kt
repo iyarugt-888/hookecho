@@ -114,6 +114,7 @@ internal fun MapLayers(
     save: (WeatherKey) -> Unit,
     camera: (View) -> Unit,
     radar: () -> Unit,
+    quick: Boolean = false,
 ) {
     val context = LocalContext.current
     val prefs = remember {
@@ -123,8 +124,11 @@ internal fun MapLayers(
         mutableStateOf(MapShortcut.parse(prefs.getString("shortcut", null)))
     }
     var source by remember { mutableStateOf<String?>(null) }
-    var active by remember { mutableStateOf<WeatherKey?>(null) }
-    var selecting by remember { mutableStateOf(true) }
+    var active by remember { mutableStateOf(
+        if (quick) previous?.copy(view = view, site = site) ?: WeatherKey(view, site, "hrrr", "refc")
+        else null
+    ) }
+    var selecting by remember { mutableStateOf(!quick) }
     fun back() {
         when {
             !selecting -> radar()

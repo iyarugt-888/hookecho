@@ -174,6 +174,7 @@ fun SettingsScreen(
     onArchive: () -> Unit = {},
     tile: TileActions = TileActions(),
     updates: UpdateUi = UpdateUi(),
+    onDaily: () -> Unit = {},
     onPinch: () -> Unit = {},
 ) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
@@ -188,7 +189,7 @@ fun SettingsScreen(
                 onArchive = onArchive,
                 tile = tile,
                 updates = updates,
-                onPinch = onPinch,
+                onPinch = onPinch, onDaily = onDaily,
             ),
         )
     }
@@ -271,6 +272,7 @@ fun settingsRows(
     onArchive: () -> Unit = {},
     tile: TileActions = TileActions(),
     updates: UpdateUi = UpdateUi(),
+    onDaily: () -> Unit = {},
     onPinch: () -> Unit = {},
 ): List<Row> = listOf<Row>(
     // Quick moves first, so a turn or two of the crown reaches them.
@@ -323,7 +325,10 @@ fun settingsRows(
             onSites,
         )
     },
-    { Toggle("Start on dashboard", settings.dashboard) { onChange(settings.copy(dashboard = it)) } },
+    { ValueChip("Start screen", if(settings.todayLaunch) "Today" else if(settings.dashboard) "Dashboard" else "Radar") {
+        onChange(settings.copy(dashboard = !settings.dashboard && !settings.todayLaunch, todayLaunch = settings.dashboard))
+    } },
+    { ValueChip("Today", "Updates · units · rain", onDaily) },
     { ValueChip("Pinch gesture", "2× ${settings.pinchDouble.label} · 3× ${settings.pinchTriple.label}", onPinch) },
     { Toggle("Loop", settings.loop) { onChange(settings.copy(loop = it)) } },
     {

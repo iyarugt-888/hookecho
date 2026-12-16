@@ -6,4 +6,7 @@
     <string name="complication_label">Radar near you</string>
     <string name="temperature_complication_label">HRRR tile temperature</string>
     <string name="warning_complication_label">NWS warning at my location</string>
+    <string name="today_tile_label">Today</string>
+    <string name="chance_label">Hourly precipitation chance</string>
+    <string name="wind_label">Hourly wind forecast</string>
 </resources>

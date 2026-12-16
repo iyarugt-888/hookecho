@@ -27,6 +27,22 @@ import java.time.Instant
  * writes the images to `src/test/snapshots`.
  */
 class ScreenshotTest {
+    @Test fun todayChance() {
+        val hours = exampleToday().hours
+        val series = ChartSeries("Chance", 0xff78dfff, hours.map { it.at }.toLongArray(), hours.map { it.pop?.toDouble() }, 3600)
+        round(500) { ChartScreen("Chance", "NWS OUN", listOf(series), "%", 0, testHour + 7200, testHour, {}) }
+    }
+    @Test fun smallTodayChance() { smallRound(); todayChance() }
+    @Test fun today() {
+        round { WatchList(todayRows(testPoint,exampleToday(),WatchSettings(),testHour,null,WatchAlerts()){}.take(3),static=true) }
+    }
+    @Test fun smallToday(){smallRound();today()}
+    @Test fun todayTile() {
+        val bitmap=TodayTile.render(exampleToday(),WatchSettings(),testHour)
+        round { androidx.compose.foundation.Image(bitmap.asImageBitmap(),null,Modifier.fillMaxSize()) }
+    }
+    @Test fun smallTodayTile(){smallRound();todayTile()}
+
     @get:Rule
     val paparazzi = Paparazzi(
         deviceConfig = DeviceConfig.WEAR_OS_SMALL_ROUND.copy(

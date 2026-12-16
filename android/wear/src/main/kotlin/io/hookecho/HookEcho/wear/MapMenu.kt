@@ -46,6 +46,7 @@ enum class MapAction(val label: String) {
     Alerts("NWS alerts"),
     Settings("Settings & layers"),
     Centre("Centre here"),
+    Today("Today here"),
     Forecast("Forecast here"),
     Observations("METAR here"),
     Rivers("Flood gauges"),

@@ -25,9 +25,25 @@ internal fun PhoneForecast.temperature(now: Instant): TemperatureSample? {
     return TemperatureSample(ChartMath.format(value, line.unit, 0), formatPoint(lat, lon), until)
 }
 
-class TemperatureComplication : SuspendingComplicationDataSourceService() {
+class ChanceComplication : TemperatureComplication() {
+    override val title = "Precip"
+    override val code = 93
+}
+class WindComplication : TemperatureComplication() {
+    override val title = "Wind"
+    override val code = 94
+}
+
+open class TemperatureComplication : SuspendingComplicationDataSourceService() {
+    protected open val title = "HRRR"
+    protected open val code = 92
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
         val sample = withContext(Dispatchers.IO) {
+            if (code != 92) {
+                val p = TodayStore.selected(this@TemperatureComplication) ?: return@withContext null
+                val data = TodayStore.read(this@TemperatureComplication, p) ?: return@withContext null
+                return@withContext data.sample(Instant.now().epochSecond, code == 93, WatchSettings.load(this@TemperatureComplication))
+            }
             PhoneData.load(this@TemperatureComplication)
             PhoneData.background.value?.temperature(Instant.now())
         } ?: return NoDataComplicationData()
@@ -35,19 +51,19 @@ class TemperatureComplication : SuspendingComplicationDataSourceService() {
     }
 
     override fun getPreviewData(type: ComplicationType): ComplicationData? =
-        render(type, TemperatureSample("36°F", "35.47, -97.52", Instant.MAX))
+        render(type, TemperatureSample(when(code){93 -> "40%";94 -> "8 kt";else -> "36°F"}, "35.47, -97.52", Instant.MAX))
 
     private fun render(type: ComplicationType, sample: TemperatureSample): ComplicationData? {
         fun text(s: String) = PlainComplicationText.Builder(s).build()
-        val tap = PendingIntent.getActivity(this, 92,
-            Intent(this, MapActivity::class.java).putExtra(MapActivity.EXTRA_SCREEN, MapActivity.SCREEN_TEMPERATURE)
+        val tap = PendingIntent.getActivity(this, code,
+            Intent(this, MapActivity::class.java).putExtra(MapActivity.EXTRA_SCREEN, if(code == 92) MapActivity.SCREEN_TEMPERATURE else MapActivity.SCREEN_TODAY)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val desc = text("HRRR forecast · ${sample.text} · ${sample.point}")
+        val desc = text("$title forecast · ${sample.text} · ${sample.point}")
         val valid = if (sample.expires == Instant.MAX) TimeRange.ALWAYS else TimeRange.before(sample.expires)
         return when (type) {
             ComplicationType.SHORT_TEXT -> ShortTextComplicationData.Builder(text(sample.text), desc)
-                .setTitle(text("HRRR")).setValidTimeRange(valid).setTapAction(tap).build()
+                .setTitle(text(title)).setValidTimeRange(valid).setTapAction(tap).build()
             ComplicationType.LONG_TEXT -> LongTextComplicationData.Builder(desc, desc)
                 .setValidTimeRange(valid).setTapAction(tap).build()
             else -> null

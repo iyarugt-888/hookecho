@@ -7,6 +7,16 @@ import org.junit.Test
 import java.io.File
 
 class ForecastWorkerTest {
+    @Test fun dailySettingsRequireVersionPointAndAllowedInterval() {
+        val p = DailyPoint.of(35.47, -97.52)
+        val cfg = DailyConfig(p, 60, 20, "phone")
+        assertEquals(cfg, DailyConfig.parse(cfg.json()))
+        for (k in listOf("minutes", "v", "lon", "revision")) {
+            assertNull(DailyConfig.parse(JSONObject(cfg.json()).put(k, -1).toString()))
+        }
+        assertEquals(true, PointLink.valid(p.request(), PointLink.DAILY))
+        assertEquals(false, PointLink.valid(p.request().put("lat", 35), PointLink.DAILY))
+    }
     @Test fun cacheSurvivesNewWorkerButNeverRelabelsAnOldResult() {
         val dir = java.nio.file.Files.createTempDirectory("analysis").toFile()
         try {

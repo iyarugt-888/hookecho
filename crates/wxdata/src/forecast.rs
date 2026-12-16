@@ -68,6 +68,8 @@ fn parse_wind_deg(s: &str) -> Option<f32> {
 pub struct PointForecast {
     /// Which office and grid cell answered — worth showing, it's the provenance.
     pub office: String,
+    pub daily_issued: Option<DateTime<Utc>>,
+    pub hourly_issued: Option<DateTime<Utc>>,
     pub daily: Vec<Period>,
     pub hourly: Vec<Period>,
 }
@@ -101,6 +103,7 @@ fn parse_periods(body: &str) -> anyhow::Result<Vec<Period>> {
                 precip_pct: p
                     .pointer("/probabilityOfPrecipitation/value")
                     .and_then(|x| x.as_u64())
+                    .filter(|&n| n <= 100)
                     .map(|x| x as u8),
                 short: p
                     .get("shortForecast")
@@ -168,12 +171,23 @@ pub async fn fetch(http: &reqwest::Client, lat: f64, lon: f64) -> anyhow::Result
         _ => "NWS".to_string(),
     };
 
-    let daily = parse_periods(&get(daily_url).await?)?;
+    let issued = |body: &str| {
+        let value: serde_json::Value = serde_json::from_str(body).ok()?;
+        let at = value.pointer("/properties/generatedAt")?.as_str()?;
+        Some(DateTime::parse_from_rfc3339(at).ok()?.with_timezone(&Utc))
+    };
+    let body = get(daily_url).await?;
+    let daily_issued = issued(&body);
+    let daily = parse_periods(&body)?;
+    let mut hourly_issued = None;
     // The hourly grid 500s more often than the daily one; a missing strip shouldn't sink the
     // whole window.
     let hourly = match hourly_url {
         Some(u) => match get(u).await {
-            Ok(body) => parse_periods(&body).unwrap_or_default(),
+            Ok(body) => {
+                hourly_issued = issued(&body);
+                parse_periods(&body).unwrap_or_default()
+            }
             Err(e) => {
                 log::warn!("hourly forecast unavailable: {e}");
                 Vec::new()
@@ -184,6 +198,8 @@ pub async fn fetch(http: &reqwest::Client, lat: f64, lon: f64) -> anyhow::Result
 
     Ok(PointForecast {
         office,
+        daily_issued,
+        hourly_issued,
         daily,
         hourly,
     })

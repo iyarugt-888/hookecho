@@ -1,0 +1,553 @@
+package io.hookecho.HookEcho.wear
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import androidx.wear.compose.material.*
+import io.hookecho.HookEcho.DailyConfig
+import io.hookecho.HookEcho.DailyPoint
+import io.hookecho.HookEcho.PointLink
+import java.time.*
+import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
+import kotlinx.coroutines.*
+
+internal fun MutableList<Row>.weatherReading(label: String, value: String, select: () -> Unit) {
+    add {
+        CrownChip(
+            select,
+            label = {
+                Text(label, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            },
+            secondaryLabel = {
+                Text(
+                    value,
+                    fontSize = 12.sp,
+                    color = Color(0xff9edff5),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            colors = ChipDefaults.secondaryChipColors(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+internal fun todayRows(
+    p: DailyPoint,
+    data: TodayData?,
+    settings: WatchSettings,
+    now: Long,
+    status: String?,
+    alerts: WatchAlerts,
+    go: (String) -> Unit,
+) =
+    buildList<Row> {
+        val obs = data?.current(now)
+        val hours = data?.upcoming(now).orEmpty()
+        val hour = hours.firstOrNull()?.takeIf { it.at <= now }
+        val temp = obs?.c?.let { it * 1.8 + 32 } ?: hour?.f
+        add { Text("Today", color = Color(0xff65ead1), fontSize = 14.sp) }
+        weatherReading(
+            settings.degrees(temp) +
+                " · " +
+                (hour?.text?.ifEmpty { "Forecast" } ?: if (obs != null) "Observed" else "Weather"),
+            if (obs?.c != null) data.station + " · " + WatchTime.time(Instant.ofEpochSecond(obs.at))
+            else if (hour != null) "Forecast · " + hour.clock else status ?: "Choose a location",
+        ) {
+            go(
+                if (obs != null) "station"
+                else if (hour != null) "hourly" else if (status != null) "refresh" else "places"
+            )
+        }
+        if (data != null && !data.fresh(now) && hours.isNotEmpty())
+            info("Stale forecast · " + stamp(data.hourlyIssued))
+        for ((i, a) in alerts.here.withIndex()) pick(a.event, "NWS · details") { go("alert$i") }
+        weatherReading(
+            "Precip ≥${settings.rainThreshold}% · 12 h",
+            data?.window(now, 12).orEmpty().rainSummary(settings.rainThreshold),
+        ) {
+            go("rain")
+        }
+        pick("Live radar", formatPoint(p.lat, p.lon)) { go("radar") }
+        if (status != null && data != null) info(status)
+        if (data == null && status != null) info(status)
+        pick("Hourly", "Up to 48 h · charts") { go("hourly") }
+        pick("Daily", "Up to 7 days") { go("daily") }
+        pick("Station", data?.station?.ifBlank { "Unavailable" } ?: "Unavailable") { go("station") }
+        pick("HRRR future radar", "Simulated reflectivity") { go("future") }
+        pick("Model forecasts", "Point analysis") { go("forecast") }
+        pick("Location", formatPoint(p.lat, p.lon)) { go("places") }
+        pick("Refresh", data?.let { "Fetched " + stamp(it.fetched) } ?: "Request from phone") {
+            go("refresh")
+        }
+        pick("Today settings", "Updates · units · rain") { go("settings") }
+        if (data != null && data.source.isNotBlank())
+            info(data.source + " · hourly " + stamp(data.hourlyIssued))
+        info(
+            alerts.notice
+                ?: if (alerts.here.isEmpty()) "No active NWS alerts" else "NWS point alerts"
+        )
+    }
+
+@Composable
+internal fun TodayScreen(
+    start: DailyPoint,
+    setup: Boolean,
+    places: List<SavedPlace>,
+    s: WatchSettings,
+    update: (WatchSettings) -> Unit,
+    site: String,
+    clock: Instant,
+    forecasts: List<PhoneForecast>,
+    radar: (DailyPoint) -> Unit,
+    forecast: (DailyPoint) -> Unit,
+    dismiss: () -> Unit,
+) {
+    val c = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var p by remember(start) { mutableStateOf(start) }
+    val now = clock.epochSecond
+    var stack by
+        remember(start, setup) { mutableStateOf(listOf(if (setup) "settings" else "home")) }
+    val page = stack.last()
+    var status by remember(p) { mutableStateOf<String?>(null) }
+    var tries by remember(p) { mutableIntStateOf(0) }
+    val revision by TodayStore.changes.collectAsState()
+    val config = remember(revision) { TodayStore.config(c)?.takeIf { it.minutes > 0 } }
+    var data by remember(p) { mutableStateOf<TodayData?>(null) }
+    var alerts by remember(p) { mutableStateOf(WatchAlerts(notice = "Checking NWS…")) }
+    val live = alerts.active(clock)
+    var detail by remember { mutableStateOf<OutlookHour?>(null) }
+    var day by remember { mutableStateOf<List<OutlookHour>>(emptyList()) }
+    var candidate by remember { mutableStateOf(p) }
+    var saving by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var rainRequest by remember(p) { mutableIntStateOf(0) }
+    var rainStatus by remember(p) { mutableStateOf<String?>(null) }
+    var requesting by remember(p) { mutableStateOf(false) }
+    LaunchedEffect(p, rainRequest) {
+        if (rainRequest == 0) return@LaunchedEffect
+        val ask = ForecastAsk(p.lat, p.lon, 24, false, null, ForecastGroup.Precipitation)
+        requesting = true
+        try {
+            PointClient.request(c, ask) { rainStatus = it }
+        } finally {
+            requesting = false
+        }
+    }
+    var span by remember { mutableIntStateOf(12) }
+    var target by remember { mutableStateOf<Long?>(null) }
+    var map by remember { mutableStateOf<WeatherKey?>(null) }
+    var selectedAlert by remember { mutableStateOf<Alert?>(null) }
+    fun back() {
+        if (stack.size == 1) dismiss() else stack = stack.dropLast(1)
+    }
+    fun go(to: String) {
+        when {
+            to == "refresh" -> tries++
+            to == "radar" -> radar(p)
+            to == "forecast" -> forecast(p)
+            to.startsWith("alert") -> {
+                selectedAlert = live.here.getOrNull(to.drop(5).toInt())
+                stack = stack + "alert"
+            }
+            else -> {
+                if (to == "settings") message = null
+                if (to == "future") {
+                    message = null
+                    map = null
+                    target = if (page == "detail") detail?.at else null
+                }
+                stack = stack + to
+            }
+        }
+    }
+    BackHandler { back() }
+    LaunchedEffect(p, revision) { data = withContext(Dispatchers.IO) { TodayStore.read(c, p) } }
+    LaunchedEffect(p, tries, setup) {
+        if (setup) return@LaunchedEffect
+        TodayStore.select(c, p)
+        val cache = withContext(Dispatchers.IO) { TodayStore.read(c, p) }
+        if (
+            tries == 0 &&
+                cache != null &&
+                now - cache.fetched in 0..1799 &&
+                cache.fresh(now) &&
+                cache.hours.isNotEmpty()
+        )
+            return@LaunchedEffect
+        val point = p
+        PointClient.exchange(c, point.request(), PointLink.DAILY, false, { status = it }) { body ->
+            withContext(Dispatchers.IO) { TodayStore.accept(c, point, body) }
+        }
+    }
+    LaunchedEffect(p, tries, setup) {
+        if (!setup)
+            while (true) {
+                val url = NwsAlerts.pointUrl(p.lat, p.lon)
+                val list = withContext(Dispatchers.IO) { NwsAlerts.fetch(url) }
+                alerts = alerts.refreshed(list, emptyList(), Instant.now())
+                delay(300000)
+            }
+    }
+    LaunchedEffect(page, target, p) {
+        if (page == "future") {
+            val k = WeatherKey(View(p.lat, p.lon, 8.0), site, "hrrr", "refc")
+            val requested = target
+            if (requested == null) {
+                map = k
+                return@LaunchedEffect
+            }
+            fetchWeather(c, k.copy(service = "map-manifest"), status = { message = it }) { r ->
+                val cycles = r.body.getJSONArray("cycles")
+                map =
+                    (0 until cycles.length())
+                        .map { cycles.getJSONArray(it) }
+                        .mapNotNull {
+                            val run = it.getLong(0)
+                            val delta = requested - run
+                            if (delta % 3600L == 0L && delta in 0..it.getLong(1) * 3600)
+                                k.copy(run = run, lead = (delta / 60).toInt())
+                            else null
+                        }
+                        .maxByOrNull { it.run }
+            }
+            if (map == null && message == null) message = "No matching HRRR hour"
+        }
+    }
+    if (page == "future" && map != null) {
+        val prefs = remember { c.getSharedPreferences(ANALYSIS_PREFS, 0) }
+        var pin by remember { mutableStateOf(MapShortcut.parse(prefs.getString("shortcut", null))) }
+        WeatherMap(
+            map!!,
+            s.basemap,
+            null,
+            pin,
+            {
+                pin = it
+                prefs.edit().putString("shortcut", it?.id).apply()
+            },
+            ::back,
+        )
+        return
+    }
+    if (page == "alert" && selectedAlert != null) {
+        AlertScreen(selectedAlert!!, null, ::back)
+        return
+    }
+    val d = data
+    val hours = d?.upcoming(now).orEmpty()
+    val window = d?.window(now, span).orEmpty()
+    val readings = d?.obs.orEmpty()
+    val rain = remember(p, forecasts, now) { rainLine(p, forecasts, now) }
+    val amount: (Double) -> String = {
+        if (s.rainMm) decimal(it) + " mm" else "%.2f in".format(it / 25.4)
+    }
+    val unit = if (s.fahrenheit) "°F" else "°C"
+    val wind: (Double?) -> String = {
+        it?.let { v -> formatKnots((v / 1.852).toFloat(), s.speedUnit) } ?: "—"
+    }
+    if (page in listOf("Chance", "Temperature", "Pressure", "Station history", "Wind history")) {
+        val series = buildList {
+            fun line(label: String, color: Long, f: (StationReading) -> Double?) {
+                add(
+                    ChartSeries(
+                        label,
+                        color,
+                        readings.map { it.at }.toLongArray(),
+                        readings.map(f),
+                        5400,
+                    )
+                )
+            }
+            when (page) {
+                "Station history" -> {
+                    line("Air", 0xffffb260) {
+                        it.c?.let { v -> if (s.fahrenheit) v * 1.8 + 32 else v }
+                    }
+                    line("Dew", 0xff65edcb) {
+                        it.dew?.let { v -> if (s.fahrenheit) v * 1.8 + 32 else v }
+                    }
+                }
+                "Wind history" -> {
+                    line("Wind", 0xff8edaff) { it.kmh }
+                    line("Gust", 0xffffbc70) { it.gust }
+                }
+                "Pressure" -> line("Station", 0xff94e0ff) { it.pa?.div(100) }
+                else ->
+                    add(
+                        ChartSeries(
+                            page,
+                            0xff78dfff,
+                            hours.map { it.at }.toLongArray(),
+                            hours.map {
+                                if (page == "Chance") it.pop?.toDouble()
+                                else if (s.fahrenheit) it.f else it.f?.let { v -> (v - 32) / 1.8 }
+                            },
+                            3600,
+                        )
+                    )
+            }
+        }
+        ChartScreen(
+            page,
+            if (page == "Chance" || page == "Temperature") d?.source else d?.station,
+            series,
+            when (page) {
+                "Chance" -> "%"
+                "Pressure" -> "hPa"
+                "Wind history" -> "km/h"
+                else -> unit
+            },
+            if (page == "Pressure") 1 else 0,
+            now,
+            now,
+            ::back,
+        )
+        return
+    }
+    fun save(minutes: Int) {
+        if (saving) return
+        saving = true
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { TodayStore.configure(c, candidate, minutes) }
+            message = if (ok) "Saved · sync when paired" else "Pair or update phone · retry"
+            saving = false
+            if (ok) stack = stack.takeWhile { it != "settings" } + "settings"
+        }
+    }
+    val rows =
+        if (page == "home") todayRows(p, d, s, now, status, live, ::go)
+        else
+            buildList<Row> {
+                add { ListHeader { Text(page.replaceFirstChar { it.uppercase() }) } }
+                fun hourRow(h: OutlookHour) {
+                    weatherReading(
+                        h.clock + " · " + s.degrees(h.f),
+                        h.chance +
+                            " · " +
+                            (if (page == "rain") rain?.amount(h)?.let(amount) else null)
+                                .orEmpty()
+                                .ifBlank { h.text },
+                    ) {
+                        detail = h
+                        go("detail")
+                    }
+                }
+                when (page) {
+                    "future" -> {
+                        info(message ?: "Finding model run…")
+                        pick("Back", "Forecast", ::back)
+                    }
+                    "places",
+                    "subscribe" -> {
+                        if (page == "places")
+                            pick("Starting point", formatPoint(start.lat, start.lon)) {
+                                p = start
+                                back()
+                            }
+                        if (places.isEmpty()) info("Save a place from the radar menu")
+                        for (place in places) pick(place.radar, place.point) {
+                            val selected = DailyPoint.of(place.lat, place.lon)
+                            if (page == "places") {
+                                p = selected
+                                back()
+                            } else {
+                                candidate = selected
+                                go("interval")
+                            }
+                        }
+                    }
+                    "settings" -> {
+                        pick(
+                            "Phone updates",
+                            config?.let { "Every ${it.minutes} min" } ?: "Off · saved place",
+                        ) {
+                            go("subscribe")
+                        }
+                        if (config != null)
+                            pick("Stop updates", formatPoint(config.point.lat, config.point.lon)) {
+                                candidate = config.point
+                                go("disable")
+                            }
+                        message?.let { info(it) }
+                        pick("Precip threshold", "${s.rainThreshold}%") {
+                            update(
+                                s.copy(
+                                    rainThreshold =
+                                        if (s.rainThreshold >= 90) 10 else s.rainThreshold + 10
+                                )
+                            )
+                        }
+                        pick("Temperature", unit) { update(s.copy(fahrenheit = !s.fahrenheit)) }
+                        pick("HRRR amounts", if (s.rainMm) "mm" else "inches") {
+                            update(s.copy(rainMm = !s.rainMm))
+                        }
+                        info("One saved point · best effort. HRRR downloads are separate.")
+                    }
+                    "interval",
+                    "disable" -> {
+                        info(formatPoint(candidate.lat, candidate.lon))
+                        if (saving) info("Saving…")
+                        else {
+                            message?.let { info(it) }
+                            if (page == "disable") pick("Confirm stop", "Phone updates") { save(0) }
+                            else
+                                for (m in DailyConfig.intervals.drop(1)) pick(
+                                    "Every $m min",
+                                    "Set only this place",
+                                ) {
+                                    save(m)
+                                }
+                        }
+                    }
+                    "download" -> {
+                        info("HRRR precipitation · " + formatPoint(p.lat, p.lon))
+                        pick("Request 24 h", "Uses phone data") {
+                            rainRequest++
+                            back()
+                        }
+                        pick("Cancel", "Keep cached data", ::back)
+                    }
+                    "hourly",
+                    "rain" -> {
+                        if (page == "rain") {
+                            pick("Next $span hours", window.rainSummary(s.rainThreshold)) {
+                                span = if (span == 48) 12 else span * 2
+                            }
+                            pick("Live radar", "Nearest site") { radar(p) }
+                            info(
+                                rain?.let {
+                                    "HRRR · " + stamp(it.run!!.epochSecond) + " · hour totals"
+                                } ?: "No matching HRRR amounts"
+                            )
+                            if (requesting) info(rainStatus ?: "Requesting HRRR…")
+                            else
+                                pick("Get HRRR amounts", rainStatus ?: "24 h · phone download") {
+                                    go("download")
+                                }
+                            val amounts = window.mapNotNull { rain?.amount(it) }
+                            if (
+                                amounts.size == span &&
+                                    window.zipWithNext().all { it.second.at - it.first.at == 3600L }
+                            )
+                                info("Full $span h bins · " + amount(amounts.sum()))
+                        }
+                        if (hours.any { it.pop != null })
+                            pick("Precip chance", "Hourly %") { go("Chance") }
+                        if (hours.any { it.f != null })
+                            pick("Temperature", "Hourly $unit") { go("Temperature") }
+                        if (hours.isEmpty()) info(status ?: "Hourly unavailable")
+                        else
+                            info(
+                                (if (d?.fresh(now) == true) "" else "Stale · ") +
+                                    d?.source +
+                                    " · " +
+                                    stamp(d!!.hourlyIssued)
+                            )
+                        (if (page == "rain") window else hours).forEach(::hourRow)
+                    }
+                    "detail" ->
+                        detail?.let { h ->
+                            info(h.clock + " · " + s.degrees(h.f))
+                            info(h.text + " · " + h.chance)
+                            info(
+                                "Wind " +
+                                    wind(h.mph?.times(1.609344)) +
+                                    (h.dir?.let { " · ${it.roundToInt()}°" } ?: "")
+                            )
+                            rain?.amount(h)?.let {
+                                info(
+                                    "HRRR " +
+                                        amount(it) +
+                                        " · ending " +
+                                        WatchTime.time(Instant.ofEpochSecond(h.at + 3600))
+                                )
+                                info("Run " + stamp(rain.run!!.epochSecond))
+                            }
+                            pick("HRRR radar", "Simulated · " + h.clock) { go("future") }
+                            pick("Live radar", "Now") { radar(p) }
+                        }
+                    "daily" -> {
+                        val fallback = d?.source == "Open-Meteo"
+                        val daily = if (fallback) d!!.hours else d?.periods.orEmpty()
+                        if (daily.isEmpty()) info(status ?: "Daily unavailable")
+                        else {
+                            val at = if (fallback) d!!.hourlyIssued else d!!.issued
+                            info(
+                                (if (now - at > 43200) "Stale · " else "") +
+                                    d.source +
+                                    " · " +
+                                    stamp(at)
+                            )
+                            if (fallback) info("Range of available hours")
+                            daily
+                                .groupBy { it.date() }
+                                .entries
+                                .take(7)
+                                .forEach { (date, values) ->
+                                    val temps = values.mapNotNull { it.f }
+                                    val range =
+                                        if (fallback)
+                                            s.degrees(temps.minOrNull()) +
+                                                " – " +
+                                                s.degrees(temps.maxOrNull())
+                                        else
+                                            values.joinToString(" · ") {
+                                                (if (it.day) "Day " else "Night ") + s.degrees(it.f)
+                                            }
+                                    pick(
+                                        date.format(DateTimeFormatter.ofPattern("EEE MMM d")),
+                                        range,
+                                    ) {
+                                        day = values
+                                        go("periods")
+                                    }
+                                }
+                        }
+                    }
+                    "periods" ->
+                        day.forEach {
+                            if (d?.source == "Open-Meteo") hourRow(it)
+                            else {
+                                info(it.clock + " · " + s.degrees(it.f))
+                                info(it.text + " · " + it.chance)
+                                info("Wind " + wind(it.mph?.times(1.609344)))
+                            }
+                        }
+                    "station" -> {
+                        val o = readings.lastOrNull()
+                        if (o == null) info(status ?: "No station report")
+                        else {
+                            info(d!!.station)
+                            info((if (d.current(now) == null) "Stale · " else "") + stamp(o.at))
+                            pick(
+                                "Air · dew",
+                                s.degrees(o.c?.let { it * 1.8 + 32 }) +
+                                    " · " +
+                                    s.degrees(o.dew?.let { it * 1.8 + 32 }),
+                            ) {
+                                go("Station history")
+                            }
+                            o.rh?.let { info("Humidity ${it.roundToInt()}%") }
+                            pick("Wind · gust", wind(o.kmh) + " · " + wind(o.gust)) {
+                                go("Wind history")
+                            }
+                            o.dir?.let { info("From ${it.roundToInt()}°") }
+                            o.pa?.let {
+                                pick("Pressure", decimal(it / 100) + " hPa") { go("Pressure") }
+                            }
+                            d.pressureTrend()?.let { info("3 h change %+.1f hPa".format(it)) }
+                        }
+                    }
+                }
+            }
+    WeatherMenu(page + p.key, rows, ::back)
+}

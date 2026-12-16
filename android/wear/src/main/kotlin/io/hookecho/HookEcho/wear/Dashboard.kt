@@ -54,6 +54,7 @@ internal fun Dashboard(
             { ValueChip("Saved places", "Radar · forecasts · METAR") { go(MapAction.Places) } },
             { ValueChip("Observations", "Nearby METARs") { go(MapAction.Observations) } },
             { ValueChip("Flood gauges", "History · flood maps") { go(MapAction.Rivers) } },
+            { ValueChip("Today", "Hourly · rain · daily") { go(MapAction.Today) } },
             { ValueChip("Forecasts", "HRRR · RAP · NAM · GFS") { go(MapAction.Forecast) } },
             { ValueChip("Environment", "CAPE · moisture · heights", environment) },
         )

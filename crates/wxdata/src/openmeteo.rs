@@ -43,7 +43,11 @@ pub fn parse_forecast(body: &str) -> anyhow::Result<PointForecast> {
             // "This Afternoon" / "Tuesday Night" split doesn't exist here.
             name: start.format("%A").to_string(),
             temp_f: temps.get(i).copied().unwrap_or(f64::NAN) as f32,
-            precip_pct: precip.get(i).map(|p| *p as u8),
+            precip_pct: precip
+                .get(i)
+                .copied()
+                .filter(|p| (0.0..=100.0).contains(p))
+                .map(|p| p as u8),
             short: wmo_label(codes.get(i).copied().unwrap_or(-1.0)).to_string(),
             wind: match (wind.get(i), wind_dir.get(i)) {
                 (Some(s), Some(d)) => format!("{} {s:.0} mph", compass(*d)),
@@ -61,6 +65,8 @@ pub fn parse_forecast(body: &str) -> anyhow::Result<PointForecast> {
 
     Ok(PointForecast {
         office: "Open-Meteo".to_string(),
+        daily_issued: None,
+        hourly_issued: None,
         daily: out,
         hourly,
     })
@@ -74,6 +80,7 @@ fn parse_hourly(hourly: &serde_json::Value) -> Vec<Period> {
     let precip = arr_f64(hourly, "precipitation_probability");
     let wind = arr_f64(hourly, "wind_speed_10m");
     let wind_dir = arr_f64(hourly, "wind_direction_10m");
+    let codes = arr_f64(hourly, "weather_code");
     let now = Utc::now().timestamp();
     times
         .iter()
@@ -84,8 +91,16 @@ fn parse_hourly(hourly: &serde_json::Value) -> Vec<Period> {
                 start: Utc.timestamp_opt(*t, 0).single()?,
                 name: String::new(),
                 temp_f: temps.get(i).copied().unwrap_or(f64::NAN) as f32,
-                precip_pct: precip.get(i).map(|p| *p as u8),
-                short: String::new(),
+                precip_pct: precip
+                    .get(i)
+                    .copied()
+                    .filter(|p| (0.0..=100.0).contains(p))
+                    .map(|p| p as u8),
+                short: codes
+                    .get(i)
+                    .filter(|c| c.is_finite())
+                    .map(|c| wmo_label(*c).to_string())
+                    .unwrap_or_default(),
                 wind: match (wind.get(i), wind_dir.get(i)) {
                     (Some(s), Some(d)) => format!("{} {s:.0} mph", compass(*d)),
                     (Some(s), None) => format!("{s:.0} mph"),
@@ -162,7 +177,7 @@ pub async fn fetch(http: &reqwest::Client, lat: f64, lon: f64) -> anyhow::Result
     let url = format!(
         "{BASE}?latitude={lat:.4}&longitude={lon:.4}\
          &temperature_unit=fahrenheit&wind_speed_unit=mph&timeformat=unixtime&timezone=UTC\
-         &hourly=temperature_2m,precipitation_probability,wind_speed_10m,wind_direction_10m\
+         &hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m,wind_direction_10m\
          &daily=temperature_2m_max,precipitation_probability_max,weather_code,\
 wind_speed_10m_max,wind_direction_10m_dominant&forecast_days=7"
     );
@@ -199,6 +214,15 @@ mod tests {
         "wind_direction_10m_dominant": [202, 350]
       }
     }"#;
+
+    #[test]
+    fn hourly_missing_values_are_not_dry_or_clear() {
+        let data = SAMPLE.replace("[10, 35]", r#"[null, 101], "weather_code": [null, 61]"#);
+        let f = parse_forecast(&data).unwrap();
+        assert!(f.hourly.iter().all(|p| p.precip_pct.is_none()));
+        assert!(f.hourly[0].short.is_empty());
+        assert_eq!(f.hourly[1].short, "Light Rain");
+    }
 
     #[test]
     fn daily_rows_read_like_the_nws_ones() {

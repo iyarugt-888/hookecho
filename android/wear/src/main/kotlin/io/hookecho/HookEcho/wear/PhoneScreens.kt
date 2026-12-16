@@ -202,6 +202,7 @@ enum class ForecastGroup(val title: String, val model: String, val fields: List<
     Surface("HRRR surface", "hrrr", listOf("vis", "tcdc", "snod", "wind10m", "gust", "precip")),
     Rapid("RAP forecast", "rap", listOf("t2m", "td2m", "wind10m", "cape", "pwat", "z500")),
     Nest("NAM 3 km nest", "nam-nest", listOf("t2m", "td2m", "wind10m", "cape", "refc", "precip")),
+    Precipitation("HRRR precipitation", "hrrr", listOf("precip")),
     Global("GFS forecast", "gfs", listOf("t2m", "td2m", "wind10m", "mslp", "precip", "z500")),
 }
 

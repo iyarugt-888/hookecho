@@ -1,5 +1,6 @@
 package io.hookecho.HookEcho.wear
 
+import io.hookecho.HookEcho.DailyPoint
 import android.Manifest
 import android.graphics.Bitmap
 import android.os.Bundle
@@ -101,12 +102,14 @@ class MapActivity : ComponentActivity() {
     /** Bumped when the forecast tile opens the app, so it shows the forecast screen. */
     private val openAlerts = mutableIntStateOf(0)
     private val openTemperature = mutableIntStateOf(0)
+    private val openToday = mutableIntStateOf(0)
     private val openForecast = mutableIntStateOf(0)
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         if (intent.getStringExtra(EXTRA_SCREEN) == SCREEN_FORECAST) openForecast.intValue++
         if (intent.getStringExtra(EXTRA_SCREEN) == SCREEN_TEMPERATURE) openTemperature.intValue++
+        if (intent.getStringExtra(EXTRA_SCREEN) == SCREEN_TODAY) openToday.intValue++
         if (intent.getStringExtra(EXTRA_SCREEN) == SCREEN_ALERTS) openAlerts.intValue++
     }
 
@@ -114,6 +117,7 @@ class MapActivity : ComponentActivity() {
         /** Which screen a launch opens on: [SCREEN_FORECAST] from the forecast tile. */
         const val EXTRA_SCREEN = "screen"
         const val SCREEN_TEMPERATURE = "temperature"
+        const val SCREEN_TODAY = "today"
         const val SCREEN_ALERTS = "alerts"
         fun alertsIntent(context: android.content.Context) = android.content.Intent(context, MapActivity::class.java)
             .putExtra(EXTRA_SCREEN, SCREEN_ALERTS)
@@ -143,6 +147,7 @@ class MapActivity : ComponentActivity() {
         }
         if (intent?.getStringExtra(EXTRA_SCREEN) == SCREEN_FORECAST) openForecast.intValue++
         if (intent?.getStringExtra(EXTRA_SCREEN) == SCREEN_TEMPERATURE) openTemperature.intValue++
+        if (intent?.getStringExtra(EXTRA_SCREEN) == SCREEN_TODAY) openToday.intValue++
         if (intent?.getStringExtra(EXTRA_SCREEN) == SCREEN_ALERTS) openAlerts.intValue++
         setContent {
             MaterialTheme {
@@ -166,6 +171,7 @@ class MapActivity : ComponentActivity() {
                     openForecast = openForecast.intValue,
                     openAlerts = openAlerts.intValue,
                     openTemperature = openTemperature.intValue,
+                    openToday = openToday.intValue,
                 )
             }
         }
@@ -177,7 +183,7 @@ class MapActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { Map, Dashboard, Places, Place, Observations, Rivers, Pinch, Settings, Sites, Alerts, Alert, Storms, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather }
+private enum class Screen { Today, Map, Dashboard, Places, Place, Observations, Rivers, Pinch, Settings, Sites, Alerts, Alert, Storms, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather }
 
 @Composable
 private fun WatchApp(
@@ -193,13 +199,23 @@ private fun WatchApp(
     openForecast: Int = 0,
     openAlerts: Int = 0,
     openTemperature: Int = 0,
+    openToday: Int = 0,
 ) {
+    val context = LocalContext.current
     var settings by remember { mutableStateOf(load()) }
     val update: (WatchSettings) -> Unit = { s ->
+        val dailyChanged = settings.rainThreshold != s.rainThreshold || settings.fahrenheit != s.fahrenheit || settings.speedUnit != s.speedUnit
         settings = s
         save(s)
+        if (dailyChanged) TodayStore.refresh(context)
     }
-    val history = remember { RouteHistory(Screen.Map).apply { if (settings.dashboard) open(Screen.Dashboard) } }
+    val history = remember {
+        RouteHistory(Screen.Map).apply {
+            if (openAlerts + openTemperature + openForecast + openToday == 0) {
+                if (settings.todayLaunch) open(Screen.Today) else if (settings.dashboard) open(Screen.Dashboard)
+            }
+        }
+    }
     var screen by remember { mutableStateOf(history.current) }
     fun open(next: Screen) { screen = history.open(next) }
     val dismiss: () -> Unit = { screen = history.back() }
@@ -213,9 +229,7 @@ private fun WatchApp(
     val here = settings.home(fix)
     var opened by remember { mutableStateOf<Alert?>(null) }
     val scope = rememberCoroutineScope()
-    // Detections relayed by HookEcho on the phone (tornado ID, debris, couplets): the stored one
-    // at once, then each new one as RelayListener receives it. Re-checked each minute for age.
-    val context = LocalContext.current
+    // Keep the latest phone detections and recheck their age every minute.
     val relayed by Relay.latest.collectAsState()
     var gauges by remember { mutableStateOf(emptyList<Gauge>()) }
     var stations by remember { mutableStateOf(emptyList<StationReport>()) }
@@ -401,12 +415,29 @@ private fun WatchApp(
         phoneCentre?.let { view = View(it[0], it[1], view.zoom) }
     }
     BackHandler(enabled = screen != Screen.Map, onBack = dismiss)
+    var dailyPoint by remember { mutableStateOf(TodayStore.selected(context) ?: DailyPoint.of(tilePoint[0], tilePoint[1])) }
+    var dailyVisit by remember { mutableIntStateOf(0) }
+    var dailySetup by remember { mutableStateOf(false) }
+    fun today(point:DailyPoint?=null,setup:Boolean=false){
+        dailyPoint=point ?: TodayStore.selected(context) ?: DailyPoint.of(tilePoint[0],tilePoint[1])
+        dailyVisit++
+        dailySetup=setup
+        open(Screen.Today)
+    }
+    LaunchedEffect(openToday){ if(openToday>0) today() }
+    var quickLayer by remember(site.id) { mutableStateOf(false) }
     var layersOpen by remember(site.id) { mutableStateOf(false) }
     LaunchedEffect(screen) { if (screen != Screen.Map) layersOpen = false }
     val pinchEnabled = listOf(settings.pinchDouble, settings.pinchTriple).any {
         it != PinchAction.Off && (screen != Screen.Map || layersOpen || it != PinchAction.Back)
     }
-    if (pinchEnabled && screen != Screen.Pinch) PinchNavigation(screen.name + layersOpen, settings, screen == Screen.Map && !layersOpen)
+    if (pinchEnabled && screen != Screen.Pinch) PinchNavigation(screen.name + layersOpen, settings, screen == Screen.Map && !layersOpen) { action ->
+        if(action==PinchAction.Today) today() else {
+            open(Screen.Map)
+            quickLayer = action == PinchAction.Layers && !layersOpen
+            layersOpen = quickLayer
+        }
+    }
     // Centre the map on a point (a storm, an alert, me) and go back to it, zoomed in at least to 8.
     val showOnMap: (Double, Double) -> Unit = { lat, lon ->
         view = View(lat, lon, maxOf(view.zoom, 8.0))
@@ -430,6 +461,7 @@ private fun WatchApp(
                 stationPoint = doubleArrayOf(Math.round(lat * 1000) / 1000.0, Math.round(lon * 1000) / 1000.0)
                 open(Screen.Observations)
             }
+            MapAction.Today -> today(DailyPoint.of(lat,lon))
             MapAction.Forecast -> {
                 forecastPin = doubleArrayOf(lat, lon)
                 open(Screen.Forecast)
@@ -455,6 +487,7 @@ private fun WatchApp(
             MapAction.Alerts -> open(Screen.Alerts)
             MapAction.Layers -> {
                 open(Screen.Map)
+                quickLayer = false
                 layersOpen = true
             }
             MapAction.Reading, MapAction.Close, MapAction.PanX, MapAction.PanY,
@@ -480,7 +513,13 @@ private fun WatchApp(
                     },
                     forecast = { mapAction(MapAction.Forecast, p.lat, p.lon) },
                     stations = { mapAction(MapAction.Observations, p.lat, p.lon) },
-                    remove = { savePlaces(places - p); dismiss() },
+                    remove = {
+                        val subscription = TodayStore.config(context)
+                        if (subscription != null && subscription.minutes > 0 && subscription.point == DailyPoint.of(p.lat, p.lon))
+                            toast(context, "Stop Today updates before removing this place")
+                        else { savePlaces(places - p); dismiss() }
+                    },
+                    today = { today(DailyPoint.of(p.lat, p.lon)) },
                 )
             }
             Screen.Weather -> WeatherStudio(analysisView, site.id, settings.basemap, dismiss)
@@ -491,7 +530,7 @@ private fun WatchApp(
             Screen.Dashboard -> Dashboard(
                 site, alerts, phoneCells, background, clock,
                 go = { action ->
-                    if (action == MapAction.Forecast) {
+                    if(action==MapAction.Today) today() else if (action == MapAction.Forecast) {
                         forecastPin = null
                         group = ForecastGroup.Overview
                         open(Screen.Forecast)
@@ -513,6 +552,7 @@ private fun WatchApp(
             Screen.Map -> MapScreen(
                 mapClock = clock,
                 layersOpen = layersOpen,
+                quickLayer = quickLayer,
                 closeLayers = { layersOpen = false },
                 camera = { view = it },
                 reports = if (settings.surfaceReports && settings.archive == null) remember(gauges, stations, clock) {
@@ -548,9 +588,18 @@ private fun WatchApp(
                 },
                 onDismiss = dismiss,
             )
+            Screen.Today -> androidx.compose.runtime.key(dailyVisit) { TodayScreen(dailyPoint,
+                dailySetup, places, settings, update, site.id, clock, forecasts.values.toList()+listOfNotNull(background),
+                radar = { p ->
+                    val nearest=Sites.nearest(sites,p.lat,p.lon,1).firstOrNull()
+                    val z=maxOf(view.zoom,8.0)
+                    update(settings.copy(site=nearest?.id?:site.id,lat=p.lat,lon=p.lon,zoom=z,archiveAt=0,followPhone=false))
+                    showOnMap(p.lat,p.lon)
+                }, forecast = { p -> mapAction(MapAction.Forecast,p.lat,p.lon) }, dismiss=dismiss) }
             Screen.Pinch -> PinchLab(settings, update, dismiss)
             Screen.Settings -> SettingsScreen(
                 onPinch = { open(Screen.Pinch) },
+                onDaily = { today(setup=true) },
                 settings = settings,
                 site = site,
                 onChange = update,
@@ -788,6 +837,7 @@ private fun MapScreen(
     reports: List<MapReport>,
     mapClock: Instant,
     layersOpen: Boolean,
+    quickLayer: Boolean = false,
     closeLayers: () -> Unit,
     camera: (View) -> Unit,
     settings: WatchSettings,
@@ -820,7 +870,7 @@ private fun MapScreen(
     var lastLayer by remember(site.id) { mutableStateOf<WeatherKey?>(null) }
     if (layersOpen) {
         MapLayers(view, site.id, settings, here, loop.takeIf { settings.archive == null },
-            lastLayer, { lastLayer = it }, camera, closeLayers)
+            lastLayer, { lastLayer = it }, camera, closeLayers, quickLayer)
         return
     }
     var dataVersion by remember { mutableIntStateOf(0) }

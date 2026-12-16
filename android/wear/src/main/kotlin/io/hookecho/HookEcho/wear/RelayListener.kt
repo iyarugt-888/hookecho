@@ -27,6 +27,7 @@ class RelayListener : WearableListenerService() {
         for (e in events) {
             if (e.type != DataEvent.TYPE_CHANGED) continue
             val path = e.dataItem.uri.path
+            if(path?.startsWith(io.hookecho.HookEcho.DailyConfig.SNAPSHOT)==true){ TodayStore.background(applicationContext,e.dataItem); continue }
             if (path?.startsWith(io.hookecho.HookEcho.PointLink.ASSET) == true) {
                 PointClient.asset(applicationContext, e.dataItem)
                 continue

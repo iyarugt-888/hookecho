@@ -54,13 +54,14 @@ internal fun savedRows(items: List<SavedPlace>, candidate: SavedPlace, sites: Li
 
 @Composable
 internal fun PlaceActions(place: SavedPlace, dismiss: () -> Unit, show: () -> Unit,
-    forecast: () -> Unit, stations: () -> Unit, remove: () -> Unit) {
+    forecast: () -> Unit, stations: () -> Unit, remove: () -> Unit, today: () -> Unit) {
     var confirming by remember(place) { mutableStateOf(false) }
     SwipeToDismissBox(onDismissed = dismiss) { behind ->
         if (behind) return@SwipeToDismissBox
         val rows = mutableListOf<Row>(
             { ListHeader { Text(place.point) } },
             { ValueChip("Show radar", "${place.radar} · fixed view", show) },
+            { ValueChip("Today", "Hourly · rain · daily", today) },
             { ValueChip("Forecast here", "Point models", forecast) },
             { ValueChip("Observations", "Nearby METARs", stations) },
             { ValueChip(if (confirming) "Keep place" else "Remove place", place.radar) { confirming = !confirming } },

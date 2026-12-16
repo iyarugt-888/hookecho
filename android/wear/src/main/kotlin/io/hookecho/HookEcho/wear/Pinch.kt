@@ -16,7 +16,7 @@ enum class PinchAction(val label: String) {
     Next("Next"),
     Previous("Previous"),
     Select("Select"),
-    Off("Off");
+    Off("Off"), Today("Today"), Radar("Radar"), Layers("Radar ↔ layer");
 
     fun next() = values()[(ordinal + 1) % values().size]
 
@@ -218,14 +218,18 @@ private fun MotionGesture(
 }
 
 @Composable
-internal fun PinchNavigation(route: String, settings: WatchSettings, root: Boolean) {
+internal fun PinchNavigation(route: String, settings: WatchSettings, root: Boolean, navigate:(PinchAction)->Unit) {
     val back = rememberBack()
     val buzz = rememberExitBuzz()
     val tick = rememberTick()
     MotionGesture(route, settings.pinchSensitivity, settings.pinchTriple != PinchAction.Off, {}) {
         count ->
         val action = if (count == 3) settings.pinchTriple else settings.pinchDouble
-        if (action == PinchAction.Back && !root) {
+        if(action in listOf(PinchAction.Today, PinchAction.Radar, PinchAction.Layers)){
+            CrownBus.quiet()
+            tick()
+            navigate(action)
+        } else if (action == PinchAction.Back && !root) {
             CrownBus.quiet()
             buzz()
             back()

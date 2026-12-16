@@ -79,7 +79,7 @@ class PointWorker(context: Context, params: WorkerParameters) : Worker(context, 
     }
 
     companion object {
-        private val lock = java.util.concurrent.Semaphore(1)
+        internal val lock = java.util.concurrent.Semaphore(1, true)
         private fun JSONObject.reply(stage: String) =
             PointLink.envelope(getString("token"), getString("service"), System.currentTimeMillis()).put("stage", stage)
 

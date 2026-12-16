@@ -75,6 +75,10 @@ data class WatchSettings(
     val lon: Double = Double.NaN,
     val zoom: Double = 7.0,
     val dashboard: Boolean = false,
+    val todayLaunch:Boolean=false,
+    val fahrenheit:Boolean=true,
+    val rainMm:Boolean=true,
+    val rainThreshold:Int=30,
     val pinchDouble: PinchAction = PinchAction.Off,
     val pinchTriple: PinchAction = PinchAction.Off,
     val pinchSensitivity: Int = 1,
@@ -110,6 +114,10 @@ data class WatchSettings(
             val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val d = WatchSettings()
             return WatchSettings(
+                todayLaunch=p.getBoolean("todayLaunch",false),
+                fahrenheit=p.getBoolean("dailyF",true),
+                rainMm=p.getBoolean("rainMm",true),
+                rainThreshold=p.getInt("rainThreshold",30),
                 dashboard = p.getBoolean("dashboard", false),
                 pinchSensitivity = p.getInt("pinchSensitivity", 1).coerceIn(0, 2),
                 pinchDouble = PinchAction.saved(p.getString("pinchDouble", null), if (p.getBoolean("pinchBack", false)) PinchAction.Back else PinchAction.Off),
@@ -155,6 +163,8 @@ data class WatchSettings(
         fun save(context: Context, s: WatchSettings) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString("site", s.site)
+                .putBoolean("todayLaunch",s.todayLaunch).putBoolean("dailyF",s.fahrenheit)
+                .putBoolean("rainMm",s.rainMm).putInt("rainThreshold",s.rainThreshold)
                 .putBoolean("dashboard", s.dashboard)
                 .putInt("pinchSensitivity", s.pinchSensitivity)
                 .putString("pinchDouble", s.pinchDouble.name)

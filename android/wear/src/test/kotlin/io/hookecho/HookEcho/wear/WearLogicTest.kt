@@ -652,6 +652,7 @@ class WearLogicTest {
     @Test
     fun theLongPressMenuOffersArchiveStepsOnlyInArchive() {
         val live = mapMenuOptions(archive = false)
+        assertTrue(MapAction.Today in live)
         assertEquals(MapAction.Reading, live.first())
         assertTrue(MapAction.Weather in live)
         assertFalse(MapAction.Earlier in live || MapAction.Live in live)

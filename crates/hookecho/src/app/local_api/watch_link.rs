@@ -13,6 +13,8 @@
 
 #[cfg(target_os = "android")]
 mod weather;
+#[cfg(target_os = "android")]
+mod daily;
 use crate::app::point_models::{self, Line, LineStatus, PointModel, Product, Quick, Series, Span};
 use crate::app::HookEchoApp;
 use crate::ui::cell_window::CellSample;
@@ -530,6 +532,9 @@ fn background_point(
             .unwrap_or_default();
         #[cfg(target_os = "android")]
         if let Some(body) = extra {
+            if body["service"] == "daily-weather" {
+                return daily::snapshot(&http, req).await;
+            }
             if matches!(
                 body["service"].as_str(),
                 Some("map-frame" | "map-manifest" | "sounding" | "spc" | "map-probe")
