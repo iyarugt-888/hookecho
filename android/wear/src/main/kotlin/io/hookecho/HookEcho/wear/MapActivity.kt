@@ -92,9 +92,15 @@ class MapActivity : ComponentActivity() {
         ) {
             val px = -ev.getAxisValue(android.view.MotionEvent.AXIS_SCROLL) *
                 android.view.ViewConfiguration.get(this).scaledVerticalScrollFactor
+            PinchGuard.input()
             if (CrownBus.dispatch(px)) return true
         }
         return super.dispatchGenericMotionEvent(ev)
+    }
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        PinchGuard.input()
+        return super.dispatchTouchEvent(ev)
     }
 
     private val radar by lazy { Radar() }
@@ -177,7 +183,7 @@ class MapActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { Map, Dashboard, Places, Place, Observations, Settings, Sites, Alerts, Alert, Storms, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather }
+private enum class Screen { Map, Dashboard, Places, Place, Observations, Rivers, Pinch, Settings, Sites, Alerts, Alert, Storms, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather }
 
 @Composable
 private fun WatchApp(
@@ -397,6 +403,7 @@ private fun WatchApp(
         phoneCentre?.let { view = View(it[0], it[1], view.zoom) }
     }
     BackHandler(enabled = screen != Screen.Map, onBack = dismiss)
+    if (settings.pinchBack && screen != Screen.Map && screen != Screen.Pinch) PinchNavigation(screen.name, settings.pinchSensitivity)
     // Centre the map on a point (a storm, an alert, me) and go back to it, zoomed in at least to 8.
     val showOnMap: (Double, Double) -> Unit = { lat, lon ->
         view = View(lat, lon, maxOf(view.zoom, 8.0))
@@ -415,6 +422,7 @@ private fun WatchApp(
             }
             MapAction.Centre -> view = View(lat, lon, view.zoom)
             MapAction.Weather -> { analysisView = View(lat, lon, view.zoom); open(Screen.Weather) }
+            MapAction.Rivers -> { analysisView = View(lat, lon, view.zoom); open(Screen.Rivers) }
             MapAction.Observations -> {
                 stationPoint = doubleArrayOf(Math.round(lat * 1000) / 1000.0, Math.round(lon * 1000) / 1000.0)
                 open(Screen.Observations)
@@ -469,6 +477,7 @@ private fun WatchApp(
                 )
             }
             Screen.Weather -> WeatherStudio(analysisView, site.id, settings.basemap, dismiss)
+            Screen.Rivers -> RiverScreen(analysisView, settings.basemap, clock, showOnMap, dismiss)
             Screen.Observations -> Observations(stationPoint[0], stationPoint[1], clock, settings.speedUnit, dismiss, showOnMap) { lat, lon ->
                 mapAction(MapAction.Forecast, lat, lon)
             }
@@ -525,7 +534,9 @@ private fun WatchApp(
                 },
                 onDismiss = dismiss,
             )
+            Screen.Pinch -> PinchLab(settings, update, dismiss)
             Screen.Settings -> SettingsScreen(
+                onPinch = { open(Screen.Pinch) },
                 settings = settings,
                 site = site,
                 onChange = update,

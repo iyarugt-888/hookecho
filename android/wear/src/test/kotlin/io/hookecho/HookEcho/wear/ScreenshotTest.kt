@@ -447,6 +447,32 @@ class ScreenshotTest {
     }
     @Test fun smallSection() { smallRound(); section() }
 
+    @Test fun gaugeDetail() {
+        val d = austinGauge()
+        val rows = buildList<Row> {
+            riverHeader(d.gauge.lid)
+            addAll(gaugeDetails(d, d.gauge.time!! + 600, {}, {}))
+        }
+        round { WatchList(rows, static = true) }
+    }
+    @Test fun smallGaugeDetail() { smallRound(); gaugeDetail() }
+
+    @Test fun floodMap() {
+        val g = austinGauge().gauge
+        val level = austinLevel()
+        val shape = floodShape(waterFixture("extent"), g, level)
+        round { FloodFace(g, level, shape, g.point, Basemap.None, "Stage", null, {}, {}) }
+    }
+    @Test fun smallFloodMap() { smallRound(); floodMap() }
+
+    @Test fun hydrograph() {
+        val h = hydro(waterFixture("history"))
+        round { ChartScreen("ACRT2", "Stage · ft", h.lines(false, 168), "ft", 2, h.obs.last().at, null, {}) }
+    }
+    @Test fun smallHydrograph() { smallRound(); hydrograph() }
+    @Test fun pinchTest() = round { WatchList(pinchRows(0, null, false, {}, {}, 1, {}), static = true) }
+    @Test fun smallPinchTest() { smallRound(); pinchTest() }
+
     private fun smallRound() {
         paparazzi.unsafeUpdateConfig(deviceConfig = DeviceConfig.WEAR_OS_SMALL_ROUND.copy(
             screenWidth = 384, screenHeight = 384, xdpi = 320, ydpi = 320, density = Density.XHIGH, screenRound = ScreenRound.ROUND,

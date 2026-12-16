@@ -52,7 +52,7 @@ internal fun Caption(value: String, accent: Boolean = false) {
 }
 
 @Composable
-private fun GeoCanvas(
+internal fun GeoCanvas(
     view: View,
     base: Basemap,
     change: (View) -> Unit,

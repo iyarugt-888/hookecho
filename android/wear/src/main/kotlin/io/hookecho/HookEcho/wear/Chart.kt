@@ -87,6 +87,9 @@ object ChartMath {
     fun timeLabel(t: Long, zone: ZoneId = ZoneId.systemDefault()): String =
         DateTimeFormatter.ofPattern("EEE HH:mm z", Locale.getDefault()).withZone(zone).format(Instant.ofEpochSecond(t))
 
+    fun datedTime(t: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+        DateTimeFormatter.ofPattern("MMM d HH:mm z", Locale.getDefault()).withZone(zone).format(Instant.ofEpochSecond(t))
+
     /** Each local midnight strictly inside (t0, t1], epoch seconds. */
     fun midnights(t0: Long, t1: Long, zone: ZoneId = ZoneId.systemDefault()): List<Long> {
         val out = ArrayList<Long>()
@@ -212,7 +215,9 @@ fun ChartScreen(
                 Text("No values yet", fontSize = 11.sp)
             } else {
                 val rel = now?.let { " · ${ChartMath.relative(t, it)}" } ?: ""
-                Text(ChartMath.timeLabel(t) + rel, fontSize = 11.sp, color = Color(0xFFE0E0E0))
+                val label = if (times.last() - times.first() >= 7 * 86400L) ChartMath.datedTime(t)
+                    else ChartMath.timeLabel(t)
+                Text(label + rel, fontSize = 11.sp, color = Color(0xFFE0E0E0))
                 series.drop(firstLine).take(if (action != null) 3 else 4).forEach { s ->
                     val v = ChartMath.valueAt(s, t)
                     Text(
@@ -314,7 +319,8 @@ fun LineChart(
                 val p = Offset(x(tt), y(v))
                 if (s.maxGapSeconds != Long.MAX_VALUE) {
                     if (i > 0 && tt - s.times[i - 1] > s.maxGapSeconds) pen = false
-                    drawCircle(Color(s.color), 2.5f, p)
+                    if (s.times.size < 300 || !pen || i == s.times.lastIndex || s.values[i + 1] == null ||
+                        s.times[i + 1] - tt > s.maxGapSeconds) drawCircle(Color(s.color), 2.5f, p)
                 }
                 if (pen) path.lineTo(p.x, p.y) else path.moveTo(p.x, p.y)
                 lone = if (pen) null else p

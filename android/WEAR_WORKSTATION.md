@@ -24,6 +24,11 @@ In a list, centre the action in the amber outline. A heading, note or paragraph 
 | Forecasts and environment | Browse graphs, span, location, retry and model groups. | Open a graph, cycle span or location, request a group or retry. |
 | Forecast chart | Step valid times. Reverse beyond first to return. | Select Compare to choose models. Page through additional values in groups of three before switching back. Hourly precipitation charts are read-only. |
 | Compare models | Browse model sets for the chart field. | Choose a background comparison or the foreground phone selection. Reverse past the start to cancel. |
+| Flood gauges | Scroll by distance from the dashboard point or radar cursor. | Inspect a gauge, refresh the list or go back. |
+| Gauge detail, crests and impacts | Scroll observation and forecast times, historical records and impact statements. | Open a hydrograph, mapped stages, records, impacts or radar at the gauge. |
+| Hydrograph | Step through observations and forecasts. Tap also places the cursor. | Cycle the observed lookback before opening the stage or flow chart. Turn past the first sample to close. |
+| CatFIM | Scroll published stages. In the map, rotation changes stage, zoom or cursor position. | Select a stage. Select again to change control, fit the extent, recenter, read impacts or return to stages. Touch pan and zoom work too. |
+| Pinch test | Scroll instructions and the counter. | Change sensitivity, opt into Back or leave. The test itself never navigates on motion. |
 | METAR reports | Scroll nearby stations by distance. | Open the plot, inspect one station or refresh the query point. |
 | Station plot | Step through the stations. Turn past the first to return. | Inspect the gold selection. Tap a dot to select it and tap again to inspect. |
 | Station details | Scroll observations, available charts, map and forecast actions and the raw report. | Open a chart, centre radar on the station or request a forecast for its coordinates. |
@@ -59,6 +64,24 @@ New watch access includes the following.
 * The NWS warning complication reuses successful point queries. It displays the highest ranked current warning for a matching watch location for at most 15 minutes, capped at official expiry. Blank means no usable warning data. It does not guarantee an all-clear. Tap to open the alerts list. The point check and notifications run even if the radar volume fails to load. The app labels missing state or point coverage and drops expired alerts.
 * NOAA aviation METAR reports from the existing wxdata feed. Up to eight nearest returned stations inside 100 km and the query box, with observation time, distance, temperature and dewpoint in °C, wind and gust in the chosen speed unit, flight category and raw report when available. The box clips at the date line and can omit high-latitude stations.
 * Distance sorting and approximate closest approach on the phone's existing SCIT subset. The approximation uses the remaining supplied track in a local tangent plane for scans up to 15 minutes old. It never extends the track. This is not a warning or a guaranteed arrival time. Experimental notifications are separate from official NWS alerts.
+
+## Flood gauges and inundation
+
+Choose **Flood gauges** on the dashboard or the command wheel. The watch queries [NOAA NWPS](https://api.water.noaa.gov/nwps/v1/docs/) directly over the watch network, including paired-phone network access when provided by Wear OS. This sends the search bounds to NOAA. The dashboard uses the configured location or map centre. The wheel uses the cursor. Results are the nearest 80 gauges inside a half-degree in each direction, clipped at the date line. Stage uses feet above a local gauge datum. Readings older than two hours or with unverified timestamps are marked. Check the gauge’s service status, valid times and the forecast issue time.
+
+**Hydrograph** offers 24 hours, 7 days and 30 days of observations ending at the last available reading, plus available river forecasts. Actual coverage varies. Flow is converted from kcfs or cfs to cubic feet per second. Gaps longer than six hours break the line. Chart cursors use watch local time. Gauge details use UTC. Past crests combines NWPS historic and recent records, ranked by height. Preliminary dates are marked. Impact statements are tied to specific gauge levels.
+
+**Flood map** lists only scenarios in the [NOAA stage-based CatFIM library](https://maps.water.noaa.gov/server/rest/services/fim_libs/static_stage_based_catfim/FeatureServer). Coverage varies by gauge. Blue shading approximates flood extent at the displayed gauge height. The yellow dot is the gauge. The white cursor is the map centre. Stage is distinct from local water depth. Shading cannot establish actual flooding, road passability or safety. Consult official warnings. The map does not interpolate missing levels or substitute another gauge. It uses the watch basemap preference. A disabled basemap leaves the outline and shading on a dark background.
+
+The watch uses the same NWPS and CatFIM schemas as wxdata river and flood_fim. No new Data Layer service or phone installation is needed. One request runs at a time. Stage changes wait 450 ms before requesting one simplified WGS84 polygon. The geometry tolerance is 0.0002 degrees. Oversized, partial, mismatched or invalid polygons are rejected. Responses are limited to 1 MiB each and 24 cached documents. Lookup and gauge metadata reuse is five minutes, hydrographs ten minutes, and stage libraries and polygons one day. A failed refresh can show a saved reply with its original fetch time. Caches can be evicted. No background gauge polling or flood notifications are added.
+
+## Experimental pinch navigation
+
+Open **Settings → Pinch gesture**. Hold the watch wrist still, then touch thumb to index finger twice on that hand about a quarter of a second apart. Wait two seconds between trials. Check the pair count. Tap or crown-select Sensitivity to cycle Low, Normal and High. Each change resets the count. Lower sensitivity if ordinary movement registers. Enable **Pinch to go back** only after testing.
+
+The public [Android sensor list](https://developer.android.com/reference/android/hardware/Sensor) and [input keys](https://developer.android.com/reference/android/view/KeyEvent) expose no dedicated finger-contact event for this app. HookEcho estimates two short impulses 160–550 ms apart from the accelerometer and vetoes large rotations with the gyroscope. Noise, strap fit and device sampling can cause missed gestures and false triggers. System gestures can also consume the same motion. Only Back is dispatched. This never selects, confirms or sends anything. The test counts pairs without navigating. The feature defaults off and does not intercept reserved buttons or use accessibility services.
+
+Sensors run only in the focused, resumed test or enabled tool screens. The radar root is excluded. Sampling requests 100 Hz acceleration and 50 Hz rotation, which can increase battery use. No sensor data is stored or sent. Crown and touch interactions suppress recognition temporarily.
 
 ## Nearby stations
 
@@ -148,6 +171,9 @@ The watch keeps up to 40 validated replies in its cache directory and up to 12, 
 
 - [ ] Disconnect during a map request. Check the offline indicator, reconnect to the same phone and verify that the frame and metadata still match. Test a second paired device, permanent loss, a missing acknowledgement and leaving while reconnecting.
 - [ ] After loading loops at two locations and several Level II cuts, restart the watch app in airplane mode. Open Recent maps, check that runs and locations are separate, scrub, play, zoom, move the cursor, recenter and return. Verify saved labels and no outbound requests from replay. Repeat after cache eviction.
+- [ ] Near Austin, Texas, open ACRT2 from Flood gauges. Compare stage and timestamp with NWPS, inspect the last 7 and 30 days, then compare a historic crest and its date. Check the forecast colour and flow units.
+- [ ] Try ACRT2 at 30 ft if published. Change stages rapidly. Check the old extent disappears, the camera stays fixed, and reload, pan, zoom and fit work. Check a gauge with no maps. Disconnect and reopen a cached stage. Verify shading never appears under the wrong gauge or level.
+- [ ] On a Pixel Watch 4, count ten deliberate double pinches per sensitivity. Try walking, adjusting the strap, tapping, turning the crown and normal arm motion. Check for extra counts, missed pairs and system gesture conflicts. Test one-step Back in nested screens. Verify no activation, no effect on the root map and no sensor registration while backgrounded. Leave it off if unreliable.
 - [ ] With the phone locked, open METAR at two saved places. Check direction and distance against the raw reports and map. Select overlapping stations by crown, open details, return and confirm selection. Try metric and imperial wind units.
 - [ ] Refresh after the next observation, then disconnect the phone. Reopen both places, verify the timestamps and chart gaps and check the radar and forecast links use the station coordinates. Confirm the alert point is unchanged.
 - [ ] With the crown alone, compare a right mover with a custom 090° at 20 kt. Check the cyan marker, layer colours, thermal heights and unchanged main indices. Restart offline and reopen the same location and hour under Saved profiles. Check UTC times and absence of new requests.
@@ -167,6 +193,8 @@ Use the repository Android toolchain and matching debug keys. Build the lite JNI
 ```
 
 The sounding parity test uses the synthetic Great Plains profile generated by the Rust supercell_profile test and its hypsometric heights. It checks motion, helicity, freezing height and lapse rate against Rust reference values.
+
+The river tests and previews use NOAA ACRT2 gauge metadata, the associated stageflow history and the CatFIM 30 ft extent. The map preview leaves out network basemap tiles. Pinch tests inject motion samples and cannot establish physical recognition accuracy.
 
 Paparazzi renders 456 px and 384 px round displays at 2× density. Comparison, sounding, section and forecast-map instrument previews use synthetic test curves or a colour ramp. They are layout checks only. The radar uses the KATX fixture, the tile uses the Oklahoma City HRRR response and the station row uses KRQO parser test fields with synthetic neighbours and history for plot and chart layout. The static list previews exercise row content and emphasis without emulating native scaling or scrolling. Compare the images by eye before accepting new references. A successful verification against freshly recorded images checks repeatability only.
 

@@ -155,6 +155,7 @@ fun SettingsScreen(
     onArchive: () -> Unit = {},
     tile: TileActions = TileActions(),
     updates: UpdateUi = UpdateUi(),
+    onPinch: () -> Unit = {},
 ) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
@@ -168,6 +169,7 @@ fun SettingsScreen(
                 onArchive = onArchive,
                 tile = tile,
                 updates = updates,
+                onPinch = onPinch,
             ),
         )
     }
@@ -250,6 +252,7 @@ fun settingsRows(
     onArchive: () -> Unit = {},
     tile: TileActions = TileActions(),
     updates: UpdateUi = UpdateUi(),
+    onPinch: () -> Unit = {},
 ): List<Row> = listOf<Row>(
     // Quick moves first, so a turn or two of the crown reaches them.
     { ListHeader { Text("Go to") } },
@@ -302,6 +305,7 @@ fun settingsRows(
         )
     },
     { Toggle("Start on dashboard", settings.dashboard) { onChange(settings.copy(dashboard = it)) } },
+    { ValueChip("Pinch gesture", if (settings.pinchBack) "Back · experimental" else "Off · test motion", onPinch) },
     { Toggle("Loop", settings.loop) { onChange(settings.copy(loop = it)) } },
     {
         ValueChip("Frames", "${settings.frames}") {

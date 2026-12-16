@@ -84,7 +84,7 @@ object Level3 {
      * GET with timeouts and a size cap, so a bad link cannot pin a watch or a car screen.
      * [userAgent] and [accept] let the car name itself to api.weather.gov, which asks for both.
      */
-    fun get(url: String, userAgent: String = USER_AGENT, accept: String? = null): ByteArray {
+    fun get(url: String, userAgent: String = USER_AGENT, accept: String? = null, maxBytes: Int = MAX_BYTES): ByteArray {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 10_000
         c.readTimeout = 15_000
@@ -99,7 +99,7 @@ object Level3 {
                     val n = input.read(buf)
                     if (n < 0) break
                     out.write(buf, 0, n)
-                    if (out.size() > MAX_BYTES) error("too large")
+                    if (out.size() > minOf(MAX_BYTES, maxBytes)) error("too large")
                 }
                 return out.toByteArray()
             }
