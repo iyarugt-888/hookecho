@@ -29,9 +29,9 @@ object WarningNotifier {
         return (seen intersect live) + notified.map { it.id }
     }
 
-    /** "Tornado Warning" over "Until 21:45Z · Oklahoma County": a notification's two lines. */
+    /** "Tornado Warning" over "Until 4:45 pm · Oklahoma County": a notification's two lines. */
     fun text(a: Alert, now: java.time.Instant = java.time.Instant.now()): Pair<String, String> =
-        a.event to listOf(NwsAlerts.remaining(a.expires, now), a.area).filter { it.isNotBlank() }.joinToString(" · ")
+        a.event to listOf(WatchTime.expiry(a.expires, now), a.area).filter { it.isNotBlank() }.joinToString(" · ")
 
     /** Notify the fresh warnings in [alerts] (the ones at "me") when the setting allows it. */
     @Synchronized

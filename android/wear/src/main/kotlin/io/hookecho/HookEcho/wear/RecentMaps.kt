@@ -13,15 +13,9 @@ import androidx.wear.compose.material.Text
 import io.hookecho.HookEcho.PointLink
 import java.io.File
 import java.time.Instant
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlin.math.log2
 import kotlinx.coroutines.*
 import org.json.JSONObject
-
-private val archiveDate =
-    DateTimeFormatter.ofPattern("MMM d HH:mm'Z'", Locale.US).withZone(ZoneOffset.UTC)
 
 internal data class LocalFrame(val key: WeatherKey, val valid: Long, val generated: Long) {
     val title
@@ -33,7 +27,7 @@ internal data class LocalFrame(val key: WeatherKey, val valid: Long, val generat
             }
 
     val date
-        get() = archiveDate.format(Instant.ofEpochSecond(valid))
+        get() = WatchTime.date(Instant.ofEpochSecond(valid))
 
     val group
         get() = key.copy(lead = 0)
@@ -128,7 +122,7 @@ internal fun recentRows(series: List<List<LocalFrame>>?, open: (List<LocalFrame>
                 val count = if (frames.size == 1) "" else " · ×${frames.size}"
                 savedRow(f.title, "${f.date}$count", point) { open(frames) }
             }
-        info("Offline · UTC · cache may be cleared by the system")
+        info("Offline · local time · cache may be cleared by the system")
     }
 
 @Composable
@@ -251,7 +245,7 @@ private fun OfflineMap(series: List<LocalFrame>, dir: File, exit: () -> Unit) {
                 info("Cursor " + formatPoint(view.lat, view.lon))
                 info("Valid ${meta.date}")
                 if (!meta.key.observed)
-                    info("Run ${archiveDate.format(Instant.ofEpochSecond(meta.key.run))}")
+                    info("Run ${WatchTime.date(Instant.ofEpochSecond(meta.key.run))}")
                 info("Saved data · no live updates")
                 pick("Back", "Recent maps", exit)
             }

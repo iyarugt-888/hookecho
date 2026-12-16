@@ -34,9 +34,9 @@ fun trendSeries(c: PhoneCell, k: TrendKind): ChartSeries =
 /** A forecast line, ready to chart. */
 fun forecastSeries(l: ForecastLine): ChartSeries = ChartSeries(l.modelLabel, l.color, l.times, l.values)
 
-/** "HRRR 18Z run · 31/51 leads": a forecast line's state in words. */
+/** "HRRR 6:00 pm run · 31/51 leads": a forecast line's state in words. */
 fun forecastLineText(l: ForecastLine): String {
-    val run = l.run?.let { java.time.format.DateTimeFormatter.ofPattern("HH'Z' 'run'").withZone(java.time.ZoneOffset.UTC).format(it) }
+    val run = l.run?.let { WatchTime.time(it) + " run" }
     val state = when (l.status) {
         "loading" -> if (l.expected > 0) "${l.values.size}/${l.expected} leads" else "reading…"
         "not_offered" -> "not offered${l.why?.let { ": $it" } ?: ""}"
@@ -286,7 +286,7 @@ fun ForecastScreen(
         val now = Instant.now()
         val header: Row = { ListHeader { Text(ask.group.title) } }
         val f = forecast?.takeIf(ask::matches)
-        val run = f?.run?.let { java.time.format.DateTimeFormatter.ofPattern("dd MMM HH'Z'").withZone(java.time.ZoneOffset.UTC).format(it) }
+        val run = f?.run?.let { WatchTime.date(it) }
         val state = note(listOfNotNull(
             link?.takeUnless { it.startsWith("Open HookEcho") && f?.fresh(now) == true },
             f?.let { (if (it.fresh(now)) "Phone" else "Cached") + " · " + ageText(it.generated, now) },

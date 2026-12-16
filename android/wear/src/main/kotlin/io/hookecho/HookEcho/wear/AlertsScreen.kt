@@ -83,7 +83,7 @@ fun alertRows(alerts: WatchAlerts, now: Instant, onOpen: (Alert) -> Unit): List<
                 label = { Text(a.event, color = Color(NwsAlerts.color(a.event))) },
                 secondaryLabel = {
                     Text(
-                        (if (cached) "Cached · " else "") + (if (atHome) "Here · " else "") + NwsAlerts.remaining(a.expires, now) + " · " + a.area,
+                        (if (cached) "Cached · " else "") + (if (atHome) "Here · " else "") + WatchTime.expiry(a.expires, now) + " · " + a.area,
                         maxLines = 2,
                     )
                 },
@@ -102,8 +102,9 @@ fun alertDetailRows(a: Alert, now: Instant): List<Row> {
     }
     val rows = mutableListOf<Row>(
         { ListHeader { Text(a.event, color = Color(NwsAlerts.color(a.event))) } },
-        para("${a.severity} · ${NwsAlerts.remaining(a.expires, now)}", 12),
+        para("${a.severity} · ${WatchTime.expiry(a.expires, now)}", 12),
     )
+    if (a.expires?.isAfter(now) == true) rows += para(NwsAlerts.remaining(a.expires, now))
     if (a.headline.isNotBlank()) rows += para(a.headline, 13)
     if (a.area.isNotBlank()) rows += para(a.area, 11)
     // Long products are split so the list scrolls them a paragraph at a time.

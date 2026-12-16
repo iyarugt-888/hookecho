@@ -206,12 +206,12 @@ object Relay {
 fun gotoLink(site: String, lat: Double, lon: Double, zoom: Double): String =
     "hookecho://goto/%s,%.4f,%.4f,%.1f".format(java.util.Locale.ROOT, site, lon, lat, zoom)
 
-/** "KTLX · REF 0.5° · live", "KTLX · VEL 1.3° · archive 23:08Z": what the phone shows. */
+/** "KTLX · REF 0.5° · live", "KTLX · VEL 1.3° · archive May 20 6:08 pm": what the phone shows. */
 fun phoneShowsText(r: Relayed): String {
     val what = listOfNotNull(r.site.ifEmpty { null }, r.phoneProduct?.let { p -> p + (r.elevationDeg?.let { " %.1f°".format(java.util.Locale.ROOT, it) } ?: "") })
     val time = when (r.phoneLive) {
         true -> "live"
-        false -> r.volumeTime?.let { "archive " + java.time.format.DateTimeFormatter.ofPattern("HH:mm'Z'").withZone(java.time.ZoneOffset.UTC).format(it) } ?: "archive"
+        false -> r.volumeTime?.let { "archive " + WatchTime.date(it) } ?: "archive"
         null -> null
     }
     return (what + listOfNotNull(time)).joinToString(" · ")

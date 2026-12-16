@@ -35,7 +35,8 @@ internal fun WeatherKey.positionLabel(): String =
         run == 0L -> "Latest"
         source == "mrms" -> if (lead == 0) "Anchor" else "−${-lead} min"
         lead % 60 == 0 -> "F+${lead/60}h"
-        else -> String.format(Locale.US, "F+%d:%02d", lead / 60, lead % 60)
+        lead < 60 -> "F+${lead}m"
+        else -> "F+${lead / 60}h ${lead % 60}m"
     }
 
 /**

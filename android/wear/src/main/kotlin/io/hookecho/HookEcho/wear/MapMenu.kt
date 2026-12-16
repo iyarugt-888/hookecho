@@ -30,6 +30,7 @@ import androidx.wear.compose.material.Text
 /** What a long press on the map offers for the point pressed. */
 enum class MapAction(val label: String) {
     Reading("Reading here"),
+    Layers("Map layers"),
     Dashboard("Dashboard"),
     Weather("Phone analysis"),
     PanX("Cursor east/west"),

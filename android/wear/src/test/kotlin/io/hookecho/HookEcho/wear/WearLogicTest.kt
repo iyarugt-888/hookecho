@@ -10,6 +10,10 @@ import java.time.Instant
 
 /** The watch's Android-free logic: map math, bucket keys, sites, settings and readings. */
 class WearLogicTest {
+    private val originalZone = java.util.TimeZone.getDefault()
+    @org.junit.Before fun fixtureZone() = java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"))
+    @org.junit.After fun restoreZone() = java.util.TimeZone.setDefault(originalZone)
+
     private val tlx = View(35.333, -97.278, 8.0)
 
     @Test
@@ -288,8 +292,8 @@ class WearLogicTest {
         assertTrue(!Hydrometeor.isWeather(10) && !Hydrometeor.isWeather(140))
         val site = Site("KTLX", "Oklahoma City", "OK", 35.333, -97.278)
         val t = Instant.parse("2026-12-10T19:16:50Z")
-        assertEquals("KTLX · HC T2 · 19:16Z · 4 min", caption(site, Product.Hydrometeor, t, t.plusSeconds(240), 1))
-        assertEquals("KTLX · REF · 19:16Z · 4 min", caption(site, Product.Reflectivity, t, t.plusSeconds(240)))
+        assertEquals("KTLX · HC T2 · 7:16 pm · 4 min", caption(site, Product.Hydrometeor, t, t.plusSeconds(240), 1))
+        assertEquals("KTLX · REF · 7:16 pm · 4 min", caption(site, Product.Reflectivity, t, t.plusSeconds(240)))
     }
 
     @Test
@@ -379,9 +383,9 @@ class WearLogicTest {
     fun theCaptionNamesTheElevationAngleWhenItIsKnown() {
         val site = Site("KTLX", "Oklahoma City", "OK", 35.333, -97.278)
         val t = Instant.parse("2026-12-13T23:08:11Z")
-        assertEquals("KTLX · REF 0.5° · 23:08Z · 2 min", caption(site, Product.Reflectivity, t, t.plusSeconds(120), 0, 0.5f))
-        assertEquals("KTLX · VEL 0.9° · 23:08Z · 2 min", caption(site, Product.Velocity, t, t.plusSeconds(120), 1, 0.9f))
-        assertEquals("KTLX · TOT · 23:08Z · 2 min", caption(site, Product.RainTotal, t, t.plusSeconds(120)))
+        assertEquals("KTLX · REF 0.5° · 11:08 pm · 2 min", caption(site, Product.Reflectivity, t, t.plusSeconds(120), 0, 0.5f))
+        assertEquals("KTLX · VEL 0.9° · 11:08 pm · 2 min", caption(site, Product.Velocity, t, t.plusSeconds(120), 1, 0.9f))
+        assertEquals("KTLX · TOT · 11:08 pm · 2 min", caption(site, Product.RainTotal, t, t.plusSeconds(120)))
     }
 
     /** A payload as `relay_payload` in crates/hookecho/src/app/local_api.rs writes it. */
@@ -405,7 +409,7 @@ class WearLogicTest {
         assertEquals(-97.3, r.phoneCentre!![1], 1e-9)
         assertEquals(true, r.phoneLive)
         assertEquals("KTLX · REF 0.5° · live", phoneShowsText(r))
-        assertEquals("KTLX · REF 0.5° · archive 23:08Z", phoneShowsText(r.copy(phoneLive = false)))
+        assertEquals("KTLX · REF 0.5° · archive Dec 13 11:08 pm", phoneShowsText(r.copy(phoneLive = false)))
         assertEquals("1 tornado · 1 debris · 2 couplets", r.counts)
         assertEquals("no detections", r.copy(marks = emptyList()).counts)
         assertEquals("hookecho://goto/KTLX,-97.3000,35.3000,8.0", gotoLink("KTLX", 35.3, -97.3, 8.0))
@@ -540,7 +544,7 @@ class WearLogicTest {
         val hrrr = f.lines[0]
         assertEquals(0xFFFFA03CL, hrrr.color)
         assertEquals(listOf(50.1, null, 47.0), hrrr.values)
-        assertEquals("HRRR · 18Z run", forecastLineText(hrrr))
+        assertEquals("HRRR · 6:00 pm run", forecastLineText(hrrr))
         assertEquals("NAM Nest · reading…", forecastLineText(f.lines[1]))
         assertEquals("HRRR · not offered: outside its grid", forecastLineText(f.lines[2]))
         // The chip: the value nearest now (a gap there reads from the nearest step with one).
@@ -613,7 +617,7 @@ class WearLogicTest {
         assertFalse(f.done)
         val hrrr = f.lines[0]
         assertEquals("°F", hrrr.unit)
-        assertEquals("HRRR · 18Z run", forecastLineText(hrrr))
+        assertEquals("HRRR · 6:00 pm run", forecastLineText(hrrr))
         assertEquals(3, hrrr.values.size)
         assertNull(hrrr.values[1])
         assertEquals(50.1, hrrr.values[0]!!, 0.05)
@@ -638,7 +642,7 @@ class WearLogicTest {
         // A fresh picker starts an hour back on a 5-minute mark; an archive time starts at itself.
         assertEquals(Instant.parse("2026-12-14T16:55:00Z"), ArchiveTime.start(null, Instant.parse("2026-12-14T17:58:31Z")))
         assertEquals(t, ArchiveTime.start(t, now))
-        assertEquals("20 May 2024 15:05 CDT", ArchiveTime.captionText(t, zone))
+        assertEquals("20 May 2024 3:05 pm", ArchiveTime.captionText(t, zone))
         val site = Site("KTLX", "Oklahoma City", "OK", 35.333, -97.278)
         assertTrue(caption(site, Product.Reflectivity, t, now, archive = true).startsWith("KTLX · REF · 20 May 2024 "))
         assertEquals(Instant.parse("2024-05-20T20:05:00Z").epochSecond, WatchSettings(archiveAt = t.epochSecond).archive!!.epochSecond)
@@ -670,11 +674,10 @@ class WearLogicTest {
     }
 
     @Test
-    fun chartTimesReadInLocalTimeWithTheZone() {
+    fun chartTimesReadInLocalTime() {
         val zone = java.time.ZoneId.of("America/Chicago")
         val t = Instant.parse("2026-12-14T21:00:00Z").epochSecond // Mon 15:00 CST
-        assertEquals("Mon 15:00 CST", ChartMath.timeLabel(t, zone))
-        assertEquals("CST", ChartMath.zoneLabel(t, zone))
+        assertEquals("Mon 3:00 pm", ChartMath.timeLabel(t, zone))
         // Local midnights over two days: Tue and Wed 00:00 CST.
         val m = ChartMath.midnights(t, t + 2 * 86400, zone)
         assertEquals(listOf(Instant.parse("2026-12-15T06:00:00Z").epochSecond, Instant.parse("2026-12-16T06:00:00Z").epochSecond), m)
@@ -691,7 +694,7 @@ class WearLogicTest {
         assertEquals("phone", f.where)
         assertEquals(listOf("t2m", "cape", "refc", "precip"), f.products.map { it.first })
         assertEquals(Instant.parse("2026-12-14T12:00:00Z"), f.run)
-        assertEquals("HRRR 12Z · 2 h ago · every 4 h", ForecastTile.header(f, t.plusSeconds(7200)))
+        assertEquals("HRRR 12:00 pm · 2 h ago · every 4 h", ForecastTile.header(f, t.plusSeconds(7200)))
         assertEquals("Temp", ForecastTile.shortName("t2m"))
         assertEquals("36°F", f.temperature(t)?.text)
         assertNull(f.temperature(t.plusSeconds(7200)))
@@ -826,7 +829,7 @@ class WearLogicTest {
         val derived = line.hourlyPrecip()!!
         assertEquals(0.3, derived.values[1]!!, 0.001)
         assertEquals(listOf(null, null, null, 0.5, 1.5), derived.values.drop(2))
-        assertTrue(derived.precipWindow(now, java.time.ZoneOffset.UTC).contains("17:00"))
+        assertTrue(derived.precipWindow(now, java.time.ZoneOffset.UTC).contains("5:00 pm"))
         assertNull(line.copy(unit = "in").hourlyPrecip())
         assertNull(line.copy(times = LongArray(7) { now.epochSecond + it * 10800L }).hourlyPrecip())
         assertNull(line.copy(run = null).hourlyPrecip())

@@ -21,8 +21,6 @@ import java.io.File
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /**
  * The forecast tile: the phone's background HRRR forecast at your location (`ForecastWorker.kt`
@@ -55,12 +53,12 @@ object ForecastTile {
     }
 
     fun runLabel(run: Instant?): String = run?.let {
-        DateTimeFormatter.ofPattern("dd MMM HH'Z'").withZone(java.time.ZoneOffset.UTC).format(it)
+        WatchTime.date(it)
     } ?: "run unknown"
 
-    /** "HRRR 12Z · 2 h ago · every 4 h": the tile's header. */
-    fun header(f: PhoneForecast, now: Instant): String {
-        val run = f.run?.let { DateTimeFormatter.ofPattern("HH'Z'").withZone(java.time.ZoneOffset.UTC).format(it) }
+    /** "HRRR 6:00 am · 2 h ago · every 4 h": the tile's header. */
+    fun header(f: PhoneForecast, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String {
+        val run = f.run?.let { WatchTime.time(it, zone) }
         val age = Duration.between(f.generated, now).toMinutes().coerceAtLeast(0)
         val ago = when {
             age < 2 -> "now"
@@ -88,7 +86,7 @@ object ForecastTile {
         }
         text.textSize = 15 * s
         text.color = 0xFFB0B0B0.toInt()
-        c.drawText(header(f, now), size / 2f, 62 * s, text)
+        c.drawText(header(f, now, zone), size / 2f, 62 * s, text)
         text.textSize = 12 * s
         c.drawText(formatPoint(f.lat, f.lon), size / 2f, 78 * s, text)
         val rows = products.take(MAX).mapNotNull { p -> f.lines.firstOrNull { it.product == p } }
@@ -153,24 +151,30 @@ object ForecastTile {
         val t1 = rows.flatMap { it.times.toList() }.maxOrNull()
         if (t1 != null) {
             c.drawText(
-                "to " + DateTimeFormatter.ofPattern("EEE HH:mm z", Locale.getDefault()).withZone(zone).format(Instant.ofEpochSecond(t1)),
+                "to " + WatchTime.day(Instant.ofEpochSecond(t1), zone),
                 size / 2f, size - 34 * s, text,
             )
         }
         return bmp
     }
 
-    fun png(context: Context): File? = File(context.filesDir, PNG).takeIf { it.exists() }
+    private fun clockPrefs(context: Context) = context.getSharedPreferences("forecast_clock", Context.MODE_PRIVATE)
+
+    fun png(context: Context): File? = File(context.filesDir, PNG).takeIf {
+        it.exists() && clockPrefs(context).getString("zone12", null) == ZoneId.systemDefault().id
+    }
 
     /** Redraw the tile's image from the latest forecast and the chosen products, then the tile. */
     @Synchronized
     fun refresh(context: Context, notify: Boolean = true) {
         PhoneData.load(context)
         val settings = WatchSettings.load(context)
-        val bmp = render(PhoneData.background.value, settings.tileProducts, Instant.now())
+        val zone = ZoneId.systemDefault()
+        val bmp = render(PhoneData.background.value, settings.tileProducts, Instant.now(), zone)
         val tmp = File(context.filesDir, "$PNG.tmp")
         tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        tmp.renameTo(File(context.filesDir, PNG))
+        if (!tmp.renameTo(File(context.filesDir, PNG))) return
+        clockPrefs(context).edit().putString("zone12", zone.id).apply()
         if (notify) {
             TileService.getUpdater(context).requestUpdate(ForecastTileService::class.java)
             androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester

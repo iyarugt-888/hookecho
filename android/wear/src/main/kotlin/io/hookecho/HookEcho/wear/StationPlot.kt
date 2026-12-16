@@ -13,11 +13,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material.SwipeToDismissBox
 import java.time.Instant
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 import kotlin.math.*
 
-internal val reportClock = DateTimeFormatter.ofPattern("HH:mm'Z'").withZone(ZoneOffset.UTC)
 
 internal fun flightColor(category: String?) =
     when (category) {
@@ -156,7 +153,7 @@ internal fun StationFace(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Caption("${r.station} · ${r.category?:"—"}", true)
-            Caption("${reportClock.format(r.time)} · ${r.age(now)}")
+            Caption("${WatchTime.time(r.time)} · ${r.age(now)}")
         }
         Column(
             Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),

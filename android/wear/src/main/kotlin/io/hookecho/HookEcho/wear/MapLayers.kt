@@ -1,0 +1,188 @@
+package io.hookecho.HookEcho.wear
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.*
+import androidx.wear.compose.material.ListHeader
+import androidx.wear.compose.material.Text
+import java.time.Instant
+import kotlin.math.pow
+
+/** The main map keeps the camera and the last radar scan while the phone supplies a grid. */
+internal class RadarContext(
+    val here: DoubleArray?,
+    val opacity: Float,
+    val scan: Loop?,
+    val camera: (View) -> Unit,
+    val layers: () -> Unit,
+)
+
+internal fun radarComparison(key: WeatherKey, scan: Loop?, now: Long): Instant? {
+    if (
+        scan == null ||
+            key.observed ||
+            key.field == "refc" ||
+            scan.product != Product.Reflectivity ||
+            scan.view != key.view ||
+            scan.site.id != key.site ||
+            scan.times.size != scan.frames.size
+    )
+        return null
+    return scan.times.lastOrNull()?.takeIf { now - it.epochSecond in 0..900 }
+}
+
+internal fun DrawScope.drawScan(loop: Loop, frame: Int, view: View, alpha: Float) {
+    val image = loop.frames.getOrNull(frame) ?: return
+    val scale = 2.0.pow(view.zoom - loop.view.zoom)
+    val centre =
+        MapMath.toScreen(
+            view,
+            loop.view.lat,
+            loop.view.lon,
+            size.width.toInt(),
+            size.height.toInt(),
+        )
+    val w = maxOf(1.0, loop.width * scale)
+    val h = maxOf(1.0, loop.height * scale)
+    drawImage(
+        image.asImageBitmap(),
+        dstOffset = IntOffset((centre[0] - w / 2).toInt(), (centre[1] - h / 2).toInt()),
+        dstSize = IntSize(w.toInt(), h.toInt()),
+        alpha = alpha,
+        filterQuality = FilterQuality.Low,
+    )
+}
+
+internal fun layerRows(
+    source: String?,
+    shortcut: MapShortcut?,
+    previous: WeatherKey?,
+    archive: Boolean,
+    choose: (String) -> Unit,
+    show: (MapShortcut) -> Unit,
+    resume: () -> Unit,
+    radar: () -> Unit,
+) =
+    buildList<Row> {
+        add {
+            ListHeader { Text(if (source == null) "Map layers" else modelNames[source] ?: "MRMS") }
+        }
+        if (source == null) {
+            pick("HRRR radar", "Simulated · hourly") { show(MapShortcut("hrrr", "refc")) }
+            pick(if (archive) "Archive radar" else "Radar only", "Standalone", radar)
+            if (previous != null)
+                pick(
+                    "Resume " + (modelNames[previous.source] ?: "MRMS"),
+                    fields.getValue(previous.field) + " · " + previous.positionLabel(),
+                    resume,
+                )
+            if (shortcut != null && shortcut.id != "hrrr/refc")
+                pick("★ " + shortcut.name, fields.getValue(shortcut.field)) { show(shortcut) }
+            for ((id, name) in modelNames) {
+                if (id == "hrrr15") pick(name, "Simulated radar") { show(MapShortcut(id, "refc")) }
+                else pick(name, "Forecast fields") { choose(id) }
+            }
+            pick("MRMS mosaic", "Observed radar") { choose("mrms") }
+            info(
+                "Phone data · large downloads possible. Forecasts use their own time, independent of radar archive."
+            )
+        } else {
+            for (field in mapProducts(source)) pick(
+                fields.getValue(field),
+                when {
+                    source == "mrms" -> "Observed mosaic"
+                    field == "refc" -> "Simulated radar"
+                    else -> "Forecast"
+                },
+            ) {
+                show(MapShortcut(source, field))
+            }
+        }
+    }
+
+@Composable
+internal fun MapLayers(
+    view: View,
+    site: String,
+    settings: WatchSettings,
+    here: DoubleArray?,
+    scan: Loop?,
+    previous: WeatherKey?,
+    save: (WeatherKey) -> Unit,
+    camera: (View) -> Unit,
+    radar: () -> Unit,
+) {
+    val context = LocalContext.current
+    val prefs = remember {
+        context.getSharedPreferences(ANALYSIS_PREFS, android.content.Context.MODE_PRIVATE)
+    }
+    var shortcut by remember {
+        mutableStateOf(MapShortcut.parse(prefs.getString("shortcut", null)))
+    }
+    var source by remember { mutableStateOf<String?>(null) }
+    var active by remember { mutableStateOf<WeatherKey?>(null) }
+    var selecting by remember { mutableStateOf(true) }
+    fun back() {
+        when {
+            !selecting -> radar()
+            source != null -> source = null
+            active != null -> selecting = false
+            else -> radar()
+        }
+    }
+    BackHandler { back() }
+    if (selecting) {
+        fun load(k: WeatherKey) {
+            active = k.copy(view = view, site = site)
+            source = null
+            selecting = false
+        }
+        val rows =
+            layerRows(
+                source,
+                shortcut,
+                previous,
+                settings.archive != null,
+                { source = it },
+                { load(it.open(view, site)) },
+                { previous?.let(::load) },
+                radar,
+            )
+        WeatherMenu(source ?: "layers", rows, ::back)
+        return
+    }
+    val current = active ?: return
+    WeatherMap(
+        current,
+        settings.basemap,
+        null,
+        shortcut,
+        { next ->
+            shortcut = next
+            prefs.edit().putString("shortcut", next?.id).apply()
+        },
+        radar,
+        RadarContext(here, settings.opacity, scan, { camera(it) }, { selecting = true }),
+    ) { selected ->
+        active = selected
+        save(selected)
+    }
+}
+
+/** Candidate leads for the pinned cycle. Only the selected lead requests a frame. */
+internal fun WeatherKey.timeline(): List<WeatherKey> =
+    if (observed || run == 0L || source !in modelNames) emptyList()
+    else (range step step).map { copy(lead = it) }
+
+internal fun timeRows(selected: WeatherKey, choose: (WeatherKey) -> Unit) =
+    buildList<Row> {
+        for (candidate in selected.timeline()) {
+            val valid = candidate.run + candidate.lead * 60L
+            val marker = if (candidate.lead == selected.lead) " · Selected" else ""
+            pick(stamp(valid), candidate.positionLabel() + marker) { choose(candidate) }
+        }
+        info("Availability varies by run. Only the selected frame is requested.")
+    }

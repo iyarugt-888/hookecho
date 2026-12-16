@@ -234,7 +234,7 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
                     else go(it)
                 }
             rows.info(formatPoint(start.lat, start.lon))
-            rows.info("Large phone downloads possible. Times in UTC.")
+            rows.info("Large phone downloads possible. Local times.")
         }
         "savedProfiles" ->
             rows +=
@@ -368,7 +368,7 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
                 if (f.optJSONArray("rings")?.length() ?: 0 > 0)
                     rows.pick("Show area", "Simplified outline") { go("polygon") }
                 for (k in listOf("issue", "valid", "expires")) if (!f.isNull(k))
-                    rows.info("$k ${f.getString(k)}")
+                    rows.info("$k ${WatchTime.outlook(f.optString(k))}")
                 f.optString("detail").chunked(90).forEach { rows.add { Text(it) } }
             }
         "indices" ->

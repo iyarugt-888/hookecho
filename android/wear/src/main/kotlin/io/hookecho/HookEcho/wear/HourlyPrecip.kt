@@ -2,7 +2,6 @@ package io.hookecho.HookEcho.wear
 
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 internal const val HOURLY_PRECIP = "hourly-precip"
 
@@ -26,9 +25,8 @@ internal fun PhoneForecast.chartLines(product: String): List<ForecastLine> =
 
 /** Give a threshold interval, without inferring onset between samples or across missing data. */
 internal fun ForecastLine.precipWindow(now: Instant, zone: ZoneId = ZoneId.systemDefault()): String {
-    val time = DateTimeFormatter.ofPattern("EEE HH:mm z").withZone(zone)
     val i = times.indices.firstOrNull { times[it] > now.epochSecond && (values[it] ?: 0.0) >= 0.099999 }
-    if (i != null) return "≥0.1 mm · hour ending " + time.format(Instant.ofEpochSecond(times[i]))
+    if (i != null) return "≥0.1 mm · hour ending " + WatchTime.day(Instant.ofEpochSecond(times[i]), zone)
     return if (times.indices.any { times[it] > now.epochSecond && values[it] != null })
         "<0.1 mm in available hours" else "No upcoming hourly data"
 }

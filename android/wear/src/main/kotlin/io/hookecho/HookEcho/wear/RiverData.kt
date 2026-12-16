@@ -3,8 +3,6 @@ package io.hookecho.HookEcho.wear
 import java.io.File
 import java.net.URLEncoder
 import java.time.Instant
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.*
 import kotlinx.coroutines.*
@@ -24,9 +22,7 @@ internal fun feet(v: Double?) =
 
 internal fun riverDate(t: Long?) =
     t?.let {
-        DateTimeFormatter.ofPattern("MMM d HH:mm'Z'", Locale.US)
-            .withZone(ZoneOffset.UTC)
-            .format(Instant.ofEpochSecond(it))
+        WatchTime.date(Instant.ofEpochSecond(it))
     } ?: "Time unavailable"
 
 private fun JSONObject.time(key: String) =
@@ -116,7 +112,7 @@ internal fun gaugeInfo(b: JSONObject, id: String): GaugeInfo {
                     val t = it.time("occurredTime") ?: return@mapNotNull null
                     val z = it.stage("stage") ?: return@mapNotNull null
                     z to
-                        (Instant.ofEpochSecond(t).toString().take(10) +
+                        (Instant.ofEpochSecond(t).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString() +
                             if (it.optString("preliminary") == "P") " · prelim" else "")
                 }
             }

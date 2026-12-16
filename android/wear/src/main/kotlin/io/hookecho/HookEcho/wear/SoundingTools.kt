@@ -13,14 +13,9 @@ import androidx.wear.compose.material.Text
 import io.hookecho.HookEcho.PointLink
 import java.io.File
 import java.time.Instant
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 import org.json.JSONObject
-
-private val profileDate =
-    DateTimeFormatter.ofPattern("MMM d HH:mm'Z'", Locale.US).withZone(ZoneOffset.UTC)
 
 internal fun savedSoundings(dir: File, now: Long): List<WeatherResult> =
     dir.listFiles()
@@ -62,7 +57,7 @@ internal fun profileHistoryRows(items: List<WeatherResult>?, open: (WeatherResul
         else
             for (item in items) {
                 val k = item.key
-                val date = profileDate.format(Instant.ofEpochSecond(item.body.getLong("valid")))
+                val date = WatchTime.date(Instant.ofEpochSecond(item.body.getLong("valid")))
                 savedRow(
                     "${modelNames[k.source]} F+${k.lead}h",
                     date,
@@ -71,7 +66,7 @@ internal fun profileHistoryRows(items: List<WeatherResult>?, open: (WeatherResul
                     open(item)
                 }
             }
-        info("Offline · valid times in UTC")
+        info("Offline · valid times in local time")
     }
 
 internal val hodoColors =
@@ -248,7 +243,7 @@ internal fun SoundingTools(b: JSONObject, initial: String, back: () -> Unit) {
                 )
             }
     }
-    rows.info("Valid ${profileDate.format(Instant.ofEpochSecond(b.getLong("valid")))}")
+    rows.info("Valid ${WatchTime.date(Instant.ofEpochSecond(b.getLong("valid")))}")
     rows.pick("Back", "Previous screen", ::leave)
     val route = pages.joinToString("/")
     holder.SaveableStateProvider(route) { WeatherMenu(page, rows, ::leave, centre) }

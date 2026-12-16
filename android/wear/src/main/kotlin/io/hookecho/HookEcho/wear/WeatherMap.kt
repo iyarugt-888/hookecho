@@ -162,6 +162,8 @@ internal fun WeatherMap(
     shortcut: MapShortcut?,
     setShortcut: (MapShortcut?) -> Unit,
     back: () -> Unit,
+    radar: RadarContext? = null,
+    rememberLayer: (WeatherKey) -> Unit = {},
 ) {
     val context = LocalContext.current
     val preferences = remember {
@@ -205,6 +207,13 @@ internal fun WeatherMap(
     var pingPong by remember { mutableStateOf(preferences.getBoolean("bounce", false)) }
     val frames = remember { mutableStateListOf<WeatherResult>() }
     val selected = current?.takeIf { it.key == key }?.let { key.pinned(it.body) } ?: key
+    var compareRadar by remember(key.view, key.field) { mutableStateOf(false) }
+    LaunchedEffect(selected) {
+        if (radar != null) {
+            radar.camera(selected.view)
+            rememberLayer(selected)
+        }
+    }
     val tick = rememberTick()
     val steps = remember(mode) { CrownSteps(FRAME_STEP_PX) }
     fun controls() {
@@ -317,6 +326,20 @@ internal fun WeatherMap(
                             mode = m
                             page = ""
                         }
+                        if (!selected.observed && selected.run > 0L)
+                            pick("Valid times", "Jump to local time") { page = "Valid times" }
+                        if (radar != null) {
+                            pick("Map layers", "Switch source", radar.layers)
+                            pick("Return to radar", "Keep map position", back)
+                            val observed = radarComparison(key, radar.scan, Instant.now().epochSecond)
+                            if (observed != null) pick(
+                                if (compareRadar) "Hide radar" else "Overlay radar",
+                                "REF · " + WatchTime.time(observed)
+                            ) {
+                                compareRadar = !compareRadar
+                                page = ""
+                            }
+                        }
                         if (products.size > 1)
                             pick("Product", fields.getValue(key.field)) { page = "products" }
                         if (
@@ -386,7 +409,7 @@ internal fun WeatherMap(
                                 attempt++
                                 change(key.copy(run = 0, lead = 0))
                             }
-                        pick("Back", "Product list", back)
+                        if (radar == null) pick("Back", "Product list", back)
                     }
                     "replace" -> {
                         pick("Cancel", "Keep shortcut", ::close)
@@ -414,8 +437,12 @@ internal fun WeatherMap(
                             }
                         }
                     }
+                    "Valid times" -> addAll(timeRows(selected) { next ->
+                        mode = TIME
+                        change(next)
+                    })
                     "cycles" -> {
-                        info("UTC · availability varies")
+                        info("Local · availability varies")
                         val a = detail?.optJSONArray("cycles")
                         if (a != null)
                             for (i in 0 until a.length()) {
@@ -451,7 +478,8 @@ internal fun WeatherMap(
                 (if (page == "cycles" || page == "probe") detailStatus else status)?.let { info(it) }
                 pick("Return", "Map") { page = "" }
             }
-        WeatherMenu(page, rows, ::close)
+        val centre = if (page == "Valid times") 1 + (selected.lead - selected.range.first) / selected.step else 1
+        WeatherMenu(page, rows, ::close, centre)
         return
     }
     CrownInput({
@@ -485,6 +513,8 @@ internal fun WeatherMap(
             controls()
         },
         loopTarget,
+        radar = radar,
+        compareRadar = compareRadar,
     )
 }
 
@@ -502,15 +532,20 @@ internal fun WeatherFace(
     offlinePosition: String? = null,
     rulerOrigin: View? = null,
     rulerUnit: String = "km",
+    radar: RadarContext? = null,
+    compareRadar: Boolean = false,
+    previewTime: Instant? = null,
 ) {
     val b = frame?.body
-    var now by remember { mutableLongStateOf(Instant.now().epochSecond) }
+    var now by remember { mutableLongStateOf((previewTime ?: Instant.now()).epochSecond) }
     LaunchedEffect(Unit) {
-        while (true) {
-            delay(60000)
+        while (previewTime == null) {
+            delay(60000L - System.currentTimeMillis() % 60000L)
             now = Instant.now().epochSecond
         }
     }
+    val observed = if (compareRadar && frame != null && frame.key.view == key.view)
+        radarComparison(key, radar?.scan, now) else null
     val ageFlag = frame?.let { it.key.freshness(it.body, now, it.cached) }.orEmpty()
     val label =
         when (key.source) {
@@ -530,8 +565,15 @@ internal fun WeatherFace(
                     dstOffset =
                         IntOffset(p[0].roundToInt() - side / 2, p[1].roundToInt() - side / 2),
                     dstSize = IntSize(side, side),
-                    alpha = .87f,
+                    alpha = if (observed != null) .52f else radar?.opacity ?: .87f,
                 )
+            }
+            if (observed != null) radar?.scan?.let { drawScan(it, it.frames.lastIndex, key.view, .92f) }
+            radar?.here?.let {
+                val p = MapMath.toScreen(key.view, it[0], it[1], w, h)
+                val at = Offset(p[0].toFloat(), p[1].toFloat())
+                drawCircle(Color(0xff4fc3f7), 4.dp.toPx(), at)
+                drawCircle(Color.White, 4.dp.toPx(), at, style = Stroke(2f))
             }
             rulerOrigin?.let { origin ->
                 val p = MapMath.toScreen(key.view, origin.lat, origin.lon, w, h)
@@ -561,10 +603,11 @@ internal fun WeatherFace(
                     when {
                         rulerOrigin == null && offlinePosition == null && loopSize == null && frame.key != key && frame.key.pinned(b) != key ->
                             "Prior "
-                        ageFlag == "Old run " -> "Valid "
+                        !key.observed && ageFlag != "Saved " -> "Valid "
                         else -> ageFlag
                     }
                 Caption(flag + stamp(valid))
+                if (observed != null) Caption("Obs REF · " + WatchTime.time(observed), true)
             }
         }
         Column(

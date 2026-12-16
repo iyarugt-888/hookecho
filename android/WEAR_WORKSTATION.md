@@ -11,6 +11,7 @@ In a list, centre the action in the amber outline. A heading, note or paragraph 
 | Screen | Rotation | Select and return |
 | --- | --- | --- |
 | Radar map | Zoom, scrub scans, move the crosshair east/west or north/south, or step supported tilts. The badge names the mode. | Open the wheel at centre. A long press opens it at the touched point. |
+| Map layers | Choose a model or MRMS and step its timeline. | Open controls for valid times, products, playback, radar overlay when eligible and return to radar. |
 | Command wheel | Move through commands. Vertical drag also works. | Choose mode, play/pause, read the radar gate, centre, set home, pick nearest radar, forecast, METAR, send view to phone or open a screen. Close or turn past the start to cancel. |
 | Dashboard | Browse radar, NWS alerts, cells, observations, forecasts, environment, cached graphs, archive and settings. | Open a row. Radar returns to the map. Settings can choose dashboard launch. |
 | Radar sites and products | Browse the site list or grouped products. | Pick to return to radar. Back cancels to the caller. |
@@ -19,10 +20,10 @@ In a list, centre the action in the amber outline. A heading, note or paragraph 
 | Saved places | Open from the wheel at the cursor or from the dashboard at your point. | Save the point, site and zoom or choose a stored view. Open radar, forecast or METAR. To remove, select Remove place then Confirm removal. |
 | Storm tracks and phone detections | Scroll local tracks, rotations and separate phone signatures. | Open their map location or phone cells. |
 | Phone cells and cell details | Browse the table or metrics. | Switch ranking, open a cell, map it or open a trend. Back returns to parent. |
-| Trend chart | Step scans, reverse beyond first to return. | Read-only. |
+| Trend chart | Step scans, reverse beyond first to return. | Select Jump to inspect the highest and lowest sampled values. |
 | NWS alerts and details | Scroll alerts or paragraphs. | Open an alert or its available map action. |
 | Forecasts and environment | Browse graphs, span, location, retry and model groups. | Open a graph, cycle span or location, request a group or retry. |
-| Forecast chart | Step valid times. Reverse beyond first to return. | Select Compare to choose models. Page through additional values in groups of three before switching back. Hourly precipitation charts are read-only. |
+| Forecast chart | Step valid times. Reverse beyond first to return. | Select Jump / Models, then Compare to choose models. Page through additional values in groups of three before switching back. Hourly precipitation charts support jumps to sampled values. |
 | Compare models | Browse model sets for the chart field. | Choose a background comparison or the foreground phone selection. Reverse past the start to cancel. |
 | Flood gauges | Scroll by distance from the dashboard point or radar cursor. | Inspect a gauge, refresh the list or go back. |
 | Gauge detail, crests and impacts | Scroll observation and forecast times, historical records and impact statements. | Open a hydrograph, mapped stages, records, impacts or radar at the gauge. |
@@ -33,20 +34,34 @@ In a list, centre the action in the amber outline. A heading, note or paragraph 
 | Station plot | Step through the stations. Turn past the first to return. | Inspect the gold selection. Tap a dot to select it and tap again to inspect. |
 | Station details | Scroll observations, available charts, map and forecast actions and the raw report. | Open a chart, centre radar on the station or request a forecast for its coordinates. |
 | Station charts | Step through saved observations in watch local time. | Turn back past the oldest sample to return to details. |
-| Archive | Browse day, month, year, hour, minute, Load, Live when archived, Cancel. | Start or finish adjusting a field, then select a command. The wheel also offers ±1 hour in archive. |
+| Archive | Browse day, month, year, hour, minute, am/pm, Load, Live when archived, Cancel. | Start or finish adjusting a field, then select a command. The wheel also offers ±1 hour in archive. |
 | Phone, tile, notification and update settings | Scroll settings rows. | Check relay, request an update, set interval, choose graphs or toggle notifications. |
 | Phone analysis, model, product, motion, cycle and lead pickers | Scroll, including saved positions within the analysis session. | Select a product, numeric component, run or sounding hour. Use Back or turn past the start. |
-| Recent maps | Browse locally stored series by product, UTC time and coordinates. Use Frames to step through saved times or Level II tilts. | Select a series. Select again to play, pan, zoom, recenter, read the cursor position or return to the list. |
+| Recent maps | Browse locally stored series by product, local time and coordinates. Use Frames to step through saved times or Level II tilts. | Select a series. Select again to play, pan, zoom, recenter, read the cursor position or return to the list. |
 | Forecast maps and MRMS | Step model hours, quarter hours or two-minute mosaic offsets. Zoom or pan in either axis. | Select opens controls. Pick Product, Probe, Run, Play loop, Playback, Speed, Resolution, Pin shortcut, Latest or Back as available. A turn stops playback. Tap opens controls. Pinch and drag also work. |
 | Level II and gate probe | Scroll available moments. Step the available elevation cuts or move the map under the cursor. | Open controls, choose Probe and read value, range and azimuth. For storm-relative velocity enter signed east and north motion components first. |
 | Measure on phone maps and Recent maps | Pan the endpoint east/west or north/south, or zoom around it. | Select to switch axis or zoom, move the origin, cycle distance units, reset or finish. Done restores the original map. |
-| Saved profiles | Scroll by model, forecast hour, UTC valid time and location. | Open the cached profile with the same tools as a live profile. |
+| Saved profiles | Scroll by model, forecast hour, local valid time and location. | Open the cached profile with the same tools as a live profile. |
 | Storm motion | Browse right, left, mean or custom motion. Scroll a custom bearing in 5° steps and speed in 1 kt steps. | Select a motion, confirm each edit or inspect its hodograph. Back out to cancel a pending edit. |
 | Layer shear and Thermal levels | Scroll readings. | Back returns to the sounding. |
 | Sounding, hodograph and section | Scroll indices, then step levels or move west to east across the section. | Select a plot. Select again to leave it. Drag also steps samples. |
 | SPC reports and area map | Browse Day 1–3, discussions, watches or hazard probabilities and scroll the returned areas and text. | Select an area and Show area where available. Select on the outline to change zoom or axis or return. The yellow point marks the original query. |
 
 The route stack preserves the actual caller. Compose saves list state while navigating nested routes within the activity. Recreating the activity may restart navigation. The OS controls app launch, permission dialogs, package installation, notification taps, tiles and complication placement. Plan to use touch for those. Direct finger gestures such as arbitrary long press and two-dimensional drag remain optional shortcuts.
+
+## Local times and chart shortcuts
+
+Watch labels use the watch time zone, including daylight saving rules for each instant, and the 12-hour clock (for example **4:30 pm**). Travelling changes the display zone. Selecting a distant map point does not. Model cycle identities, requests, archive keys and cached timestamps remain unchanged. The tile checks its render zone on each request. NWS and SPC source text and raw METAR codes retain the issuing agency’s wording. Warning details show the local end time and remaining duration. During a repeated autumn hour, two distinct instants can have the same clock label. Use the lead or position in the sequence to distinguish them.
+
+On a chart with multiple timestamps, choose **Jump to** or **Jump / Models**. The list offers first and last samples, highs and lows per visible line, and the nearest sample to now when it falls inside the sampled interval. The earliest matching point wins a tie. Missing samples are skipped. These are extremes of the available samples over the chart span. They may differ from an official daily high, low or crest. Returning without a choice preserves the cursor.
+
+## Forecasts on the main map
+
+Open **Map layers** from the radar wheel or dashboard. Choose HRRR simulated radar directly, HRRR 15 min, HRRR, RAP, NAM 3 km or MRMS observed mosaic. The field list uses the phone’s existing model inventory. Select a layer to request the current map centre and scale. The first request may download large grids on the phone. A pinned shortcut and the last layer in the current map session provide quick access. Model fields use the shared phone map renderer and the existing validated frame cache. No phone protocol change is needed.
+
+Turn the crown to step through the pinned run once the first frame arrives. Select or tap to open controls. **Valid times** lets you jump directly to a local date and time without loading intervening frames. The list gives possible leads for the selected cycle. A particular frame may still be unavailable. **Return to radar** keeps the map position and resumes the standalone radar loop. Forecasts and MRMS use their own timestamps even when opened from archived radar.
+
+For a visual comparison, let live reflectivity finish loading, choose HRRR temperature or CAPE at the same view, then select **Overlay radar** in map controls. The overlay freezes the newest loaded reflectivity scan and shows its observation time separately. It is available only for the matching site and camera, within 15 minutes of the scan, and clears on a camera or product change. Return to radar for a new scan. Simulated reflectivity, observed mosaics and archived scans cannot be combined this way. The scale and probe describe the model field. The standalone radar view retains its warning polygons, tracks and station labels.
 
 ## Audit and scope
 
@@ -58,7 +73,7 @@ New watch access includes the following.
 
 * Interactive background HRRR overview (2 m temperature and dewpoint, 10 m wind, gust, CAPE, simulated composite reflectivity, precipitation and MSLP). The overview includes a point series for simulated reflectivity.
 * HRRR environment (CAPE, dewpoint, 2 m RH, precipitable water, 850 hPa temperature and 500 hPa height), HRRR surface (visibility, total cloud cover, snow depth, wind, gust and precipitation) and GFS (temperature, dewpoint, wind, MSLP, precipitation and 500 hPa height). The engine determines actual availability. A requested horizon does not extend a model run.
-* RAP (temperature, dewpoint, wind, surface CAPE, precipitable water and 500 hPa height) and NAM 3 km nest (temperature, dewpoint, wind, surface CAPE, simulated composite reflectivity and precipitation). The user chooses each request. Fixed comparisons request just the chart field from HRRR with RAP, NAM Nest or NAM Nest and GFS. Available model runs can differ. The label beside each line gives the UTC cycle hour.
+* RAP (temperature, dewpoint, wind, surface CAPE, precipitable water and 500 hPa height) and NAM 3 km nest (temperature, dewpoint, wind, surface CAPE, simulated composite reflectivity and precipitation). The user chooses each request. Fixed comparisons request just the chart field from HRRR with RAP, NAM Nest or NAM Nest and GFS. Available model runs can differ. The label beside each line gives the local run time.
 * Hourly precipitation differences use adjacent, nondecreasing millimetre totals exactly one hour apart from one run. The displayed time is the interval end. The next interval at or above 0.1 mm can already be underway. Missing periods remain gaps. This is liquid equivalent and does not determine precipitation type or exact onset.
 * Up to 12 saved radar views stay in local watch preferences. Opening a saved radar view selects that site and stops following the phone centre. Viewing its forecast or METAR leaves the map alone. None of these actions changes the alert point.
 * The NWS warning complication reuses successful point queries. It displays the highest ranked current warning for a matching watch location for at most 15 minutes, capped at official expiry. Blank means no usable warning data. It does not guarantee an all-clear. Tap to open the alerts list. The point check and notifications run even if the radar volume fails to load. The app labels missing state or point coverage and drops expired alerts.
@@ -69,7 +84,7 @@ New watch access includes the following.
 
 Choose **Flood gauges** on the dashboard or the command wheel. The watch queries [NOAA NWPS](https://api.water.noaa.gov/nwps/v1/docs/) directly over the watch network, including paired-phone network access when provided by Wear OS. This sends the search bounds to NOAA. The dashboard uses the configured location or map centre. The wheel uses the cursor. Results are the nearest 80 gauges inside a half-degree in each direction, clipped at the date line. Stage uses feet above a local gauge datum. Readings older than two hours or with unverified timestamps are marked. Check the gauge’s service status, valid times and the forecast issue time.
 
-**Hydrograph** offers 24 hours, 7 days and 30 days of observations ending at the last available reading, plus available river forecasts. Actual coverage varies. Flow is converted from kcfs or cfs to cubic feet per second. Gaps longer than six hours break the line. Chart cursors use watch local time. Gauge details use UTC. Past crests combines NWPS historic and recent records, ranked by height. Preliminary dates are marked. Impact statements are tied to specific gauge levels.
+**Hydrograph** offers 24 hours, 7 days and 30 days of observations ending at the last available reading, plus available river forecasts. Actual coverage varies. Flow is converted from kcfs or cfs to cubic feet per second. Gaps longer than six hours break the line. Chart cursors use watch local time. Gauge details also use local time. Past crests combines NWPS historic and recent records, ranked by height. Preliminary dates are marked. Impact statements are tied to specific gauge levels.
 
 **Flood map** lists only scenarios in the [NOAA stage-based CatFIM library](https://maps.water.noaa.gov/server/rest/services/fim_libs/static_stage_based_catfim/FeatureServer). Coverage varies by gauge. Blue shading approximates flood extent at the displayed gauge height. The yellow dot is the gauge. The white cursor is the map centre. Stage is distinct from local water depth. Shading cannot establish actual flooding, road passability or safety. Consult official warnings. The map does not interpolate missing levels or substitute another gauge. It uses the watch basemap preference. A disabled basemap leaves the outline and shading on a dark background.
 
@@ -99,7 +114,7 @@ Only focused, resumed screens with enabled actions and the test sample motion. R
 
 Zoom spans levels 5–17. Level 17 magnifies USGS level 16 by 2×. Zooming does not increase radar, model or flood data resolution. The radar badge gives approximate ground width at centre latitude. In either Pan mode the crosshair shows coordinates and the centre gate from the matching rendered scan when available.
 
-In live Zoom mode, **Recent map reports** shows up to four labels from the last nearby gauge and station lists opened during this session. Tap a label for source and UTC time. These readings have their own observation times independent of loop time. METAR temperatures expire at 90 minutes and NWPS observed stages at two hours. Amber indicates action or flood stage. Stage is relative to gauge datum. Archive mode excludes these reports. The overlay requests no additional data.
+In live Zoom mode, **Recent map reports** shows up to four labels from the last nearby gauge and station lists opened during this session. Tap a label for source and local time. These readings have their own observation times independent of loop time. METAR temperatures expire at 90 minutes and NWPS observed stages at two hours. Amber indicates action or flood stage. Stage is relative to gauge datum. Archive mode excludes these reports. The overlay requests no additional data.
 
 Visible USGS tiles share a 12 MiB memory cache and an app-private compressed cache capped at 8 MiB, 128 entries and seven days on disk reads. Changing views drops queued work. Two downloads can run at once. Cached parents and child quadrants fill gaps during zoom changes. A grid marks missing coverage. Failed requests retry after 1.2, 5 and 20 seconds and again on window refocus. Existing network reads may finish after a pan. Cold offline areas can still lack coverage.
 
@@ -109,13 +124,13 @@ From the command wheel or a saved place, open METAR and select **Station plot**.
 
 Wind shafts point toward the source. A pennant represents 50 kt, a full barb 10 kt and a half barb 5 kt. A hollow dot represents speeds below 2.5 kt. Missing speed or direction produces no shaft. Numeric speeds follow watch preferences. Future reports and those over 90 minutes old are dimmed. Flight categories come from the feed. Check the original report and official aviation sources before making decisions.
 
-The detail screen gives range and initial true bearing from the query, relative humidity calculated with HookEcho’s Magnus formula over water and temperature minus dewpoint. Charts appear after two usable observations for a field. They use up to 24 hours of reports received at this query point, with matching station ID and coordinates. No additional periodic work is scheduled. Open the screen again or refresh to collect new observations. UTC report times and local chart times are labelled separately. A chart breaks between observations more than 90 minutes apart.
+The detail screen gives range and initial true bearing from the query, relative humidity calculated with HookEcho’s Magnus formula over water and temperature minus dewpoint. Charts appear after two usable observations for a field. They use up to 24 hours of reports received at this query point, with matching station ID and coordinates. No additional periodic work is scheduled. Open the screen again or refresh to collect new observations. Report and chart labels use the same local clock. A chart breaks between observations more than 90 minutes apart.
 
 The watch keeps at most eight locations with 48 snapshots and 384 KiB per location in private files. New writes replace older corrections at matching timestamps in the chart. Older snapshots can still be read offline with their original observation times. This change reuses the phone’s existing METAR response and checks the previous single-file cache for compatibility.
 
 ## Phone analysis
 
-Open **Phone analysis** from the dashboard at your current point (map centre if unknown) or from the radar command wheel at the cursor. This uses independent current products even when launched from a historical map. It does not change the phone workspace, watch home or standalone radar. UTC stamps show day of month and time. The phone may use significant mobile data for an explicit request.
+Open **Phone analysis** from the dashboard at your current point (map centre if unknown) or from the radar command wheel at the cursor. This uses independent current products even when launched from a historical map. It does not change the phone workspace, watch home or standalone radar. Local timestamps include the month and day. The phone may use significant mobile data for an explicit request.
 
 * Model maps cover simulated composite reflectivity, 2 m temperature and dewpoint, surface CAPE, 0–1 km storm-relative helicity and mean sea level pressure from HRRR, RAP and NAM Nest. HRRR also provides 10 m wind speed, gust, snow **depth** and a separate 15-minute simulated composite. FCST identifies model output. The first frame uses a recent available cycle near the current valid time. Rotation then pins that run. The Run picker lists six candidate initializations. Unposted files can fail. Latest clears the pin.
 * MRMS provides observed composite, low-level composite and lowest-altitude reflectivity. Each historical step targets a specific valid time up to three hours back, within 90 seconds. The caption shows the returned time. Level II and MRMS frames over 15 minutes old are marked Old. Prior indicates a previous frame while the requested frame is pending or failed.
@@ -137,7 +152,7 @@ Choose **Measure** on a loaded phone map or saved frame. The yellow origin start
 
 ### Offline replay
 
-**Phone analysis → Recent maps** reads the watch’s existing private cache. No phone, basemap downloads, GPS updates or new model requests are needed by the replay screen. This is a rolling cache. The system can evict files, and the app retains at most 40 replies across services. Replay includes pinned raster frames, including the exact-time copy created when a latest request succeeds. Older frames without recorded zoom appear only if the projection span reproduces the original key exactly. No age limit is applied to replay. Always check the displayed UTC valid time and model run.
+**Phone analysis → Recent maps** reads the watch’s existing private cache. No phone, basemap downloads, GPS updates or new model requests are needed by the replay screen. This is a rolling cache. The system can evict files, and the app retains at most 40 replies across services. Replay includes pinned raster frames, including the exact-time copy created when a latest request succeeds. Older frames without recorded zoom appear only if the projection span reproduces the original key exactly. No age limit is applied to replay. Always check the displayed local valid time and model run.
 
 The list shows the last valid time and original coordinates. Each series has the same source, product, radar site, pinned time or cycle, viewport, resolution and storm motion. Within a series, the crown steps through distinct returned times, or through available cuts for a single radar volume. There is no interpolation across missing times. Playback uses only saved frames and stops when focus is lost. Panning beyond the image shows an empty background. Recenter returns to the saved view. The map menu shows the cursor coordinates and the frame date. A damaged or evicted frame stops playback and never triggers a substitute download.
 
@@ -179,6 +194,10 @@ The watch keeps up to 40 validated replies in its cache directory and up to 12, 
 
 ## Pixel Watch 4 45 mm and paired phone acceptance checks
 
+- [ ] Set the watch to a 24-hour system clock. Verify that the app still shows 4:30 pm for 16:30 local time. Check noon, midnight, archive am/pm adjustments, forecast tile, first refresh after changing zones and a daylight saving transition.
+- [ ] From both the wheel and dashboard open Map layers. Test HRRR composite and a temperature overlay with a recent reflectivity scan. Check the distinct times, correct placement, expiry, tap and pinch controls, return to radar, and no overlay on an archive or shifted view.
+- [ ] Pick a local time on HRRR 15 min, change the run, try MRMS, disconnect the phone and verify stale labels, retry and independent radar. Confirm normal chart scrubbing, jump to high and low, model paging and Back with the crown alone.
+
 - [ ] Install matching builds, grant chosen permissions, pair, start with radar and repeat with dashboard launch. Check the round edges, large text, outdoors contrast and both wrist orientations.
 - [ ] Without touching the display after launch, open the wheel, cancel a two-stroke prefix, scroll quickly, then select. Measure reversal distances, latency and haptics. Confirm a long reverse spin leaves one screen with no movement underneath. Repeat inside site, product, settings and alert lists. Verify scroll restoration.
 - [ ] Pan on both axes, read a known gate, change site/product/tilt, toggle layers, pause, scrub, play, select a historical calendar time and return live. Compare gate and timestamp against touch. Check local radar with phone disconnected and watch internet available.
@@ -198,7 +217,7 @@ The watch keeps up to 40 validated replies in its cache directory and up to 12, 
 - [ ] Open nearby gauges and METAR, return to radar and check labels against source time, tap details, expiry, archive exclusion and the settings toggle. Verify flood scenarios remain distinct from observations.
 - [ ] With the phone locked, open METAR at two saved places. Check direction and distance against the raw reports and map. Select overlapping stations by crown, open details, return and confirm selection. Try metric and imperial wind units.
 - [ ] Refresh after the next observation, then disconnect the phone. Reopen both places, verify the timestamps and chart gaps and check the radar and forecast links use the station coordinates. Confirm the alert point is unchanged.
-- [ ] With the crown alone, compare a right mover with a custom 090° at 20 kt. Check the cyan marker, layer colours, thermal heights and unchanged main indices. Restart offline and reopen the same location and hour under Saved profiles. Check UTC times and absence of new requests.
+- [ ] With the crown alone, compare a right mover with a custom 090° at 20 kt. Check the cyan marker, layer colours, thermal heights and unchanged main indices. Restart offline and reopen the same location and hour under Saved profiles. Check local times and absence of new requests.
 - [ ] Measure between landmarks on live and saved frames. Switch axes and units, move the origin, zoom, reset and finish. Verify the original frame and zoom return, with no extra weather fetch. Check legibility on a small round display.
 - [ ] With the phone locked, try an uncached sounding, Level II manifest, gate probe and large frame. Compare site, tilt, coordinates, time, palette and units against the same native source. Evict the phone process and repeat. Check asset delivery over Bluetooth and Wi-Fi.
 - [ ] Scrub through model hour and quarter-hour boundaries, switch runs, pan quickly and disconnect during playback. Confirm the previous image keeps its own timestamp, no silent cycle substitution occurs and reversing never navigates two screens. Test metered loop refusal and confirm playback stops when the watch sleeps.
@@ -223,3 +242,5 @@ Paparazzi renders 456 px and 384 px round displays at 2× density. Comparison, s
 Run `cargo test -p hookecho-lite` for the standalone engine. The foreground inbox unit test can also be run independently using `rustc --edition 2021 --test` on a harness importing watch_link/inbox.rs as a module. The full application's native unit tests and live paired-device trials remain separate checks.
 
 Street zoom uses a real USGS Topo tile. The zoom-out preview supplies only the four cached child tiles. Report positions, labels and the cursor value in preview images are layout fixtures. Verify motion response, download timing and GPU behaviour on hardware.
+
+The layered radar preview uses the KATX scan over a synthetic temperature colour ramp to test compositing and timestamp layout. It is a layout fixture only.

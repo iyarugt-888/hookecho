@@ -43,16 +43,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,9 +64,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import kotlin.math.pow
 
 /**
  * The watch's radar: a round, pannable map with the latest loop on it.
@@ -232,8 +226,10 @@ private fun WatchApp(
         // Catch up at once from the Data Layer, in case the listener missed the latest.
         Relay.pull(context)
         PhoneData.pull(context)
+    }
+    LaunchedEffect(Unit) {
         while (true) {
-            delay(60_000)
+            delay(60_000L - System.currentTimeMillis() % 60_000L)
             clock = Instant.now()
         }
     }
@@ -405,10 +401,12 @@ private fun WatchApp(
         phoneCentre?.let { view = View(it[0], it[1], view.zoom) }
     }
     BackHandler(enabled = screen != Screen.Map, onBack = dismiss)
+    var layersOpen by remember(site.id) { mutableStateOf(false) }
+    LaunchedEffect(screen) { if (screen != Screen.Map) layersOpen = false }
     val pinchEnabled = listOf(settings.pinchDouble, settings.pinchTriple).any {
-        it != PinchAction.Off && (screen != Screen.Map || it != PinchAction.Back)
+        it != PinchAction.Off && (screen != Screen.Map || layersOpen || it != PinchAction.Back)
     }
-    if (pinchEnabled && screen != Screen.Pinch) PinchNavigation(screen.name, settings, screen == Screen.Map)
+    if (pinchEnabled && screen != Screen.Pinch) PinchNavigation(screen.name + layersOpen, settings, screen == Screen.Map && !layersOpen)
     // Centre the map on a point (a storm, an alert, me) and go back to it, zoomed in at least to 8.
     val showOnMap: (Double, Double) -> Unit = { lat, lon ->
         view = View(lat, lon, maxOf(view.zoom, 8.0))
@@ -455,6 +453,10 @@ private fun WatchApp(
             MapAction.Storms -> open(Screen.Storms)
             MapAction.Cells -> open(Screen.PhoneCells)
             MapAction.Alerts -> open(Screen.Alerts)
+            MapAction.Layers -> {
+                open(Screen.Map)
+                layersOpen = true
+            }
             MapAction.Reading, MapAction.Close, MapAction.PanX, MapAction.PanY,
             MapAction.Zoom, MapAction.Frames, MapAction.Tilt, MapAction.Loop -> Unit
         }
@@ -509,6 +511,10 @@ private fun WatchApp(
                 dismiss = dismiss,
             )
             Screen.Map -> MapScreen(
+                mapClock = clock,
+                layersOpen = layersOpen,
+                closeLayers = { layersOpen = false },
+                camera = { view = it },
                 reports = if (settings.surfaceReports && settings.archive == null) remember(gauges, stations, clock) {
                     mapReports(gauges, stations, clock)
                 } else emptyList(),
@@ -749,7 +755,7 @@ private fun WatchApp(
                     },
                     series = available.map { line ->
                         if (!compare || line.run == null) forecastSeries(line) else {
-                            val run = DateTimeFormatter.ofPattern("HH'Z'").withZone(ZoneOffset.UTC).format(line.run)
+                            val run = WatchTime.time(line.run)
                             forecastSeries(line.copy(modelLabel = "${line.modelLabel} $run"))
                         }
                     },
@@ -780,6 +786,10 @@ private const val RASTER_SCALE = 2
 @Composable
 private fun MapScreen(
     reports: List<MapReport>,
+    mapClock: Instant,
+    layersOpen: Boolean,
+    closeLayers: () -> Unit,
+    camera: (View) -> Unit,
     settings: WatchSettings,
     site: Site,
     here: DoubleArray?,
@@ -806,7 +816,13 @@ private fun MapScreen(
     var menu by remember { mutableStateOf<MapMenuState?>(null) }
     val menuSteps = remember { CrownSteps(LIST_TICK_PX) }
     val menuExit = remember { EdgeExit() }
-    var loop by remember { mutableStateOf<Loop?>(null) }
+    var loop by remember(site.id, settings.archiveAt, settings.product, settings.shownTilt, settings.frames) { mutableStateOf<Loop?>(null) }
+    var lastLayer by remember(site.id) { mutableStateOf<WeatherKey?>(null) }
+    if (layersOpen) {
+        MapLayers(view, site.id, settings, here, loop.takeIf { settings.archive == null },
+            lastLayer, { lastLayer = it }, camera, closeLayers)
+        return
+    }
     var dataVersion by remember { mutableIntStateOf(0) }
     var frame by remember { mutableIntStateOf(0) }
     var reading by remember { mutableStateOf<Pair<Offset, String>?>(null) }
@@ -841,7 +857,6 @@ private fun MapScreen(
     // held then, not only on a change. With nothing yet (watch offline, link still waking) try
     // again soon rather than in two minutes.
     LaunchedEffect(site.id, settings.product, settings.shownTilt, settings.frames, settings.archiveAt) {
-        loop = null
         status = "Loading ${site.id}…"
         var first = true
         val screen = this
@@ -1094,6 +1109,7 @@ private fun MapScreen(
             settings, site, here, view, loop, frame, null, 0,
             reading, status, onSettings, onToggleLoop,
             legend = legend,
+            now = mapClock,
             crownFrames = crownFrames,
             hint = hint,
             onCaption = {
@@ -1195,20 +1211,7 @@ fun MapFace(
                 val w = size.width.toInt()
                 val h = size.height.toInt()
                 if (w == 0 || h == 0) return@Canvas
-                loop?.let { l ->
-                    val img = l.frames.getOrNull(frame.coerceIn(0, l.frames.size - 1)) ?: return@let
-                    val f = 2.0.pow(view.zoom - l.view.zoom)
-                    val c = MapMath.toScreen(view, l.view.lat, l.view.lon, w, h)
-                    val dw = maxOf(1.0, l.width * f)
-                    val dh = maxOf(1.0, l.height * f)
-                    drawImage(
-                        img.asImageBitmap(),
-                        dstOffset = IntOffset((c[0] - dw / 2).toInt(), (c[1] - dh / 2).toInt()),
-                        dstSize = IntSize(dw.toInt(), dh.toInt()),
-                        alpha = settings.opacity,
-                        filterQuality = FilterQuality.Low,
-                    )
-                }
+                loop?.let { drawScan(it, frame, view, settings.opacity) }
                 // Warning polygons, in the NWS's colours, over the radar.
                 if (settings.warnings) {
                     for (a in alerts.drawn) {
@@ -1330,16 +1333,10 @@ fun MapFace(
                 }
                 drawBezel(loop?.frames?.size ?: 0, frame, crownFrames, fetching)
             }
-            if (clockText == null) {
-                TimeText()
-            } else {
-                TimeText(
-                    timeSource = object : androidx.wear.compose.material.TimeSource {
-                        override val currentTime: String
-                            @Composable get() = clockText
-                    },
-                )
-            }
+            TimeText(timeSource = object : androidx.wear.compose.material.TimeSource {
+                override val currentTime: String
+                    @Composable get() = clockText ?: WatchTime.time(now ?: Instant.now())
+            })
             hint?.let {
                 Text(
                     it,
@@ -1373,17 +1370,24 @@ fun MapFace(
                         caption(
                             site, settings.product, loop?.times?.getOrNull(frame), now ?: Instant.now(), settings.shownTilt,
                             loop?.elevations?.getOrNull(frame), archive = settings.archive != null,
-                        ) +
-                            (loop?.frames?.size?.takeIf { !settings.loop && it > 1 }?.let { " · ${frame + 1}/$it" } ?: "") +
-                            (if (crownFrames) " ⌚" else "")
+                        ).let { line ->
+                            val count = loop?.frames?.size ?: 0
+                            val index = if (!settings.loop && count > 1) " · ${frame + 1}/$count" else ""
+                            val suffix = if (crownFrames) " ⌚" else ""
+                            val split = line.indexOf(" · ", line.indexOf(" · ") + 3)
+                            if (split > 0 && line.length + index.length + suffix.length > 30)
+                                line.substring(0, split) + index + suffix + "\n" + line.substring(split + 3)
+                            else line + index + suffix
+                        }
                     },
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
                     color = Color.White,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier
+                    modifier = Modifier.fillMaxWidth(.84f)
                         .background(Color(0x99000000), RoundedCornerShape(8.dp))
                         .clickable(onClick = onCaption)
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                        .padding(horizontal = 3.dp, vertical = 2.dp),
                 )
                 if (settings.legend && legend.isNotEmpty() && status.isEmpty()) {
                     Spacer(Modifier.height(3.dp))
@@ -1419,7 +1423,6 @@ fun MapFace(
     }
 }
 
-private val hhmm = DateTimeFormatter.ofPattern("HH:mm'Z'").withZone(ZoneOffset.UTC)
 
 /**
  * The loop on the bezel, along the right edge where the crown is: one segment a scan, the shown
@@ -1520,7 +1523,7 @@ private fun Legend(product: Product, colours: IntArray) {
 private val HC_LEGEND_ORDER = listOf(30, 40, 50, 90, 60, 80, 70, 100, 110, 120)
 
 /**
- * "KTLX · REF 0.5° · 21:04Z · 3 min" — what, which product at which elevation angle, when, and
+ * "KTLX · REF 0.5° · 4:04 pm · 3 min" — what, which product at which elevation angle, when, and
  * how old. With no angle known yet, a tilt above the lowest reads "REF T2".
  */
 fun caption(
@@ -1541,7 +1544,7 @@ fun caption(
     // An archive scan's age means nothing; its date and local time do.
     if (archive) return "${site.id} · $short · ${ArchiveTime.captionText(time)}"
     val age = Duration.between(time, now).toMinutes().coerceAtLeast(0)
-    return "${site.id} · $short · ${hhmm.format(time)} · ${age} min"
+    return "${site.id} · $short · ${WatchTime.time(time)} · ${age} min"
 }
 
 /** "12 km SW of you", or "40 km from KTLX" when there is no "you". */

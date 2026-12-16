@@ -7,8 +7,6 @@ import java.io.DataInputStream
 import java.io.File
 import java.security.MessageDigest
 import java.time.Instant
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 import java.util.Base64
 import java.util.Locale
 import java.util.zip.InflaterInputStream
@@ -16,10 +14,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
-private val stampFormat =
-    DateTimeFormatter.ofPattern("dd HH:mm'Z'", Locale.US).withZone(ZoneOffset.UTC)
-
-internal fun stamp(sec: Long) = stampFormat.format(Instant.ofEpochSecond(sec))
+internal fun stamp(sec: Long) = WatchTime.date(Instant.ofEpochSecond(sec))
 
 internal fun decimal(x: Double) = if (x.isFinite()) String.format(Locale.US, "%.1f", x) else "—"
 

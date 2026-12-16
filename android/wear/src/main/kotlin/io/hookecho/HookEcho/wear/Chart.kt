@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -83,12 +84,12 @@ object ChartMath {
         }
     }
 
-    /** "Tue 15:00 CST": a step's time on the watch's clock, with its zone. */
+    /** "Tue 3:00 pm": a step's time on the watch's clock. */
     fun timeLabel(t: Long, zone: ZoneId = ZoneId.systemDefault()): String =
-        DateTimeFormatter.ofPattern("EEE HH:mm z", Locale.getDefault()).withZone(zone).format(Instant.ofEpochSecond(t))
+        WatchTime.day(Instant.ofEpochSecond(t), zone)
 
     fun datedTime(t: Long, zone: ZoneId = ZoneId.systemDefault()): String =
-        DateTimeFormatter.ofPattern("MMM d HH:mm z", Locale.getDefault()).withZone(zone).format(Instant.ofEpochSecond(t))
+        WatchTime.date(Instant.ofEpochSecond(t), zone)
 
     /** Each local midnight strictly inside (t0, t1], epoch seconds. */
     fun midnights(t0: Long, t1: Long, zone: ZoneId = ZoneId.systemDefault()): List<Long> {
@@ -107,10 +108,6 @@ object ChartMath {
     /** "Tue": a midnight's day. */
     fun dayLabel(t: Long, zone: ZoneId = ZoneId.systemDefault()): String =
         DateTimeFormatter.ofPattern("EEE", Locale.getDefault()).withZone(zone).format(Instant.ofEpochSecond(t))
-
-    /** "CST": the zone's short name at [t] (daylight time named as such). */
-    fun zoneLabel(t: Long, zone: ZoneId = ZoneId.systemDefault()): String =
-        DateTimeFormatter.ofPattern("z", Locale.getDefault()).withZone(zone).format(Instant.ofEpochSecond(t))
 
     /** How far [t] is from [now]: "now", "+3 h", "−25 min". */
     fun relative(t: Long, now: Long): String {
@@ -163,9 +160,24 @@ fun ChartScreen(
     // Keep the cursor in place while reading more than three comparison models.
     var firstLine by remember(title, series.size) { mutableIntStateOf(0) }
     val more = action != null && firstLine + 3 < series.size
-    val activate: (() -> Unit)? = if (more) ({ firstLine += 3 }) else action?.second
-    CrownInput(onSelect = activate, onPinch = { action ->
-        when (action) {
+    var controls by remember(title) { mutableStateOf(false) }
+    val modelAction = if (more) "More models" to { firstLine += 3 } else action
+    val visible = series.drop(firstLine).take(if (action != null) 3 else 4)
+    if (controls) {
+        fun close() { controls = false }
+        androidx.activity.compose.BackHandler { close() }
+        val rows = jumpRows(chartJumps(visible, now), unit, decimals,
+            modelAction?.let { (label, go) -> label to { close(); go() } },
+            { at -> cursor = ChartMath.nearest(times, at); close() }, ::close)
+        WeatherMenu("chart-controls", rows, ::close)
+        return
+    }
+    val activate: (() -> Unit)? = when {
+        times.size > 1 -> ({ steps.reset(); exit.reset(); controls = true })
+        else -> modelAction?.second
+    }
+    CrownInput(onSelect = activate, onPinch = { gesture ->
+        when (gesture) {
             PinchAction.Select -> activate?.invoke()
             PinchAction.Next -> if (cursor < times.lastIndex) cursor++
             PinchAction.Previous -> if (cursor > 0) cursor--
@@ -200,7 +212,7 @@ fun ChartScreen(
             Text(title, modifier = Modifier.fillMaxWidth(0.76f), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             subtitle?.let { Text(it, fontSize = 10.sp, color = Color(0xFFB0B0B0), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             val t = times.getOrNull(cursor)
-            Box(Modifier.fillMaxWidth().height(if (action != null) 59.dp else 88.dp).padding(top = 4.dp)) {
+            Box(Modifier.fillMaxWidth().height(if (activate != null) 56.dp else 88.dp).padding(top = 4.dp)) {
                 LineChart(
                     series = series,
                     unit = unit,
@@ -225,7 +237,7 @@ fun ChartScreen(
                 val label = if (times.last() - times.first() >= 7 * 86400L) ChartMath.datedTime(t)
                     else ChartMath.timeLabel(t)
                 Text(label + rel, fontSize = 11.sp, color = Color(0xFFE0E0E0))
-                series.drop(firstLine).take(if (action != null) 3 else 4).forEach { s ->
+                visible.forEach { s ->
                     val v = ChartMath.valueAt(s, t)
                     Text(
                         "${s.label}  ${v?.let { ChartMath.format(it, unit, decimals) } ?: "—"}",
@@ -237,8 +249,14 @@ fun ChartScreen(
                     )
                 }
             }
-            action?.let { (label, go) ->
-                CompactChip(onClick = activate ?: go, label = { Text("↻ ↺ ↻ " + if (more) "More models" else label, fontSize = 10.sp) }, colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.padding(top = 2.dp))
+            activate?.let { open ->
+                val label = when {
+                    times.size < 2 -> modelAction?.first.orEmpty()
+                    modelAction == null -> "Jump to…"
+                    else -> "Jump / Models"
+                }
+                CompactChip(onClick = open, label = { Text(label, fontSize = 10.sp) },
+                    colors = ChipDefaults.secondaryChipColors())
             }
         }
     }
@@ -278,7 +296,7 @@ fun LineChart(
         val t0 = times.first()
         val span = maxOf(1L, times.last() - t0)
         fun x(t: Long) = left + (right - left) * ((t - t0).toFloat() / span)
-        // Reserve a separate time axis so the bottom series never hides the zone.
+        // Reserve a separate time axis so the bottom series never hides the day labels.
         val bottom = if (labels) (size.height - 11.sp.toPx()).coerceAtLeast(size.height * .65f) else size.height
         fun y(v: Double) = (bottom * (1 - (v - lo) / (hi - lo))).toFloat()
         val grid = Color(0x33FFFFFF)
@@ -294,20 +312,16 @@ fun LineChart(
             }
         }
         if (labels) {
-            // Local midnights: a faint line and the day's name, so the axis reads in local time;
-            // the zone itself sits at the bottom right.
-            val zone = ChartMath.zoneLabel(times.last())
-            val zoneStart = right - paint.measureText(zone)
+            // Local midnights: a faint line and the day's name, so the axis reads in local time.
             var occupied = left
             for (m in ChartMath.midnights(t0, times.last())) {
                 drawLine(Color(0x22FFFFFF), Offset(x(m), 0f), Offset(x(m), bottom), 1f)
                 val day = ChartMath.dayLabel(m)
-                if (x(m) >= occupied && x(m) + 7f + paint.measureText(day) <= zoneStart) {
+                if (x(m) >= occupied && x(m) + 7f + paint.measureText(day) <= right) {
                     occupied = x(m) + paint.measureText(day) + 7f
                     drawContext.canvas.nativeCanvas.drawText(day, x(m) + 3f, size.height - 2f, paint)
                 }
             }
-            drawContext.canvas.nativeCanvas.drawText(zone, zoneStart, size.height - 2f, paint)
         }
         if (now != null && now in t0..times.last()) {
             drawLine(Color(0x88FFFFFF), Offset(x(now), 0f), Offset(x(now), bottom), 1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))

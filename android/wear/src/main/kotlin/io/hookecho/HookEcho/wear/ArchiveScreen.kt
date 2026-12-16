@@ -33,7 +33,7 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 /** A part of the archive time the crown turns. */
-enum class TimeField(val label: String) { Year("year"), Month("month"), Day("day"), Hour("hour"), Minute("minute") }
+enum class TimeField(val label: String) { Year("year"), Month("month"), Day("day"), Hour("hour"), Minute("minute"), Period("am/pm") }
 
 /** The archive picker's arithmetic, apart from the screen so it can be tested. */
 object ArchiveTime {
@@ -51,6 +51,7 @@ object ArchiveTime {
             TimeField.Month -> z.plusMonths(n.toLong())
             TimeField.Day -> z.plusDays(n.toLong())
             TimeField.Hour -> z.plusHours(n.toLong())
+            TimeField.Period -> if (n % 2 == 0) z else z.withHour((z.hour + 12) % 24)
             TimeField.Minute -> z.plusMinutes(n * MINUTE_STEP)
         }.toInstant()
         return clamp(moved, now)
@@ -70,13 +71,13 @@ object ArchiveTime {
     fun dateText(t: Instant, zone: ZoneId): String =
         DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.getDefault()).withZone(zone).format(t)
 
-    /** "15:05 CDT": the time line, with the zone it is in. */
+    /** "3:05 pm": the time line, in local time. */
     fun timeText(t: Instant, zone: ZoneId): String =
-        DateTimeFormatter.ofPattern("HH:mm z", Locale.getDefault()).withZone(zone).format(t)
+        WatchTime.time(t, zone)
 
-    /** "20 May 2025 15:05 CDT": the map's archive caption. */
+    /** "20 May 2025 3:05 pm": the map's archive caption. */
     fun captionText(t: Instant, zone: ZoneId = ZoneId.systemDefault()): String =
-        DateTimeFormatter.ofPattern("d MMM yyyy HH:mm z", Locale.getDefault()).withZone(zone).format(t)
+        WatchTime.full(t, zone)
 }
 
 /**
@@ -96,7 +97,7 @@ fun ArchiveScreen(
     var field by remember { mutableStateOf(TimeField.Day) }
     val tick = rememberTick()
     val steps = remember { CrownSteps(LIST_TICK_PX) }
-    val fields = listOf(TimeField.Day, TimeField.Month, TimeField.Year, TimeField.Hour, TimeField.Minute)
+    val fields = listOf(TimeField.Day, TimeField.Month, TimeField.Year, TimeField.Hour, TimeField.Minute, TimeField.Period)
     val choices = fields.map { it.label } + "Load" + (if (current != null) listOf("Live") else emptyList()) + "Cancel"
     var index by remember { mutableStateOf(0) }
     var adjusting by remember { mutableStateOf(false) }
@@ -143,10 +144,10 @@ fun ArchiveScreen(
                 Part(z.year.toString(), index < fields.size && field == TimeField.Year) { edit(TimeField.Year) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Part("%02d".format(z.hour), index < fields.size && field == TimeField.Hour, big = true) { edit(TimeField.Hour) }
+                Part(((z.hour + 11) % 12 + 1).toString(), index < fields.size && field == TimeField.Hour, big = true) { edit(TimeField.Hour) }
                 Text(":", fontSize = 24.sp)
                 Part("%02d".format(z.minute), index < fields.size && field == TimeField.Minute, big = true) { edit(TimeField.Minute) }
-                Text(" " + z.format(DateTimeFormatter.ofPattern("z", Locale.getDefault())), fontSize = 11.sp, color = Color(0xFFB0B0B0))
+                Part(if (z.hour < 12) "am" else "pm", index < fields.size && field == TimeField.Period) { edit(TimeField.Period) }
             }
             Spacer(Modifier.height(2.dp))
             Row {

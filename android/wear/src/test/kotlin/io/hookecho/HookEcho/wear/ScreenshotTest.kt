@@ -80,7 +80,7 @@ class ScreenshotTest {
                 onSettings = {},
                 onToggleLoop = {},
                 now = Instant.parse("2026-12-09T17:38:21Z"),
-                clockText = "5:38",
+                clockText = "5:38 pm",
                 alerts = WatchAlerts(area = alerts),
             )
         }
@@ -95,7 +95,7 @@ class ScreenshotTest {
                 MapFace(
                     settings = WatchSettings(), site = katx, here = null, view = view, loop = loop, frame = 0,
                     tile = { _, z, x, y -> res("/tiles/${z}_${x}_$y.jpg") }, tilesVersion = 0, reading = null, status = "",
-                    onSettings = {}, onToggleLoop = {}, now = Instant.parse("2026-12-09T17:38:21Z"), clockText = "5:38",
+                    onSettings = {}, onToggleLoop = {}, now = Instant.parse("2026-12-09T17:38:21Z"), clockText = "5:38 pm",
                 )
                 CrownOverlay(MapAction.PanY, view, width, "37.5 dBZ")
             }
@@ -230,7 +230,7 @@ class ScreenshotTest {
                 onSettings = {},
                 onToggleLoop = {},
                 now = Instant.parse("2026-12-10T18:00:00Z"),
-                clockText = "10:00",
+                clockText = "10:00 am",
                 alerts = WatchAlerts(here = alerts.filter { NwsAlerts.contains(it, 47.31, -123.18) }, area = alerts),
             )
         }
@@ -264,6 +264,14 @@ class ScreenshotTest {
             line("GFS", 0xFF8CE68C, 1.5, 3),
         )
     }
+
+    @Test
+    fun chartControls() {
+        val rows = jumpRows(chartJumps(forecastLines(), null), "°F", 0, null, {}, {})
+        round { WatchList(rows, static = true) }
+    }
+
+    @Test fun smallChartControls() { smallRound(); chartControls() }
 
     @Test
     fun forecastChartFromThePhone() {
@@ -331,7 +339,7 @@ class ScreenshotTest {
                     settings = WatchSettings(basemap = Basemap.None),
                     site = katx, here = null, view = view, loop = null, frame = 0,
                     tile = { _, _, _, _ -> null }, tilesVersion = 0, reading = null, status = "",
-                    onSettings = {}, onToggleLoop = {}, now = Instant.parse("2026-12-10T18:00:00Z"), clockText = "10:00",
+                    onSettings = {}, onToggleLoop = {}, now = Instant.parse("2026-12-10T18:00:00Z"), clockText = "10:00 am",
                 )
                 MapMenu(MapMenuState(Offset(150f, 200f), 47.75, -122.25, mapMenuOptions(false), index = 2), onPick = {}, onClose = {})
             }
@@ -447,9 +455,22 @@ class ScreenshotTest {
     @Test fun hodograph() = profile("hodograph")
     @Test fun smallHodograph() { smallRound(); hodograph() }
 
-    private fun mapPattern(mode: String, saved: String? = null, ruler: Boolean = false) {
+    @Test fun validTimes() {
+        val k = WeatherKey(view,"KATX","hrrr15","refc",run=Instant.parse("2026-12-09T16:00:00Z").epochSecond,lead=30)
+        round { WatchList(listOf<Row>({ androidx.wear.compose.material.ListHeader { androidx.wear.compose.material.Text("Valid times") } }) + timeRows(k){}.drop(1),static=true,centre=1) }
+    }
+    @Test fun smallValidTimes() { smallRound(); validTimes() }
+
+    @Test fun mapLayers() = round {
+        WatchList(layerRows(null, null, null, false, {}, {}, {}, {}), static = true)
+    }
+    @Test fun smallMapLayers() { smallRound(); mapLayers() }
+    @Test fun layeredRadar() = mapPattern("Time", layered = true)
+    @Test fun smallLayeredRadar() { smallRound(); layeredRadar() }
+
+    private fun mapPattern(mode: String, saved: String? = null, ruler: Boolean = false, layered: Boolean = false) {
         // Test pattern for palette, projection, timeline labels and round insets.
-        val k = WeatherKey(view,"KATX","hrrr","temp",run=1728000000L,lead=120)
+        val k = WeatherKey(view,"KATX","hrrr","temp",run=if (layered) Instant.parse("2026-12-09T17:00:00Z").epochSecond else 1728000000L,lead=120)
         val bytes = java.io.ByteArrayOutputStream()
         java.util.zip.DeflaterOutputStream(bytes).use { stream ->
             stream.write(ByteArray(8))
@@ -462,7 +483,17 @@ class ScreenshotTest {
             .put("unit","°C").put("projection","EPSG:3857").put("sha",digest(packed))
             .put("pixels",java.util.Base64.getEncoder().encodeToString(packed))
         val frame = WeatherResult(k,b,true)
+        val radar = if (layered) {
+            val at = Instant.parse("2026-12-09T17:27:21Z")
+            val scan = Loop(katx, Product.Reflectivity, view, 456, 456, listOf(res("/katx_n0b_20261209_172721.png")!!), listOf(at))
+            check(radarComparison(k,scan,at.epochSecond+900) == at)
+            check(radarComparison(k,scan,at.epochSecond+901) == null)
+            check(radarComparison(k.copy(field="refc"),scan,at.epochSecond) == null)
+            check(radarComparison(k.copy(view=view.copy(zoom=9.0)),scan,at.epochSecond) == null)
+            RadarContext(null,.85f,scan,{},{})
+        } else null
         round { WeatherFace(k,Basemap.None,frame,mode,null,null,{},{},offlinePosition=saved,
+            radar=radar,compareRadar=layered,previewTime=Instant.parse("2026-12-09T17:32:21Z"),
             rulerOrigin=if (ruler) MapMath.pan(k.view,100.0,-65.0) else null) }
     }
     @Test fun ruler() = mapPattern("Pan E/W", ruler=true)

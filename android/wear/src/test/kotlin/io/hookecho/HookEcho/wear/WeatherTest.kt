@@ -168,7 +168,7 @@ class WeatherTest {
         assertEquals("Old run ", k.freshness(body(), run + 21601, true))
         assertEquals("Old ", k.copy(source = "mrms").freshness(body(), run + 4501, false))
         assertEquals("Saved ", k.freshness(body(), run + 600, true))
-        assertEquals("F+1:15", k.copy(source = "hrrr15", lead = 75).positionLabel())
+        assertEquals("F+1h 15m", k.copy(source = "hrrr15", lead = 75).positionLabel())
         assertEquals("−6 min", k.copy(source = "mrms", lead = -6).positionLabel())
     }
 

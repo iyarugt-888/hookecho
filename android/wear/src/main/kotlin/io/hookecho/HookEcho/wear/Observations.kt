@@ -180,7 +180,7 @@ internal fun stationRows(
         add {
             Column(Modifier.fillMaxWidth(.86f).padding(vertical = 5.dp)) {
                 Text(
-                    "${reportClock.format(r.time)} · ${r.age(now)}",
+                    "${WatchTime.time(r.time)} · ${r.age(now)}",
                     fontSize = 12.sp,
                     color = if (r.recent(now)) Color(0xFF95CBFF) else Color(0xFFFFC94D),
                 )
@@ -201,9 +201,7 @@ internal fun stationRows(
         info(measure(origin, r.point).label("km") + " from query")
         info(
             "Observed " +
-                java.time.format.DateTimeFormatter.ofPattern("MMM d HH:mm'Z'")
-                    .withZone(java.time.ZoneOffset.UTC)
-                    .format(r.time)
+                WatchTime.date(r.time)
         )
         for (field in StationField.values()) {
             val lines = field.lines(history, unit)
@@ -229,7 +227,7 @@ internal fun stationRows(
 internal fun StationRow(report: StationReport, now: Instant, expand: () -> Unit) {
     val age = report.age(now)
     val recent = report.recent(now)
-    val time = reportClock.format(report.time)
+    val time = WatchTime.time(report.time)
     CrownAction(expand)
     Column(
         Modifier.fillMaxWidth()
