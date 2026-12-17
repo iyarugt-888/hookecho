@@ -9,6 +9,9 @@
     <string name="paper">Paper</string>
     <string name="berry">Berry</string>
     <string name="cat">Cat style</string>
+    <string name="charm">Tabby keychain</string>
+    <string name="grin">Smiling keychain</string>
+    <string name="keychain_night">Keychain • day and night</string>
     <string name="portrait">Acrylic portrait</string>
     <string name="tabico">Sleeping loaf</string>
     <string name="auto_cat">Sleep at night</string>
@@ -18,6 +21,7 @@
     <string name="labeled">Show titles and units</string>
     <string name="bubbles">Doodle bubbles</string>
     <string name="ambient_date">Date in ambient mode</string>
+    <string name="seconds">Show seconds</string>
     <string name="open_app">Open HookEcho</string>
     <string name="slot0">Raindrop</string>
     <string name="slot1">Paw prints</string>

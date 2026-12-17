@@ -10,17 +10,19 @@ With wireless debugging connected to the watch, run the following for the suppli
 
 ```sh
 adb install -r wear-debug.apk
-adb install -r tabico-1.1.1-debug.apk
+adb install -r tabico-1.2-debug.apk
 adb install -r scope-debug.apk
 ```
 
 Long-press the current face, choose Add, select HookEcho Tabico or HookEcho Scope and open Customize. These packages appear in the face picker. If Wear OS asks for permission or leaves a default slot unassigned, choose the HookEcho provider under Complications. Slot assignments persist separately for each face instance.
 
-## Tabico 1.1.1
+## Tabico 1.2
 
-Install the new Tabico APK over the previous debug build. The HookEcho Wear and phone apps from the first watch face release still work. The cat is an illustration based on the supplied photo. No original photos are packaged.
+Wake the face and tap **the cat** or **HookEcho ›** on the lower shelf to launch HookEcho. Both shortcuts target the exported MapActivity on the watch and leave all four complications free. Install the HookEcho Wear app on the same watch. The face alone only supplies the dial. To go straight to radar regardless of the app's start screen, assign **HookEcho · Open Radar** to **Above the cat** in the complication editor and tap its icon.
 
-Long-press the face and choose **Customize**. Pick **Acrylic portrait** for the new open-eyed tabby or **Sleeping loaf** for the original illustration. **Sleep at night** switches to the loaf at 9 pm and back to the portrait at 7 am watch-local time. Tap either cat to open HookEcho, the AM/PM corner for alarms or a date sign for Calendar. The lettering uses English calendar abbreviations.
+Install Tabico over the previous debug build. Existing HookEcho Wear and phone apps from the first face release still work. Saved face settings may carry over, so long-press the face and choose **Customize → Cat style → Tabby keychain** to use the new amber-eyed cat. New instances use this style by default. **Smiling keychain** uses closed eyes. **Keychain • day and night** switches to the smile at 9 pm and back to open eyes at 7 am watch-local time. Acrylic portrait, Sleeping loaf and their Sleep at night schedule remain available. No original cat photos are packaged.
+
+**Show seconds** is on by default. The two digits below the month use the system clock and disappear in ambient mode. Tap the AM/PM corner for alarms or a date sign for Calendar. Calendar abbreviations use English lettering.
 
 Choose from seven palettes, including Berry and high-contrast Paper. **Date in ambient mode** adds a dim date above the clock and is off by default. The cat, decorations and complications stay off in ambient mode.
 
@@ -45,7 +47,7 @@ On either face you can assign shortcuts for Radar, Today, Alerts, Rain, Gauges a
 
 ## Development and checks
 
-From android, run `bash gradlew :face:assembleDebug :tabico:assembleDebug :wear:assembleDebug :wear:verifyPaparazziDebug`, then `python3 check_faces.py`. The Python checks read packaged face resources and the Wear manifest. Use Google's [validator and memory tool](https://github.com/google/watchface/releases) with format version 2. The packaged lettering is checked in. To redraw it, install Inkscape, fonttools and skia-pathops and run `python3 tabico/art/lettering.py`. Export dial.svg and bubbles.svg at 456 px and sparkle.svg at 20 px to their matching drawable-nodpi PNGs. The picker previews illustrate sample data.
+From android, run `bash gradlew :face:assembleDebug :tabico:assembleDebug :wear:assembleDebug :wear:verifyPaparazziDebug`, then `python3 check_faces.py`. The Python checks read packaged face resources and the Wear manifest. Use Google's [validator and memory tool](https://github.com/google/watchface/releases) with format version 2. The packaged lettering is checked in. To redraw it, install Inkscape, fonttools and skia-pathops and run `python3 tabico/art/lettering.py`. Export dial.svg and bubbles.svg at 456 px, badge.svg at 216 px and sparkle.svg at 20 px to their matching drawable-nodpi PNGs. The picker previews illustrate sample data.
 
 ### Pixel Watch 4 test pass
 
@@ -55,3 +57,5 @@ From android, run `bash gradlew :face:assembleDebug :tabico:assembleDebug :wear:
 4. Disconnect the phone and let the forecast expire. Reconnect and verify the selected point and units after a refresh. Check radar expiry with refresh off.
 5. Test large font settings, empty slots, notification dots, app launch, step permissions and always-on battery usage. Compare the previews with on-device rendering and check that normal crown navigation resumes inside HookEcho.
 6. Update Tabico over 1.0. Check the two original slot assignments and choose a new battery or shortcut provider. Test four simultaneous readings including 100%, five-digit steps, a negative temperature and an image. Change all three readout styles and check the sleeping cat transitions at 7 am and 9 pm.
+7. Update over 1.1.1 and test both the cat and the HookEcho button with every pose, including both sides of the day/night switch. Check the button with Doodle bubbles off and a full five-digit step reading above it. Verify TalkBack announces Open HookEcho.
+8. Check seconds at 09 → 10 and 59 → 00, turn Show seconds off and back on, and verify ambient mode never shows seconds. Confirm the first reading on wake is current.

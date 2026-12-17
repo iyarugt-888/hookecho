@@ -9,7 +9,10 @@
             <ColorOption id="paper" displayName="paper" colors="#FFFFFF #FFFFFF #FFFFFF" />
             <ColorOption id="berry" displayName="berry" colors="#FFF2E2 #FFA6C9 #FFBC79" />
         </ColorConfiguration>
-        <ListConfiguration id="cat" displayName="cat" defaultValue="portrait">
+        <ListConfiguration id="cat" displayName="cat" defaultValue="charm">
+            <ListOption id="charm" displayName="charm" />
+            <ListOption id="grin" displayName="grin" />
+            <ListOption id="keychain_night" displayName="keychain_night" />
             <ListOption id="portrait" displayName="portrait" />
             <ListOption id="tabico" displayName="tabico" />
             <ListOption id="auto_cat" displayName="auto_cat" />
@@ -21,6 +24,7 @@
         </ListConfiguration>
         <BooleanConfiguration id="bubbles" displayName="bubbles" defaultValue="TRUE" />
         <BooleanConfiguration id="ambient_date" displayName="ambient_date" defaultValue="FALSE" />
+        <BooleanConfiguration id="seconds" displayName="seconds" defaultValue="TRUE" />
     </UserConfigurations>
     <BitmapFonts>
         <BitmapFont name="chalk">
@@ -107,19 +111,54 @@
                 </BooleanOption>
             </BooleanConfiguration>
             <ListConfiguration id="cat">
+                <ListOption id="charm">
+                    <PartImage x="319" y="227" width="121" height="108">
+                        <Launch target="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.MapActivity" />
+                        <ScreenReader stringId="open_app" />
+                        <Image resource="keychain" />
+                    </PartImage>
+                </ListOption>
+                <ListOption id="grin">
+                    <PartImage x="319" y="227" width="121" height="108">
+                        <Launch target="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.MapActivity" />
+                        <ScreenReader stringId="open_app" />
+                        <Image resource="smile" />
+                    </PartImage>
+                </ListOption>
                 <ListOption id="portrait">
                     <PartImage x="321" y="219" width="119" height="117">
-                        <Launch target="io.hookecho.HookEcho" />
+                        <Launch target="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.MapActivity" />
                         <ScreenReader stringId="open_app" />
                         <Image resource="portrait" />
                     </PartImage>
                 </ListOption>
                 <ListOption id="tabico">
                     <PartImage x="318" y="222" width="120" height="116">
-                        <Launch target="io.hookecho.HookEcho" />
+                        <Launch target="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.MapActivity" />
                         <ScreenReader stringId="open_app" />
                         <Image resource="tabico" />
                     </PartImage>
+                </ListOption>
+                <ListOption id="keychain_night">
+                    <Condition>
+                        <Expressions>
+                            <Expression name="awake">[HOUR_0_23] &gt;= 7 &amp;&amp; [HOUR_0_23] &lt; 21</Expression>
+                        </Expressions>
+                        <Compare expression="awake">
+                            <PartImage x="319" y="227" width="121" height="108">
+                                <Launch target="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.MapActivity" />
+                                <ScreenReader stringId="open_app" />
+                                <Image resource="keychain" />
+                            </PartImage>
+                        </Compare>
+                        <Default>
+                            <PartImage x="319" y="227" width="121" height="108">
+                                <Launch target="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.MapActivity" />
+                                <ScreenReader stringId="open_app" />
+                                <Image resource="smile" />
+                            </PartImage>
+                        </Default>
+                    </Condition>
                 </ListOption>
                 <ListOption id="auto_cat">
                     <Condition>
@@ -128,14 +167,14 @@
                         </Expressions>
                         <Compare expression="awake">
                             <PartImage x="321" y="219" width="119" height="117">
-                                <Launch target="io.hookecho.HookEcho" />
+                                <Launch target="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.MapActivity" />
                                 <ScreenReader stringId="open_app" />
                                 <Image resource="portrait" />
                             </PartImage>
                         </Compare>
                         <Default>
                             <PartImage x="318" y="222" width="120" height="116">
-                                <Launch target="io.hookecho.HookEcho" />
+                                <Launch target="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.MapActivity" />
                                 <ScreenReader stringId="open_app" />
                                 <Image resource="tabico" />
                             </PartImage>
@@ -183,6 +222,29 @@
                     </BitmapFont>
                 </Text>
             </PartText>
+            <PartImage x="232" y="397" width="101" height="33">
+                <Launch target="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.MapActivity" />
+                <ScreenReader stringId="open_app" />
+                <Image resource="badge" />
+            </PartImage>
+            <BooleanConfiguration id="seconds">
+                <BooleanOption id="TRUE">
+                    <Group name="Seconds" x="133" y="244" width="63" height="47">
+                        <Variant mode="AMBIENT" target="alpha" value="0" />
+                        <DigitalClock x="0" y="0" width="53" height="47">
+                            <Localization locales="en_US" />
+                            <TimeText x="0" y="0" width="53" height="47" format="ss" align="CENTER">
+                                <BitmapFont family="note" size="35" color="[CONFIGURATION.ink.1]" />
+                            </TimeText>
+                        </DigitalClock>
+                        <PartText angle="5" x="48" y="10" width="14" height="26">
+                            <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                <Font family="SYNC_TO_DEVICE" size="19" color="[CONFIGURATION.ink.1]">s</Font>
+                            </Text>
+                        </PartText>
+                    </Group>
+                </BooleanOption>
+            </BooleanConfiguration>
         </Group>
         <BooleanConfiguration id="ambient_date">
             <BooleanOption id="TRUE">
@@ -330,11 +392,11 @@
             </Complication>
             <Variant mode="AMBIENT" target="alpha" value="0" />
         </ComplicationSlot>
-        <ComplicationSlot slotId="2" displayName="slot1" supportedTypes="SHORT_TEXT MONOCHROMATIC_IMAGE SMALL_IMAGE EMPTY" isCustomizable="TRUE" x="226" y="350" width="113" height="54">
+        <ComplicationSlot slotId="2" displayName="slot1" supportedTypes="SHORT_TEXT MONOCHROMATIC_IMAGE SMALL_IMAGE EMPTY" isCustomizable="TRUE" x="226" y="349" width="113" height="48">
             <DefaultProviderPolicy defaultSystemProvider="STEP_COUNT" defaultSystemProviderType="SHORT_TEXT" />
-            <BoundingBox x="0" y="0" width="113" height="54" />
+            <BoundingBox x="0" y="0" width="113" height="48" />
             <Complication type="SHORT_TEXT">
-                <Group name="Text style" x="0" y="0" width="113" height="54">
+                <Group name="Text style" x="0" y="0" width="113" height="48">
                     <ListConfiguration id="readout">
                         <ListOption id="pen">
                             <Condition>
@@ -342,7 +404,7 @@
                                     <Expression name="short">textLength([COMPLICATION.TEXT]) &lt;= 4</Expression>
                                 </Expressions>
                                 <Compare expression="short">
-                                    <PartText angle="1" x="0" y="0" width="113" height="54">
+                                    <PartText angle="1" x="0" y="0" width="113" height="48">
                                         <Text align="CENTER" maxLines="1" ellipsis="TRUE">
                                             <Font family="tabico_pen" size="36" color="[CONFIGURATION.ink.2]">
                                                 <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
@@ -352,7 +414,7 @@
                                     </PartText>
                                 </Compare>
                                 <Default>
-                                    <PartText angle="1" x="0" y="0" width="113" height="54">
+                                    <PartText angle="1" x="0" y="0" width="113" height="48">
                                         <Text align="CENTER" maxLines="1" ellipsis="TRUE">
                                             <Font family="SYNC_TO_DEVICE" size="22" color="[CONFIGURATION.ink.2]">
                                                 <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
@@ -369,7 +431,7 @@
                                     <Expression name="short">textLength([COMPLICATION.TEXT]) &lt;= 4</Expression>
                                 </Expressions>
                                 <Compare expression="short">
-                                    <PartText angle="1" x="0" y="0" width="113" height="54">
+                                    <PartText angle="1" x="0" y="0" width="113" height="48">
                                         <Text align="CENTER" maxLines="1" ellipsis="TRUE">
                                             <Font family="SYNC_TO_DEVICE" size="29" color="[CONFIGURATION.ink.2]">
                                                 <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
@@ -379,7 +441,7 @@
                                     </PartText>
                                 </Compare>
                                 <Default>
-                                    <PartText angle="1" x="0" y="0" width="113" height="54">
+                                    <PartText angle="1" x="0" y="0" width="113" height="48">
                                         <Text align="CENTER" maxLines="1" ellipsis="TRUE">
                                             <Font family="SYNC_TO_DEVICE" size="22" color="[CONFIGURATION.ink.2]">
                                                 <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
@@ -391,8 +453,8 @@
                             </Condition>
                         </ListOption>
                         <ListOption id="labeled">
-                            <Group name="Label and value" x="0" y="0" width="113" height="54">
-                                <PartText angle="0" x="0" y="3" width="113" height="20">
+                            <Group name="Label and value" x="0" y="0" width="113" height="48">
+                                <PartText angle="0" x="0" y="0" width="113" height="20">
                                     <Text align="CENTER" maxLines="1" ellipsis="TRUE">
                                         <Font family="SYNC_TO_DEVICE" size="16" color="#FFFFFF">
                                             <Template>%s<Parameter expression="[COMPLICATION.TITLE]" />
@@ -400,7 +462,7 @@
                                         </Font>
                                     </Text>
                                 </PartText>
-                                <PartText angle="0" x="0" y="21" width="113" height="31">
+                                <PartText angle="0" x="0" y="18" width="113" height="31">
                                     <Text align="CENTER" maxLines="1" ellipsis="TRUE">
                                         <Font family="SYNC_TO_DEVICE" size="23" color="[CONFIGURATION.ink.2]">
                                             <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
@@ -414,17 +476,17 @@
                 </Group>
             </Complication>
             <Complication type="MONOCHROMATIC_IMAGE">
-                <PartImage x="37" y="7" width="39" height="39">
+                <PartImage x="37" y="4" width="39" height="39">
                     <Image resource="[COMPLICATION.MONOCHROMATIC_IMAGE]" />
                 </PartImage>
             </Complication>
             <Complication type="SMALL_IMAGE">
-                <PartImage x="31" y="2" width="50" height="50">
+                <PartImage x="34" y="2" width="44" height="44">
                     <Image resource="[COMPLICATION.SMALL_IMAGE]" />
                 </PartImage>
             </Complication>
             <Complication type="EMPTY">
-                <PartText angle="0" x="0" y="0" width="113" height="54">
+                <PartText angle="0" x="0" y="0" width="113" height="48">
                     <Text align="CENTER" maxLines="1" ellipsis="TRUE">
                         <Font family="SYNC_TO_DEVICE" size="24" color="#BD9E98">—</Font>
                     </Text>

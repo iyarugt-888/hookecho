@@ -9,6 +9,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parent
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 WEAR = "io.hookecho.HookEcho"
+MAP = WEAR + "/" + WEAR + ".wear.MapActivity"
 
 
 def bounds(slot):
@@ -57,7 +58,30 @@ class FaceIntegration(unittest.TestCase):
                     self.assertLess(((x + right) / 2 - 228)**2 + ((y + bottom) / 2 - 228)**2, 228**2)
                 for a, b in itertools.combinations(map(bounds, slots), 2):
                     self.assertTrue(a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1])
-                self.assertIsNotNone(face.find(f'.//Launch[@target="{WEAR}"]'))
+                target = MAP if module == "tabico" else WEAR
+                self.assertIsNotNone(face.find(f'.//Launch[@target="{target}"]'))
+
+    def test_tabico_shortcuts(self):
+        wear = ET.parse(ROOT / "wear/src/main/AndroidManifest.xml")
+        activity = wear.find(f'.//activity[@{ANDROID}name=".MapActivity"]')
+        self.assertEqual(activity.get(ANDROID + "exported"), "true")
+        self.assertIsNotNone(activity.find(
+            f'intent-filter/category[@{ANDROID}name="android.intent.category.LAUNCHER"]'))
+        face = ET.parse(ROOT / "tabico/src/main/res/raw/watchface.xml")
+        # The button stays visible regardless of pose, doodles or slot assignments.
+        badge = face.find("Scene/Group/PartImage/Image[@resource='badge']/..")
+        cats = face.findall(".//ListConfiguration[@id='cat']//PartImage")
+        self.assertTrue(cats)
+        for part in [badge, *cats]:
+            self.assertEqual(part.find("Launch").get("target"), MAP)
+            self.assertEqual(part.find("ScreenReader").get("stringId"), "open_app")
+            x, y, right, bottom = bounds(part)
+            for slot in face.findall(".//ComplicationSlot"):
+                a, b, c, d = bounds(slot)
+                self.assertTrue(right <= a or c <= x or bottom <= b or d <= y)
+        x, y, right, bottom = bounds(badge)
+        for u, v in itertools.product((x, right), (y, bottom)):
+            self.assertLess((u - 228)**2 + (v - 228)**2, 228**2)
 
     def test_tabico_slots(self):
         face = ET.parse(ROOT / "tabico/src/main/res/raw/watchface.xml")
@@ -97,13 +121,18 @@ class FaceIntegration(unittest.TestCase):
                 for use in uses:
                     self.assertEqual({opt.get("id") for opt in use}, choices)
         cats = scene.find(".//ListConfiguration[@id='cat']")
-        for part in cats.findall(".//PartImage"):
-            self.assertEqual(part.find("Launch").get("target"), WEAR)
-        automatic = cats.find("ListOption[@id='auto_cat']/Condition")
-        self.assertEqual(automatic.find("Expressions/Expression").text,
-                         "[HOUR_0_23] >= 7 && [HOUR_0_23] < 21")
-        self.assertEqual(automatic.find("Compare/PartImage/Image").get("resource"), "portrait")
-        self.assertEqual(automatic.find("Default/PartImage/Image").get("resource"), "tabico")
+        config = face.find("UserConfigurations/ListConfiguration[@id='cat']")
+        self.assertEqual(config.get("defaultValue"), "charm")
+        for option, art in (("charm", "keychain"), ("grin", "smile")):
+            self.assertEqual(cats.find(f"ListOption[@id='{option}']/PartImage/Image")
+                             .get("resource"), art)
+        for option, day, night in (("keychain_night", "keychain", "smile"),
+                                   ("auto_cat", "portrait", "tabico")):
+            automatic = cats.find(f"ListOption[@id='{option}']/Condition")
+            self.assertEqual(automatic.find("Expressions/Expression").text,
+                             "[HOUR_0_23] >= 7 && [HOUR_0_23] < 21")
+            self.assertEqual(automatic.find("Compare/PartImage/Image").get("resource"), day)
+            self.assertEqual(automatic.find("Default/PartImage/Image").get("resource"), night)
 
     def test_calendar_and_time(self):
         root = ET.parse(ROOT / "tabico/src/main/res/raw/watchface.xml")
@@ -111,7 +140,14 @@ class FaceIntegration(unittest.TestCase):
         for family, expected in (("note", labels + labels.upper() + "APM%"), ("chalk", "")):
             nodes = root.findall(f'.//BitmapFont[@name="{family}"]/Character')
             self.assertTrue(set(expected + "0123456789") <= {n.get("name") for n in nodes})
-        self.assertEqual(["hh", "mm"], [e.get("format") for e in root.findall(".//TimeText")])
+        self.assertCountEqual(["hh", "mm", "ss"],
+                              [e.get("format") for e in root.findall(".//TimeText")])
+        config = root.find("UserConfigurations/BooleanConfiguration[@id='seconds']")
+        self.assertEqual(config.get("defaultValue"), "TRUE")
+        seconds = root.find("Scene/Group/BooleanConfiguration[@id='seconds']/"
+                            "BooleanOption[@id='TRUE']/Group")
+        self.assertIsNotNone(seconds.find("DigitalClock/TimeText[@format='ss']"))
+        self.assertIsNotNone(seconds.find("Variant[@mode='AMBIENT'][@target='alpha'][@value='0']"))
 
 
 if __name__ == "__main__":

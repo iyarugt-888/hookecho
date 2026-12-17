@@ -13,7 +13,7 @@
   <path d="M406 136 L408 151 L400 156 L409 154 L417 157 L408 151 M401 141 L414 140 M402 146 L414 145"/>
   <path d="M396 137 Q405 111 416 136Z" fill="white"/>
   <circle cx="406" cy="131" r="2.3" stroke="none" fill="black"/>
-  <path d="M436 206 Q438 213 442 213 Q437 214 436 220 Q435 214 431 213 Q435 212 436 206Z M21 158 v8 M17 162 h8 M145 260 v10 M140 265 h10"/>
+  <path d="M436 206 Q438 213 442 213 Q437 214 436 220 Q435 214 431 213 Q435 212 436 206Z M21 158 v8 M17 162 h8"/>
   <path d="M87 39 Q100 66 91 72 Q109 64 104 34" fill="white"/>
   <path stroke="black" stroke-width="5" d="M93 48 l12 -5 M94 58 l10 -4 M94 67 l7 -3"/>
   <!-- Shelf and opened cat food -->
