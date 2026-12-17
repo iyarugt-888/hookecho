@@ -10,13 +10,13 @@ With wireless debugging connected to the watch, run the following for the suppli
 
 ```sh
 adb install -r wear-debug.apk
-adb install -r tabico-1.1-debug.apk
+adb install -r tabico-1.1.1-debug.apk
 adb install -r scope-debug.apk
 ```
 
 Long-press the current face, choose Add, select HookEcho Tabico or HookEcho Scope and open Customize. These packages appear in the face picker. If Wear OS asks for permission or leaves a default slot unassigned, choose the HookEcho provider under Complications. Slot assignments persist separately for each face instance.
 
-## Tabico 1.1
+## Tabico 1.1.1
 
 Install the new Tabico APK over the previous debug build. The HookEcho Wear and phone apps from the first watch face release still work. The cat is an illustration based on the supplied photo. No original photos are packaged.
 
