@@ -1,6 +1,8 @@
 package io.hookecho.HookEcho.wear
 
 import java.util.Locale
+import io.hookecho.HookEcho.PointLink
+import kotlin.math.pow
 import kotlin.math.abs
 import kotlin.math.floor
 import org.json.JSONObject
@@ -8,7 +10,7 @@ import org.json.JSONObject
 /** Only fields that can be viewed at the selected time without another configuration step. */
 internal fun mapProducts(source: String, volume: JSONObject? = null): List<String> =
     when (source) {
-        "mrms" -> listOf("refc", "low", "lowest")
+        "mrms" -> listOf("refc", "low", "lowest") + PointLink.rain
         "hrrr15" -> listOf("refc")
         "l2" ->
             fields.keys.filter { it != "srv" && cuts(volume, it).isNotEmpty() } +
@@ -23,6 +25,9 @@ internal fun mapProducts(source: String, volume: JSONObject? = null): List<Strin
 
 internal fun WeatherKey.switchField(product: String, volume: JSONObject?): WeatherKey {
     require(product in mapProducts(source, volume))
+    // Delayed Pass 2 totals and live radar do not share a timeline anchor.
+    if (source == "mrms" && accumulation != (product in PointLink.accumulation))
+        return copy(field = product, run = 0, lead = 0)
     if (source != "l2") return copy(field = product)
     val elevation = cuts(volume, field).firstOrNull { it.first == lead }?.second
     val tilt = cuts(volume, product).minByOrNull { abs(it.second - (elevation ?: 0.0)) }
@@ -33,6 +38,7 @@ internal fun WeatherKey.positionLabel(): String =
     when {
         source == "l2" -> site
         run == 0L -> "Latest"
+        accumulation -> if (lead == 0) "End time" else "−${-lead / 60} h"
         source == "mrms" -> if (lead == 0) "Anchor" else "−${-lead} min"
         lead % 60 == 0 -> "F+${lead/60}h"
         lead < 60 -> "F+${lead}m"
@@ -51,6 +57,17 @@ internal fun WeatherKey.sampleLabel(codes: ByteArray, at: View, body: JSONObject
     val y = index(p[1])
     if (x !in 0 until size || y !in 0 until size) return "Outside frame"
     val code = codes[y * size + x].toInt() and 255
+    if (rainfall && code != 0) {
+        val min = body.getDouble("min")
+        val max = body.getDouble("max")
+        val value = min * (max / min).pow((code - 2) / 253.0)
+        val amount = when (code) {
+            1 -> "<$min"
+            255 -> "≥${max.toInt()}"
+            else -> "≈" + String.format(Locale.US, "%.2f", value)
+        }
+        return amount + " " + body.getString("unit")
+    }
     if (code < 2) return if (code == 1) "Folded" else "No sample"
     val min = body.getDouble("min")
     val step = (body.getDouble("max") - min) / 253
@@ -70,6 +87,7 @@ internal fun WeatherKey.freshness(body: JSONObject, now: Long, cached: Boolean):
     val old =
         age >
             when {
+                accumulation -> 4 * 3600L
                 observed -> 900L
                 source == "nam-nest" -> 12 * 3600L
                 else -> 6 * 3600L

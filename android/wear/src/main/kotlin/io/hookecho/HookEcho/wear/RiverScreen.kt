@@ -111,6 +111,7 @@ internal fun gaugeDetails(d: GaugeInfo, now: Long, go: (String) -> Unit, show: (
         }
         pick("Hydrograph", "Stage · flow · forecast") { go("History") }
         pick("Flood map", "NOAA CatFIM stages") { go("Stages") }
+        pick("Rain at gauge", "MRMS · WPC outlook") { go("Rain") }
         if (d.crests.isNotEmpty()) pick("Past crests", "${d.crests.size} recorded") { go("Crests") }
         if (d.impacts.isNotEmpty()) pick("Impacts", "By gauge height") { go("Impacts") }
         note(g.name)
@@ -125,6 +126,7 @@ internal fun RiverScreen(
     now: Instant,
     show: (Double, Double) -> Unit,
     dismiss: () -> Unit,
+    site: String,
     publish: (List<Gauge>) -> Unit = {},
 ) {
     var stack by remember { mutableStateOf(listOf("Gauges")) }
@@ -162,6 +164,11 @@ internal fun RiverScreen(
             null,
             ::back,
         )
+        return
+    }
+    if (page == "Rain") {
+        val point = requireNotNull(info).gauge.point
+        WeatherStudio(point.copy(zoom = 8.0), site, base, ::back, rainFirst = true)
         return
     }
     if (page == "Map") {

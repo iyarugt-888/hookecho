@@ -43,7 +43,7 @@ class ChartSeries(val label: String, val color: Long, val times: LongArray, val 
 /** The arithmetic behind the charts, kept apart from drawing so it can be tested. */
 object ChartMath {
     /** The value range every series fits in, padded a little; a flat line gets a unit either side. */
-    fun range(series: List<ChartSeries>): Pair<Double, Double>? {
+    fun range(series: List<ChartSeries>, unit: String = ""): Pair<Double, Double>? {
         val all = series.flatMap { it.values.filterNotNull() }
         if (all.isEmpty()) return null
         var lo = all.min()
@@ -53,7 +53,10 @@ object ChartMath {
             hi += 1.0
         }
         val pad = (hi - lo) * 0.08
-        return (lo - pad) to (hi + pad)
+        // Padding a dry forecast must never imply negative precipitation.
+        val low = if (unit in listOf("mm", "in", "%") && all.min() >= 0) maxOf(0.0, lo - pad) else lo - pad
+        val high = if (unit == "%" && all.max() <= 100) minOf(100.0, hi + pad) else hi + pad
+        return low to high
     }
 
     /** Every time any series has, in order: the steps the crown walks. */
@@ -281,7 +284,7 @@ fun LineChart(
     labels: Boolean = true,
 ) {
     val times = remember(series) { ChartMath.times(series) }
-    val range = remember(series) { ChartMath.range(series) }
+    val range = remember(series, unit) { ChartMath.range(series, unit) }
     val paint = remember {
         android.graphics.Paint().apply {
             color = android.graphics.Color.rgb(150, 150, 150)

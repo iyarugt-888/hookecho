@@ -2,6 +2,10 @@
 use super::ForecastRequest;
 use crate::{
     colormap,
+    render::{
+        field_ramps::{self, FieldScale, RampScale},
+        FieldLayer,
+    },
     volume::{LatestVolume, Level2LiveProvider, UnidataLevel2Provider},
 };
 use anyhow::{bail, ensure, Context, Result};
@@ -69,7 +73,13 @@ async fn grid(
 ) -> Result<(i64, i64, Arc<MrmsField>)> {
     let key = format!("{src}/{product}/{init}/{lead}");
     if let Some((id, at, r, t, field)) = GRID.lock().unwrap().as_ref() {
-        if id == &key && at.elapsed().as_secs() < 120 {
+        // The first frame resolves "latest". Probes and pans pin its exact timestamp.
+        let same_frame = src == "mrms"
+            && init > 0
+            && lead == 0
+            && *t == init
+            && id == &format!("mrms/{product}/0/0");
+        if (id == &key || same_frame) && at.elapsed().as_secs() < 120 {
             return Ok((*r, *t, field.clone()));
         }
     }
@@ -79,6 +89,20 @@ async fn grid(
             "refc" => mrms::REFLECTIVITY,
             "low" => mrms::LOW_LEVEL_COMPOSITE_REFLECTIVITY,
             "lowest" => mrms::REFLECTIVITY_LOWEST_ALTITUDE,
+            "preciprate" | "qpe1h" | "qpe3h" | "qpe6h" | "qpe12h" | "qpe24h" => {
+                let hourly = product.starts_with("qpe");
+                ensure!(
+                    (init != 0 || lead == 0)
+                        && if hourly {
+                            (-1440..=0).contains(&lead) && lead % 60 == 0
+                        } else {
+                            (-180..=0).contains(&lead) && lead % 2 == 0
+                        }
+                );
+                mrms::catalog::find(product)
+                    .context("rain product")?
+                    .path(0, 0, 0)
+            }
             _ => bail!("MRMS product"),
         };
         let frame = if init == 0 {
@@ -173,17 +197,44 @@ fn encode(
     let centre = q.lat.to_radians().tan().asinh();
     let coord = |i: usize| ((i as f64 + 0.5) / n as f64 - 0.5) * std::f64::consts::TAU * span;
     let mut bytes = Vec::with_capacity(n * n + 1024);
-    let palette = match moment {
-        Some(m) => colormap::bake_lut(colormap::default_table(m), range, None),
-        None => colormap::bake_lut(&colormap::ramp_table(range.0, range.1), range, None),
+    // Encode the same logarithmic indices as the main renderer. Reserve the second
+    // transparent slot for measured values below the colour floor, separate from missing.
+    let rain = if matches!(unit, "mm" | "mm/hr") && b["source"] == "mrms" {
+        let layer =
+            FieldLayer::from_slug(b["field"].as_str().context("field")?).context("rain layer")?;
+        Some(field_ramps::ramp_for(layer).context("rain ramp")?)
+    } else {
+        None
+    };
+    let (range, palette) = if let Some(ramp) = rain {
+        let FieldScale::Ramp {
+            lo,
+            hi,
+            scale: RampScale::Log,
+            stops,
+        } = &ramp.scale
+        else {
+            bail!("rain scale")
+        };
+        ((*lo, *hi), field_ramps::bake_ramp_lut(stops, ramp.alpha))
+    } else {
+        (
+            range,
+            match moment {
+                Some(m) => colormap::bake_lut(colormap::default_table(m), range, None),
+                None => colormap::bake_lut(&colormap::ramp_table(range.0, range.1), range, None),
+            }
+            .to_vec(),
+        )
     };
     bytes.extend(palette);
     for y in 0..n {
         let lat = (centre - coord(y)).sinh().atan().to_degrees();
         for x in 0..n {
             let v = sample(q.lon + coord(x).to_degrees(), lat);
-            bytes.push(match v {
-                Some(a) if a.is_finite() => {
+            bytes.push(match (rain, v) {
+                (Some(ramp), Some(a)) if a.is_finite() && a >= 0. => ramp.index(a).max(1),
+                (None, Some(a)) if a.is_finite() => {
                     2 + (((a - range.0) / (range.1 - range.0)).clamp(0., 1.) * 253.).round() as u8
                 }
                 _ => 0,
@@ -195,7 +246,7 @@ fn encode(
     let compressed = z.finish()?;
     use sha2::Digest;
     Ok(
-        json!({"size":n,"span":span,"projection":"EPSG:3857","min":range.0,"max":range.1,"unit":unit,
+        json!({"scale":if rain.is_some() {"log"} else {"linear"},"size":n,"span":span,"projection":"EPSG:3857","min":range.0,"max":range.1,"unit":unit,
         "pixels":STANDARD.encode(&compressed),"sha":format!("{:x}",sha2::Sha256::digest(&compressed))}),
     )
 }
@@ -308,6 +359,8 @@ async fn layer(http: &reqwest::Client, q: &ForecastRequest, b: &Value) -> Result
     }
     let (run, valid, field) = grid(http, src, product, init, lead).await?;
     let (limits, unit, mult, offset) = match product {
+        "preciprate" => ((0., 100.), "mm/hr", 1., 0.),
+        "qpe1h" | "qpe3h" | "qpe6h" | "qpe12h" | "qpe24h" => ((0., 250.), "mm", 1., 0.),
         "temp" | "dew" => ((-65., 61.5), "°C", 1., -273.15),
         "cape" => ((0., 10120.), "J/kg", 1., 0.),
         "srh" => ((-506., 1518.), "m²/s²", 1., 0.),
@@ -379,7 +432,8 @@ async fn profile(http: &reqwest::Client, q: &ForecastRequest, b: &Value) -> Resu
 
 async fn outlook(http: &reqwest::Client, q: &ForecastRequest, b: &Value) -> Result<Value> {
     let day = u8::try_from(b["day"].as_u64().context("day")?)?;
-    ensure!((1..=3).contains(&day));
+    let wpc = b["service"] == "wpc";
+    ensure!((1..=if wpc { 5 } else { 3 }).contains(&day));
     let kind = b["field"].as_str().context("hazard")?;
     let mut rows = Vec::new();
     let mut add = |f: wxdata::overlay::GeoFeature, meta: &Value| {
@@ -409,7 +463,12 @@ async fn outlook(http: &reqwest::Client, q: &ForecastRequest, b: &Value) -> Resu
         rows.push((distance,json!({"title":f.title,"detail":detail,"inside":f.contains(q.lon,q.lat),
             "km":distance,"color":f.stroke,"rings":rings,"issue":meta["ISSUE"],"valid":meta["VALID"],"expires":meta["EXPIRE"]})));
     };
-    if kind == "watch" || kind == "md" {
+    if wpc {
+        ensure!(kind == "ero" && b["source"] == "wpc");
+        for f in wxdata::ero::fetch(http, day).await? {
+            add(f, &Value::Null);
+        }
+    } else if kind == "watch" || kind == "md" {
         let features = if kind == "watch" {
             spc::fetch_watches(http).await?
         } else {
@@ -432,7 +491,27 @@ async fn outlook(http: &reqwest::Client, q: &ForecastRequest, b: &Value) -> Resu
             }
         }
     }
-    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // Nested outlooks can all contain the point. Keep the highest risk first
+    // before applying the payload budget.
+    let severity = |v: &Value| match v["title"]
+        .as_str()
+        .and_then(|s| s.split_whitespace().last())
+    {
+        Some("HIGH") => 4,
+        Some("MDT") => 3,
+        Some("SLGT") => 2,
+        Some("MRGL") => 1,
+        _ => 0,
+    };
+    rows.sort_by(|a, b| {
+        a.0.total_cmp(&b.0).then_with(|| {
+            if wpc {
+                severity(&b.1).cmp(&severity(&a.1))
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+    });
     let count = rows.len();
     let mut items = Vec::new();
     let mut budget = 65000usize;
@@ -452,7 +531,7 @@ async fn outlook(http: &reqwest::Client, q: &ForecastRequest, b: &Value) -> Resu
 pub(super) async fn query(http: &reqwest::Client, q: &ForecastRequest, b: &Value) -> Result<Value> {
     let mut result = match b["service"].as_str() {
         Some("sounding") => profile(http, q, b).await?,
-        Some("spc") => outlook(http, q, b).await?,
+        Some("spc" | "wpc") => outlook(http, q, b).await?,
         _ => layer(http, q, b).await?,
     };
     for k in [

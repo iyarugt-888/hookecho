@@ -128,6 +128,10 @@ class TodayTest {
                 listOf(line),
             )
         val available = rainLine(testPoint, listOf(f), testHour)!!
+        val chart = available.rainChart(testHour, 12, false)!!
+        assertEquals(2.5 / 25.4, chart.values.single()!!, 0.0001)
+        assertEquals(testHour + 3600, chart.times.single())
+        assertNull(available.rainChart(testHour + 3600, 12, true))
         assertEquals(2.5, available.amount(exampleToday().hours.first())!!, 0.001)
         assertNull(available.amount(exampleToday().hours[1]))
         assertNull(rainLine(testPoint, listOf(f.copy(lat = 35.5)), testHour))

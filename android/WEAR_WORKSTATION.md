@@ -15,6 +15,10 @@ In a list, centre the action in the amber outline. A heading, note or paragraph 
 | Command wheel | Move through commands. Vertical drag also works. | Choose mode, play/pause, read the radar gate, centre, set home, pick nearest radar, forecast, METAR, send view to phone or open a screen. Close or turn past the start to cancel. |
 | Today | Scroll conditions, point alerts, precipitation, radar, hours, days, station, maps and settings. | Choose a row with ↻ ↺ ↻. Turn past the start for Back. |
 | Hourly and rain | Step through available hours. | Select the window to cycle 12, 24 and 48 hours. Select a period for wind, HRRR amount and map shortcuts. Request a 24-hour model download with a separate confirmation. |
+| Rain maps and gauge rainfall | Browse rain rate, flood outlook and five accumulation windows. | Choose a map at the current point or gauge. Return through the same menu. |
+| MRMS precipitation | Scrub rate in two-minute steps or totals in one-hour steps. Switch to zoom or pan in controls. | Select to inspect the sample, switch product or jump to an accumulation ending time. |
+| WPC | Browse day, nearby risk areas and details. | Select Show area, then choose zoom or a pan direction. Back returns to details. |
+| HRRR hourly and hourly wind | Move the chart cursor through local hours. | Return using the existing chart controls. |
 | Daily and periods | Browse up to seven watch-local dates. | Open the day for NWS periods or available forecast hours. |
 | Station and charts | Browse reports and step sample times. | Select temperature, wind or pressure for history. Reverse past the first sample to return. |
 | Today settings | Choose a saved place and interval or cycle units and threshold. | Select an interval to replace the subscription. Stop updates requires confirmation. |
@@ -274,3 +278,24 @@ Run `cargo test -p hookecho-lite` for the standalone engine. The foreground inbo
 Street zoom uses a real USGS Topo tile. The zoom-out preview supplies only the four cached child tiles. Report positions, labels and the cursor value in preview images are layout fixtures. Verify motion response, download timing and GPU behaviour on hardware.
 
 The layered radar preview uses the KATX scan over a synthetic temperature colour ramp to test compositing and timestamp layout. It is a layout fixture only.
+
+## Rainfall and excessive rainfall outlooks
+
+Open Rain maps from Today’s precipitation screen, Rain at gauge from a river detail, or Rain & flood risk from phone analysis. The gauge shortcut centres on the reporting station and leaves the saved Today point alone. MRMS layers also work in the radar layer picker.
+
+* MRMS rain rate is an estimated liquid-equivalent rate in mm/hr. Its timeline covers up to three hours. The 1, 3, 6, 12 and 24 hour totals in mm use delayed, gauge-corrected MultiSensor Pass 2 estimates. Each timestamp marks the **end** of the accumulation window. The timeline reaches back 24 hours from the latest available end. Publication delays and missing files can limit availability. Overlapping windows must not be summed.
+* The WPC Excessive Rainfall Outlook covers days 1–5. Use the detail view to check the local validity interval. A nearby area may exclude the selected point. The outline is simplified. An empty list gives no assurance of safety. These outlooks describe the risk of exceeding flash flood guidance. Continue to check official warnings and river observations separately.
+* Today’s HRRR hourly chart uses the matching point forecast, shows 1-hour amounts in mm or inches and leaves unavailable hours blank. The peak only considers available hours. The probability chart remains separate. Hourly wind and station wind history follow the watch speed setting.
+
+### Phone contract
+
+Update both apps. The phone advertises `hookecho_rain_v1` for new v2 requests. Existing MRMS frame and probe calls accept `preciprate` and `qpe{1,3,6,12,24}h`. Rain frames specify a log scale. Index 0 is missing, 1 is below 0.25 and 2–255 cover the logarithmic range. Probe values come from the underlying grid. The `wpc` service takes field `ero`, day 1–5 and the requested coordinates. It returns up to 20 nearby areas within 500 km under the existing vector response budget. Coverage is CONUS. New fetches need a reachable, compatible phone with internet access. Use Recent maps for saved frames. No new periodic downloads or notification categories are enabled.
+
+### Paired-device checks
+
+1. On a Pixel Watch 4, use only rotation to open Rain maps, select rate, scrub and inspect a point. Switch to 24 h and verify hourly ending times against NOAA. Pan and probe the same frame. Compare with touch controls.
+2. Open a distant gauge, check the coordinates, view a WPC area and back out. Verify the saved Today location and warning preferences are unchanged.
+3. Lock the phone and request another map. Check progress, failure and retry with the phone disconnected and then reconnected. Check that a saved frame retains its timestamp and independent radar still works.
+4. Compare a dry and a partial HRRR forecast. Change precipitation and speed units, then check chart values, missing hours and local times on both sides of midnight.
+
+The rainScale previews use a crop of [NOAA MRMS 24 h Pass 2](https://noaa-mrms-pds.s3.amazonaws.com/CONUS/MultiSensor_QPE_24H_Pass2_00.00/20261214/MRMS_MultiSensor_QPE_24H_Pass2_00.00_20261214-000000.grib2.gz). The test fixture uses GDAL pixel window 600 600 350 250, Float32 values with negative samples masked, bilinear Mercator sampling at 47.75 N, 122.25 W and zoom 8.5 over a 600-pixel span. The gzip stream holds a 1024-byte RGBA palette followed by 256 × 256 indices. The basemap is omitted. The rainAmounts previews use the dry Oklahoma City HRRR fixture.

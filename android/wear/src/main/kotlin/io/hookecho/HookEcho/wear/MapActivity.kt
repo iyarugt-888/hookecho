@@ -523,7 +523,7 @@ private fun WatchApp(
                 )
             }
             Screen.Weather -> WeatherStudio(analysisView, site.id, settings.basemap, dismiss)
-            Screen.Rivers -> RiverScreen(analysisView, settings.basemap, clock, showOnMap, dismiss) { gauges = it }
+            Screen.Rivers -> RiverScreen(analysisView, settings.basemap, clock, showOnMap, dismiss, site.id) { gauges = it }
             Screen.Observations -> Observations(stationPoint[0], stationPoint[1], clock, settings.speedUnit, dismiss, showOnMap, { stations = it }) { lat, lon ->
                 mapAction(MapAction.Forecast, lat, lon)
             }

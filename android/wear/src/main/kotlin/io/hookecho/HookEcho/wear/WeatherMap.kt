@@ -90,7 +90,7 @@ internal fun GeoCanvas(
 }
 
 @Composable
-internal fun AreaMap(start: View, base: Basemap, feature: JSONObject, back: () -> Unit) {
+internal fun AreaMap(start: View, base: Basemap, feature: JSONObject, back: () -> Unit, agency: String = "SPC") {
     var view by remember { mutableStateOf(start) }
     var mode by remember { mutableStateOf(ZOOM) }
     var controls by remember { mutableStateOf(false) }
@@ -99,11 +99,11 @@ internal fun AreaMap(start: View, base: Basemap, feature: JSONObject, back: () -
         WeatherMenu(
             "area",
             buildList {
-                for (m in listOf(ZOOM, EW, NS)) pick(m, "SPC outline") {
+                for (m in listOf(ZOOM, EW, NS)) pick(m, "$agency outline") {
                     mode = m
                     controls = false
                 }
-                pick("Back", "SPC detail", back)
+                pick("Back", "$agency detail", back)
             },
         ) {
             controls = false
@@ -144,7 +144,7 @@ internal fun AreaMap(start: View, base: Basemap, feature: JSONObject, back: () -
             drawCircle(Color.Yellow, 6f, Offset(xy[0].toFloat(), xy[1].toFloat()))
         }
         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 21.dp)) {
-            Caption("SPC · $mode", true)
+            Caption("$agency · $mode", true)
         }
     }
 }
@@ -326,8 +326,8 @@ internal fun WeatherMap(
                             mode = m
                             page = ""
                         }
-                        if (!selected.observed && selected.run > 0L)
-                            pick("Valid times", "Jump to local time") { page = "Valid times" }
+                        if ((!selected.observed || selected.accumulation) && selected.run > 0L)
+                            pick(if (selected.accumulation) "Ending times" else "Valid times", "Jump to local time") { page = "Valid times" }
                         if (radar != null) {
                             pick("Map layers", "Switch source", radar.layers)
                             pick("Return to radar", "Keep map position", back)
@@ -340,6 +340,7 @@ internal fun WeatherMap(
                                 page = ""
                             }
                         }
+                        if (key.rainfall) info(if (key.accumulation) "Pass 2 · delayed estimate. Time marks end of interval." else "MRMS estimated rate · liquid equivalent")
                         if (products.size > 1)
                             pick("Product", fields.getValue(key.field)) { page = "products" }
                         if (
@@ -462,6 +463,8 @@ internal fun WeatherMap(
                         detail?.let { b ->
                             info(
                                 if (b.optBoolean("folded")) "Range folded"
+                                else if (b.isNull("value")) "No sample"
+                                else if (key.rainfall) "%.2f %s".format(b.getDouble("value"), b.getString("unit"))
                                 else "${decimal(b.optDouble("value"))} ${b.optString("unit")}"
                             )
                             info(formatPoint(key.view.lat, key.view.lon))
@@ -472,6 +475,9 @@ internal fun WeatherMap(
                                 info("Scan ${stamp(b.getLong("run"))}")
                                 if (b.optLong("at") > 0)
                                     info("Gate ${stamp(b.getLong("at") / 1000)}")
+                            } else if (key.accumulation) {
+                                info(fields.getValue(key.field) + " · Pass 2")
+                                info("Ending " + stamp(b.getLong("valid")))
                             } else info("Valid ${stamp(b.getLong("valid"))}")
                         }
                 }
@@ -589,24 +595,29 @@ internal fun WeatherFace(
             Modifier.align(Alignment.TopCenter).padding(top = 14.dp).fillMaxWidth(.73f),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            val flag = when {
+                frame == null -> ""
+                rulerOrigin == null && offlinePosition == null && loopSize == null &&
+                    frame.key != key && frame.key.pinned(frame.body) != key -> "Prior "
+                !key.observed && ageFlag != "Saved " -> "Valid "
+                else -> ageFlag
+            }
             Caption(label, true)
             Caption(
                 if (key.source == "l2")
                     key.field.uppercase() +
                         (b?.takeIf { it.has("angle") }
                             ?.let { " ${decimal(it.optDouble("angle"))}°" } ?: "")
+                else if (frame?.key?.rainfall == true) flag + fields.getValue(frame.key.field)
                 else fields.getValue(key.field)
             )
             if (b != null) {
-                val valid = b.getLong("valid")
-                val flag =
-                    when {
-                        rulerOrigin == null && offlinePosition == null && loopSize == null && frame.key != key && frame.key.pinned(b) != key ->
-                            "Prior "
-                        !key.observed && ageFlag != "Saved " -> "Valid "
-                        else -> ageFlag
-                    }
-                Caption(flag + stamp(valid))
+                val prefix = when {
+                    frame.key.accumulation -> "End "
+                    frame.key.rainfall -> ""
+                    else -> flag
+                }
+                Caption(prefix + stamp(b.getLong("valid")))
                 if (observed != null) Caption("Obs REF · " + WatchTime.time(observed), true)
             }
         }
@@ -637,7 +648,8 @@ internal fun WeatherFace(
                         Size(dx + 1, size.height),
                     )
                 }
-                Caption("${b.get("min")}  ${b.optString("unit")}  ${b.get("max")}")
+                Caption(if (frame.key.rainfall) "Log · 0.25–${b.getInt("max")} ${b.getString("unit")}"
+                    else "${b.get("min")}  ${b.optString("unit")}  ${b.get("max")}")
                 if (!key.observed) {
                     val prefix = if (ageFlag == "Old run ") ageFlag else "Run "
                     Caption(prefix + stamp(b.getLong("run")))

@@ -7,11 +7,14 @@ object PointLink {
     const val CAPABILITY = "hookecho_point_v2"
     const val REGIONAL = "hookecho_regional_v2"
     const val MAPS = "hookecho_maps_v1"
+    const val RAIN_CAPABILITY = "hookecho_rain_v1"
+    val accumulation = listOf("qpe1h", "qpe3h", "qpe6h", "qpe12h", "qpe24h")
+    val rain = listOf("preciprate") + accumulation
     const val DAILY="daily-weather"
     const val DAILY_CAPABILITY="hookecho_daily_v1"
     const val ASSET = "/hookecho/v2/frame/"
     const val MAX_FRAME = 384 * 1024
-    val weather = setOf(DAILY, "map-frame", "map-probe", "map-manifest", "sounding", "spc")
+    val weather = setOf(DAILY, "wpc", "map-frame", "map-probe", "map-manifest", "sounding", "spc")
     const val REQUEST = "/hookecho/v2/request"
     const val RESPONSE = "/hookecho/v2/response"
     const val CANCEL = "/hookecho/v2/cancel"
@@ -56,12 +59,18 @@ object PointLink {
         val lead = q.getInt("lead")
         val run = q.getLong("run")
         require(run in 0L..4102444800L)
+        if (service == "wpc") return src == "wpc" && field == "ero" && q.getInt("day") in 1..5 && run == 0L && lead == 0
         if (service == "spc") return src == "spc" && q.getInt("day") in 1..3 &&
             (field == "cat" || (q.getInt("day") == 1 && field in setOf("torn", "wind", "hail", "watch", "md")))
         if (service == "sounding") return src in setOf("hrrr", "rap", "nam-nest") && lead in 0..18 && run == 0L
         if (service == "map-frame") require(q.getInt("size") in setOf(192,256,384) && q.getDouble("span") in 0.00001..0.2)
         return when (src) {
-            "mrms" -> lead in -180..0 && field in setOf("refc", "low", "lowest")
+            "mrms" -> when (field) {
+                in rain -> service in setOf("map-frame", "map-probe") && (run != 0L || lead == 0) &&
+                    if (field in accumulation) lead in -1440..0 && lead % 60 == 0
+                    else lead in -180..0 && lead % 2 == 0
+                else -> lead in -180..0 && field in setOf("refc", "low", "lowest")
+            }
             "l2" -> q.getString("site").matches(Regex("[A-Z0-9]{4}")) && lead in 0..100 &&
                 field in setOf("REF","VEL","SW","ZDR","PHI","KDP","CC","srv","section","vil","etop") &&
                 (field != "srv" || (q.getDouble("east") in -80.0..80.0 && q.getDouble("north") in -80.0..80.0))

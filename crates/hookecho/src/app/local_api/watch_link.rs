@@ -537,7 +537,7 @@ fn background_point(
             }
             if matches!(
                 body["service"].as_str(),
-                Some("map-frame" | "map-manifest" | "sounding" | "spc" | "map-probe")
+                Some("map-frame" | "map-manifest" | "sounding" | "spc" | "wpc" | "map-probe")
             ) {
                 return match tokio::time::timeout(
                     Duration::from_secs(150),

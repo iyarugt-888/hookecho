@@ -14,6 +14,7 @@ internal val modelNames =
     mapOf("hrrr" to "HRRR", "hrrr15" to "HRRR 15 min", "rap" to "RAP", "nam-nest" to "NAM 3 km")
 internal val fields =
     mapOf(
+        *rainFields.toList().toTypedArray(),
         "refc" to "Composite",
         "low" to "Low level",
         "lowest" to "Lowest altitude",
@@ -56,6 +57,7 @@ internal fun analysisRows(site: String, shortcut: MapShortcut? = null, go: (Stri
         pick("Future radar", "Model maps") { go("models") }
         pick("Recent maps", "Offline · saved frames") { go("recent") }
         pick("Level II · $site", "Volume · gates") { go("volume") }
+        pick("Rain & flood risk", "MRMS · WPC"){go("rainfall")}
         pick("MRMS", "Regional mosaic") { go("mrms") }
         pick("Soundings", "Profiles · indices") { go("profiles") }
         pick("SPC", "Outlooks · MDs · watches") { go("spc") }
@@ -87,7 +89,7 @@ internal fun cuts(manifest: JSONObject?, field: String): List<Pair<Int, Double>>
 }
 
 @Composable
-internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: () -> Unit) {
+internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: () -> Unit, rainFirst: Boolean = false) {
     val context = LocalContext.current
     val preferences = remember {
         context.getSharedPreferences(ANALYSIS_PREFS, android.content.Context.MODE_PRIVATE)
@@ -95,7 +97,7 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
     var shortcut by remember {
         mutableStateOf(MapShortcut.parse(preferences.getString("shortcut", null)))
     }
-    var stack by remember { mutableStateOf(listOf("home")) }
+    var stack by remember { mutableStateOf(listOf(if (rainFirst) "rainfall" else "home")) }
     val page = stack.last()
     var src by remember { mutableStateOf("hrrr") }
     var query by remember { mutableStateOf(WeatherKey(start, site, src, "refc")) }
@@ -179,7 +181,7 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
             start.copy(zoom = minOf(start.zoom, 6.0)),
             base,
             b.getJSONArray("items").getJSONObject(item),
-            ::back,
+            ::back, if (query.service == "wpc") "WPC" else "SPC",
         )
         return
     }
@@ -209,7 +211,8 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
                 "volume" -> "$site · II"
                 "indices" -> modelNames[query.source] ?: "Profile"
                 else ->
-                    if (query.service == "spc") "SPC · D${query.day}"
+                    if (query.service == "wpc") "WPC · D${query.day}"
+                    else if (query.service == "spc") "SPC · D${query.day}"
                     else fields[query.field] ?: "Profile"
             }
         )
@@ -275,6 +278,7 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
             for (field in products) rows.pick(
                 fields.getValue(field),
                 when {
+                    field in rainFields -> rainDescription(field)
                     mosaic -> "Observed · MRMS"
                     field == "refc" -> "Simulated radar"
                     else -> "Forecast"
@@ -321,6 +325,8 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
                 back()
             }
         }
+        "rainfall" -> rows += rainfallRows(start,site,::load) { go("wpc") }
+        "wpc" -> rows += wpcRows(start,site,::load)
         "spc" -> {
             header("SPC · 500 km")
             for (d in 1..3) rows.pick("Day $d", "Categorical") {
@@ -346,6 +352,11 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
                     rows.pick("Beam samples", stamp(b.getLong("valid"))) { go("section") }
                 else {
                     val a = b.getJSONArray("items")
+                    if (query.service == "wpc") {
+                        rows.info("WPC outlook · check warnings separately")
+                        rows.info(formatPoint(query.view.lat, query.view.lon))
+                        if (a.length() == 0) rows.info("No nearby risk polygons returned")
+                    }
                     rows.info("${a.length()} of ${b.getInt("total")} areas · 500 km")
                     for (i in 0 until a.length()) {
                         val f = a.getJSONObject(i)
@@ -362,14 +373,15 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
         "detail" ->
             if (b != null) {
                 val f = b.getJSONArray("items").getJSONObject(item)
-                header("SPC")
+                header(if (query.service == "wpc") "WPC" else "SPC")
                 rows.info("Fetched ${stamp(b.getLong("now"))}")
                 rows.info(f.optString("title"))
                 if (f.optJSONArray("rings")?.length() ?: 0 > 0)
                     rows.pick("Show area", "Simplified outline") { go("polygon") }
                 for (k in listOf("issue", "valid", "expires")) if (!f.isNull(k))
                     rows.info("$k ${WatchTime.outlook(f.optString(k))}")
-                f.optString("detail").chunked(90).forEach { rows.add { Text(it) } }
+                val detail = if (query.service == "wpc") localOutlook(f.optString("detail")) else f.optString("detail")
+                detail.chunked(90).forEach { rows.add { Text(it) } }
             }
         "indices" ->
             if (b != null) {

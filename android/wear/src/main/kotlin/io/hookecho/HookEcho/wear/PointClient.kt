@@ -134,7 +134,13 @@ internal object PointClient {
             val weather = service in PointLink.weather
             val models = request.optJSONArray("models")
             val regional = models != null && (models.length() > 1 || models.optString(0) in listOf("rap", "nam-nest"))
-            val name = if (service == PointLink.DAILY) PointLink.DAILY_CAPABILITY else if (weather) PointLink.MAPS else if (regional) PointLink.REGIONAL else PointLink.CAPABILITY
+            val name = when {
+                service == "wpc" || request.optString("field") in PointLink.rain -> PointLink.RAIN_CAPABILITY
+                service == PointLink.DAILY -> PointLink.DAILY_CAPABILITY
+                weather -> PointLink.MAPS
+                regional -> PointLink.REGIONAL
+                else -> PointLink.CAPABILITY
+            }
             suspend fun peers(filter: Int) = withContext(Dispatchers.IO) {
                 val capability = Wearable.getCapabilityClient(app).getCapability(name,filter)
                 Tasks.await(capability, 6, TimeUnit.SECONDS).nodes

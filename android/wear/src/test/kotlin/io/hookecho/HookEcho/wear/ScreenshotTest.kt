@@ -27,6 +27,14 @@ import java.time.Instant
  * writes the images to `src/test/snapshots`.
  */
 class ScreenshotTest {
+    @Test fun rainMaps() {
+        round { WatchList(rainfallRows(view, "KATX", {}, {}).take(3), static = true) }
+    }
+    @Test fun smallRainMaps() { smallRound(); rainMaps() }
+    @Test fun rainOutlooks() {
+        round { WatchList(wpcRows(view, "KATX", {}).take(3), static = true) }
+    }
+    @Test fun smallRainOutlooks() { smallRound(); rainOutlooks() }
     @Test fun todayChance() {
         val hours = exampleToday().hours
         val series = ChartSeries("Chance", 0xff78dfff, hours.map { it.at }.toLongArray(), hours.map { it.pop?.toDouble() }, 3600)
@@ -484,20 +492,42 @@ class ScreenshotTest {
     @Test fun layeredRadar() = mapPattern("Time", layered = true)
     @Test fun smallLayeredRadar() { smallRound(); layeredRadar() }
 
-    private fun mapPattern(mode: String, saved: String? = null, ruler: Boolean = false, layered: Boolean = false) {
+    @Test fun rainScale() = mapPattern("Pan E/W", rain = true)
+    @Test fun smallRainScale() { smallRound(); rainScale() }
+    @Test fun rainAmounts() {
+        val now = Instant.parse("2026-12-14T16:00:00Z")
+        val f = PhoneData.parseForecast(java.io.File("src/test/resources/phone_forecast_bg_okc.json").readText(), now)!!
+        val line = f.lines.single { it.product == "precip" }.hourlyPrecip()!!
+        val series = line.rainChart(now.epochSecond, 12, true)!!
+        round(500) {
+            ChartScreen("HRRR · hour ending", "Run " + stamp(line.run!!.epochSecond), listOf(series),
+                "mm", 1, now.epochSecond, now.epochSecond, {})
+        }
+    }
+    @Test fun smallRainAmounts() { smallRound(); rainAmounts() }
+
+    private fun mapPattern(mode: String, saved: String? = null, ruler: Boolean = false, layered: Boolean = false, rain: Boolean = false) {
         // Test pattern for palette, projection, timeline labels and round insets.
-        val k = WeatherKey(view,"KATX","hrrr","temp",run=if (layered) Instant.parse("2026-12-09T17:00:00Z").epochSecond else 1728000000L,lead=120)
+        val k = if (rain) WeatherKey(view, "KATX", "mrms", "qpe24h", run = Instant.parse("2026-12-14T00:00:00Z").epochSecond)
+        else WeatherKey(view,"KATX","hrrr","temp",run=if (layered) Instant.parse("2026-12-09T17:00:00Z").epochSecond else 1728000000L,lead=120)
         val bytes = java.io.ByteArrayOutputStream()
         java.util.zip.DeflaterOutputStream(bytes).use { stream ->
-            stream.write(ByteArray(8))
-            for (i in 2..255) stream.write(byteArrayOf(i.toByte(),60,(255-i).toByte(),-1))
-            for (y in 0..255) for (x in 0..255) stream.write(2+(x+y)/3)
+            if (rain) {
+                // NOAA MRMS Pass 2 over the Puget Sound region. This fixture includes the LUT.
+                val raw = checkNotNull(javaClass.getResourceAsStream("/mrms_qpe24h_20261214_0000.bin.gz"))
+                java.util.zip.GZIPInputStream(raw).use { it.copyTo(stream) }
+            } else {
+                stream.write(ByteArray(8))
+                for (i in 2..255) stream.write(byteArrayOf(i.toByte(),60,(255-i).toByte(),-1))
+                for (y in 0..255) for (x in 0..255) stream.write(2+(x+y)/3)
+            }
         }
         val packed = bytes.toByteArray()
         val b = k.request().put("v",1).put("done",true).put("requestedRun",k.run)
             .put("valid",k.run+7200).put("now",k.run).put("min",-65).put("max",61.5)
             .put("unit","°C").put("projection","EPSG:3857").put("sha",digest(packed))
             .put("pixels",java.util.Base64.getEncoder().encodeToString(packed))
+        if (rain) b.put("run",0).put("valid",k.run).put("scale","log").put("unit","mm").put("min",.25).put("max",250)
         val frame = WeatherResult(k,b,true)
         val radar = if (layered) {
             val at = Instant.parse("2026-12-09T17:27:21Z")
@@ -509,7 +539,7 @@ class ScreenshotTest {
             RadarContext(null,.85f,scan,{},{})
         } else null
         round { WeatherFace(k,Basemap.None,frame,mode,null,null,{},{},offlinePosition=saved,
-            radar=radar,compareRadar=layered,previewTime=Instant.parse("2026-12-09T17:32:21Z"),
+            radar=radar,compareRadar=layered,previewTime=if(rain) Instant.ofEpochSecond(k.run+7200) else Instant.parse("2026-12-09T17:32:21Z"),
             rulerOrigin=if (ruler) MapMath.pan(k.view,100.0,-65.0) else null) }
     }
     @Test fun ruler() = mapPattern("Pan E/W", ruler=true)

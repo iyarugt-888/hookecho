@@ -951,6 +951,25 @@ fn last_key(xml: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn watch_rain_products_preserve_zero_and_mask_both_missing_codes() {
+        for (slug, path) in [
+            ("preciprate", PRECIP_RATE),
+            ("qpe1h", QPE_01H),
+            ("qpe3h", QPE_03H),
+            ("qpe6h", QPE_06H),
+            ("qpe12h", QPE_12H),
+            ("qpe24h", QPE_24H),
+        ] {
+            let product = catalog::find(slug).unwrap();
+            assert_eq!(product.path(0, 0, 0), path);
+            let mut values = [-1., -3., 0., 0.1, 42.];
+            product.field.normalize_missing(&mut values);
+            assert!(values[0].is_nan() && values[1].is_nan());
+            assert_eq!(&values[2..], &[0., 0.1, 42.]);
+        }
+    }
+
+    #[test]
     fn precip_type_follows_the_mrms_domain() {
         for (lon, lat, want) in [
             (-97.5, 35.4, "CONUS/"),   // Oklahoma City

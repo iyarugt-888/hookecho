@@ -31,6 +31,8 @@ internal data class WeatherKey(
     val east: Int = 0,
     val north: Int = 0,
 ) {
+    val accumulation get() = source == "mrms" && field in PointLink.accumulation
+    val rainfall get() = source == "mrms" && field in PointLink.rain
     val observed
         get() = source == "mrms" || source == "l2"
 
@@ -40,7 +42,7 @@ internal data class WeatherKey(
     val step
         get() =
             when (source) {
-                "mrms" -> 2
+                "mrms" -> if (accumulation) 60 else 2
                 "hrrr15" -> 15
                 "l2" -> 1
                 else -> 60
@@ -49,7 +51,7 @@ internal data class WeatherKey(
     val range
         get() =
             when (source) {
-                "mrms" -> -180..0
+                "mrms" -> if (accumulation) -1440..0 else -180..0
                 "hrrr15" -> 15..1080
                 "nam-nest" -> 0..3600
                 "rap" -> 0..(if (run / 3600 % 6 == 3L) 3060 else 1260)
@@ -106,7 +108,7 @@ internal data class WeatherKey(
                         abs(b.getDouble("lat") - view.lat) < 1e-6 &&
                         abs(b.getDouble("lon") - view.lon) < 1e-6
                 )
-                if (service == "spc") {
+                if (service == "spc" || service == "wpc") {
                     val items = b.getJSONArray("items")
                     require(items.length() <= 20 && b.getInt("total") >= items.length())
                     for (i in 0 until items.length()) {
@@ -175,6 +177,11 @@ internal data class WeatherKey(
                                 valid == init + pinned.lead * 60
                         )
                     }
+                }
+                if (rainfall) {
+                    require(b.getString("unit") == if (accumulation) "mm" else "mm/hr")
+                    if (service == "map-frame") require(b.getString("scale") == "log" &&
+                        b.getDouble("min") == 0.25 && b.getDouble("max") in 1.0..500.0)
                 }
                 if (service == "map-probe") return@runCatching b.has("value")
                 if (field == "section")

@@ -76,8 +76,7 @@ internal fun todayRows(
             go("rain")
         }
         pick("Live radar", formatPoint(p.lat, p.lon)) { go("radar") }
-        if (status != null && data != null) info(status)
-        if (data == null && status != null) info(status)
+        if (status != null) info(status)
         pick("Hourly", "Up to 48 h · charts") { go("hourly") }
         pick("Daily", "Up to 7 days") { go("daily") }
         pick("Station", data?.station?.ifBlank { "Unavailable" } ?: "Unavailable") { go("station") }
@@ -222,6 +221,10 @@ internal fun TodayScreen(
             if (map == null && message == null) message = "No matching HRRR hour"
         }
     }
+    if (page == "rainfall") {
+        WeatherStudio(View(p.lat, p.lon, 8.0), site, s.basemap, ::back, rainFirst = true)
+        return
+    }
     if (page == "future" && map != null) {
         val prefs = remember { c.getSharedPreferences(ANALYSIS_PREFS, 0) }
         var pin by remember { mutableStateOf(MapShortcut.parse(prefs.getString("shortcut", null))) }
@@ -247,6 +250,30 @@ internal fun TodayScreen(
     val window = d?.window(now, span).orEmpty()
     val readings = d?.obs.orEmpty()
     val rain = remember(p, forecasts, now) { rainLine(p, forecasts, now) }
+    val rainSeries = remember(rain, now, span, s.rainMm) { rain?.rainChart(now, span, s.rainMm) }
+    if (page == "amounts") {
+        if (rainSeries != null && rain?.run != null)
+            ChartScreen(
+                "HRRR · hour ending",
+                "Run " + stamp(rain.run.epochSecond),
+                listOf(rainSeries),
+                if (s.rainMm) "mm" else "in",
+                if (s.rainMm) 1 else 2,
+                now,
+                now,
+                ::back,
+            )
+        else
+            WeatherMenu(
+                "amounts",
+                buildList<Row> {
+                    info("No current amounts")
+                    pick("Back", "Precipitation", ::back)
+                },
+                ::back,
+            )
+        return
+    }
     val amount: (Double) -> String = {
         if (s.rainMm) decimal(it) + " mm" else "%.2f in".format(it / 25.4)
     }
@@ -254,7 +281,17 @@ internal fun TodayScreen(
     val wind: (Double?) -> String = {
         it?.let { v -> formatKnots((v / 1.852).toFloat(), s.speedUnit) } ?: "—"
     }
-    if (page in listOf("Chance", "Temperature", "Pressure", "Station history", "Wind history")) {
+    if (
+        page in
+            listOf(
+                "Chance",
+                "Temperature",
+                "Hourly wind",
+                "Pressure",
+                "Station history",
+                "Wind history",
+            )
+    ) {
         val series = buildList {
             fun line(label: String, color: Long, f: (StationReading) -> Double?) {
                 add(
@@ -277,8 +314,8 @@ internal fun TodayScreen(
                     }
                 }
                 "Wind history" -> {
-                    line("Wind", 0xff8edaff) { it.kmh }
-                    line("Gust", 0xffffbc70) { it.gust }
+                    line("Wind", 0xff8edaff) { s.speedUnit.fromKmh(it.kmh) }
+                    line("Gust", 0xffffbc70) { s.speedUnit.fromKmh(it.gust) }
                 }
                 "Pressure" -> line("Station", 0xff94e0ff) { it.pa?.div(100) }
                 else ->
@@ -289,6 +326,8 @@ internal fun TodayScreen(
                             hours.map { it.at }.toLongArray(),
                             hours.map {
                                 if (page == "Chance") it.pop?.toDouble()
+                                else if (page == "Hourly wind")
+                                    s.speedUnit.fromKmh(it.mph?.times(1.609344))
                                 else if (s.fahrenheit) it.f else it.f?.let { v -> (v - 32) / 1.8 }
                             },
                             3600,
@@ -298,15 +337,16 @@ internal fun TodayScreen(
         }
         ChartScreen(
             page,
-            if (page == "Chance" || page == "Temperature") d?.source else d?.station,
+            if (page in listOf("Chance", "Temperature", "Hourly wind")) d?.source else d?.station,
             series,
             when (page) {
                 "Chance" -> "%"
                 "Pressure" -> "hPa"
-                "Wind history" -> "km/h"
+                "Wind history",
+                "Hourly wind" -> s.speedUnit.label
                 else -> unit
             },
-            if (page == "Pressure") 1 else 0,
+            if (page in listOf("Pressure", "Wind history", "Hourly wind")) 1 else 0,
             now,
             now,
             ::back,
@@ -423,11 +463,33 @@ internal fun TodayScreen(
                                 span = if (span == 48) 12 else span * 2
                             }
                             pick("Live radar", "Nearest site") { radar(p) }
+                            pick("Rain maps", "Rate · totals · WPC") { go("rainfall") }
                             info(
                                 rain?.let {
                                     "HRRR · " + stamp(it.run!!.epochSecond) + " · hour totals"
                                 } ?: "No matching HRRR amounts"
                             )
+                            if (rainSeries != null) {
+                                val peak =
+                                    rainSeries.values.indices
+                                        .filter { rainSeries.values[it] != null }
+                                        .maxByOrNull { rainSeries.values[it]!! }!!
+                                pick(
+                                    "HRRR hourly",
+                                    "Peak " +
+                                        ChartMath.format(
+                                            rainSeries.values[peak]!!,
+                                            if (s.rainMm) "mm" else "in",
+                                            if (s.rainMm) 1 else 2,
+                                        ),
+                                ) {
+                                    go("amounts")
+                                }
+                                val bins = rainSeries.values.count { it != null }
+                                info("$bins of $span hourly amounts")
+                                if (rainSeries.values[peak]!! > 0)
+                                    info("Peak hour ending " + stamp(rainSeries.times[peak]))
+                            }
                             if (requesting) info(rainStatus ?: "Requesting HRRR…")
                             else
                                 pick("Get HRRR amounts", rainStatus ?: "24 h · phone download") {
@@ -444,6 +506,8 @@ internal fun TodayScreen(
                             pick("Precip chance", "Hourly %") { go("Chance") }
                         if (hours.any { it.f != null })
                             pick("Temperature", "Hourly $unit") { go("Temperature") }
+                        if (hours.any { it.mph != null })
+                            pick("Hourly wind", s.speedUnit.label) { go("Hourly wind") }
                         if (hours.isEmpty()) info(status ?: "Hourly unavailable")
                         else
                             info(
