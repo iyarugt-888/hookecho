@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 456 456" width="456" height="456" fill="none" stroke="#fffaf7" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.1">
+  <!-- Folded calendar and the wonky signpost -->
+  <path d="M101 430 Q121 235 147 32 L223 36 L232 24 L151 91 L111 433" fill="#454345"/>
+  <path fill="#000" d="M232 25 Q225 24 151 91 L144 111 L154 112 Q144 91 241 64Z"/>
+  <path fill="#000" d="M149 97 Q151 92 241 64 L232 25 L349 33 L367 54 L186 104" stroke="none"/>
+  <path d="M151 100 Q151 94 241 64 L232 25 L348 33"/>
+  <path d="M58 98 L170 102 Q174 102 173 107 L169 161 L51 155 Z M39 168 L157 172 L152 240 L35 235 Z" fill="black"/>
+  <!-- Day, fishbone and sparkle marks -->
+  <path d="M336 79 Q351 70 360 87 C366 100 345 95 355 86 Q366 75 374 100 L365 97 M374 100 L377 91"/>
+  <g transform="translate(360 115) rotate(-27)" stroke-width="3">
+    <path d="M1 1 L1 18 C21 21 19 -5 1 1 M28 7 C16 8 20 25 28 15 L29 7 L30 18 M37 5 Q36 17 45 14 M46 5 Q45 26 39 26"/>
+  </g>
+  <path d="M406 136 L408 157 L399 167 L409 163 L418 168 L408 157 M401 142 L414 141 M402 148 L414 147 M403 153 L413 152"/>
+  <path d="M396 137 Q405 111 416 136Z" fill="white"/>
+  <circle cx="406" cy="131" r="2.3" stroke="none" fill="black"/>
+  <path d="M436 206 Q438 213 442 213 Q437 214 436 220 Q435 214 431 213 Q435 212 436 206Z M21 158 v8 M17 162 h8 M145 260 v10 M140 265 h10 M348 185 v10 M343 190 h10"/>
+  <path d="M87 39 Q100 66 91 72 Q109 64 104 34" fill="white"/>
+  <path stroke="black" stroke-width="5" d="M93 48 l12 -5 M94 58 l10 -4 M94 67 l7 -3"/>
+  <!-- Shelf and opened cat food -->
+  <path d="M224 459 L220 355 Q220 350 227 350 L443 334 L452 456 Z" fill="#454547"/>
+  <path d="M293 325 L296 342 Q310 355 335 341 L336 326" fill="#d65f88"/>
+  <path d="M294 326 C294 316 335 317 336 326 C335 337 295 337 294 326Z" fill="#777577"/>
+  <path d="M319 331 Q280 329 302 318 Q319 317 323 327 Z" fill="#878789"/>
+  <path d="M135 440 L143 422 L153 438 L168 444 L178 435 L178 457 M154 439 l-4 9 M160 441 l-3 8"/>
+</svg>

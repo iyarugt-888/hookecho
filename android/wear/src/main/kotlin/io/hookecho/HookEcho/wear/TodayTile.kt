@@ -9,12 +9,20 @@ class TodayTileService : ForecastTileService() {
     override val today = true
 }
 
-internal fun TodayData.sample(now: Long, chance: Boolean, s: WatchSettings): TemperatureSample? {
+internal enum class TodayField { CHANCE, WIND, TEMP }
+
+internal fun TodayData.sample(now: Long, field: TodayField, s: WatchSettings): TemperatureSample? {
     if (!fresh(now)) return null
     val h = upcoming(now).firstOrNull()?.takeIf { it.at <= now } ?: return null
     val text =
-        if (chance) h.pop?.let { "$it%" }
-        else h.mph?.let { formatKnots((it / 1.15077945).toFloat(), s.speedUnit) }
+        when (field) {
+            TodayField.CHANCE -> h.pop?.let { "$it%" }
+            TodayField.WIND -> h.mph?.let { formatKnots((it / 1.15077945).toFloat(), s.speedUnit) }
+            TodayField.TEMP -> h.f?.takeIf { it.isFinite() }?.let {
+                if (s.fahrenheit) ChartMath.format(it, "°F", 0)
+                else ChartMath.format((it - 32) / 1.8, "°C", 0)
+            }
+        }
     return TemperatureSample(
         text ?: return null,
         formatPoint(point.lat, point.lon),

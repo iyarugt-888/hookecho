@@ -34,6 +34,7 @@ internal object TodayStore {
         TileService.getUpdater(c).requestUpdate(TodayTileService::class.java)
         for (type in
             listOf(
+                TodayTemperatureComplication::class.java,
                 ChanceComplication::class.java,
                 WindComplication::class.java,
             )) ComplicationDataSourceUpdateRequester.create(

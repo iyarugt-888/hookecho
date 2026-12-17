@@ -8,6 +8,8 @@ Cargo.lock
 !docs/shots/*.png
 !docs/certification/m0.3/*.png
 !android/app/src/main/res/**/*.png
+!android/face/src/main/res/**/*.png
+!android/tabico/src/main/res/**/*.png
 !crates/hookecho/tests/golden/*.png
 !web/icon-*.png
 !assets/brand/*.png
@@ -25,6 +27,8 @@ packaging/appimagetool-*.AppImage
 /android/build/
 /android/app/build/
 /android/wear/build/
+/android/face/build/
+/android/tabico/build/
 /android/wear/src/test/snapshots/
 /android/local.properties
 announce-drafts.md

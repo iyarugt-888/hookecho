@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">HookEcho Tabico</string>
+    <string name="palette">Chalk colors</string>
+    <string name="peach">Peach</string>
+    <string name="pink">Pink</string>
+    <string name="seafoam">Seafoam</string>
+    <string name="lilac">Lilac</string>
+    <string name="cream">Cream</string>
+    <string name="bubbles">Doodle bubbles</string>
+    <string name="battery">Battery percentage</string>
+    <string name="slot0">Raindrop</string>
+    <string name="slot1">Paw prints</string>
+</resources>

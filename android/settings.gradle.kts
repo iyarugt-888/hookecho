@@ -20,3 +20,5 @@ include(":wear")
 include(":lite")
 // Android Auto: the car screen, packaged inside the phone app (see auto/build.gradle.kts).
 include(":auto")
+include(":face")
+include(":tabico")

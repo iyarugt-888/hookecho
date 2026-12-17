@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">HookEcho Scope</string>
+    <string name="palette">Palette</string>
+    <string name="mint">Mint</string>
+    <string name="glacier">Glacier</string>
+    <string name="sunset">Sunset</string>
+    <string name="orchid">Orchid</string>
+    <string name="lime">Lime</string>
+    <string name="mono">Mono</string>
+    <string name="dial">Radar dial</string>
+    <string name="blocks">Shortcut backgrounds</string>
+    <string name="power">Battery percentage</string>
+    <string name="seconds">Seconds</string>
+    <string name="bold">Heavy digits</string>
+    <string name="slot0">Upper left</string>
+    <string name="slot1">Upper center</string>
+    <string name="slot2">Upper right</string>
+    <string name="slot3">Lower left</string>
+    <string name="slot4">Lower center</string>
+    <string name="slot5">Lower right</string>
+</resources>

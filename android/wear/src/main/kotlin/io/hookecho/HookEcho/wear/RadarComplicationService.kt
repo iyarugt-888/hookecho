@@ -15,6 +15,7 @@ import androidx.wear.watchface.complications.data.SmallImageComplicationData
 import androidx.wear.watchface.complications.data.SmallImageType
 import androidx.wear.watchface.complications.datasource.ComplicationRequest
 import androidx.wear.watchface.complications.datasource.SuspendingComplicationDataSourceService
+import androidx.wear.watchface.complications.data.TimeRange
 import java.time.Instant
 
 /**
@@ -25,6 +26,7 @@ import java.time.Instant
 class RadarComplicationService : SuspendingComplicationDataSourceService() {
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
         val meta = Snapshot.meta(this) ?: return NoDataComplicationData()
+        if (!validRadarScan(meta.scan, Instant.now())) return NoDataComplicationData()
         return build(request.complicationType, meta, WatchSettings.load(this).speedUnit)
     }
 
@@ -37,9 +39,12 @@ class RadarComplicationService : SuspendingComplicationDataSourceService() {
         val tap = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, MapActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent(this, MapActivity::class.java)
+                .putExtra(MapActivity.EXTRA_SCREEN, MapActivity.SCREEN_RADAR)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val validity = TimeRange.before(meta.scan.plusSeconds(RADAR_LIFETIME))
         val number = strongestText(meta, unit)
         val units = strongestUnit(meta, unit)
         val line = "${meta.site}: $number $units within ${Snapshot.NEAR_KM.toInt()} km · " +
@@ -48,10 +53,12 @@ class RadarComplicationService : SuspendingComplicationDataSourceService() {
         return when (type) {
             ComplicationType.SHORT_TEXT -> ShortTextComplicationData.Builder(plain(number), description)
                 .setTitle(plain(units))
+                .setValidTimeRange(validity)
                 .setTapAction(tap)
                 .build()
             ComplicationType.LONG_TEXT -> LongTextComplicationData.Builder(plain(line), description)
                 .setTitle(plain("Radar near you"))
+                .setValidTimeRange(validity)
                 .setTapAction(tap)
                 .build()
             ComplicationType.SMALL_IMAGE -> {
@@ -60,7 +67,8 @@ class RadarComplicationService : SuspendingComplicationDataSourceService() {
                 SmallImageComplicationData.Builder(
                     SmallImage.Builder(Icon.createWithBitmap(bmp), SmallImageType.PHOTO).build(),
                     description,
-                ).setTapAction(tap).build()
+                ).setValidTimeRange(validity)
+                .setTapAction(tap).build()
             }
             else -> null
         }
@@ -68,3 +76,8 @@ class RadarComplicationService : SuspendingComplicationDataSourceService() {
 
     private fun plain(s: String) = PlainComplicationText.Builder(s).build()
 }
+
+private const val RADAR_LIFETIME = 30 * 60L
+
+internal fun validRadarScan(scan: Instant, now: Instant) =
+    scan <= now && scan > now.minusSeconds(RADAR_LIFETIME)

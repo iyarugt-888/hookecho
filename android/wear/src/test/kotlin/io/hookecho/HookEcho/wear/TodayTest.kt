@@ -88,8 +88,10 @@ class TodayTest {
         val d = exampleToday()
         assertEquals(1.0, d.pressureTrend()!!, 0.001)
         assertNull(d.current(testHour + 5000))
-        assertEquals("10%", d.sample(testHour, true, WatchSettings())!!.text)
-        assertNull(d.sample(testHour + 10801, true, WatchSettings()))
+        assertEquals("48°F", d.sample(testHour, TodayField.TEMP, WatchSettings(fahrenheit = true))!!.text)
+        assertEquals("9°C", d.sample(testHour, TodayField.TEMP, WatchSettings(fahrenheit = false))!!.text)
+        assertEquals("10%", d.sample(testHour, TodayField.CHANCE, WatchSettings())!!.text)
+        assertNull(d.sample(testHour + 10801, TodayField.CHANCE, WatchSettings()))
         assertEquals("0°C", WatchSettings(fahrenheit = false).degrees(32.0))
     }
 

@@ -105,21 +105,34 @@ class MapActivity : ComponentActivity() {
     private val openToday = mutableIntStateOf(0)
     private val openForecast = mutableIntStateOf(0)
 
+    private val mapLaunch = mutableStateOf(0 to "")
+    private fun route(intent: android.content.Intent?) {
+        when (val target = intent?.getStringExtra(EXTRA_SCREEN)) {
+            SCREEN_FORECAST -> openForecast.intValue++
+            SCREEN_TEMPERATURE -> openTemperature.intValue++
+            SCREEN_TODAY -> openToday.intValue++
+            SCREEN_ALERTS -> openAlerts.intValue++
+            SCREEN_RADAR, SCREEN_RAIN, SCREEN_GAUGES ->
+                mapLaunch.value = (mapLaunch.value.first + 1) to target
+        }
+    }
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        if (intent.getStringExtra(EXTRA_SCREEN) == SCREEN_FORECAST) openForecast.intValue++
-        if (intent.getStringExtra(EXTRA_SCREEN) == SCREEN_TEMPERATURE) openTemperature.intValue++
-        if (intent.getStringExtra(EXTRA_SCREEN) == SCREEN_TODAY) openToday.intValue++
-        if (intent.getStringExtra(EXTRA_SCREEN) == SCREEN_ALERTS) openAlerts.intValue++
+        route(intent)
     }
 
     companion object {
         /** Which screen a launch opens on: [SCREEN_FORECAST] from the forecast tile. */
         const val EXTRA_SCREEN = "screen"
         const val SCREEN_TEMPERATURE = "temperature"
+        const val SCREEN_RADAR = "radar"
+        const val SCREEN_RAIN = "rain"
+        const val SCREEN_GAUGES = "gauges"
         const val SCREEN_TODAY = "today"
         const val SCREEN_ALERTS = "alerts"
         fun alertsIntent(context: android.content.Context) = android.content.Intent(context, MapActivity::class.java)
+            .setAction("${context.packageName}.alerts")
             .putExtra(EXTRA_SCREEN, SCREEN_ALERTS)
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
         const val SCREEN_FORECAST = "forecast"
@@ -145,10 +158,7 @@ class MapActivity : ComponentActivity() {
         ) {
             askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        if (intent?.getStringExtra(EXTRA_SCREEN) == SCREEN_FORECAST) openForecast.intValue++
-        if (intent?.getStringExtra(EXTRA_SCREEN) == SCREEN_TEMPERATURE) openTemperature.intValue++
-        if (intent?.getStringExtra(EXTRA_SCREEN) == SCREEN_TODAY) openToday.intValue++
-        if (intent?.getStringExtra(EXTRA_SCREEN) == SCREEN_ALERTS) openAlerts.intValue++
+        route(intent)
         setContent {
             MaterialTheme {
                 WatchApp(
@@ -171,6 +181,7 @@ class MapActivity : ComponentActivity() {
                     openForecast = openForecast.intValue,
                     openAlerts = openAlerts.intValue,
                     openTemperature = openTemperature.intValue,
+                    mapLaunch = mapLaunch.value,
                     openToday = openToday.intValue,
                 )
             }
@@ -183,7 +194,7 @@ class MapActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { Today, Map, Dashboard, Places, Place, Observations, Rivers, Pinch, Settings, Sites, Alerts, Alert, Storms, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather }
+private enum class Screen { Today, Map, Dashboard, Places, Place, Observations, Rivers, Rain, Pinch, Settings, Sites, Alerts, Alert, Storms, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather }
 
 @Composable
 private fun WatchApp(
@@ -199,6 +210,7 @@ private fun WatchApp(
     openForecast: Int = 0,
     openAlerts: Int = 0,
     openTemperature: Int = 0,
+    mapLaunch: Pair<Int, String> = 0 to "",
     openToday: Int = 0,
 ) {
     val context = LocalContext.current
@@ -211,7 +223,7 @@ private fun WatchApp(
     }
     val history = remember {
         RouteHistory(Screen.Map).apply {
-            if (openAlerts + openTemperature + openForecast + openToday == 0) {
+            if (openAlerts + openTemperature + openForecast + openToday + mapLaunch.first == 0) {
                 if (settings.todayLaunch) open(Screen.Today) else if (settings.dashboard) open(Screen.Dashboard)
             }
         }
@@ -427,6 +439,17 @@ private fun WatchApp(
     LaunchedEffect(openToday){ if(openToday>0) today() }
     var quickLayer by remember(site.id) { mutableStateOf(false) }
     var layersOpen by remember(site.id) { mutableStateOf(false) }
+    LaunchedEffect(mapLaunch) {
+        if (mapLaunch.first == 0) return@LaunchedEffect
+        layersOpen = false
+        quickLayer = false
+        analysisView = view
+        when (mapLaunch.second) {
+            MapActivity.SCREEN_RADAR -> open(Screen.Map)
+            MapActivity.SCREEN_GAUGES -> open(Screen.Rivers)
+            MapActivity.SCREEN_RAIN -> open(Screen.Rain)
+        }
+    }
     LaunchedEffect(screen) { if (screen != Screen.Map) layersOpen = false }
     val pinchEnabled = listOf(settings.pinchDouble, settings.pinchTriple).any {
         it != PinchAction.Off && (screen != Screen.Map || layersOpen || it != PinchAction.Back)
@@ -522,6 +545,7 @@ private fun WatchApp(
                     today = { today(DailyPoint.of(p.lat, p.lon)) },
                 )
             }
+            Screen.Rain -> WeatherStudio(analysisView, site.id, settings.basemap, dismiss, rainFirst = true)
             Screen.Weather -> WeatherStudio(analysisView, site.id, settings.basemap, dismiss)
             Screen.Rivers -> RiverScreen(analysisView, settings.basemap, clock, showOnMap, dismiss, site.id) { gauges = it }
             Screen.Observations -> Observations(stationPoint[0], stationPoint[1], clock, settings.speedUnit, dismiss, showOnMap, { stations = it }) { lat, lon ->

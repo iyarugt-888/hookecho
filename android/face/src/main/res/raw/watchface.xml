@@ -1,0 +1,343 @@
+<WatchFace width="456" height="456">
+    <UserConfigurations>
+        <ColorConfiguration id="theme" displayName="palette" defaultValue="mint">
+            <ColorOption id="mint" displayName="mint" colors="#65EAD1 #A4CCFF #132629" />
+            <ColorOption id="glacier" displayName="glacier" colors="#83CDFF #81FFE1 #112235" />
+            <ColorOption id="sunset" displayName="sunset" colors="#FFB465 #FF9BAC #301D23" />
+            <ColorOption id="orchid" displayName="orchid" colors="#D5ACFF #83E1FF #231A36" />
+            <ColorOption id="lime" displayName="lime" colors="#C0F781 #FFD783 #1C2918" />
+            <ColorOption id="mono" displayName="mono" colors="#FFFFFF #CCD2DB #202327" />
+        </ColorConfiguration>
+        <BooleanConfiguration id="dial" displayName="dial" defaultValue="TRUE" />
+        <BooleanConfiguration id="blocks" displayName="blocks" defaultValue="TRUE" />
+        <BooleanConfiguration id="power" displayName="power" defaultValue="TRUE" />
+        <BooleanConfiguration id="seconds" displayName="seconds" defaultValue="FALSE" />
+        <BooleanConfiguration id="bold" displayName="bold" defaultValue="TRUE" />
+    </UserConfigurations>
+    <Scene backgroundColor="#000000">
+        <Group name="Interactive" x="0" y="0" width="456" height="456">
+            <Variant mode="AMBIENT" target="alpha" value="0" />
+            <BooleanConfiguration id="dial">
+                <BooleanOption id="TRUE">
+                    <PartDraw x="0" y="0" width="456" height="456">
+                        <Arc centerX="228" centerY="228" width="434" height="434" startAngle="2" endAngle="28">
+                            <Stroke color="[CONFIGURATION.theme.0]" thickness="5" />
+                        </Arc>
+                        <Arc centerX="228" centerY="228" width="434" height="434" startAngle="32" endAngle="58">
+                            <Stroke color="[CONFIGURATION.theme.2]" thickness="5" />
+                        </Arc>
+                        <Arc centerX="228" centerY="228" width="434" height="434" startAngle="62" endAngle="88">
+                            <Stroke color="[CONFIGURATION.theme.2]" thickness="5" />
+                        </Arc>
+                        <Arc centerX="228" centerY="228" width="434" height="434" startAngle="92" endAngle="118">
+                            <Stroke color="[CONFIGURATION.theme.2]" thickness="5" />
+                        </Arc>
+                        <Arc centerX="228" centerY="228" width="434" height="434" startAngle="122" endAngle="148">
+                            <Stroke color="[CONFIGURATION.theme.2]" thickness="5" />
+                        </Arc>
+                        <Arc centerX="228" centerY="228" width="434" height="434" startAngle="152" endAngle="178">
+                            <Stroke color="[CONFIGURATION.theme.0]" thickness="5" />
+                        </Arc>
+                        <Arc centerX="228" centerY="228" width="434" height="434" startAngle="182" endAngle="208">
+                            <Stroke color="[CONFIGURATION.theme.0]" thickness="5" />
+                        </Arc>
+                        <Arc centerX="228" centerY="228" width="434" height="434" startAngle="212" endAngle="238">
+                            <Stroke color="[CONFIGURATION.theme.2]" thickness="5" />
+                        </Arc>
+                        <Arc centerX="228" centerY="228" width="434" height="434" startAngle="242" endAngle="268">
+                            <Stroke color="[CONFIGURATION.theme.2]" thickness="5" />
+                        </Arc>
+                        <Arc centerX="228" centerY="228" width="434" height="434" startAngle="272" endAngle="298">
+                            <Stroke color="[CONFIGURATION.theme.2]" thickness="5" />
+                        </Arc>
+                        <Arc centerX="228" centerY="228" width="434" height="434" startAngle="302" endAngle="328">
+                            <Stroke color="[CONFIGURATION.theme.2]" thickness="5" />
+                        </Arc>
+                        <Arc centerX="228" centerY="228" width="434" height="434" startAngle="332" endAngle="358">
+                            <Stroke color="[CONFIGURATION.theme.0]" thickness="5" />
+                        </Arc>
+                        <Line startX="228" startY="13" endX="228" endY="24">
+                            <Stroke color="[CONFIGURATION.theme.1]" thickness="3" />
+                        </Line>
+                        <Line startX="228" startY="443" endX="228" endY="432">
+                            <Stroke color="[CONFIGURATION.theme.1]" thickness="3" />
+                        </Line>
+                        <Line startX="13" startY="228" endX="24" endY="228">
+                            <Stroke color="[CONFIGURATION.theme.1]" thickness="3" />
+                        </Line>
+                        <Line startX="443" startY="228" endX="432" endY="228">
+                            <Stroke color="[CONFIGURATION.theme.1]" thickness="3" />
+                        </Line>
+                    </PartDraw>
+                </BooleanOption>
+            </BooleanConfiguration>
+            <PartText x="123" y="30" width="210" height="37">
+                <Launch target="io.hookecho.HookEcho" />
+                <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                    <Font family="SYNC_TO_DEVICE" size="22" weight="BOLD" color="[CONFIGURATION.theme.0]">H O O K E C H O</Font>
+                </Text>
+            </PartText>
+            <PartText x="88" y="61" width="280" height="40">
+                <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                    <Font family="SYNC_TO_DEVICE" size="26" weight="MEDIUM" color="#DCE7EE">
+                        <Template>%s  %s %d<Parameter expression="[DAY_OF_WEEK_S]" />
+                            <Parameter expression="[MONTH_S]" />
+                            <Parameter expression="[DAY]" />
+                        </Template>
+                    </Font>
+                </Text>
+            </PartText>
+            <PartText x="182" y="186" width="92" height="32">
+                <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                    <Font family="SYNC_TO_DEVICE" size="21" weight="MEDIUM" color="[CONFIGURATION.theme.1]">
+                        <Template>%s<Parameter expression="[AMPM_STRING_ENG]" />
+                        </Template>
+                    </Font>
+                </Text>
+            </PartText>
+            <BooleanConfiguration id="power">
+                <BooleanOption id="TRUE">
+                    <PartText x="77" y="186" width="110" height="32">
+                        <Launch target="BATTERY_STATUS" />
+                        <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                            <Font family="SYNC_TO_DEVICE" size="21" weight="MEDIUM" color="[CONFIGURATION.theme.0]">
+                                <Template>%d%%<Parameter expression="[BATTERY_PERCENT]" />
+                                </Template>
+                            </Font>
+                        </Text>
+                    </PartText>
+                </BooleanOption>
+            </BooleanConfiguration>
+            <BooleanConfiguration id="seconds">
+                <BooleanOption id="TRUE">
+                    <PartText x="268" y="186" width="110" height="32">
+                        <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                            <Font family="SYNC_TO_DEVICE" size="21" weight="MEDIUM" color="[CONFIGURATION.theme.0]">
+                                <Template>%02d s<Parameter expression="[SECOND]" />
+                                </Template>
+                            </Font>
+                        </Text>
+                    </PartText>
+                </BooleanOption>
+            </BooleanConfiguration>
+            <BooleanConfiguration id="blocks">
+                <BooleanOption id="TRUE">
+                    <PartDraw x="0" y="0" width="456" height="456">
+                        <RoundRectangle x="65" y="302" width="106" height="68" cornerRadiusX="26" cornerRadiusY="26">
+                            <Fill color="[CONFIGURATION.theme.2]" />
+                        </RoundRectangle>
+                        <RoundRectangle x="175" y="302" width="106" height="68" cornerRadiusX="26" cornerRadiusY="26">
+                            <Fill color="[CONFIGURATION.theme.2]" />
+                        </RoundRectangle>
+                        <RoundRectangle x="285" y="302" width="106" height="68" cornerRadiusX="26" cornerRadiusY="26">
+                            <Fill color="[CONFIGURATION.theme.2]" />
+                        </RoundRectangle>
+                    </PartDraw>
+                </BooleanOption>
+            </BooleanConfiguration>
+            <PartText x="144" y="383" width="168" height="36">
+                <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                    <Font family="SYNC_TO_DEVICE" size="20" weight="MEDIUM" color="[CONFIGURATION.theme.1]">S C O P E</Font>
+                </Text>
+            </PartText>
+        </Group>
+        <BooleanConfiguration id="bold">
+            <BooleanOption id="TRUE">
+                <DigitalClock x="0" y="84" width="456" height="112">
+                    <Variant mode="AMBIENT" target="alpha" value="150" />
+                    <TimeText x="0" y="0" width="456" height="112" format="h:mm" hourFormat="12" align="CENTER">
+                        <Font family="SYNC_TO_DEVICE" size="102" weight="BOLD" color="#F1F7FF" />
+                    </TimeText>
+                </DigitalClock>
+            </BooleanOption>
+            <BooleanOption id="FALSE">
+                <DigitalClock x="0" y="84" width="456" height="112">
+                    <Variant mode="AMBIENT" target="alpha" value="150" />
+                    <TimeText x="0" y="0" width="456" height="112" format="h:mm" hourFormat="12" align="CENTER">
+                        <Font family="SYNC_TO_DEVICE" size="102" weight="NORMAL" color="#F1F7FF" />
+                    </TimeText>
+                </DigitalClock>
+            </BooleanOption>
+        </BooleanConfiguration>
+        <ComplicationSlot slotId="1" displayName="slot0" supportedTypes="SHORT_TEXT EMPTY" isCustomizable="TRUE" x="42" y="218" width="124" height="78">
+            <DefaultProviderPolicy primaryProvider="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.TodayTemperatureComplication" primaryProviderType="SHORT_TEXT" defaultSystemProvider="EMPTY" defaultSystemProviderType="EMPTY" />
+            <BoundingBox x="0" y="0" width="124" height="78" />
+            <Complication type="SHORT_TEXT">
+                <PartText x="0" y="4" width="124" height="28">
+                    <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                        <Font family="SYNC_TO_DEVICE" size="19" weight="MEDIUM" color="[CONFIGURATION.theme.0]">
+                            <Template>%s<Parameter expression="[COMPLICATION.TITLE]" />
+                            </Template>
+                        </Font>
+                    </Text>
+                </PartText>
+                <PartText x="0" y="29" width="124" height="42">
+                    <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                        <Font family="SYNC_TO_DEVICE" size="28" weight="BOLD" color="#FFFFFF">
+                            <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                            </Template>
+                        </Font>
+                    </Text>
+                </PartText>
+            </Complication>
+            <Complication type="EMPTY">
+                <PartText x="0" y="16" width="124" height="46">
+                    <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                        <Font family="SYNC_TO_DEVICE" size="25" weight="MEDIUM" color="#84949C">—</Font>
+                    </Text>
+                </PartText>
+            </Complication>
+            <Variant mode="AMBIENT" target="alpha" value="0" />
+        </ComplicationSlot>
+        <ComplicationSlot slotId="2" displayName="slot1" supportedTypes="SHORT_TEXT EMPTY" isCustomizable="TRUE" x="166" y="218" width="124" height="78">
+            <DefaultProviderPolicy primaryProvider="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.ChanceComplication" primaryProviderType="SHORT_TEXT" defaultSystemProvider="EMPTY" defaultSystemProviderType="EMPTY" />
+            <BoundingBox x="0" y="0" width="124" height="78" />
+            <Complication type="SHORT_TEXT">
+                <PartText x="0" y="4" width="124" height="28">
+                    <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                        <Font family="SYNC_TO_DEVICE" size="19" weight="MEDIUM" color="[CONFIGURATION.theme.0]">
+                            <Template>%s<Parameter expression="[COMPLICATION.TITLE]" />
+                            </Template>
+                        </Font>
+                    </Text>
+                </PartText>
+                <PartText x="0" y="29" width="124" height="42">
+                    <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                        <Font family="SYNC_TO_DEVICE" size="28" weight="BOLD" color="#FFFFFF">
+                            <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                            </Template>
+                        </Font>
+                    </Text>
+                </PartText>
+            </Complication>
+            <Complication type="EMPTY">
+                <PartText x="0" y="16" width="124" height="46">
+                    <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                        <Font family="SYNC_TO_DEVICE" size="25" weight="MEDIUM" color="#84949C">—</Font>
+                    </Text>
+                </PartText>
+            </Complication>
+            <Variant mode="AMBIENT" target="alpha" value="0" />
+        </ComplicationSlot>
+        <ComplicationSlot slotId="3" displayName="slot2" supportedTypes="SHORT_TEXT EMPTY" isCustomizable="TRUE" x="290" y="218" width="124" height="78">
+            <DefaultProviderPolicy primaryProvider="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.WindComplication" primaryProviderType="SHORT_TEXT" defaultSystemProvider="EMPTY" defaultSystemProviderType="EMPTY" />
+            <BoundingBox x="0" y="0" width="124" height="78" />
+            <Complication type="SHORT_TEXT">
+                <PartText x="0" y="4" width="124" height="28">
+                    <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                        <Font family="SYNC_TO_DEVICE" size="19" weight="MEDIUM" color="[CONFIGURATION.theme.0]">
+                            <Template>%s<Parameter expression="[COMPLICATION.TITLE]" />
+                            </Template>
+                        </Font>
+                    </Text>
+                </PartText>
+                <PartText x="0" y="29" width="124" height="42">
+                    <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                        <Font family="SYNC_TO_DEVICE" size="28" weight="BOLD" color="#FFFFFF">
+                            <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                            </Template>
+                        </Font>
+                    </Text>
+                </PartText>
+            </Complication>
+            <Complication type="EMPTY">
+                <PartText x="0" y="16" width="124" height="46">
+                    <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                        <Font family="SYNC_TO_DEVICE" size="25" weight="MEDIUM" color="#84949C">—</Font>
+                    </Text>
+                </PartText>
+            </Complication>
+            <Variant mode="AMBIENT" target="alpha" value="0" />
+        </ComplicationSlot>
+        <ComplicationSlot slotId="4" displayName="slot3" supportedTypes="SHORT_TEXT EMPTY" isCustomizable="TRUE" x="63" y="296" width="110" height="78">
+            <DefaultProviderPolicy primaryProvider="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.RadarShortcut" primaryProviderType="SHORT_TEXT" defaultSystemProvider="EMPTY" defaultSystemProviderType="EMPTY" />
+            <BoundingBox x="0" y="0" width="110" height="78" />
+            <Complication type="SHORT_TEXT">
+                <PartText x="0" y="4" width="110" height="28">
+                    <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                        <Font family="SYNC_TO_DEVICE" size="19" weight="MEDIUM" color="[CONFIGURATION.theme.1]">
+                            <Template>%s<Parameter expression="[COMPLICATION.TITLE]" />
+                            </Template>
+                        </Font>
+                    </Text>
+                </PartText>
+                <PartText x="0" y="29" width="110" height="42">
+                    <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                        <Font family="SYNC_TO_DEVICE" size="25" weight="BOLD" color="[CONFIGURATION.theme.0]">
+                            <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                            </Template>
+                        </Font>
+                    </Text>
+                </PartText>
+            </Complication>
+            <Complication type="EMPTY">
+                <PartText x="0" y="16" width="110" height="46">
+                    <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                        <Font family="SYNC_TO_DEVICE" size="25" weight="MEDIUM" color="#84949C">—</Font>
+                    </Text>
+                </PartText>
+            </Complication>
+            <Variant mode="AMBIENT" target="alpha" value="0" />
+        </ComplicationSlot>
+        <ComplicationSlot slotId="5" displayName="slot4" supportedTypes="SHORT_TEXT EMPTY" isCustomizable="TRUE" x="173" y="296" width="110" height="78">
+            <DefaultProviderPolicy primaryProvider="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.TodayShortcut" primaryProviderType="SHORT_TEXT" defaultSystemProvider="EMPTY" defaultSystemProviderType="EMPTY" />
+            <BoundingBox x="0" y="0" width="110" height="78" />
+            <Complication type="SHORT_TEXT">
+                <PartText x="0" y="4" width="110" height="28">
+                    <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                        <Font family="SYNC_TO_DEVICE" size="19" weight="MEDIUM" color="[CONFIGURATION.theme.1]">
+                            <Template>%s<Parameter expression="[COMPLICATION.TITLE]" />
+                            </Template>
+                        </Font>
+                    </Text>
+                </PartText>
+                <PartText x="0" y="29" width="110" height="42">
+                    <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                        <Font family="SYNC_TO_DEVICE" size="25" weight="BOLD" color="[CONFIGURATION.theme.0]">
+                            <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                            </Template>
+                        </Font>
+                    </Text>
+                </PartText>
+            </Complication>
+            <Complication type="EMPTY">
+                <PartText x="0" y="16" width="110" height="46">
+                    <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                        <Font family="SYNC_TO_DEVICE" size="25" weight="MEDIUM" color="#84949C">—</Font>
+                    </Text>
+                </PartText>
+            </Complication>
+            <Variant mode="AMBIENT" target="alpha" value="0" />
+        </ComplicationSlot>
+        <ComplicationSlot slotId="6" displayName="slot5" supportedTypes="SHORT_TEXT EMPTY" isCustomizable="TRUE" x="283" y="296" width="110" height="78">
+            <DefaultProviderPolicy primaryProvider="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.AlertsShortcut" primaryProviderType="SHORT_TEXT" defaultSystemProvider="EMPTY" defaultSystemProviderType="EMPTY" />
+            <BoundingBox x="0" y="0" width="110" height="78" />
+            <Complication type="SHORT_TEXT">
+                <PartText x="0" y="4" width="110" height="28">
+                    <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                        <Font family="SYNC_TO_DEVICE" size="19" weight="MEDIUM" color="[CONFIGURATION.theme.1]">
+                            <Template>%s<Parameter expression="[COMPLICATION.TITLE]" />
+                            </Template>
+                        </Font>
+                    </Text>
+                </PartText>
+                <PartText x="0" y="29" width="110" height="42">
+                    <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                        <Font family="SYNC_TO_DEVICE" size="25" weight="BOLD" color="[CONFIGURATION.theme.0]">
+                            <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                            </Template>
+                        </Font>
+                    </Text>
+                </PartText>
+            </Complication>
+            <Complication type="EMPTY">
+                <PartText x="0" y="16" width="110" height="46">
+                    <Text align="CENTER" ellipsis="TRUE" maxLines="1">
+                        <Font family="SYNC_TO_DEVICE" size="25" weight="MEDIUM" color="#84949C">—</Font>
+                    </Text>
+                </PartText>
+            </Complication>
+            <Variant mode="AMBIENT" target="alpha" value="0" />
+        </ComplicationSlot>
+    </Scene>
+</WatchFace>

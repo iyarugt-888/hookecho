@@ -25,6 +25,11 @@ internal fun PhoneForecast.temperature(now: Instant): TemperatureSample? {
     return TemperatureSample(ChartMath.format(value, line.unit, 0), formatPoint(lat, lon), until)
 }
 
+class TodayTemperatureComplication : TemperatureComplication() {
+    override val title = "Temp"
+    override val code = 96
+}
+
 class ChanceComplication : TemperatureComplication() {
     override val title = "Precip"
     override val code = 93
@@ -42,7 +47,12 @@ open class TemperatureComplication : SuspendingComplicationDataSourceService() {
             if (code != 92) {
                 val p = TodayStore.selected(this@TemperatureComplication) ?: return@withContext null
                 val data = TodayStore.read(this@TemperatureComplication, p) ?: return@withContext null
-                return@withContext data.sample(Instant.now().epochSecond, code == 93, WatchSettings.load(this@TemperatureComplication))
+                val field = when (code) {
+                    93 -> TodayField.CHANCE
+                    94 -> TodayField.WIND
+                    else -> TodayField.TEMP
+                }
+                return@withContext data.sample(Instant.now().epochSecond, field, WatchSettings.load(this@TemperatureComplication))
             }
             PhoneData.load(this@TemperatureComplication)
             PhoneData.background.value?.temperature(Instant.now())
