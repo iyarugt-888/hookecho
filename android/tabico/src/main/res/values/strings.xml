@@ -6,8 +6,21 @@
     <string name="seafoam">Seafoam</string>
     <string name="lilac">Lilac</string>
     <string name="cream">Cream</string>
+    <string name="paper">Paper</string>
+    <string name="berry">Berry</string>
+    <string name="cat">Cat style</string>
+    <string name="portrait">Acrylic portrait</string>
+    <string name="tabico">Sleeping loaf</string>
+    <string name="auto_cat">Sleep at night</string>
+    <string name="readout">Complication text</string>
+    <string name="pen">Handwritten</string>
+    <string name="device">System</string>
+    <string name="labeled">Show titles and units</string>
     <string name="bubbles">Doodle bubbles</string>
-    <string name="battery">Battery percentage</string>
+    <string name="ambient_date">Date in ambient mode</string>
+    <string name="open_app">Open HookEcho</string>
     <string name="slot0">Raindrop</string>
     <string name="slot1">Paw prints</string>
+    <string name="slot2">Lightning</string>
+    <string name="slot3">Above the cat</string>
 </resources>

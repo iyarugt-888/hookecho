@@ -23,7 +23,7 @@ class FaceIntegration(unittest.TestCase):
                      for s in wear.findall(".//service")
                      if any("SHORT_TEXT" in e.get(ANDROID + "value", "")
                             for e in s.findall("meta-data"))}
-        for module, count in (("face", 6), ("tabico", 2)):
+        for module, count in (("face", 6), ("tabico", 4)):
             with self.subTest(module=module):
                 base = ROOT / module
                 manifest = ET.parse(base / "src/main/AndroidManifest.xml")
@@ -36,7 +36,15 @@ class FaceIntegration(unittest.TestCase):
                     assets = {Path(n).stem for n in files if "/drawable" in n}
                     self.assertIn("preview", assets)
                     for el in face.findall(".//*[@resource]"):
-                        self.assertIn(el.get("resource"), assets)
+                        resource = el.get("resource")
+                        if resource.startswith("[COMPLICATION."):
+                            self.assertIn(resource, {"[COMPLICATION.MONOCHROMATIC_IMAGE]",
+                                                     "[COMPLICATION.SMALL_IMAGE]"})
+                        else:
+                            self.assertIn(resource, assets)
+                    for font in face.findall(".//Font"):
+                        if font.get("family") != "SYNC_TO_DEVICE":
+                            self.assertIn("res/font/" + font.get("family") + ".ttf", files)
                 slots = face.findall(".//ComplicationSlot")
                 self.assertEqual(len(slots), count)
                 self.assertEqual(len({s.get("slotId") for s in slots}), count)
@@ -50,6 +58,52 @@ class FaceIntegration(unittest.TestCase):
                 for a, b in itertools.combinations(map(bounds, slots), 2):
                     self.assertTrue(a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1])
                 self.assertIsNotNone(face.find(f'.//Launch[@target="{WEAR}"]'))
+
+    def test_tabico_slots(self):
+        face = ET.parse(ROOT / "tabico/src/main/res/raw/watchface.xml")
+        slots = {s.get("slotId"): s for s in face.findall(".//ComplicationSlot")}
+        # IDs 1 and 2 carry over assignments from Tabico 1.0.
+        self.assertTrue(slots["1"].find("DefaultProviderPolicy").get("primaryProvider")
+                        .endswith(".ChanceComplication"))
+        for slot_id, provider in [("2", "STEP_COUNT"), ("3", "WATCH_BATTERY"), ("4", "EMPTY")]:
+            self.assertEqual(slots[slot_id].find("DefaultProviderPolicy")
+                             .get("defaultSystemProvider"), provider)
+        for slot in slots.values():
+            x, y, right, bottom = bounds(slot)
+            for u, v in itertools.product((x, right), (y, bottom)):
+                self.assertLess((u - 228)**2 + (v - 228)**2, 228**2)
+            kinds = {c.get("type"): c for c in slot.findall("Complication")}
+            self.assertEqual(set(slot.get("supportedTypes").split()), set(kinds))
+            for kind in ("SMALL_IMAGE", "MONOCHROMATIC_IMAGE"):
+                self.assertEqual(kinds[kind].find(".//Image").get("resource"),
+                                 f"[COMPLICATION.{kind}]")
+            modes = kinds["SHORT_TEXT"].findall(".//ListOption")
+            self.assertEqual({m.get("id") for m in modes}, {"pen", "device", "labeled"})
+            for mode in modes:
+                fields = {p.get("expression") for p in mode.findall(".//Parameter")}
+                self.assertIn("[COMPLICATION.TEXT]", fields)
+                self.assertEqual("[COMPLICATION.TITLE]" in fields, mode.get("id") == "labeled")
+
+    def test_tabico_cat_and_styles(self):
+        face = ET.parse(ROOT / "tabico/src/main/res/raw/watchface.xml")
+        scene = face.find("Scene")
+        for config in face.find("UserConfigurations"):
+            choices = {opt.get("id") for opt in config}
+            if choices:
+                self.assertIn(config.get("defaultValue"), choices)
+            if config.tag == "ListConfiguration":
+                uses = scene.findall(f".//ListConfiguration[@id='{config.get('id')}']")
+                self.assertTrue(uses)
+                for use in uses:
+                    self.assertEqual({opt.get("id") for opt in use}, choices)
+        cats = scene.find(".//ListConfiguration[@id='cat']")
+        for part in cats.findall(".//PartImage"):
+            self.assertEqual(part.find("Launch").get("target"), WEAR)
+        automatic = cats.find("ListOption[@id='auto_cat']/Condition")
+        self.assertEqual(automatic.find("Expressions/Expression").text,
+                         "[HOUR_0_23] >= 7 && [HOUR_0_23] < 21")
+        self.assertEqual(automatic.find("Compare/PartImage/Image").get("resource"), "portrait")
+        self.assertEqual(automatic.find("Default/PartImage/Image").get("resource"), "tabico")
 
     def test_calendar_and_time(self):
         root = ET.parse(ROOT / "tabico/src/main/res/raw/watchface.xml")

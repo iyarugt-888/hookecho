@@ -6,9 +6,21 @@
             <ColorOption id="seafoam" displayName="seafoam" colors="#E5FFFA #85ECC6 #9ED5FF" />
             <ColorOption id="lilac" displayName="lilac" colors="#E8DBFF #CEACFF #F9B5E6" />
             <ColorOption id="cream" displayName="cream" colors="#FFF5DB #FFD788 #FFC487" />
+            <ColorOption id="paper" displayName="paper" colors="#FFFFFF #FFFFFF #FFFFFF" />
+            <ColorOption id="berry" displayName="berry" colors="#FFF2E2 #FFA6C9 #FFBC79" />
         </ColorConfiguration>
+        <ListConfiguration id="cat" displayName="cat" defaultValue="portrait">
+            <ListOption id="portrait" displayName="portrait" />
+            <ListOption id="tabico" displayName="tabico" />
+            <ListOption id="auto_cat" displayName="auto_cat" />
+        </ListConfiguration>
+        <ListConfiguration id="readout" displayName="readout" defaultValue="pen">
+            <ListOption id="pen" displayName="pen" />
+            <ListOption id="device" displayName="device" />
+            <ListOption id="labeled" displayName="labeled" />
+        </ListConfiguration>
         <BooleanConfiguration id="bubbles" displayName="bubbles" defaultValue="TRUE" />
-        <BooleanConfiguration id="battery" displayName="battery" defaultValue="TRUE" />
+        <BooleanConfiguration id="ambient_date" displayName="ambient_date" defaultValue="FALSE" />
     </UserConfigurations>
     <BitmapFonts>
         <BitmapFont name="chalk">
@@ -94,14 +106,48 @@
                     </PartImage>
                 </BooleanOption>
             </BooleanConfiguration>
-            <PartImage x="315" y="223" width="121" height="117">
-                <Launch target="io.hookecho.HookEcho" />
-                <Image resource="tabico" />
-            </PartImage>
+            <ListConfiguration id="cat">
+                <ListOption id="portrait">
+                    <PartImage x="321" y="219" width="119" height="117">
+                        <Launch target="io.hookecho.HookEcho" />
+                        <ScreenReader stringId="open_app" />
+                        <Image resource="portrait" />
+                    </PartImage>
+                </ListOption>
+                <ListOption id="tabico">
+                    <PartImage x="318" y="222" width="120" height="116">
+                        <Launch target="io.hookecho.HookEcho" />
+                        <ScreenReader stringId="open_app" />
+                        <Image resource="tabico" />
+                    </PartImage>
+                </ListOption>
+                <ListOption id="auto_cat">
+                    <Condition>
+                        <Expressions>
+                            <Expression name="awake">[HOUR_0_23] &gt;= 7 &amp;&amp; [HOUR_0_23] &lt; 21</Expression>
+                        </Expressions>
+                        <Compare expression="awake">
+                            <PartImage x="321" y="219" width="119" height="117">
+                                <Launch target="io.hookecho.HookEcho" />
+                                <ScreenReader stringId="open_app" />
+                                <Image resource="portrait" />
+                            </PartImage>
+                        </Compare>
+                        <Default>
+                            <PartImage x="318" y="222" width="120" height="116">
+                                <Launch target="io.hookecho.HookEcho" />
+                                <ScreenReader stringId="open_app" />
+                                <Image resource="tabico" />
+                            </PartImage>
+                        </Default>
+                    </Condition>
+                </ListOption>
+            </ListConfiguration>
             <PartText angle="-5" x="145" y="34" width="52" height="33">
                 <Localization locales="en_US" />
+                <Launch target="ALARM" />
                 <Text align="CENTER" maxLines="1" ellipsis="TRUE">
-                    <BitmapFont family="note" size="25" color="#FFFFFF">
+                    <BitmapFont family="note" size="26" color="#FFFFFF">
                         <Template>%s<Parameter expression="[AMPM_STRING_ENG]" />
                         </Template>
                     </BitmapFont>
@@ -111,7 +157,7 @@
                 <Localization locales="en_US" />
                 <Launch target="CALENDAR" />
                 <Text align="CENTER" maxLines="1" ellipsis="TRUE">
-                    <BitmapFont family="note" size="47" color="[CONFIGURATION.ink.1]">
+                    <BitmapFont family="note" size="49" color="[CONFIGURATION.ink.1]">
                         <Template>%s<Parameter expression="[DAY_OF_WEEK_S]" />
                         </Template>
                     </BitmapFont>
@@ -121,7 +167,7 @@
                 <Localization locales="en_US" />
                 <Launch target="CALENDAR" />
                 <Text align="CENTER" maxLines="1" ellipsis="TRUE">
-                    <BitmapFont family="note" size="50" color="[CONFIGURATION.ink.1]">
+                    <BitmapFont family="note" size="51" color="[CONFIGURATION.ink.1]">
                         <Template>%s<Parameter expression="[MONTH_S]" />
                         </Template>
                     </BitmapFont>
@@ -137,46 +183,146 @@
                     </BitmapFont>
                 </Text>
             </PartText>
-            <BooleanConfiguration id="battery">
-                <BooleanOption id="TRUE">
-                    <PartText angle="2" x="118" y="358" width="103" height="55">
+        </Group>
+        <BooleanConfiguration id="ambient_date">
+            <BooleanOption id="TRUE">
+                <Group name="Ambient date" alpha="0" x="0" y="0" width="456" height="456">
+                    <Variant mode="AMBIENT" target="alpha" value="125" />
+                    <PartText angle="0" x="135" y="48" width="66" height="36">
                         <Localization locales="en_US" />
-                        <Launch target="BATTERY_STATUS" />
                         <Text align="CENTER" maxLines="1" ellipsis="TRUE">
-                            <BitmapFont family="note" size="39" color="[CONFIGURATION.ink.2]">
-                                <Template>%d%%<Parameter expression="[BATTERY_PERCENT]" />
+                            <BitmapFont family="note" size="31" color="#FFFFFF">
+                                <Template>%s<Parameter expression="[DAY_OF_WEEK_S]" />
                                 </Template>
                             </BitmapFont>
                         </Text>
                     </PartText>
-                </BooleanOption>
-            </BooleanConfiguration>
-        </Group>
+                    <PartText angle="0" x="204" y="48" width="66" height="36">
+                        <Localization locales="en_US" />
+                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                            <BitmapFont family="note" size="31" color="#FFFFFF">
+                                <Template>%s<Parameter expression="[MONTH_S]" />
+                                </Template>
+                            </BitmapFont>
+                        </Text>
+                    </PartText>
+                    <PartText angle="0" x="272" y="48" width="48" height="36">
+                        <Localization locales="en_US" />
+                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                            <BitmapFont family="note" size="31" color="#FFFFFF">
+                                <Template>%d<Parameter expression="[DAY]" />
+                                </Template>
+                            </BitmapFont>
+                        </Text>
+                    </PartText>
+                </Group>
+            </BooleanOption>
+        </BooleanConfiguration>
         <DigitalClock x="0" y="0" width="456" height="456">
             <Localization locales="en_US" />
             <Variant mode="AMBIENT" target="alpha" value="145" />
-            <TimeText x="184" y="111" width="141" height="105" format="hh" hourFormat="12" align="CENTER">
+            <TimeText x="186" y="111" width="142" height="105" format="hh" hourFormat="12" align="CENTER">
                 <BitmapFont family="chalk" size="105" color="[CONFIGURATION.ink.0]" />
             </TimeText>
-            <TimeText x="184" y="217" width="141" height="105" format="mm" hourFormat="12" align="CENTER">
+            <TimeText x="186" y="217" width="142" height="105" format="mm" hourFormat="12" align="CENTER">
                 <BitmapFont family="chalk" size="105" color="[CONFIGURATION.ink.0]" />
             </TimeText>
         </DigitalClock>
-        <ComplicationSlot slotId="1" displayName="slot0" supportedTypes="SHORT_TEXT EMPTY" isCustomizable="TRUE" x="18" y="250" width="98" height="71">
-            <DefaultProviderPolicy primaryProvider="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.ChanceComplication" primaryProviderType="SHORT_TEXT" defaultSystemProvider="EMPTY" defaultSystemProviderType="EMPTY" />
-            <BoundingBox x="0" y="0" width="98" height="71" />
+        <ComplicationSlot slotId="1" displayName="slot0" supportedTypes="SHORT_TEXT MONOCHROMATIC_IMAGE SMALL_IMAGE EMPTY" isCustomizable="TRUE" x="22" y="248" width="95" height="72">
+            <DefaultProviderPolicy defaultSystemProvider="EMPTY" defaultSystemProviderType="EMPTY" primaryProvider="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.ChanceComplication" primaryProviderType="SHORT_TEXT" />
+            <BoundingBox x="0" y="0" width="95" height="72" />
             <Complication type="SHORT_TEXT">
-                <PartText angle="2" x="0" y="0" width="98" height="71">
-                    <Text align="CENTER" maxLines="1" ellipsis="TRUE">
-                        <Font family="SYNC_TO_DEVICE" size="29" color="[CONFIGURATION.ink.1]">
-                            <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
-                            </Template>
-                        </Font>
-                    </Text>
-                </PartText>
+                <Group name="Text style" x="0" y="0" width="95" height="72">
+                    <ListConfiguration id="readout">
+                        <ListOption id="pen">
+                            <Condition>
+                                <Expressions>
+                                    <Expression name="short">textLength([COMPLICATION.TEXT]) &lt;= 4</Expression>
+                                </Expressions>
+                                <Compare expression="short">
+                                    <PartText angle="1" x="0" y="0" width="95" height="72">
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="tabico_pen" size="39" color="[CONFIGURATION.ink.1]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Compare>
+                                <Default>
+                                    <PartText angle="1" x="0" y="0" width="95" height="72">
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="SYNC_TO_DEVICE" size="22" color="[CONFIGURATION.ink.1]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Default>
+                            </Condition>
+                        </ListOption>
+                        <ListOption id="device">
+                            <Condition>
+                                <Expressions>
+                                    <Expression name="short">textLength([COMPLICATION.TEXT]) &lt;= 4</Expression>
+                                </Expressions>
+                                <Compare expression="short">
+                                    <PartText angle="1" x="0" y="0" width="95" height="72">
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="SYNC_TO_DEVICE" size="29" color="[CONFIGURATION.ink.1]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Compare>
+                                <Default>
+                                    <PartText angle="1" x="0" y="0" width="95" height="72">
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="SYNC_TO_DEVICE" size="22" color="[CONFIGURATION.ink.1]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Default>
+                            </Condition>
+                        </ListOption>
+                        <ListOption id="labeled">
+                            <Group name="Label and value" x="0" y="0" width="95" height="72">
+                                <PartText angle="0" x="0" y="12" width="95" height="20">
+                                    <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                        <Font family="SYNC_TO_DEVICE" size="16" color="#FFFFFF">
+                                            <Template>%s<Parameter expression="[COMPLICATION.TITLE]" />
+                                            </Template>
+                                        </Font>
+                                    </Text>
+                                </PartText>
+                                <PartText angle="0" x="0" y="30" width="95" height="31">
+                                    <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                        <Font family="SYNC_TO_DEVICE" size="23" color="[CONFIGURATION.ink.1]">
+                                            <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                            </Template>
+                                        </Font>
+                                    </Text>
+                                </PartText>
+                            </Group>
+                        </ListOption>
+                    </ListConfiguration>
+                </Group>
+            </Complication>
+            <Complication type="MONOCHROMATIC_IMAGE">
+                <PartImage x="28" y="16" width="39" height="39">
+                    <Image resource="[COMPLICATION.MONOCHROMATIC_IMAGE]" />
+                </PartImage>
+            </Complication>
+            <Complication type="SMALL_IMAGE">
+                <PartImage x="13" y="2" width="68" height="68">
+                    <Image resource="[COMPLICATION.SMALL_IMAGE]" />
+                </PartImage>
             </Complication>
             <Complication type="EMPTY">
-                <PartText angle="0" x="0" y="0" width="98" height="71">
+                <PartText angle="0" x="0" y="0" width="95" height="72">
                     <Text align="CENTER" maxLines="1" ellipsis="TRUE">
                         <Font family="SYNC_TO_DEVICE" size="24" color="#BD9E98">—</Font>
                     </Text>
@@ -184,25 +330,307 @@
             </Complication>
             <Variant mode="AMBIENT" target="alpha" value="0" />
         </ComplicationSlot>
-        <ComplicationSlot slotId="2" displayName="slot1" supportedTypes="SHORT_TEXT EMPTY" isCustomizable="TRUE" x="227" y="351" width="110" height="55">
+        <ComplicationSlot slotId="2" displayName="slot1" supportedTypes="SHORT_TEXT MONOCHROMATIC_IMAGE SMALL_IMAGE EMPTY" isCustomizable="TRUE" x="226" y="350" width="113" height="54">
             <DefaultProviderPolicy defaultSystemProvider="STEP_COUNT" defaultSystemProviderType="SHORT_TEXT" />
-            <BoundingBox x="0" y="0" width="110" height="55" />
+            <BoundingBox x="0" y="0" width="113" height="54" />
             <Complication type="SHORT_TEXT">
-                <PartText angle="2" x="0" y="0" width="110" height="55">
-                    <Text align="CENTER" maxLines="1" ellipsis="TRUE">
-                        <Font family="SYNC_TO_DEVICE" size="25" color="[CONFIGURATION.ink.2]">
-                            <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
-                            </Template>
-                        </Font>
-                    </Text>
-                </PartText>
+                <Group name="Text style" x="0" y="0" width="113" height="54">
+                    <ListConfiguration id="readout">
+                        <ListOption id="pen">
+                            <Condition>
+                                <Expressions>
+                                    <Expression name="short">textLength([COMPLICATION.TEXT]) &lt;= 4</Expression>
+                                </Expressions>
+                                <Compare expression="short">
+                                    <PartText angle="1" x="0" y="0" width="113" height="54">
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="tabico_pen" size="36" color="[CONFIGURATION.ink.2]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Compare>
+                                <Default>
+                                    <PartText angle="1" x="0" y="0" width="113" height="54">
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="SYNC_TO_DEVICE" size="22" color="[CONFIGURATION.ink.2]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Default>
+                            </Condition>
+                        </ListOption>
+                        <ListOption id="device">
+                            <Condition>
+                                <Expressions>
+                                    <Expression name="short">textLength([COMPLICATION.TEXT]) &lt;= 4</Expression>
+                                </Expressions>
+                                <Compare expression="short">
+                                    <PartText angle="1" x="0" y="0" width="113" height="54">
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="SYNC_TO_DEVICE" size="29" color="[CONFIGURATION.ink.2]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Compare>
+                                <Default>
+                                    <PartText angle="1" x="0" y="0" width="113" height="54">
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="SYNC_TO_DEVICE" size="22" color="[CONFIGURATION.ink.2]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Default>
+                            </Condition>
+                        </ListOption>
+                        <ListOption id="labeled">
+                            <Group name="Label and value" x="0" y="0" width="113" height="54">
+                                <PartText angle="0" x="0" y="3" width="113" height="20">
+                                    <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                        <Font family="SYNC_TO_DEVICE" size="16" color="#FFFFFF">
+                                            <Template>%s<Parameter expression="[COMPLICATION.TITLE]" />
+                                            </Template>
+                                        </Font>
+                                    </Text>
+                                </PartText>
+                                <PartText angle="0" x="0" y="21" width="113" height="31">
+                                    <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                        <Font family="SYNC_TO_DEVICE" size="23" color="[CONFIGURATION.ink.2]">
+                                            <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                            </Template>
+                                        </Font>
+                                    </Text>
+                                </PartText>
+                            </Group>
+                        </ListOption>
+                    </ListConfiguration>
+                </Group>
+            </Complication>
+            <Complication type="MONOCHROMATIC_IMAGE">
+                <PartImage x="37" y="7" width="39" height="39">
+                    <Image resource="[COMPLICATION.MONOCHROMATIC_IMAGE]" />
+                </PartImage>
+            </Complication>
+            <Complication type="SMALL_IMAGE">
+                <PartImage x="31" y="2" width="50" height="50">
+                    <Image resource="[COMPLICATION.SMALL_IMAGE]" />
+                </PartImage>
             </Complication>
             <Complication type="EMPTY">
-                <PartText angle="0" x="0" y="0" width="110" height="55">
+                <PartText angle="0" x="0" y="0" width="113" height="54">
                     <Text align="CENTER" maxLines="1" ellipsis="TRUE">
                         <Font family="SYNC_TO_DEVICE" size="24" color="#BD9E98">—</Font>
                     </Text>
                 </PartText>
+            </Complication>
+            <Variant mode="AMBIENT" target="alpha" value="0" />
+        </ComplicationSlot>
+        <ComplicationSlot slotId="3" displayName="slot2" supportedTypes="SHORT_TEXT MONOCHROMATIC_IMAGE SMALL_IMAGE EMPTY" isCustomizable="TRUE" x="116" y="352" width="102" height="64">
+            <DefaultProviderPolicy defaultSystemProvider="WATCH_BATTERY" defaultSystemProviderType="SHORT_TEXT" />
+            <BoundingBox x="0" y="0" width="102" height="64" />
+            <Complication type="SHORT_TEXT">
+                <Group name="Text style" x="0" y="0" width="102" height="64">
+                    <ListConfiguration id="readout">
+                        <ListOption id="pen">
+                            <Condition>
+                                <Expressions>
+                                    <Expression name="short">textLength([COMPLICATION.TEXT]) &lt;= 4</Expression>
+                                </Expressions>
+                                <Compare expression="short">
+                                    <PartText angle="1" x="0" y="0" width="102" height="64">
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="tabico_pen" size="38" color="[CONFIGURATION.ink.2]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Compare>
+                                <Default>
+                                    <PartText angle="1" x="0" y="0" width="102" height="64">
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="SYNC_TO_DEVICE" size="22" color="[CONFIGURATION.ink.2]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Default>
+                            </Condition>
+                        </ListOption>
+                        <ListOption id="device">
+                            <Condition>
+                                <Expressions>
+                                    <Expression name="short">textLength([COMPLICATION.TEXT]) &lt;= 4</Expression>
+                                </Expressions>
+                                <Compare expression="short">
+                                    <PartText angle="1" x="0" y="0" width="102" height="64">
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="SYNC_TO_DEVICE" size="29" color="[CONFIGURATION.ink.2]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Compare>
+                                <Default>
+                                    <PartText angle="1" x="0" y="0" width="102" height="64">
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="SYNC_TO_DEVICE" size="22" color="[CONFIGURATION.ink.2]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Default>
+                            </Condition>
+                        </ListOption>
+                        <ListOption id="labeled">
+                            <Group name="Label and value" x="0" y="0" width="102" height="64">
+                                <PartText angle="0" x="0" y="8" width="102" height="20">
+                                    <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                        <Font family="SYNC_TO_DEVICE" size="16" color="#FFFFFF">
+                                            <Template>%s<Parameter expression="[COMPLICATION.TITLE]" />
+                                            </Template>
+                                        </Font>
+                                    </Text>
+                                </PartText>
+                                <PartText angle="0" x="0" y="26" width="102" height="31">
+                                    <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                        <Font family="SYNC_TO_DEVICE" size="23" color="[CONFIGURATION.ink.2]">
+                                            <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                            </Template>
+                                        </Font>
+                                    </Text>
+                                </PartText>
+                            </Group>
+                        </ListOption>
+                    </ListConfiguration>
+                </Group>
+            </Complication>
+            <Complication type="MONOCHROMATIC_IMAGE">
+                <PartImage x="31" y="12" width="39" height="39">
+                    <Image resource="[COMPLICATION.MONOCHROMATIC_IMAGE]" />
+                </PartImage>
+            </Complication>
+            <Complication type="SMALL_IMAGE">
+                <PartImage x="21" y="2" width="60" height="60">
+                    <Image resource="[COMPLICATION.SMALL_IMAGE]" />
+                </PartImage>
+            </Complication>
+            <Complication type="EMPTY">
+                <PartText angle="0" x="0" y="0" width="102" height="64">
+                    <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                        <Font family="SYNC_TO_DEVICE" size="24" color="#BD9E98">—</Font>
+                    </Text>
+                </PartText>
+            </Complication>
+            <Variant mode="AMBIENT" target="alpha" value="0" />
+        </ComplicationSlot>
+        <ComplicationSlot slotId="4" displayName="slot3" supportedTypes="SHORT_TEXT MONOCHROMATIC_IMAGE SMALL_IMAGE EMPTY" isCustomizable="TRUE" x="329" y="158" width="98" height="57">
+            <DefaultProviderPolicy defaultSystemProvider="EMPTY" defaultSystemProviderType="EMPTY" />
+            <BoundingBox x="0" y="0" width="98" height="57" />
+            <Complication type="SHORT_TEXT">
+                <Group name="Text style" x="0" y="0" width="98" height="57">
+                    <ListConfiguration id="readout">
+                        <ListOption id="pen">
+                            <Condition>
+                                <Expressions>
+                                    <Expression name="short">textLength([COMPLICATION.TEXT]) &lt;= 4</Expression>
+                                </Expressions>
+                                <Compare expression="short">
+                                    <PartText angle="1" x="0" y="0" width="98" height="57">
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="tabico_pen" size="35" color="[CONFIGURATION.ink.2]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Compare>
+                                <Default>
+                                    <PartText angle="1" x="0" y="0" width="98" height="57">
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="SYNC_TO_DEVICE" size="22" color="[CONFIGURATION.ink.2]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Default>
+                            </Condition>
+                        </ListOption>
+                        <ListOption id="device">
+                            <Condition>
+                                <Expressions>
+                                    <Expression name="short">textLength([COMPLICATION.TEXT]) &lt;= 4</Expression>
+                                </Expressions>
+                                <Compare expression="short">
+                                    <PartText angle="1" x="0" y="0" width="98" height="57">
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="SYNC_TO_DEVICE" size="29" color="[CONFIGURATION.ink.2]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Compare>
+                                <Default>
+                                    <PartText angle="1" x="0" y="0" width="98" height="57">
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="SYNC_TO_DEVICE" size="22" color="[CONFIGURATION.ink.2]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Default>
+                            </Condition>
+                        </ListOption>
+                        <ListOption id="labeled">
+                            <Group name="Label and value" x="0" y="0" width="98" height="57">
+                                <PartText angle="0" x="0" y="4" width="98" height="20">
+                                    <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                        <Font family="SYNC_TO_DEVICE" size="16" color="#FFFFFF">
+                                            <Template>%s<Parameter expression="[COMPLICATION.TITLE]" />
+                                            </Template>
+                                        </Font>
+                                    </Text>
+                                </PartText>
+                                <PartText angle="0" x="0" y="22" width="98" height="31">
+                                    <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                        <Font family="SYNC_TO_DEVICE" size="23" color="[CONFIGURATION.ink.2]">
+                                            <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                            </Template>
+                                        </Font>
+                                    </Text>
+                                </PartText>
+                            </Group>
+                        </ListOption>
+                    </ListConfiguration>
+                </Group>
+            </Complication>
+            <Complication type="MONOCHROMATIC_IMAGE">
+                <PartImage x="29" y="9" width="39" height="39">
+                    <Image resource="[COMPLICATION.MONOCHROMATIC_IMAGE]" />
+                </PartImage>
+            </Complication>
+            <Complication type="SMALL_IMAGE">
+                <PartImage x="22" y="2" width="53" height="53">
+                    <Image resource="[COMPLICATION.SMALL_IMAGE]" />
+                </PartImage>
+            </Complication>
+            <Complication type="EMPTY">
+                <PartImage x="14" y="18" width="20" height="20">
+                    <Image resource="sparkle" />
+                </PartImage>
             </Complication>
             <Variant mode="AMBIENT" target="alpha" value="0" />
         </ComplicationSlot>
