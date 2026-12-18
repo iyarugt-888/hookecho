@@ -1,9 +1,13 @@
 """Regenerate the five independent WFF v2 dials from the shared layout definitions."""
+import sys
 from copy import deepcopy
 from pathlib import Path
 from xml.etree.ElementTree import Element, SubElement as add, tostring, indent, parse
 
 src = Path(__file__).resolve().parent / 'src'
+sys.path.insert(0, str(src.parent.parent))
+from motion.layers import install
+
 original = parse(src.parent.parent / 'tabico/src/main/res/raw/watchface.xml')
 ink = '[CONFIGURATION.ink.0]'
 accent = '[CONFIGURATION.ink.1]'
@@ -155,6 +159,7 @@ def build(name):
     strings=Element('resources')
     for k,v in labels.items():
         add(strings,'string',name=k).text=v
+    install(root, strings, name)
     for doc,path in [(root,'raw/watchface.xml'),(strings,'values/strings.xml')]:
         indent(doc,space='    ')
         (src/name/'res'/path).write_bytes(tostring(doc,encoding='utf-8')+b'\n')

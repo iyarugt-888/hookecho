@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HookEcho · Watch face motion</title>
+<style>
+body{background:#11181f;color:#fdf1de;margin:auto;padding:24px;max-width:1160px;font:16px system-ui}
+h1{letter-spacing:-1px;margin:8px 0}p{color:#bfd0dc;line-height:1.5;margin-top:4px}
+label{display:inline-block;margin:4px 18px 12px 0;color:#9de3d8}
+select{display:block;background:#232f3a;color:white;font:inherit;padding:10px;border-radius:12px;border:1px solid #47616f;margin-top:6px}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:24px}
+figure{margin:0;text-align:center}figcaption{margin:12px;font-weight:600}
+.dial{position:relative;aspect-ratio:1;border-radius:50%;overflow:hidden;background:black center/cover;max-width:456px;margin:auto}
+img{position:absolute;pointer-events:none}strong{color:#eeb782;font-size:12px;letter-spacing:2px}
+</style>
+<strong>HOOKECHO &nbsp; / &nbsp; WEAR OS</strong><h1>Watch face motion</h1>
+<p>Sample dials with the actual animation assets. Time and readings are fixed. Choose a sky to try different weather.</p>
+<label>Moments<select id="moment">
+<option value="-1">Cycle every 10 seconds</option><option value="0">Purr · Sweep</option>
+<option value="1">Love · Ping</option><option value="2">Nap · Track</option>
+<option value="3">Curiosity · Sector</option><option value="4">Song · Acquire</option>
+<option value="5">Butterfly · Spiral</option><option value="6">Off</option>
+</select></label>
+<label>Weather<select id="weather"></select></label>
+<main></main>
+<script>
+const [art,faces]=/*DATA*/;
+const moment=document.querySelector('#moment'),weather=document.querySelector('#weather');
+for(const [key,title] of Object.entries({rain:'Rain',drizzle:'Light rain',downpour:'Heavy rain',thunder:'Thunderstorm',sleet:'Sleet',flurry:'Light snow',snow:'Snow',blizzard:'Heavy snow',fog:'Fog',mist:'Mist',cloudy:'Cloudy',partly:'Partly cloudy · day',partlynight:'Partly cloudy · night',breeze:'Wind',sun:'Sunny',moon:'Clear · night',clear:'Clear · day',off:'Off or unavailable'})){
+ weather.add(new Option(title,key))
+}
+for(const [key,face] of Object.entries(faces)){
+ const fig=document.createElement('figure');
+ fig.innerHTML='<div class="dial"><div></div><div></div></div><figcaption></figcaption>';
+ const dial=fig.firstChild;
+ dial.style.backgroundImage='url('+face.bg+')';
+ fig.lastChild.textContent=key==='face'?'Scope':key[0].toUpperCase()+key.slice(1);
+ face.element=dial;
+ document.querySelector('main').append(fig)
+}
+function draw(layer,parts){
+ layer.replaceChildren();
+ for(const [name,x,y,w,h] of parts||[]){
+  const img=new Image();
+  img.src=art[name];img.alt='';
+  Object.assign(img.style,{left:x+'%',top:y+'%',width:w+'%',height:h+'%'});
+  layer.append(img)
+ }
+}
+let phase=0;
+function animate(){
+ for(const f of Object.values(faces))draw(f.element.firstChild,f.actions[moment.value==='-1'?phase:+moment.value])
+}
+function sky(){for(const f of Object.values(faces))draw(f.element.lastChild,f.skies[weather.value])}
+if(matchMedia('(prefers-reduced-motion: reduce)').matches){moment.value='6';weather.value='off'}
+moment.onchange=animate;weather.onchange=sky;animate();sky();
+setInterval(()=>{phase=(phase+1)%6;if(moment.value==='-1')animate()},10000);
+</script>

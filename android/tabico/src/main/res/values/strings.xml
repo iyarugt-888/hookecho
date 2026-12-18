@@ -27,4 +27,6 @@
     <string name="slot1">Paw prints</string>
     <string name="slot2">Lightning</string>
     <string name="slot3">Above the cat</string>
+    <string name="passive">Cat moments</string>
+    <string name="sky">Wear OS weather</string>
 </resources>

@@ -21,11 +21,30 @@ With wireless debugging connected to the watch, run the following for the suppli
 
 ```sh
 adb install -r wear-debug.apk
-adb install -r tabico-1.2-debug.apk
+adb install -r tabico-1.3-debug.apk
 adb install -r scope-debug.apk
 ```
 
 Long-press the current face, choose Add, select your HookEcho face and open Customize. These packages appear in the face picker. If Wear OS asks for permission or leaves a default slot unassigned, choose the HookEcho provider under Complications. Slot assignments persist separately for each face instance.
+
+## Motion and local weather
+
+Update each installed face from the updated Wear gallery using **Reinstall**. Wear OS keeps installed face packages separate from the gallery. No phone app update is required. Under **Customize**, switch **Cat moments** (or **Radar motion** on Scope) and **Wear OS weather** on or off independently. Both start enabled. All animations disappear in ambient mode.
+
+| Seconds | Tabico and Stories | Scope |
+| --- | --- | --- |
+| 00–09 | Purr waves | Radar sweep |
+| 10–19 | Heartbeat | Expanding rings |
+| 20–29 | Sleepy Zs | Moving track |
+| 30–39 | Curious question | Sector scan |
+| 40–49 | Musical note | Target acquisition |
+| 50–59 | Butterfly | Spiral |
+
+These are illustrated effects layered over the existing dial. Stories also add whisker movement lines, cheek blush and eye highlights. The Scope animations are decorative and do not indicate a real detection. Turning off the seconds readout does not turn off animation.
+
+Weather uses the [Wear OS weather data source](https://developer.android.com/reference/wear-os/wff/common/attributes/source-type#weather-condition). Its provider and location can differ from HookEcho Today. The face issues no network or GPS requests. The provider controls freshness. Missing data, an error, code 0 or an unrecognized condition leaves the sky and rim blank. A sunny sky and clear daylight share a sun. Clear and partly cloudy conditions use a moon at night. Rain and snow each have three intensities. Other effects cover clouds, mist, fog, wind, thunderstorms and sleet. No decorative effect constitutes a warning.
+
+The shipped WebP loops run at a nominal 8 frames per second. Wear OS controls actual cadence. From android, regenerate art with `python3 -B -m motion.art` (Inkscape and ffmpeg with libwebp), and refresh checked-in scene definitions with `python3 -B -m motion.layers`. After assembling the debug faces run `python3 -B check_motion.py`. Generate an offline interactive preview using `python3 -B -m motion.preview /tmp/HookEcho.html`. The preview overlays the exported assets on fixed sample dials.
 
 ## Tabico Stories
 
@@ -43,7 +62,7 @@ Tap the cat or the HookEcho tag to open the app, the date to open Calendar, or A
 
 Use **Customize** to switch between Honey, Rose, Sage, Ice and Paper lettering or hide seconds. If you change providers, turn off **Default slot icons** to hide the battery, thermometer and step symbols. Both slots also support monochrome icons and small images. The original Tabico keychain remains a separate choice with four slots.
 
-## Tabico 1.2
+## Tabico 1.3
 
 Wake the face and tap **the cat** or **HookEcho ›** on the lower shelf to launch HookEcho. Both shortcuts target the exported MapActivity on the watch and leave all four complications free. Install the HookEcho Wear app on the same watch. The face alone only supplies the dial. To go straight to radar regardless of the app's start screen, assign **HookEcho · Open Radar** to **Above the cat** in the complication editor and tap its icon.
 
@@ -96,3 +115,5 @@ From android, run `bash gradlew :face:assembleDebug :tabico:assembleDebug :wear:
 9. Try the watch gallery offline. Test grant denial, system cancellation, interrupted setup, successful install and reinstall. Check that the self-updater leaves face sessions intact.
 10. Try the phone Share button and launcher shortcut with zero, one and two watches. Confirm that only the selected watch shows the offer. Disable notifications, test the fallback, then check both designs with the phone locked after the prompt.
 11. Check each Stories design at noon, midnight and on date rollover. Try 100% battery, five-digit steps, a negative temperature and an empty provider. Verify that turning off seconds and icons persists across ambient mode and that the gallery picks the correct package for every scene.
+12. On each face, observe a full minute, the 59 → 00 transition and repeated wrist wakes. Verify both switches separately, including with the seconds readout off. Check that ambient mode is still, taps reach the app and slots, and the notification dot stays visible. Compare battery drain with motion enabled and disabled.
+13. Check the weather layer with system weather disabled and enabled. Compare the icon with the system provider during the day and at night. Set Today to another location and confirm its complication stays independent.

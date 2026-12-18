@@ -18,4 +18,6 @@
     <string name="slot3">Lower left</string>
     <string name="slot4">Lower center</string>
     <string name="slot5">Lower right</string>
+    <string name="passive">Radar motion</string>
+    <string name="sky">Wear OS weather</string>
 </resources>

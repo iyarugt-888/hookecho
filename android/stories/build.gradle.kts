@@ -13,6 +13,7 @@ android {
         }
     }
     compileSdk = 35
+    sourceSets["main"].res.srcDirs("../motion/sky", "../motion/cats")
     // Strip generated R classes but retain every drawable referenced by name in WFF.
     buildTypes.configureEach {
         isMinifyEnabled = true
@@ -22,8 +23,8 @@ android {
         applicationId = "io.hookecho.tabico"
         minSdk = 34
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
     val ksFile = System.getenv("HOOKECHO_KEYSTORE").takeUnless { it.isNullOrEmpty() }
     val ksPass = System.getenv("HOOKECHO_KEYSTORE_PASS").takeUnless { it.isNullOrEmpty() }
