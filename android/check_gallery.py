@@ -1,5 +1,6 @@
 """Verify delivery of the signed WFF APKs and their previews after assembling both clients."""
 import unittest
+import json
 from pathlib import Path
 from zipfile import ZipFile
 import xml.etree.ElementTree as ET
@@ -25,6 +26,10 @@ class GalleryIntegration(unittest.TestCase):
                              {f"assets/faces/{key}.apk" for key in FACES})
             for module in FACES:
                 self.assertTrue(watch.read(f"assets/faces/{module}.apk") == apk(module).read_bytes())
+                meta = json.loads(watch.read(f"assets/faces/{module}.json"))
+                self.assertEqual(meta, json.loads(apk(module).with_name("output-metadata.json").read_text()))
+                self.assertEqual(len(meta['elements']), 1)
+                self.assertEqual(meta['elements'][0]['outputFile'], apk(module).name)
                 src = ROOT / "stories/src" / module if module in STORIES else ROOT / module / "src/main"
                 preview = src / "res/drawable-nodpi/preview.png"
                 for gallery in (watch, phone):

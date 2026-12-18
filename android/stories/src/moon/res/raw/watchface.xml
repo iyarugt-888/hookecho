@@ -11,6 +11,17 @@
         <BooleanConfiguration id="icons" displayName="icons" defaultValue="TRUE" />
         <BooleanConfiguration id="passive" displayName="passive" defaultValue="TRUE" />
         <BooleanConfiguration id="sky" displayName="sky" defaultValue="TRUE" />
+        <ListConfiguration id="moment" displayName="moment" defaultValue="cycle">
+            <ListOption id="cycle" displayName="cycle" />
+            <ListOption id="slow" displayName="slow" />
+            <ListOption id="purr" displayName="purr" />
+            <ListOption id="love" displayName="love" />
+            <ListOption id="nap" displayName="nap" />
+            <ListOption id="curious" displayName="curious" />
+            <ListOption id="song" displayName="song" />
+            <ListOption id="flutter" displayName="flutter" />
+        </ListConfiguration>
+        <BooleanConfiguration id="animate_sky" displayName="animate_sky" defaultValue="TRUE" />
     </UserConfigurations>
     <BitmapFonts>
         <BitmapFont name="chalk">
@@ -171,72 +182,214 @@
             <Variant mode="AMBIENT" target="alpha" value="0" />
             <BooleanConfiguration id="passive">
                 <BooleanOption id="TRUE">
-                    <Condition>
-                        <Expressions>
-                            <Expression name="purr">floor([SECOND] / 10) == 0</Expression>
-                            <Expression name="love">floor([SECOND] / 10) == 1</Expression>
-                            <Expression name="nap">floor([SECOND] / 10) == 2</Expression>
-                            <Expression name="curious">floor([SECOND] / 10) == 3</Expression>
-                            <Expression name="song">floor([SECOND] / 10) == 4</Expression>
-                            <Expression name="flutter">floor([SECOND] / 10) == 5</Expression>
-                        </Expressions>
-                        <Compare expression="purr">
-                            <PartAnimatedImage x="227" y="139" width="37" height="37" name="purr">
-                                <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                <AnimatedImage resource="fx_purr" format="WEBP" />
-                            </PartAnimatedImage>
-                            <PartAnimatedImage x="382" y="264" width="28" height="32" name="trill">
-                                <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                <AnimatedImage resource="fx_trill" format="WEBP" />
-                            </PartAnimatedImage>
-                        </Compare>
-                        <Compare expression="love">
-                            <PartAnimatedImage x="227" y="139" width="37" height="37" name="love">
-                                <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                <AnimatedImage resource="fx_love" format="WEBP" />
-                            </PartAnimatedImage>
-                            <PartAnimatedImage x="250" y="222" width="24" height="16" name="blush">
-                                <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                <AnimatedImage resource="fx_blush" format="WEBP" />
-                            </PartAnimatedImage>
-                            <PartAnimatedImage x="349" y="243" width="24" height="16" name="blush">
-                                <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                <AnimatedImage resource="fx_blush" format="WEBP" />
-                            </PartAnimatedImage>
-                        </Compare>
-                        <Compare expression="nap">
-                            <PartAnimatedImage x="227" y="139" width="37" height="37" name="nap">
-                                <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                <AnimatedImage resource="fx_nap" format="WEBP" />
-                            </PartAnimatedImage>
-                        </Compare>
-                        <Compare expression="curious">
-                            <PartAnimatedImage x="227" y="139" width="37" height="37" name="curious">
-                                <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                <AnimatedImage resource="fx_curious" format="WEBP" />
-                            </PartAnimatedImage>
-                            <PartAnimatedImage x="269" y="205" width="13" height="13" name="glint">
-                                <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                <AnimatedImage resource="fx_glint" format="WEBP" />
-                            </PartAnimatedImage>
-                            <PartAnimatedImage x="333" y="219" width="13" height="13" name="glint">
-                                <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                <AnimatedImage resource="fx_glint" format="WEBP" />
-                            </PartAnimatedImage>
-                        </Compare>
-                        <Compare expression="song">
-                            <PartAnimatedImage x="227" y="139" width="37" height="37" name="song">
-                                <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                <AnimatedImage resource="fx_song" format="WEBP" />
-                            </PartAnimatedImage>
-                        </Compare>
-                        <Compare expression="flutter">
-                            <PartAnimatedImage x="227" y="139" width="37" height="37" name="flutter">
-                                <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                <AnimatedImage resource="fx_flutter" format="WEBP" />
-                            </PartAnimatedImage>
-                        </Compare>
-                    </Condition>
+                    <Group name="Animation" x="0" y="0" width="456" height="456">
+                        <ListConfiguration id="moment">
+                            <ListOption id="cycle">
+                                <Condition>
+                                    <Expressions>
+                                        <Expression name="purr">floor([SECOND] / 10) == 0</Expression>
+                                        <Expression name="love">floor([SECOND] / 10) == 1</Expression>
+                                        <Expression name="nap">floor([SECOND] / 10) == 2</Expression>
+                                        <Expression name="curious">floor([SECOND] / 10) == 3</Expression>
+                                        <Expression name="song">floor([SECOND] / 10) == 4</Expression>
+                                        <Expression name="flutter">floor([SECOND] / 10) == 5</Expression>
+                                    </Expressions>
+                                    <Compare expression="purr">
+                                        <PartAnimatedImage x="227" y="139" width="37" height="37" name="purr">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_purr" format="WEBP" />
+                                        </PartAnimatedImage>
+                                        <PartAnimatedImage x="382" y="264" width="28" height="32" name="trill">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_trill" format="WEBP" />
+                                        </PartAnimatedImage>
+                                    </Compare>
+                                    <Compare expression="love">
+                                        <PartAnimatedImage x="227" y="139" width="37" height="37" name="love">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_love" format="WEBP" />
+                                        </PartAnimatedImage>
+                                        <PartAnimatedImage x="250" y="222" width="24" height="16" name="blush">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_blush" format="WEBP" />
+                                        </PartAnimatedImage>
+                                        <PartAnimatedImage x="349" y="243" width="24" height="16" name="blush">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_blush" format="WEBP" />
+                                        </PartAnimatedImage>
+                                    </Compare>
+                                    <Compare expression="nap">
+                                        <PartAnimatedImage x="227" y="139" width="37" height="37" name="nap">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_nap" format="WEBP" />
+                                        </PartAnimatedImage>
+                                    </Compare>
+                                    <Compare expression="curious">
+                                        <PartAnimatedImage x="227" y="139" width="37" height="37" name="curious">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_curious" format="WEBP" />
+                                        </PartAnimatedImage>
+                                        <PartAnimatedImage x="269" y="205" width="13" height="13" name="glint">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_glint" format="WEBP" />
+                                        </PartAnimatedImage>
+                                        <PartAnimatedImage x="333" y="219" width="13" height="13" name="glint">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_glint" format="WEBP" />
+                                        </PartAnimatedImage>
+                                    </Compare>
+                                    <Compare expression="song">
+                                        <PartAnimatedImage x="227" y="139" width="37" height="37" name="song">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_song" format="WEBP" />
+                                        </PartAnimatedImage>
+                                    </Compare>
+                                    <Compare expression="flutter">
+                                        <PartAnimatedImage x="227" y="139" width="37" height="37" name="flutter">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_flutter" format="WEBP" />
+                                        </PartAnimatedImage>
+                                    </Compare>
+                                </Condition>
+                            </ListOption>
+                            <ListOption id="slow">
+                                <Condition>
+                                    <Expressions>
+                                        <Expression name="purr">([MINUTE] % 6) == 0</Expression>
+                                        <Expression name="love">([MINUTE] % 6) == 1</Expression>
+                                        <Expression name="nap">([MINUTE] % 6) == 2</Expression>
+                                        <Expression name="curious">([MINUTE] % 6) == 3</Expression>
+                                        <Expression name="song">([MINUTE] % 6) == 4</Expression>
+                                        <Expression name="flutter">([MINUTE] % 6) == 5</Expression>
+                                    </Expressions>
+                                    <Compare expression="purr">
+                                        <PartAnimatedImage x="227" y="139" width="37" height="37" name="purr">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_purr" format="WEBP" />
+                                        </PartAnimatedImage>
+                                        <PartAnimatedImage x="382" y="264" width="28" height="32" name="trill">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_trill" format="WEBP" />
+                                        </PartAnimatedImage>
+                                    </Compare>
+                                    <Compare expression="love">
+                                        <PartAnimatedImage x="227" y="139" width="37" height="37" name="love">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_love" format="WEBP" />
+                                        </PartAnimatedImage>
+                                        <PartAnimatedImage x="250" y="222" width="24" height="16" name="blush">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_blush" format="WEBP" />
+                                        </PartAnimatedImage>
+                                        <PartAnimatedImage x="349" y="243" width="24" height="16" name="blush">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_blush" format="WEBP" />
+                                        </PartAnimatedImage>
+                                    </Compare>
+                                    <Compare expression="nap">
+                                        <PartAnimatedImage x="227" y="139" width="37" height="37" name="nap">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_nap" format="WEBP" />
+                                        </PartAnimatedImage>
+                                    </Compare>
+                                    <Compare expression="curious">
+                                        <PartAnimatedImage x="227" y="139" width="37" height="37" name="curious">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_curious" format="WEBP" />
+                                        </PartAnimatedImage>
+                                        <PartAnimatedImage x="269" y="205" width="13" height="13" name="glint">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_glint" format="WEBP" />
+                                        </PartAnimatedImage>
+                                        <PartAnimatedImage x="333" y="219" width="13" height="13" name="glint">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_glint" format="WEBP" />
+                                        </PartAnimatedImage>
+                                    </Compare>
+                                    <Compare expression="song">
+                                        <PartAnimatedImage x="227" y="139" width="37" height="37" name="song">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_song" format="WEBP" />
+                                        </PartAnimatedImage>
+                                    </Compare>
+                                    <Compare expression="flutter">
+                                        <PartAnimatedImage x="227" y="139" width="37" height="37" name="flutter">
+                                            <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                            <AnimatedImage resource="fx_flutter" format="WEBP" />
+                                        </PartAnimatedImage>
+                                    </Compare>
+                                </Condition>
+                            </ListOption>
+                            <ListOption id="purr">
+                                <Group name="purr" x="0" y="0" width="456" height="456">
+                                    <PartAnimatedImage x="227" y="139" width="37" height="37" name="purr">
+                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                        <AnimatedImage resource="fx_purr" format="WEBP" />
+                                    </PartAnimatedImage>
+                                    <PartAnimatedImage x="382" y="264" width="28" height="32" name="trill">
+                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                        <AnimatedImage resource="fx_trill" format="WEBP" />
+                                    </PartAnimatedImage>
+                                </Group>
+                            </ListOption>
+                            <ListOption id="love">
+                                <Group name="love" x="0" y="0" width="456" height="456">
+                                    <PartAnimatedImage x="227" y="139" width="37" height="37" name="love">
+                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                        <AnimatedImage resource="fx_love" format="WEBP" />
+                                    </PartAnimatedImage>
+                                    <PartAnimatedImage x="250" y="222" width="24" height="16" name="blush">
+                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                        <AnimatedImage resource="fx_blush" format="WEBP" />
+                                    </PartAnimatedImage>
+                                    <PartAnimatedImage x="349" y="243" width="24" height="16" name="blush">
+                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                        <AnimatedImage resource="fx_blush" format="WEBP" />
+                                    </PartAnimatedImage>
+                                </Group>
+                            </ListOption>
+                            <ListOption id="nap">
+                                <Group name="nap" x="0" y="0" width="456" height="456">
+                                    <PartAnimatedImage x="227" y="139" width="37" height="37" name="nap">
+                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                        <AnimatedImage resource="fx_nap" format="WEBP" />
+                                    </PartAnimatedImage>
+                                </Group>
+                            </ListOption>
+                            <ListOption id="curious">
+                                <Group name="curious" x="0" y="0" width="456" height="456">
+                                    <PartAnimatedImage x="227" y="139" width="37" height="37" name="curious">
+                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                        <AnimatedImage resource="fx_curious" format="WEBP" />
+                                    </PartAnimatedImage>
+                                    <PartAnimatedImage x="269" y="205" width="13" height="13" name="glint">
+                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                        <AnimatedImage resource="fx_glint" format="WEBP" />
+                                    </PartAnimatedImage>
+                                    <PartAnimatedImage x="333" y="219" width="13" height="13" name="glint">
+                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                        <AnimatedImage resource="fx_glint" format="WEBP" />
+                                    </PartAnimatedImage>
+                                </Group>
+                            </ListOption>
+                            <ListOption id="song">
+                                <Group name="song" x="0" y="0" width="456" height="456">
+                                    <PartAnimatedImage x="227" y="139" width="37" height="37" name="song">
+                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                        <AnimatedImage resource="fx_song" format="WEBP" />
+                                    </PartAnimatedImage>
+                                </Group>
+                            </ListOption>
+                            <ListOption id="flutter">
+                                <Group name="flutter" x="0" y="0" width="456" height="456">
+                                    <PartAnimatedImage x="227" y="139" width="37" height="37" name="flutter">
+                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                        <AnimatedImage resource="fx_flutter" format="WEBP" />
+                                    </PartAnimatedImage>
+                                </Group>
+                            </ListOption>
+                        </ListConfiguration>
+                    </Group>
                 </BooleanOption>
             </BooleanConfiguration>
             <BooleanConfiguration id="sky">
@@ -246,197 +399,311 @@
                             <Expression name="ready">[WEATHER.IS_AVAILABLE] &amp;&amp; ![WEATHER.IS_ERROR]</Expression>
                         </Expressions>
                         <Compare expression="ready">
-                            <Condition>
-                                <Expressions>
-                                    <Expression name="cloudy">[WEATHER.CONDITION] == 2</Expression>
-                                    <Expression name="fog">[WEATHER.CONDITION] == 3</Expression>
-                                    <Expression name="downpour">[WEATHER.CONDITION] == 4</Expression>
-                                    <Expression name="blizzard">[WEATHER.CONDITION] == 5</Expression>
-                                    <Expression name="rain">[WEATHER.CONDITION] == 6</Expression>
-                                    <Expression name="snow">[WEATHER.CONDITION] == 7</Expression>
-                                    <Expression name="sun">[WEATHER.CONDITION] == 8</Expression>
-                                    <Expression name="thunder">[WEATHER.CONDITION] == 9</Expression>
-                                    <Expression name="sleet">[WEATHER.CONDITION] == 10</Expression>
-                                    <Expression name="flurry">[WEATHER.CONDITION] == 11</Expression>
-                                    <Expression name="drizzle">[WEATHER.CONDITION] == 12</Expression>
-                                    <Expression name="mist">[WEATHER.CONDITION] == 13</Expression>
-                                    <Expression name="breeze">[WEATHER.CONDITION] == 15</Expression>
-                                    <Expression name="clear">[WEATHER.CONDITION] == 1 &amp;&amp; [WEATHER.IS_DAY]</Expression>
-                                    <Expression name="moon">[WEATHER.CONDITION] == 1 &amp;&amp; ![WEATHER.IS_DAY]</Expression>
-                                    <Expression name="partly">[WEATHER.CONDITION] == 14 &amp;&amp; [WEATHER.IS_DAY]</Expression>
-                                    <Expression name="partlynight">[WEATHER.CONDITION] == 14 &amp;&amp; ![WEATHER.IS_DAY]</Expression>
-                                </Expressions>
-                                <Compare expression="cloudy">
-                                    <PartAnimatedImage x="243" y="90" width="38" height="38" name="cloudy">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_cloudy" format="WEBP" />
-                                    </PartAnimatedImage>
-                                    <PartAnimatedImage x="158" y="431" width="140" height="22" name="veil">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_veil" format="WEBP" />
-                                    </PartAnimatedImage>
-                                </Compare>
-                                <Compare expression="fog">
-                                    <PartAnimatedImage x="243" y="90" width="38" height="38" name="fog">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_fog" format="WEBP" />
-                                    </PartAnimatedImage>
-                                    <PartAnimatedImage x="158" y="431" width="140" height="22" name="veil">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_veil" format="WEBP" />
-                                    </PartAnimatedImage>
-                                </Compare>
-                                <Compare expression="downpour">
-                                    <PartAnimatedImage x="243" y="90" width="38" height="38" name="downpour">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_downpour" format="WEBP" />
-                                    </PartAnimatedImage>
-                                    <PartAnimatedImage x="158" y="431" width="140" height="22" name="shower">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_shower" format="WEBP" />
-                                    </PartAnimatedImage>
-                                </Compare>
-                                <Compare expression="blizzard">
-                                    <PartAnimatedImage x="243" y="90" width="38" height="38" name="blizzard">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_blizzard" format="WEBP" />
-                                    </PartAnimatedImage>
-                                    <PartAnimatedImage x="158" y="431" width="140" height="22" name="squall">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_squall" format="WEBP" />
-                                    </PartAnimatedImage>
-                                </Compare>
-                                <Compare expression="rain">
-                                    <PartAnimatedImage x="243" y="90" width="38" height="38" name="rain">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_rain" format="WEBP" />
-                                    </PartAnimatedImage>
-                                    <PartAnimatedImage x="158" y="431" width="140" height="22" name="shower">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_shower" format="WEBP" />
-                                    </PartAnimatedImage>
-                                </Compare>
-                                <Compare expression="snow">
-                                    <PartAnimatedImage x="243" y="90" width="38" height="38" name="snow">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_snow" format="WEBP" />
-                                    </PartAnimatedImage>
-                                    <PartAnimatedImage x="158" y="431" width="140" height="22" name="dusting">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_dusting" format="WEBP" />
-                                    </PartAnimatedImage>
-                                </Compare>
-                                <Compare expression="sun">
-                                    <PartAnimatedImage x="243" y="90" width="38" height="38" name="sun">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_sun" format="WEBP" />
-                                    </PartAnimatedImage>
-                                    <PartAnimatedImage x="158" y="431" width="140" height="22" name="shimmer">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_shimmer" format="WEBP" />
-                                    </PartAnimatedImage>
-                                </Compare>
-                                <Compare expression="thunder">
-                                    <PartAnimatedImage x="243" y="90" width="38" height="38" name="thunder">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_thunder" format="WEBP" />
-                                    </PartAnimatedImage>
-                                    <PartAnimatedImage x="158" y="431" width="140" height="22" name="storm">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_storm" format="WEBP" />
-                                    </PartAnimatedImage>
-                                </Compare>
-                                <Compare expression="sleet">
-                                    <PartAnimatedImage x="243" y="90" width="38" height="38" name="sleet">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_sleet" format="WEBP" />
-                                    </PartAnimatedImage>
-                                    <PartAnimatedImage x="158" y="431" width="140" height="22" name="ice">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_ice" format="WEBP" />
-                                    </PartAnimatedImage>
-                                </Compare>
-                                <Compare expression="flurry">
-                                    <PartAnimatedImage x="243" y="90" width="38" height="38" name="flurry">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_flurry" format="WEBP" />
-                                    </PartAnimatedImage>
-                                    <PartAnimatedImage x="158" y="431" width="140" height="22" name="dusting">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_dusting" format="WEBP" />
-                                    </PartAnimatedImage>
-                                </Compare>
-                                <Compare expression="drizzle">
-                                    <PartAnimatedImage x="243" y="90" width="38" height="38" name="drizzle">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_drizzle" format="WEBP" />
-                                    </PartAnimatedImage>
-                                    <PartAnimatedImage x="158" y="431" width="140" height="22" name="drops">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_drops" format="WEBP" />
-                                    </PartAnimatedImage>
-                                </Compare>
-                                <Compare expression="mist">
-                                    <PartAnimatedImage x="243" y="90" width="38" height="38" name="mist">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_mist" format="WEBP" />
-                                    </PartAnimatedImage>
-                                    <PartAnimatedImage x="158" y="431" width="140" height="22" name="veil">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_veil" format="WEBP" />
-                                    </PartAnimatedImage>
-                                </Compare>
-                                <Compare expression="breeze">
-                                    <PartAnimatedImage x="243" y="90" width="38" height="38" name="breeze">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_breeze" format="WEBP" />
-                                    </PartAnimatedImage>
-                                    <PartAnimatedImage x="158" y="431" width="140" height="22" name="gust">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_gust" format="WEBP" />
-                                    </PartAnimatedImage>
-                                </Compare>
-                                <Compare expression="clear">
-                                    <PartAnimatedImage x="243" y="90" width="38" height="38" name="sun">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_sun" format="WEBP" />
-                                    </PartAnimatedImage>
-                                    <PartAnimatedImage x="158" y="431" width="140" height="22" name="shimmer">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_shimmer" format="WEBP" />
-                                    </PartAnimatedImage>
-                                </Compare>
-                                <Compare expression="moon">
-                                    <PartAnimatedImage x="243" y="90" width="38" height="38" name="moon">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_moon" format="WEBP" />
-                                    </PartAnimatedImage>
-                                    <PartAnimatedImage x="158" y="431" width="140" height="22" name="shimmer">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_shimmer" format="WEBP" />
-                                    </PartAnimatedImage>
-                                </Compare>
-                                <Compare expression="partly">
-                                    <PartAnimatedImage x="243" y="90" width="38" height="38" name="partly">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_partly" format="WEBP" />
-                                    </PartAnimatedImage>
-                                    <PartAnimatedImage x="158" y="431" width="140" height="22" name="shimmer">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_shimmer" format="WEBP" />
-                                    </PartAnimatedImage>
-                                </Compare>
-                                <Compare expression="partlynight">
-                                    <PartAnimatedImage x="243" y="90" width="38" height="38" name="partlynight">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_partlynight" format="WEBP" />
-                                    </PartAnimatedImage>
-                                    <PartAnimatedImage x="158" y="431" width="140" height="22" name="shimmer">
-                                        <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
-                                        <AnimatedImage resource="fx_shimmer" format="WEBP" />
-                                    </PartAnimatedImage>
-                                </Compare>
-                            </Condition>
+                            <Group name="Local weather" x="0" y="0" width="456" height="456">
+                                <BooleanConfiguration id="animate_sky">
+                                    <BooleanOption id="TRUE">
+                                        <Condition>
+                                            <Expressions>
+                                                <Expression name="cloudy">[WEATHER.CONDITION] == 2</Expression>
+                                                <Expression name="fog">[WEATHER.CONDITION] == 3</Expression>
+                                                <Expression name="downpour">[WEATHER.CONDITION] == 4</Expression>
+                                                <Expression name="blizzard">[WEATHER.CONDITION] == 5</Expression>
+                                                <Expression name="rain">[WEATHER.CONDITION] == 6</Expression>
+                                                <Expression name="snow">[WEATHER.CONDITION] == 7</Expression>
+                                                <Expression name="sun">[WEATHER.CONDITION] == 8</Expression>
+                                                <Expression name="thunder">[WEATHER.CONDITION] == 9</Expression>
+                                                <Expression name="sleet">[WEATHER.CONDITION] == 10</Expression>
+                                                <Expression name="flurry">[WEATHER.CONDITION] == 11</Expression>
+                                                <Expression name="drizzle">[WEATHER.CONDITION] == 12</Expression>
+                                                <Expression name="mist">[WEATHER.CONDITION] == 13</Expression>
+                                                <Expression name="breeze">[WEATHER.CONDITION] == 15</Expression>
+                                                <Expression name="clear">[WEATHER.CONDITION] == 1 &amp;&amp; [WEATHER.IS_DAY]</Expression>
+                                                <Expression name="moon">[WEATHER.CONDITION] == 1 &amp;&amp; ![WEATHER.IS_DAY]</Expression>
+                                                <Expression name="partly">[WEATHER.CONDITION] == 14 &amp;&amp; [WEATHER.IS_DAY]</Expression>
+                                                <Expression name="partlynight">[WEATHER.CONDITION] == 14 &amp;&amp; ![WEATHER.IS_DAY]</Expression>
+                                            </Expressions>
+                                            <Compare expression="cloudy">
+                                                <PartAnimatedImage x="243" y="90" width="38" height="38" name="cloudy">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_cloudy" format="WEBP" />
+                                                </PartAnimatedImage>
+                                                <PartAnimatedImage x="158" y="431" width="140" height="22" name="veil">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_veil" format="WEBP" />
+                                                </PartAnimatedImage>
+                                            </Compare>
+                                            <Compare expression="fog">
+                                                <PartAnimatedImage x="243" y="90" width="38" height="38" name="fog">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_fog" format="WEBP" />
+                                                </PartAnimatedImage>
+                                                <PartAnimatedImage x="158" y="431" width="140" height="22" name="veil">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_veil" format="WEBP" />
+                                                </PartAnimatedImage>
+                                            </Compare>
+                                            <Compare expression="downpour">
+                                                <PartAnimatedImage x="243" y="90" width="38" height="38" name="downpour">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_downpour" format="WEBP" />
+                                                </PartAnimatedImage>
+                                                <PartAnimatedImage x="158" y="431" width="140" height="22" name="shower">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_shower" format="WEBP" />
+                                                </PartAnimatedImage>
+                                            </Compare>
+                                            <Compare expression="blizzard">
+                                                <PartAnimatedImage x="243" y="90" width="38" height="38" name="blizzard">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_blizzard" format="WEBP" />
+                                                </PartAnimatedImage>
+                                                <PartAnimatedImage x="158" y="431" width="140" height="22" name="squall">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_squall" format="WEBP" />
+                                                </PartAnimatedImage>
+                                            </Compare>
+                                            <Compare expression="rain">
+                                                <PartAnimatedImage x="243" y="90" width="38" height="38" name="rain">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_rain" format="WEBP" />
+                                                </PartAnimatedImage>
+                                                <PartAnimatedImage x="158" y="431" width="140" height="22" name="shower">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_shower" format="WEBP" />
+                                                </PartAnimatedImage>
+                                            </Compare>
+                                            <Compare expression="snow">
+                                                <PartAnimatedImage x="243" y="90" width="38" height="38" name="snow">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_snow" format="WEBP" />
+                                                </PartAnimatedImage>
+                                                <PartAnimatedImage x="158" y="431" width="140" height="22" name="dusting">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_dusting" format="WEBP" />
+                                                </PartAnimatedImage>
+                                            </Compare>
+                                            <Compare expression="sun">
+                                                <PartAnimatedImage x="243" y="90" width="38" height="38" name="sun">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_sun" format="WEBP" />
+                                                </PartAnimatedImage>
+                                                <PartAnimatedImage x="158" y="431" width="140" height="22" name="shimmer">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_shimmer" format="WEBP" />
+                                                </PartAnimatedImage>
+                                            </Compare>
+                                            <Compare expression="thunder">
+                                                <PartAnimatedImage x="243" y="90" width="38" height="38" name="thunder">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_thunder" format="WEBP" />
+                                                </PartAnimatedImage>
+                                                <PartAnimatedImage x="158" y="431" width="140" height="22" name="storm">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_storm" format="WEBP" />
+                                                </PartAnimatedImage>
+                                            </Compare>
+                                            <Compare expression="sleet">
+                                                <PartAnimatedImage x="243" y="90" width="38" height="38" name="sleet">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_sleet" format="WEBP" />
+                                                </PartAnimatedImage>
+                                                <PartAnimatedImage x="158" y="431" width="140" height="22" name="ice">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_ice" format="WEBP" />
+                                                </PartAnimatedImage>
+                                            </Compare>
+                                            <Compare expression="flurry">
+                                                <PartAnimatedImage x="243" y="90" width="38" height="38" name="flurry">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_flurry" format="WEBP" />
+                                                </PartAnimatedImage>
+                                                <PartAnimatedImage x="158" y="431" width="140" height="22" name="dusting">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_dusting" format="WEBP" />
+                                                </PartAnimatedImage>
+                                            </Compare>
+                                            <Compare expression="drizzle">
+                                                <PartAnimatedImage x="243" y="90" width="38" height="38" name="drizzle">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_drizzle" format="WEBP" />
+                                                </PartAnimatedImage>
+                                                <PartAnimatedImage x="158" y="431" width="140" height="22" name="drops">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_drops" format="WEBP" />
+                                                </PartAnimatedImage>
+                                            </Compare>
+                                            <Compare expression="mist">
+                                                <PartAnimatedImage x="243" y="90" width="38" height="38" name="mist">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_mist" format="WEBP" />
+                                                </PartAnimatedImage>
+                                                <PartAnimatedImage x="158" y="431" width="140" height="22" name="veil">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_veil" format="WEBP" />
+                                                </PartAnimatedImage>
+                                            </Compare>
+                                            <Compare expression="breeze">
+                                                <PartAnimatedImage x="243" y="90" width="38" height="38" name="breeze">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_breeze" format="WEBP" />
+                                                </PartAnimatedImage>
+                                                <PartAnimatedImage x="158" y="431" width="140" height="22" name="gust">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_gust" format="WEBP" />
+                                                </PartAnimatedImage>
+                                            </Compare>
+                                            <Compare expression="clear">
+                                                <PartAnimatedImage x="243" y="90" width="38" height="38" name="sun">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_sun" format="WEBP" />
+                                                </PartAnimatedImage>
+                                                <PartAnimatedImage x="158" y="431" width="140" height="22" name="shimmer">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_shimmer" format="WEBP" />
+                                                </PartAnimatedImage>
+                                            </Compare>
+                                            <Compare expression="moon">
+                                                <PartAnimatedImage x="243" y="90" width="38" height="38" name="moon">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_moon" format="WEBP" />
+                                                </PartAnimatedImage>
+                                                <PartAnimatedImage x="158" y="431" width="140" height="22" name="shimmer">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_shimmer" format="WEBP" />
+                                                </PartAnimatedImage>
+                                            </Compare>
+                                            <Compare expression="partly">
+                                                <PartAnimatedImage x="243" y="90" width="38" height="38" name="partly">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_partly" format="WEBP" />
+                                                </PartAnimatedImage>
+                                                <PartAnimatedImage x="158" y="431" width="140" height="22" name="shimmer">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_shimmer" format="WEBP" />
+                                                </PartAnimatedImage>
+                                            </Compare>
+                                            <Compare expression="partlynight">
+                                                <PartAnimatedImage x="243" y="90" width="38" height="38" name="partlynight">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_partlynight" format="WEBP" />
+                                                </PartAnimatedImage>
+                                                <PartAnimatedImage x="158" y="431" width="140" height="22" name="shimmer">
+                                                    <AnimationController play="ON_VISIBLE" repeat="TRUE" resumePlayBack="FALSE" />
+                                                    <AnimatedImage resource="fx_shimmer" format="WEBP" />
+                                                </PartAnimatedImage>
+                                            </Compare>
+                                        </Condition>
+                                    </BooleanOption>
+                                    <BooleanOption id="FALSE">
+                                        <Condition>
+                                            <Expressions>
+                                                <Expression name="cloudy">[WEATHER.CONDITION] == 2</Expression>
+                                                <Expression name="fog">[WEATHER.CONDITION] == 3</Expression>
+                                                <Expression name="downpour">[WEATHER.CONDITION] == 4</Expression>
+                                                <Expression name="blizzard">[WEATHER.CONDITION] == 5</Expression>
+                                                <Expression name="rain">[WEATHER.CONDITION] == 6</Expression>
+                                                <Expression name="snow">[WEATHER.CONDITION] == 7</Expression>
+                                                <Expression name="sun">[WEATHER.CONDITION] == 8</Expression>
+                                                <Expression name="thunder">[WEATHER.CONDITION] == 9</Expression>
+                                                <Expression name="sleet">[WEATHER.CONDITION] == 10</Expression>
+                                                <Expression name="flurry">[WEATHER.CONDITION] == 11</Expression>
+                                                <Expression name="drizzle">[WEATHER.CONDITION] == 12</Expression>
+                                                <Expression name="mist">[WEATHER.CONDITION] == 13</Expression>
+                                                <Expression name="breeze">[WEATHER.CONDITION] == 15</Expression>
+                                                <Expression name="clear">[WEATHER.CONDITION] == 1 &amp;&amp; [WEATHER.IS_DAY]</Expression>
+                                                <Expression name="moon">[WEATHER.CONDITION] == 1 &amp;&amp; ![WEATHER.IS_DAY]</Expression>
+                                                <Expression name="partly">[WEATHER.CONDITION] == 14 &amp;&amp; [WEATHER.IS_DAY]</Expression>
+                                                <Expression name="partlynight">[WEATHER.CONDITION] == 14 &amp;&amp; ![WEATHER.IS_DAY]</Expression>
+                                            </Expressions>
+                                            <Compare expression="cloudy">
+                                                <PartImage x="243" y="90" width="38" height="38" name="cloudy">
+                                                    <Image resource="still_cloudy" />
+                                                </PartImage>
+                                            </Compare>
+                                            <Compare expression="fog">
+                                                <PartImage x="243" y="90" width="38" height="38" name="fog">
+                                                    <Image resource="still_fog" />
+                                                </PartImage>
+                                            </Compare>
+                                            <Compare expression="downpour">
+                                                <PartImage x="243" y="90" width="38" height="38" name="downpour">
+                                                    <Image resource="still_downpour" />
+                                                </PartImage>
+                                            </Compare>
+                                            <Compare expression="blizzard">
+                                                <PartImage x="243" y="90" width="38" height="38" name="blizzard">
+                                                    <Image resource="still_blizzard" />
+                                                </PartImage>
+                                            </Compare>
+                                            <Compare expression="rain">
+                                                <PartImage x="243" y="90" width="38" height="38" name="rain">
+                                                    <Image resource="still_rain" />
+                                                </PartImage>
+                                            </Compare>
+                                            <Compare expression="snow">
+                                                <PartImage x="243" y="90" width="38" height="38" name="snow">
+                                                    <Image resource="still_snow" />
+                                                </PartImage>
+                                            </Compare>
+                                            <Compare expression="sun">
+                                                <PartImage x="243" y="90" width="38" height="38" name="sun">
+                                                    <Image resource="still_sun" />
+                                                </PartImage>
+                                            </Compare>
+                                            <Compare expression="thunder">
+                                                <PartImage x="243" y="90" width="38" height="38" name="thunder">
+                                                    <Image resource="still_thunder" />
+                                                </PartImage>
+                                            </Compare>
+                                            <Compare expression="sleet">
+                                                <PartImage x="243" y="90" width="38" height="38" name="sleet">
+                                                    <Image resource="still_sleet" />
+                                                </PartImage>
+                                            </Compare>
+                                            <Compare expression="flurry">
+                                                <PartImage x="243" y="90" width="38" height="38" name="flurry">
+                                                    <Image resource="still_flurry" />
+                                                </PartImage>
+                                            </Compare>
+                                            <Compare expression="drizzle">
+                                                <PartImage x="243" y="90" width="38" height="38" name="drizzle">
+                                                    <Image resource="still_drizzle" />
+                                                </PartImage>
+                                            </Compare>
+                                            <Compare expression="mist">
+                                                <PartImage x="243" y="90" width="38" height="38" name="mist">
+                                                    <Image resource="still_mist" />
+                                                </PartImage>
+                                            </Compare>
+                                            <Compare expression="breeze">
+                                                <PartImage x="243" y="90" width="38" height="38" name="breeze">
+                                                    <Image resource="still_breeze" />
+                                                </PartImage>
+                                            </Compare>
+                                            <Compare expression="clear">
+                                                <PartImage x="243" y="90" width="38" height="38" name="sun">
+                                                    <Image resource="still_sun" />
+                                                </PartImage>
+                                            </Compare>
+                                            <Compare expression="moon">
+                                                <PartImage x="243" y="90" width="38" height="38" name="moon">
+                                                    <Image resource="still_moon" />
+                                                </PartImage>
+                                            </Compare>
+                                            <Compare expression="partly">
+                                                <PartImage x="243" y="90" width="38" height="38" name="partly">
+                                                    <Image resource="still_partly" />
+                                                </PartImage>
+                                            </Compare>
+                                            <Compare expression="partlynight">
+                                                <PartImage x="243" y="90" width="38" height="38" name="partlynight">
+                                                    <Image resource="still_partlynight" />
+                                                </PartImage>
+                                            </Compare>
+                                        </Condition>
+                                    </BooleanOption>
+                                </BooleanConfiguration>
+                            </Group>
                         </Compare>
                     </Condition>
                 </BooleanOption>

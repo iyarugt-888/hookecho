@@ -15,6 +15,9 @@ def match(condition, values):
     for rule in condition.find("Expressions"):
         def clause(test):
             test = test.strip()
+            if test.startswith("([MINUTE]"):
+                assert re.fullmatch(r"\(\[MINUTE\] % 6\) == [0-5]", test)
+                return values["MINUTE"] % 6 == int(test[-1])
             if test.startswith("floor"):
                 assert re.fullmatch(r"floor\(\[SECOND\] / 10\) == [0-5]", test)
                 return values["SECOND"] // 10 == int(test[-1])
@@ -42,16 +45,28 @@ class Motion(unittest.TestCase):
                 for key in ("passive","sky"):
                     self.assertIsNotNone(root.find(
                         f"UserConfigurations/BooleanConfiguration[@id='{key}'][@defaultValue='TRUE']"))
-                loop, sky = [layer.find(f"BooleanConfiguration[@id='{key}']/BooleanOption[@id='TRUE']/Condition")
-                             for key in ("passive", "sky")]
-                for second in range(60):
-                    selected, = match(loop, {"SECOND":second})
-                    self.assertEqual(images(selected)[0], (RADAR if face=="face" else CATS)[second//10])
+                menu = layer.find(".//ListConfiguration[@id='moment']")
+                sky = layer.find("BooleanConfiguration[@id='sky']/BooleanOption/Condition")
+                states = RADAR if face=="face" else CATS
+                self.assertEqual({n.get('id') for n in menu}, {"cycle","slow",*states})
+                for key,field in (("cycle","SECOND"),("slow","MINUTE")):
+                    loop = menu.find(f"ListOption[@id='{key}']/Condition")
+                    for tick in range(60):
+                        selected, = match(loop, {field:tick})
+                        state = states[tick//10 if field=="SECOND" else tick%6]
+                        pinned = menu.find(f"ListOption[@id='{state}']")
+                        self.assertEqual(images(selected)[0], state)
+                        self.assertEqual(images(selected), images(pinned))
+                        self.assertIsNone(pinned.find(".//Condition"))
                 for available in (True, False):
                     for error in (True, False):
                         result = match(sky, {"IS_AVAILABLE":available,"IS_ERROR":error})
                         self.assertEqual(len(result), int(available and not error))
-                cases = sky.find("Compare/Condition")
+                style = sky.find(".//BooleanConfiguration[@id='animate_sky']")
+                cases = style.find("BooleanOption[@id='TRUE']/Condition")
+                static = style.find("BooleanOption[@id='FALSE']/Condition")
+                self.assertIsNone(static.find(".//AnimatedImage"))
+                self.assertEqual([r.text for r in cases[0]], [r.text for r in static[0]])
                 expected = ["moon","cloudy","fog","downpour","blizzard","rain","snow","sun",
                             "thunder","sleet","flurry","drizzle","mist","partlynight","breeze"]
                 seen = set()
@@ -63,6 +78,9 @@ class Motion(unittest.TestCase):
                     for code, kind in enumerate(expected,1):
                         selected, = match(cases, {"CONDITION":code, "IS_DAY":daylight})
                         self.assertEqual(images(selected), [kind,BAND[kind]])
+                        still, = match(static, {"CONDITION":code, "IS_DAY":daylight})
+                        self.assertEqual(still.find("PartImage/Image").get("resource"), "still_"+kind)
+                        self.assertIn("res/drawable-nodpi-v4/still_"+kind+".png", package.namelist())
                         seen.add(kind)
                 self.assertEqual(seen,set(SKIES))
 

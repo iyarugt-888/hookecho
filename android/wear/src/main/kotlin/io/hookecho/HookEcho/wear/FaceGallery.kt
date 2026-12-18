@@ -15,10 +15,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material.*
 import io.hookecho.HookEcho.FaceCatalog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal fun faceRows(
     face: FaceCatalog,
-    installed: String?,
+    versions: FaceVersions?,
     allowed: Boolean,
     current: FaceState?,
     action: () -> Unit,
@@ -37,14 +39,18 @@ internal fun faceRows(
         val title = when {
             current?.confirm != null -> "Confirm " + face.title
             current?.busy == true -> "Preparing " + face.title
+            versions == null || versions.newerInstalled -> face.title
+            versions.update -> "Update " + face.title
+            versions.installed != null -> "Reinstall " + face.title
             !allowed -> "Allow installs"
-            installed != null -> "Reinstall " + face.title
             else -> "Install " + face.title
         }
         val detail = when {
-            installed != null -> face.title + " " + installed + " installed"
-            !allowed -> face.title + " · Wear OS"
-            else -> face.detail
+            current?.confirm != null -> "Review on watch"
+            current?.busy == true -> current.text
+            versions == null -> "Version unavailable"
+            !allowed && versions.installed == null -> face.title + " · Wear OS"
+            else -> versions.detail(face)
         }
         ValueChip(title, detail, action)
     }
@@ -53,7 +59,7 @@ internal fun faceRows(
         if (current.busy && current.session >= 0)
             add { ValueChip("Cancel setup", face.title, cancel) }
     }
-    if (installed != null) add {
+    if (versions?.installed != null) add {
         Text("Hold your dial → Add → HookEcho " + face.title + " → Customize", textAlign = TextAlign.Center)
     }
 }
@@ -77,21 +83,37 @@ class FaceGallery : CrownActivity() {
         setContent {
             MaterialTheme {
                 val state by FaceInstall.state.collectAsState()
-                val rows = mutableListOf<Row>({ ListHeader { Text("Watch faces") } })
+                val versions by produceState<Map<FaceCatalog, FaceVersions?>?>(null, refresh, state?.busy) {
+                    if (Build.VERSION.SDK_INT >= 34 && (value == null || state?.busy != true)) {
+                        value = withContext(Dispatchers.IO) {
+                            faces.associateWith { runCatching { faceVersions(it) }.getOrNull() }
+                        }
+                    }
+                }
+                val count = versions?.values?.count { it?.update == true } ?: 0
+                val rows = mutableListOf<Row>({ ListHeader {
+                    Text(when (count) {
+                        0 -> "Watch faces"
+                        1 -> "1 update"
+                        else -> "$count updates"
+                    })
+                } })
                 if (Build.VERSION.SDK_INT < 34) {
                     rows.add { Text("Requires Wear OS 5 or newer") }
+                } else if (versions == null) {
+                    rows.add { Text("Checking versions…") }
                 } else {
                     val allowed = remember(refresh) { WatchUpdater.authorized(this) }
                     for (face in faces) {
-                        val installed = remember(refresh, state) {
-                            runCatching { packageManager.getPackageInfo(face.pkg, 0).versionName }.getOrNull()
-                        }
+                        val version = versions?.get(face)
                         val current = state?.takeIf { it.face == face }
-                        rows += faceRows(face, installed, allowed, current, action = {
+                        rows += faceRows(face, version, allowed, current, action = {
                             runCatching {
                                 when {
                                     current?.confirm != null -> startActivity(current.confirm)
                                     state?.busy == true -> message("Finish the pending installation")
+                                    version == null -> refresh++
+                                    version.newerInstalled -> message("A newer face is already installed")
                                     !allowed -> startActivity(WatchUpdater.authorizationIntent(this))
                                     else -> FaceInstall.start(this, face)
                                 }
@@ -101,7 +123,7 @@ class FaceGallery : CrownActivity() {
                 }
                 rows.add { ValueChip("Done", "Close gallery") { finish() } }
                 SwipeToDismissBox(onDismissed = { finish() }) { background ->
-                    if (!background) WatchList(rows, centre = 2)
+                    if (!background) key(versions != null) { WatchList(rows, centre = 2) }
                 }
             }
         }

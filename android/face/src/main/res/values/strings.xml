@@ -20,4 +20,14 @@
     <string name="slot5">Lower right</string>
     <string name="passive">Radar motion</string>
     <string name="sky">Wear OS weather</string>
+    <string name="moment">Favorite animation</string>
+    <string name="cycle">Cycle every 10 seconds</string>
+    <string name="slow">Cycle every minute</string>
+    <string name="animate_sky">Animate weather</string>
+    <string name="sweep">Sweep</string>
+    <string name="ping">Ping</string>
+    <string name="track">Track</string>
+    <string name="sector">Sector</string>
+    <string name="acquire">Acquire</string>
+    <string name="spiral">Spiral</string>
 </resources>

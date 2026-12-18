@@ -77,7 +77,7 @@ def radar(kind, t):
     return base + dot(41,18,4,GOLD) + group(fan,angle=angle) + dot(32,32,3,IVORY)
 
 
-def sky(kind, t):
+def sky(kind, t, still=False):
     wave = sin(2*pi*t)
     cloud = line('M17 34 C1 34 2 15 15 15 C16 0 41 0 43 15 C61 10 65 34 49 34Z',
                  '#e3edff', 3, '#647da4')
@@ -101,11 +101,12 @@ def sky(kind, t):
                              x=32+7*sin(i+2*pi*t),y=32+11*(i-(rows-1)/2)) for i in range(rows))
     if kind=='thunder':
         bolt = line('M30 29 L18 46 H31 L26 61 L48 39 H34 L43 29Z', GOLD, 2, GOLD)
-        return cloud+group(bolt,opacity=.52+.48*cos(pi*t)**8)
+        return cloud+group(bolt,opacity=1 if still else .52+.48*cos(pi*t)**8)
     count = {'drizzle':2, 'flurry':2, 'downpour':6, 'blizzard':6}.get(kind,4)
     flakes = ''
     for i in range(count):
-        u = (t+.38*i)%1
+        # Still precipitation must stay legible even where the loop fades out.
+        u = (.36 if i%2 else .66) if still else (t+.38*i)%1
         x,y = 12+42*i/(count-1),36+22*u
         if kind in ('flurry','snow','blizzard') or (kind=='sleet' and i%2):
             flake = ''.join(group(line('M32 26 V38', IVORY, 2.6),angle=j*60) for j in range(3))
@@ -164,6 +165,14 @@ def accent(kind, t):
                          x=30+14*u, scale=.6+.55*u, opacity=sin(pi*u))
                    for u in [t,(t+.5)%1])
 
+def export_still(kind, folder, tmp):
+    svg = tmp/'still.svg'
+    svg.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" '
+                   'stroke-linecap="round" stroke-linejoin="round">'
+                   + sky(kind, 6/FRAMES, still=True) + '</svg>')
+    run(['inkscape', str(svg), '-o', str(folder/f'still_{kind}.png')], check=True)
+
+
 def export(kind, folder, tmp):
     commands = []
     draw = cat if kind in CATS else radar if kind in RADAR else sky
@@ -178,6 +187,8 @@ def export(kind, folder, tmp):
             'stroke-linecap="round" stroke-linejoin="round">'+draw(kind,i/FRAMES)+'</svg>')
         commands.append(f'file-open:f{i}.svg;export-filename:f{i}.png;export-do;file-close')
     run(['inkscape','--shell'],cwd=tmp,input='\n'.join(commands)+'\n',text=True,check=True)
+    if kind in SKIES:
+        export_still(kind, folder, tmp)
     run(['ffmpeg','-y','-loglevel','error','-framerate','8','-i','f%d.png',
          '-c:v','libwebp_anim','-lossless','1','-loop','0',str(folder/f'fx_{kind}.webp')],
         cwd=tmp,check=True)

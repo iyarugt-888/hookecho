@@ -122,19 +122,25 @@ listOf("debug", "release").forEach { name ->
     val faces = tasks.register<Sync>("bundleFaces" + name.replaceFirstChar { it.uppercase() }) {
         for (module in listOf("tabico", "face")) {
             dependsOn(":" + module + ":assemble" + name.replaceFirstChar { it.uppercase() })
+            from(rootProject.file("$module/build/outputs/apk/$name/output-metadata.json")) {
+                rename { "$module.json" }
+            }
             from(rootProject.file("$module/build/outputs/apk/$name/$module-$name.apk")) {
                 rename { "$module.apk" }
             }
         }
         dependsOn(":stories:assemble" + name.replaceFirstChar { it.uppercase() })
         for (story in stories) {
+            from(rootProject.file("stories/build/outputs/apk/$story/$name/output-metadata.json")) {
+                rename { "$story.json" }
+            }
             from(rootProject.file("stories/build/outputs/apk/$story/$name/stories-$story-$name.apk")) {
                 rename { "$story.apk" }
             }
         }
         into(layout.buildDirectory.dir("generated/faceAssets/$name/faces"))
         doLast {
-            check((listOf("tabico", "face") + stories).all { destinationDir.resolve("$it.apk").isFile })
+            check((listOf("tabico", "face") + stories).all { destinationDir.resolve("$it.apk").isFile && destinationDir.resolve("$it.json").isFile })
         }
     }
     android.sourceSets.getByName(name).assets.srcDir(layout.buildDirectory.dir("generated/faceAssets/$name"))

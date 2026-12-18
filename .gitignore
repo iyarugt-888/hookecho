@@ -11,6 +11,7 @@ Cargo.lock
 !android/face/src/main/res/**/*.png
 !android/tabico/src/main/res/**/*.png
 !android/stories/src/*/res/**/*.png
+!android/motion/sky/drawable-nodpi/still_*.png
 !crates/hookecho/tests/golden/*.png
 !web/icon-*.png
 !assets/brand/*.png

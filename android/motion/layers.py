@@ -1,4 +1,5 @@
 """Install the same passive and weather layers into every WFF source, idempotently."""
+from copy import deepcopy
 from pathlib import Path
 from xml.etree.ElementTree import Element, SubElement as add, parse, indent, tostring
 from motion.art import CATS, RADAR
@@ -99,14 +100,54 @@ def install(root, strings, name):
         if strings.find(f"string[@name='{key}']") is None:
             add(strings,'string',name=key).text=label
 
+    # Preserve the original toggle IDs and defaults on upgrades.
     action, weather = POSITIONS[name]
     states = RADAR if name=='face' else CATS
-    branches(enable(group,'passive'),
-             [(key, f'floor([SECOND] / 10) == {i}') for i,key in enumerate(states)], action, PORTRAITS.get(name))
+    labels = dict(moment="Favorite animation", cycle="Cycle every 10 seconds",
+                  slow="Cycle every minute", animate_sky="Animate weather")
+    titles = (["Sweep", "Ping", "Track", "Sector", "Acquire", "Spiral"] if name == "face"
+              else ["Purr", "Heartbeat", "Sleep", "Curiosity", "Song", "Butterfly"])
+    labels.update(zip(states, titles))
+    for key, value in labels.items():
+        node = strings.find(f"string[@name='{key}']")
+        if node is None:
+            node = add(strings, "string", name=key)
+        node.text = value
+    for key in ("moment", "animate_sky"):
+        old = config.find(f"*[@id='{key}']")
+        if old is not None:
+            config.remove(old)
+    options = add(config, "ListConfiguration", id="moment", displayName="moment", defaultValue="cycle")
+    for key in ["cycle", "slow", *states]:
+        add(options, "ListOption", id=key, displayName=key)
+    add(config, "BooleanConfiguration", id="animate_sky", displayName="animate_sky", defaultValue="TRUE")
+
+    def container(parent, title):
+        return add(parent, "Group", name=title, x="0", y="0", width="456", height="456")
+
+    selector = add(container(enable(group, "passive"), "Animation"), "ListConfiguration", id="moment")
+    for key, expr in [("cycle", "floor([SECOND] / 10)"), ("slow", "([MINUTE] % 6)")]:
+        option = add(selector, "ListOption", id=key)
+        branches(option, [(state, f"{expr} == {i}") for i,state in enumerate(states)],
+                 action, PORTRAITS.get(name))
+    # A pinned option has no clock expression. It plays only its own layers.
+    for state, branch in zip(states, selector[0].findall("Condition/Compare")):
+        pinned = container(add(selector, "ListOption", id=state), state)
+        pinned.extend(deepcopy(list(branch)))
+
     valid = add(enable(group,'sky'),'Condition')
     add(add(valid,'Expressions'),'Expression',name='ready').text = (
         '[WEATHER.IS_AVAILABLE] && ![WEATHER.IS_ERROR]')
-    branches(add(valid,'Compare',expression='ready'),conditions(),weather)
+    ready = container(add(valid, "Compare", expression="ready"), "Local weather")
+    mode = add(ready, "BooleanConfiguration", id="animate_sky")
+    animated = add(mode, "BooleanOption", id="TRUE")
+    branches(animated, conditions(), weather)
+    still = deepcopy(animated[0])
+    for branch in still.findall("Compare"):
+        icon = branch[0]
+        del branch[:]
+        add(add(branch, "PartImage", **icon.attrib), "Image", resource="still_"+icon.get("name"))
+    add(mode, "BooleanOption", id="FALSE").append(still)
 
 
 def update(name):

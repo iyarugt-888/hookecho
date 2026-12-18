@@ -28,9 +28,16 @@ import java.time.Instant
  */
 class ScreenshotTest {
     @Test fun faceGallery() {
-        val rows = faceRows(io.hookecho.HookEcho.FaceCatalog.TABICO, null, true, null, {}, {})
+        val rows = faceRows(io.hookecho.HookEcho.FaceCatalog.TABICO,
+            FaceVersions(FaceVersion(6, "1.4"), null), true, null, {}, {})
         round { WatchList(rows, static = true) }
     }
+    @Test fun updateFaceGallery() {
+        val rows = faceRows(io.hookecho.HookEcho.FaceCatalog.TABICO,
+            FaceVersions(FaceVersion(6, "1.4"), FaceVersion(5, "1.3")), true, null, {}, {})
+        round { WatchList(rows.take(2), static = true) }
+    }
+    @Test fun smallUpdateFaceGallery() { smallRound(); updateFaceGallery() }
     @Test fun smallFaceGallery() { smallRound(); faceGallery() }
     @Test fun rainMaps() {
         round { WatchList(rainfallRows(view, "KATX", {}, {}).take(3), static = true) }

@@ -13,4 +13,14 @@
     <string name="paper">Paper</string>
     <string name="passive">Cat moments</string>
     <string name="sky">Wear OS weather</string>
+    <string name="moment">Favorite animation</string>
+    <string name="cycle">Cycle every 10 seconds</string>
+    <string name="slow">Cycle every minute</string>
+    <string name="animate_sky">Animate weather</string>
+    <string name="purr">Purr</string>
+    <string name="love">Heartbeat</string>
+    <string name="nap">Sleep</string>
+    <string name="curious">Curiosity</string>
+    <string name="song">Song</string>
+    <string name="flutter">Butterfly</string>
 </resources>

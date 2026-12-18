@@ -14,12 +14,13 @@ img{position:absolute;pointer-events:none}strong{color:#eeb782;font-size:12px;le
 <strong>HOOKECHO &nbsp; / &nbsp; WEAR OS</strong><h1>Watch face motion</h1>
 <p>Sample dials with the actual animation assets. Time and readings are fixed. Choose a sky to try different weather.</p>
 <label>Moments<select id="moment">
-<option value="-1">Cycle every 10 seconds</option><option value="0">Purr · Sweep</option>
+<option value="-1">Cycle every 10 seconds</option><option value="-2">Cycle every minute</option><option value="0">Purr · Sweep</option>
 <option value="1">Love · Ping</option><option value="2">Nap · Track</option>
 <option value="3">Curiosity · Sector</option><option value="4">Song · Acquire</option>
 <option value="5">Butterfly · Spiral</option><option value="6">Off</option>
 </select></label>
 <label>Weather<select id="weather"></select></label>
+<label>Weather style<select id="stylePicker"><option value="skies">Animated</option><option value="still">Still icon</option></select></label>
 <main></main>
 <script>
 const [art,faces]=/*DATA*/;
@@ -45,12 +46,17 @@ function draw(layer,parts){
   layer.append(img)
  }
 }
-let phase=0;
+const stylePicker=document.querySelector('#stylePicker');
+let timer;
 function animate(){
- for(const f of Object.values(faces))draw(f.element.firstChild,f.actions[moment.value==='-1'?phase:+moment.value])
+ clearTimeout(timer);
+ const tick=moment.value==='-2'?60000:10000;
+ const now=Date.now();
+ const index=+moment.value<0?(tick===60000?new Date(now).getMinutes()%6:Math.floor(now/tick)%6):+moment.value;
+ for(const f of Object.values(faces))draw(f.element.firstChild,f.actions[index]);
+ if(+moment.value<0)timer=setTimeout(animate,tick-now%tick);
 }
-function sky(){for(const f of Object.values(faces))draw(f.element.lastChild,f.skies[weather.value])}
-if(matchMedia('(prefers-reduced-motion: reduce)').matches){moment.value='6';weather.value='off'}
-moment.onchange=animate;weather.onchange=sky;animate();sky();
-setInterval(()=>{phase=(phase+1)%6;if(moment.value==='-1')animate()},10000);
+function sky(){for(const f of Object.values(faces))draw(f.element.lastChild,f[stylePicker.value][weather.value])}
+if(matchMedia('(prefers-reduced-motion: reduce)').matches){moment.value='6';stylePicker.value='still'}
+moment.onchange=animate;weather.onchange=stylePicker.onchange=sky;animate();sky();
 </script>
