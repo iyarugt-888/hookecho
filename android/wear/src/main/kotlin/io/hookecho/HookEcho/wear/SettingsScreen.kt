@@ -331,7 +331,7 @@ fun settingsRows(
     { ValueChip("Today", "Updates · units · rain", onDaily) },
     {
         val context = androidx.compose.ui.platform.LocalContext.current
-        ValueChip("Watch faces", "Tabico · Scope") {
+        ValueChip("Watch faces", "7 faces · Tabico & Scope") {
             context.startActivity(android.content.Intent(context, FaceGallery::class.java))
         }
     },

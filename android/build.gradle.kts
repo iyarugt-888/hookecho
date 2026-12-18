@@ -7,3 +7,5 @@ plugins {
     // Off-device renders of the watch screens (wear/src/test/.../ScreenshotTest.kt).
     id("app.cash.paparazzi") version "1.3.4" apply false
 }
+
+extra["stories"] = "window,loaf,moon,play,gaze"

@@ -27,6 +27,11 @@
     <queries>
         <package android:name="io.hookecho.tabico" />
         <package android:name="io.hookecho.face" />
+        <package android:name="io.hookecho.tabico.window" />
+        <package android:name="io.hookecho.tabico.loaf" />
+        <package android:name="io.hookecho.tabico.moon" />
+        <package android:name="io.hookecho.tabico.play" />
+        <package android:name="io.hookecho.tabico.gaze" />
     </queries>
     <application
         android:allowBackup="false"

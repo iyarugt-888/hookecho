@@ -56,6 +56,11 @@ val facePreviews by tasks.registering(Sync::class) {
             rename { "$module.png" }
         }
     }
+    for (story in rootProject.extra["stories"].toString().split(",")) {
+        from(rootProject.file("stories/src/$story/res/drawable-nodpi/preview.png")) {
+            rename { "$story.png" }
+        }
+    }
     into(layout.buildDirectory.dir("generated/facePreviews"))
 }
 android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/facePreviews"))

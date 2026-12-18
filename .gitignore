@@ -10,6 +10,7 @@ Cargo.lock
 !android/app/src/main/res/**/*.png
 !android/face/src/main/res/**/*.png
 !android/tabico/src/main/res/**/*.png
+!android/stories/src/*/res/**/*.png
 !crates/hookecho/tests/golden/*.png
 !web/icon-*.png
 !assets/brand/*.png

@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">HookEcho Loaf</string>
+    <string name="open_app">Open HookEcho</string>
+    <string name="ink">Lettering</string>
+    <string name="seconds">Show seconds</string>
+    <string name="icons">Default slot icons</string>
+    <string name="slot1">First reading</string>
+    <string name="slot2">Second reading</string>
+    <string name="honey">Honey</string>
+    <string name="rose">Rose</string>
+    <string name="sage">Sage</string>
+    <string name="ice">Ice</string>
+    <string name="paper">Paper</string>
+</resources>

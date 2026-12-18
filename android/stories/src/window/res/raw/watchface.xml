@@ -1,0 +1,360 @@
+<WatchFace width="456" height="456">
+    <UserConfigurations>
+        <ColorConfiguration id="ink" displayName="ink" defaultValue="honey">
+            <ColorOption id="honey" displayName="honey" colors="#FFEBCD #FFBA88" />
+            <ColorOption id="rose" displayName="rose" colors="#FFE2E3 #FFA6C9" />
+            <ColorOption id="sage" displayName="sage" colors="#E3FAD8 #AED3AB" />
+            <ColorOption id="ice" displayName="ice" colors="#DAF6FF #97CDFB" />
+            <ColorOption id="paper" displayName="paper" colors="#FFFFFF #FFFFFF" />
+        </ColorConfiguration>
+        <BooleanConfiguration id="seconds" displayName="seconds" defaultValue="TRUE" />
+        <BooleanConfiguration id="icons" displayName="icons" defaultValue="TRUE" />
+    </UserConfigurations>
+    <BitmapFonts>
+        <BitmapFont name="chalk">
+            <Character name="0" resource="chalk0" width="120" height="200" />
+            <Character name="1" resource="chalk1" width="120" height="200" />
+            <Character name="2" resource="chalk2" width="120" height="200" />
+            <Character name="3" resource="chalk3" width="120" height="200" />
+            <Character name="4" resource="chalk4" width="120" height="200" />
+            <Character name="5" resource="chalk5" width="120" height="200" />
+            <Character name="6" resource="chalk6" width="120" height="200" />
+            <Character name="7" resource="chalk7" width="120" height="200" />
+            <Character name="8" resource="chalk8" width="120" height="200" />
+            <Character name="9" resource="chalk9" width="120" height="200" />
+        </BitmapFont>
+        <BitmapFont name="note">
+            <Character name="0" resource="note0" width="60" height="100" />
+            <Character name="1" resource="note1" width="60" height="100" />
+            <Character name="2" resource="note2" width="60" height="100" />
+            <Character name="3" resource="note3" width="60" height="100" />
+            <Character name="4" resource="note4" width="60" height="100" />
+            <Character name="5" resource="note5" width="60" height="100" />
+            <Character name="6" resource="note6" width="60" height="100" />
+            <Character name="7" resource="note7" width="60" height="100" />
+            <Character name="8" resource="note8" width="60" height="100" />
+            <Character name="9" resource="note9" width="60" height="100" />
+            <Character name="A" resource="notea" width="60" height="100" />
+            <Character name="a" resource="notea" width="60" height="100" />
+            <Character name="B" resource="noteb" width="60" height="100" />
+            <Character name="b" resource="noteb" width="60" height="100" />
+            <Character name="C" resource="notec" width="60" height="100" />
+            <Character name="c" resource="notec" width="60" height="100" />
+            <Character name="D" resource="noted" width="60" height="100" />
+            <Character name="d" resource="noted" width="60" height="100" />
+            <Character name="E" resource="notee" width="60" height="100" />
+            <Character name="e" resource="notee" width="60" height="100" />
+            <Character name="F" resource="notef" width="60" height="100" />
+            <Character name="f" resource="notef" width="60" height="100" />
+            <Character name="G" resource="noteg" width="60" height="100" />
+            <Character name="g" resource="noteg" width="60" height="100" />
+            <Character name="H" resource="noteh" width="60" height="100" />
+            <Character name="h" resource="noteh" width="60" height="100" />
+            <Character name="I" resource="notei" width="60" height="100" />
+            <Character name="i" resource="notei" width="60" height="100" />
+            <Character name="J" resource="notej" width="60" height="100" />
+            <Character name="j" resource="notej" width="60" height="100" />
+            <Character name="L" resource="notel" width="60" height="100" />
+            <Character name="l" resource="notel" width="60" height="100" />
+            <Character name="M" resource="notem" width="60" height="100" />
+            <Character name="m" resource="notem" width="60" height="100" />
+            <Character name="N" resource="noten" width="60" height="100" />
+            <Character name="n" resource="noten" width="60" height="100" />
+            <Character name="O" resource="noteo" width="60" height="100" />
+            <Character name="o" resource="noteo" width="60" height="100" />
+            <Character name="P" resource="notep" width="60" height="100" />
+            <Character name="p" resource="notep" width="60" height="100" />
+            <Character name="%" resource="notepercent" width="60" height="100" />
+            <Character name="R" resource="noter" width="60" height="100" />
+            <Character name="r" resource="noter" width="60" height="100" />
+            <Character name="S" resource="notes" width="60" height="100" />
+            <Character name="s" resource="notes" width="60" height="100" />
+            <Character name="T" resource="notet" width="60" height="100" />
+            <Character name="t" resource="notet" width="60" height="100" />
+            <Character name="U" resource="noteu" width="60" height="100" />
+            <Character name="u" resource="noteu" width="60" height="100" />
+            <Character name="V" resource="notev" width="60" height="100" />
+            <Character name="v" resource="notev" width="60" height="100" />
+            <Character name="W" resource="notew" width="60" height="100" />
+            <Character name="w" resource="notew" width="60" height="100" />
+            <Character name="Y" resource="notey" width="60" height="100" />
+            <Character name="y" resource="notey" width="60" height="100" />
+        </BitmapFont>
+    </BitmapFonts>
+    <Scene backgroundColor="#000000">
+        <Group name="Illustration" x="0" y="0" width="456" height="456">
+            <Variant mode="AMBIENT" target="alpha" value="0" />
+            <PartImage x="-19" y="-20" width="496" height="496" angle="0">
+                <Launch target="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.MapActivity" />
+                <ScreenReader stringId="open_app" />
+                <Image resource="story" />
+            </PartImage>
+            <PartText x="99" y="317" width="54" height="30">
+                <Localization locales="en_US" />
+                <Launch target="CALENDAR" />
+                <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                    <BitmapFont family="note" size="24" color="[CONFIGURATION.ink.0]">
+                        <Template>%s<Parameter expression="[DAY_OF_WEEK_S]" />
+                        </Template>
+                    </BitmapFont>
+                </Text>
+            </PartText>
+            <PartText x="82" y="343" width="54" height="30">
+                <Localization locales="en_US" />
+                <Launch target="CALENDAR" />
+                <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                    <BitmapFont family="note" size="24" color="[CONFIGURATION.ink.0]">
+                        <Template>%s<Parameter expression="[MONTH_S]" />
+                        </Template>
+                    </BitmapFont>
+                </Text>
+            </PartText>
+            <PartText x="136" y="343" width="34" height="30">
+                <Localization locales="en_US" />
+                <Launch target="CALENDAR" />
+                <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                    <BitmapFont family="note" size="24" color="[CONFIGURATION.ink.0]">
+                        <Template>%d<Parameter expression="[DAY]" />
+                        </Template>
+                    </BitmapFont>
+                </Text>
+            </PartText>
+            <PartText x="169" y="110" width="43" height="32">
+                <Localization locales="en_US" />
+                <Launch target="ALARM" />
+                <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                    <BitmapFont family="note" size="22" color="[CONFIGURATION.ink.1]">
+                        <Template>%s<Parameter expression="[AMPM_STRING_ENG]" />
+                        </Template>
+                    </BitmapFont>
+                </Text>
+            </PartText>
+            <BooleanConfiguration id="seconds">
+                <BooleanOption id="TRUE">
+                    <Group name="Seconds" x="165" y="164" width="48" height="34">
+                        <DigitalClock x="0" y="0" width="34" height="34">
+                            <Localization locales="en_US" />
+                            <TimeText x="0" y="0" width="34" height="34" format="ss" align="CENTER">
+                                <BitmapFont family="note" size="25" color="[CONFIGURATION.ink.1]" />
+                            </TimeText>
+                        </DigitalClock>
+                        <PartText x="34" y="5" width="13" height="25">
+                            <Localization locales="en_US" />
+                            <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                <Font family="SYNC_TO_DEVICE" size="17" color="[CONFIGURATION.ink.1]">s</Font>
+                            </Text>
+                        </PartText>
+                    </Group>
+                </BooleanOption>
+            </BooleanConfiguration>
+            <PartImage x="162" y="385" width="93" height="32" angle="0">
+                <Launch target="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.MapActivity" />
+                <ScreenReader stringId="open_app" />
+                <Image resource="badge" />
+            </PartImage>
+            <PartImage x="67" y="304" width="92" height="13" angle="0">
+                <Image resource="arc" />
+            </PartImage>
+        </Group>
+        <Group name="Time" x="0" y="0" width="456" height="456">
+            <Variant mode="AMBIENT" target="alpha" value="145" />
+            <DigitalClock x="0" y="0" width="456" height="456">
+                <Localization locales="en_US" />
+                <TimeText x="61" y="90" width="112" height="87" format="hh" hourFormat="12" align="CENTER">
+                    <BitmapFont family="chalk" size="87" color="[CONFIGURATION.ink.0]" />
+                </TimeText>
+                <TimeText x="61" y="176" width="112" height="87" format="mm" hourFormat="12" align="CENTER">
+                    <BitmapFont family="chalk" size="87" color="[CONFIGURATION.ink.0]" />
+                </TimeText>
+            </DigitalClock>
+        </Group>
+        <ComplicationSlot slotId="1" displayName="slot1" supportedTypes="SHORT_TEXT MONOCHROMATIC_IMAGE SMALL_IMAGE EMPTY" isCustomizable="TRUE" x="45" y="258" width="126" height="44">
+            <DefaultProviderPolicy defaultSystemProvider="EMPTY" defaultSystemProviderType="EMPTY" primaryProvider="io.hookecho.HookEcho/io.hookecho.HookEcho.wear.TodayTemperatureComplication" primaryProviderType="SHORT_TEXT" />
+            <BoundingBox x="0" y="0" width="126" height="44" />
+            <Complication type="SHORT_TEXT">
+                <Group name="Reading" x="0" y="0" width="126" height="44">
+                    <BooleanConfiguration id="icons">
+                        <BooleanOption id="TRUE">
+                            <PartImage x="0" y="10" width="32" height="24" angle="0">
+                                <Image resource="temp" />
+                            </PartImage>
+                        </BooleanOption>
+                    </BooleanConfiguration>
+                    <BooleanConfiguration id="icons">
+                        <BooleanOption id="TRUE">
+                            <Condition>
+                                <Expressions>
+                                    <Expression name="short">textLength([COMPLICATION.TEXT]) &lt;= 4</Expression>
+                                </Expressions>
+                                <Compare expression="short">
+                                    <PartText x="33" y="2" width="93" height="40">
+                                        <Localization locales="en_US" />
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="tabico_pen" size="31" color="[CONFIGURATION.ink.0]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Compare>
+                                <Default>
+                                    <PartText x="33" y="2" width="93" height="40">
+                                        <Localization locales="en_US" />
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="SYNC_TO_DEVICE" size="21" color="[CONFIGURATION.ink.0]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Default>
+                            </Condition>
+                        </BooleanOption>
+                        <BooleanOption id="FALSE">
+                            <Condition>
+                                <Expressions>
+                                    <Expression name="short">textLength([COMPLICATION.TEXT]) &lt;= 4</Expression>
+                                </Expressions>
+                                <Compare expression="short">
+                                    <PartText x="0" y="2" width="126" height="40">
+                                        <Localization locales="en_US" />
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="tabico_pen" size="31" color="[CONFIGURATION.ink.0]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Compare>
+                                <Default>
+                                    <PartText x="0" y="2" width="126" height="40">
+                                        <Localization locales="en_US" />
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="SYNC_TO_DEVICE" size="21" color="[CONFIGURATION.ink.0]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Default>
+                            </Condition>
+                        </BooleanOption>
+                    </BooleanConfiguration>
+                </Group>
+            </Complication>
+            <Complication type="MONOCHROMATIC_IMAGE">
+                <PartImage x="43" y="2" width="40" height="40" angle="0">
+                    <Image resource="[COMPLICATION.MONOCHROMATIC_IMAGE]" />
+                </PartImage>
+            </Complication>
+            <Complication type="SMALL_IMAGE">
+                <PartImage x="43" y="2" width="40" height="40" angle="0">
+                    <Image resource="[COMPLICATION.SMALL_IMAGE]" />
+                </PartImage>
+            </Complication>
+            <Complication type="EMPTY">
+                <PartText x="0" y="0" width="126" height="44">
+                    <Localization locales="en_US" />
+                    <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                        <Font family="SYNC_TO_DEVICE" size="23" color="[CONFIGURATION.ink.1]">—</Font>
+                    </Text>
+                </PartText>
+            </Complication>
+            <Variant mode="AMBIENT" target="alpha" value="0" />
+        </ComplicationSlot>
+        <ComplicationSlot slotId="2" displayName="slot2" supportedTypes="SHORT_TEXT MONOCHROMATIC_IMAGE SMALL_IMAGE EMPTY" isCustomizable="TRUE" x="131" y="35" width="119" height="44">
+            <DefaultProviderPolicy defaultSystemProvider="WATCH_BATTERY" defaultSystemProviderType="SHORT_TEXT" />
+            <BoundingBox x="0" y="0" width="119" height="44" />
+            <Complication type="SHORT_TEXT">
+                <Group name="Reading" x="0" y="0" width="119" height="44">
+                    <BooleanConfiguration id="icons">
+                        <BooleanOption id="TRUE">
+                            <PartImage x="0" y="10" width="32" height="24" angle="0">
+                                <Image resource="charge" />
+                            </PartImage>
+                        </BooleanOption>
+                    </BooleanConfiguration>
+                    <BooleanConfiguration id="icons">
+                        <BooleanOption id="TRUE">
+                            <Condition>
+                                <Expressions>
+                                    <Expression name="short">textLength([COMPLICATION.TEXT]) &lt;= 4</Expression>
+                                </Expressions>
+                                <Compare expression="short">
+                                    <PartText x="33" y="2" width="86" height="40">
+                                        <Localization locales="en_US" />
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="tabico_pen" size="31" color="[CONFIGURATION.ink.0]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Compare>
+                                <Default>
+                                    <PartText x="33" y="2" width="86" height="40">
+                                        <Localization locales="en_US" />
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="SYNC_TO_DEVICE" size="21" color="[CONFIGURATION.ink.0]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Default>
+                            </Condition>
+                        </BooleanOption>
+                        <BooleanOption id="FALSE">
+                            <Condition>
+                                <Expressions>
+                                    <Expression name="short">textLength([COMPLICATION.TEXT]) &lt;= 4</Expression>
+                                </Expressions>
+                                <Compare expression="short">
+                                    <PartText x="0" y="2" width="119" height="40">
+                                        <Localization locales="en_US" />
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="tabico_pen" size="31" color="[CONFIGURATION.ink.0]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Compare>
+                                <Default>
+                                    <PartText x="0" y="2" width="119" height="40">
+                                        <Localization locales="en_US" />
+                                        <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                                            <Font family="SYNC_TO_DEVICE" size="21" color="[CONFIGURATION.ink.0]">
+                                                <Template>%s<Parameter expression="[COMPLICATION.TEXT]" />
+                                                </Template>
+                                            </Font>
+                                        </Text>
+                                    </PartText>
+                                </Default>
+                            </Condition>
+                        </BooleanOption>
+                    </BooleanConfiguration>
+                </Group>
+            </Complication>
+            <Complication type="MONOCHROMATIC_IMAGE">
+                <PartImage x="39" y="2" width="40" height="40" angle="0">
+                    <Image resource="[COMPLICATION.MONOCHROMATIC_IMAGE]" />
+                </PartImage>
+            </Complication>
+            <Complication type="SMALL_IMAGE">
+                <PartImage x="39" y="2" width="40" height="40" angle="0">
+                    <Image resource="[COMPLICATION.SMALL_IMAGE]" />
+                </PartImage>
+            </Complication>
+            <Complication type="EMPTY">
+                <PartText x="0" y="0" width="119" height="44">
+                    <Localization locales="en_US" />
+                    <Text align="CENTER" maxLines="1" ellipsis="TRUE">
+                        <Font family="SYNC_TO_DEVICE" size="23" color="[CONFIGURATION.ink.1]">—</Font>
+                    </Text>
+                </PartText>
+            </Complication>
+            <Variant mode="AMBIENT" target="alpha" value="0" />
+        </ComplicationSlot>
+    </Scene>
+</WatchFace>

@@ -1,21 +1,21 @@
 # HookEcho watch faces
 
-Tabico and Scope are independent Watch Face Format 2 packages for Wear OS 5 and later. They can coexist on Pixel Watch 4. Both show watch-local 12-hour time and reduce to dim digits in ambient mode. They use no network, location, sensor or background service permissions. Wear OS controls the editor, touch targets and ambient transitions. Crown and pinch navigation are available inside HookEcho.
+The seven HookEcho faces are independent Watch Face Format 2 packages for Wear OS 5 and later. They can coexist on Pixel Watch 4. All show watch-local 12-hour time and reduce to dim digits in ambient mode. They use no network, location, sensor or background service permissions. Wear OS controls the editor, touch targets and ambient transitions. Crown and pinch navigation are available inside HookEcho.
 
 ## Install from HookEcho
 
-Update HookEcho on the watch first. Both signed face packages travel inside the watch app. The gallery works offline, including when the phone is disconnected. The previews show example readings. Each face keeps its own complication assignments.
+Update HookEcho on the watch first. All seven signed face packages travel inside the watch app. The gallery works offline, including when the phone is disconnected. The previews show example readings. Each face keeps its own complication assignments.
 
-- **Watch** — In HookEcho open **Settings → Watch faces**. Scroll with the crown to Tabico or Scope.
+- **Watch** — In HookEcho open **Settings → Watch faces**. Scroll with the crown to your preferred design.
 - **Phone** — In HookEcho open **Settings → Share → Watch faces · Tabico and Scope**. You can also hold the HookEcho launcher icon and select **Watch faces**. Choose the design, select the connected watch if prompted, then tap the setup notification on that watch. This requires matching HookEcho package IDs and signing certificates on both devices. If notifications are blocked, use the watch gallery directly.
 
 On the watch, grant HookEcho permission to install apps if requested. Return to the gallery, choose **Install**, then **Confirm** and approve the Wear OS prompt. To cancel, use **Cancel setup** or decline the system prompt. If a face is already installed, you can go straight to choosing it.
 
-**To wear the face**, hold your current dial, choose **Add**, select **HookEcho Tabico** or **HookEcho Scope** and open **Customize**. The OS controls the active face. If your watch blocks third-party installs, use the direct APK route below where permitted. A signing conflict requires a build signed by the original key. HookEcho never uninstalls a face to resolve it.
+**To wear the face**, hold your current dial, choose **Add**, select the matching **HookEcho** face and open **Customize**. The OS controls the active face. If your watch blocks third-party installs, use the direct APK route below where permitted. A signing conflict requires a build signed by the original key. HookEcho never uninstalls a face to resolve it.
 
 ### Direct APK installation
 
-Install the updated HookEcho Wear APK on the watch first. Open Today and select a location. Optionally enable phone updates in Today settings for that one location. The existing phone companion supplies the forecast. Install either or both face APKs on the watch. Sideloaded APKs must use the same signing certificate as any existing installation of the same application ID.
+Install the updated HookEcho Wear APK on the watch first. Open Today and select a location. Optionally enable phone updates in Today settings for that one location. The existing phone companion supplies the forecast. Install your chosen face APKs on the watch. Sideloaded APKs must use the same signing certificate as any existing installation of the same application ID.
 
 With wireless debugging connected to the watch, run the following for the supplied builds.
 
@@ -25,7 +25,23 @@ adb install -r tabico-1.2-debug.apk
 adb install -r scope-debug.apk
 ```
 
-Long-press the current face, choose Add, select HookEcho Tabico or HookEcho Scope and open Customize. These packages appear in the face picker. If Wear OS asks for permission or leaves a default slot unassigned, choose the HookEcho provider under Complications. Slot assignments persist separately for each face instance.
+Long-press the current face, choose Add, select your HookEcho face and open Customize. These packages appear in the face picker. If Wear OS asks for permission or leaves a default slot unassigned, choose the HookEcho provider under Complications. Slot assignments persist separately for each face instance.
+
+## Tabico Stories
+
+The five illustrated designs install independently. Each has two configurable complications. The defaults follow the artwork.
+
+| Face | Scene | First reading | Second reading |
+| --- | --- | --- | --- |
+| Window | A star in the window | Today temperature | Watch battery |
+| Loaf | Resting on a rug | Watch battery | Steps |
+| Moon | Looking up at a crescent | Today temperature | Watch battery |
+| Play | Reaching for a fish | Watch battery | Steps |
+| Gaze | Front portrait | Watch battery | Today temperature |
+
+Tap the cat or the HookEcho tag to open the app, the date to open Calendar, or AM/PM for alarms. The temperature is the selected Today point's hourly forecast. A dash means no reading is available. The artwork and moon are decorative. The crescent does not track the lunar phase.
+
+Use **Customize** to switch between Honey, Rose, Sage, Ice and Paper lettering or hide seconds. If you change providers, turn off **Default slot icons** to hide the battery, thermometer and step symbols. Both slots also support monochrome icons and small images. The original Tabico keychain remains a separate choice with four slots.
 
 ## Tabico 1.2
 
@@ -58,7 +74,9 @@ On either face you can assign shortcuts for Radar, Today, Alerts, Rain, Gauges a
 
 ## Development and checks
 
-The phone sends a single catalog key (`tabico` or `face`) over MessageClient request/response at `/hookecho/faces/v1/offer`. The returned status describes the offer only. It never confirms an installation. Requests expire on the phone UI after 15 seconds, and the local watch notification expires after ten minutes. The private gallery uses the embedded APK for its own build variant. It requires user approval even when unattended watch app updates are enabled. After process death, reopen the gallery and restart any interrupted setup. The next attempt cleans up stale sessions for that face only.
+The phone sends a single key from `FaceCatalog` over MessageClient request/response at `/hookecho/faces/v1/offer`. The returned status describes the offer only. It never confirms an installation. Requests expire on the phone UI after 15 seconds, and the local watch notification expires after ten minutes. The private gallery uses the embedded APK for its own build variant. It requires user approval even when unattended watch app updates are enabled. After process death, reopen the gallery and restart any interrupted setup. The next attempt cleans up stale sessions for that face only.
+
+The `:stories` Android application builds five product flavors. Run `bash gradlew :stories:assembleDebug` for the standalone APKs. The watch build includes them automatically. The generated XML and art are checked in. From android, use `python3 stories/illustrations.py` for lettering and symbols (requires Inkscape), then `python3 stories/dials.py` for the scene XML. Refresh the corresponding sample previews after layout changes.
 
 Build the phone native library via `bash build.sh debug` to include the Rust settings entry. Run `bash gradlew :wear:assembleDebug :app:assembleDebug :lite:testDebugUnitTest` and `python3 check_gallery.py` to compare the packaged APKs and previews against their sources.
 
@@ -66,7 +84,7 @@ From android, run `bash gradlew :face:assembleDebug :tabico:assembleDebug :wear:
 
 ### Pixel Watch 4 test pass
 
-1. Confirm both faces appear and all options persist when switching faces and restarting.
+1. Confirm all installed faces appear and all options persist when switching faces and restarting.
 2. Check noon, midnight, AM/PM, all month signs, single-digit hours and date rollover. Check that ambient hides all decoration and complications.
 3. Open each shortcut from a cold start, then repeat with Today configured as the launch screen. Confirm Radar opens the map directly. Alternate precipitation and NWS alerts to check tap routing.
 4. Disconnect the phone and let the forecast expire. Reconnect and verify the selected point and units after a refresh. Check radar expiry with refresh off.
@@ -77,3 +95,4 @@ From android, run `bash gradlew :face:assembleDebug :tabico:assembleDebug :wear:
 
 9. Try the watch gallery offline. Test grant denial, system cancellation, interrupted setup, successful install and reinstall. Check that the self-updater leaves face sessions intact.
 10. Try the phone Share button and launcher shortcut with zero, one and two watches. Confirm that only the selected watch shows the offer. Disable notifications, test the fallback, then check both designs with the phone locked after the prompt.
+11. Check each Stories design at noon, midnight and on date rollover. Try 100% battery, five-digit steps, a negative temperature and an empty provider. Verify that turning off seconds and icons persists across ambient mode and that the gallery picks the correct package for every scene.
