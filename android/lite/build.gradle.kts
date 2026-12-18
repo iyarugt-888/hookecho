@@ -48,3 +48,15 @@ android {
 dependencies {
     testImplementation("junit:junit:4.13.2")
 }
+
+// Both galleries show the actual Watch Face Format picker artwork.
+val facePreviews by tasks.registering(Sync::class) {
+    for (module in listOf("tabico", "face")) {
+        from(rootProject.file("$module/src/main/res/drawable-nodpi/preview.png")) {
+            rename { "$module.png" }
+        }
+    }
+    into(layout.buildDirectory.dir("generated/facePreviews"))
+}
+android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/facePreviews"))
+tasks.named("preBuild") { dependsOn(facePreviews) }

@@ -191,6 +191,9 @@ fn status() -> Status {
 #[cfg(target_os = "android")]
 pub(super) fn section(ui: &mut egui::Ui) {
     ui.separator();
+    if ui.button("Watch faces · Tabico and Scope").clicked() {
+        crate::platform::watch_update_action("faces");
+    }
     ui.strong("Software updates (experimental)");
     let s = status();
     let mut auto = s.auto;

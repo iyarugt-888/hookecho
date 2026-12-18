@@ -66,20 +66,7 @@ import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
 
-/**
- * The watch's radar: a round, pannable map with the latest loop on it.
- *
- * Drag pans; the crown zooms while the loop plays and steps frames once it is paused (a tap on
- * the caption swaps the two; a tick under the finger each step); double tap zooms in. A tap reads
- * the gate under the finger in the product's own units and how far it is from you, a long press
- * opens point commands. A clockwise, reverse, clockwise gesture opens them at the centre. NWS warning polygons are drawn over the radar. The buttons at the
- * bottom pause the loop, open the alerts (when any are in force) and open the settings, whose
- * "Go to" rows centre the map on you, the radar or a storm from the storms list. Every list
- * screen scrolls with the crown ([CrownBus]).
- * Swipe-to-dismiss is off for this activity (a pan would close it); system buttons retain their OS behavior, and
- * the settings screens swipe away as usual.
- */
-class MapActivity : ComponentActivity() {
+abstract class CrownActivity : ComponentActivity() {
     /** Every crown turn goes to the screen on top ([CrownBus]), whatever Compose has focused. */
     override fun dispatchGenericMotionEvent(ev: android.view.MotionEvent): Boolean {
         if (ev.action == android.view.MotionEvent.ACTION_SCROLL &&
@@ -97,7 +84,22 @@ class MapActivity : ComponentActivity() {
         PinchGuard.input()
         return super.dispatchTouchEvent(ev)
     }
+}
 
+/**
+ * The watch's radar: a round, pannable map with the latest loop on it.
+ *
+ * Drag pans; the crown zooms while the loop plays and steps frames once it is paused (a tap on
+ * the caption swaps the two; a tick under the finger each step); double tap zooms in. A tap reads
+ * the gate under the finger in the product's own units and how far it is from you, a long press
+ * opens point commands. A clockwise, reverse, clockwise gesture opens them at the centre. NWS warning polygons are drawn over the radar. The buttons at the
+ * bottom pause the loop, open the alerts (when any are in force) and open the settings, whose
+ * "Go to" rows centre the map on you, the radar or a storm from the storms list. Every list
+ * screen scrolls with the crown ([CrownBus]).
+ * Swipe-to-dismiss is off for this activity (a pan would close it); system buttons retain their OS behavior, and
+ * the settings screens swipe away as usual.
+ */
+class MapActivity : CrownActivity() {
     private val radar by lazy { Radar() }
     /** Bumped when the forecast tile opens the app, so it shows the forecast screen. */
     private val openAlerts = mutableIntStateOf(0)

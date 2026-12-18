@@ -2,7 +2,18 @@
 
 Tabico and Scope are independent Watch Face Format 2 packages for Wear OS 5 and later. They can coexist on Pixel Watch 4. Both show watch-local 12-hour time and reduce to dim digits in ambient mode. They use no network, location, sensor or background service permissions. Wear OS controls the editor, touch targets and ambient transitions. Crown and pinch navigation are available inside HookEcho.
 
-## Install
+## Install from HookEcho
+
+Update HookEcho on the watch first. Both signed face packages travel inside the watch app. The gallery works offline, including when the phone is disconnected. The previews show example readings. Each face keeps its own complication assignments.
+
+- **Watch** — In HookEcho open **Settings → Watch faces**. Scroll with the crown to Tabico or Scope.
+- **Phone** — In HookEcho open **Settings → Share → Watch faces · Tabico and Scope**. You can also hold the HookEcho launcher icon and select **Watch faces**. Choose the design, select the connected watch if prompted, then tap the setup notification on that watch. This requires matching HookEcho package IDs and signing certificates on both devices. If notifications are blocked, use the watch gallery directly.
+
+On the watch, grant HookEcho permission to install apps if requested. Return to the gallery, choose **Install**, then **Confirm** and approve the Wear OS prompt. To cancel, use **Cancel setup** or decline the system prompt. If a face is already installed, you can go straight to choosing it.
+
+**To wear the face**, hold your current dial, choose **Add**, select **HookEcho Tabico** or **HookEcho Scope** and open **Customize**. The OS controls the active face. If your watch blocks third-party installs, use the direct APK route below where permitted. A signing conflict requires a build signed by the original key. HookEcho never uninstalls a face to resolve it.
+
+### Direct APK installation
 
 Install the updated HookEcho Wear APK on the watch first. Open Today and select a location. Optionally enable phone updates in Today settings for that one location. The existing phone companion supplies the forecast. Install either or both face APKs on the watch. Sideloaded APKs must use the same signing certificate as any existing installation of the same application ID.
 
@@ -47,6 +58,10 @@ On either face you can assign shortcuts for Radar, Today, Alerts, Rain, Gauges a
 
 ## Development and checks
 
+The phone sends a single catalog key (`tabico` or `face`) over MessageClient request/response at `/hookecho/faces/v1/offer`. The returned status describes the offer only. It never confirms an installation. Requests expire on the phone UI after 15 seconds, and the local watch notification expires after ten minutes. The private gallery uses the embedded APK for its own build variant. It requires user approval even when unattended watch app updates are enabled. After process death, reopen the gallery and restart any interrupted setup. The next attempt cleans up stale sessions for that face only.
+
+Build the phone native library via `bash build.sh debug` to include the Rust settings entry. Run `bash gradlew :wear:assembleDebug :app:assembleDebug :lite:testDebugUnitTest` and `python3 check_gallery.py` to compare the packaged APKs and previews against their sources.
+
 From android, run `bash gradlew :face:assembleDebug :tabico:assembleDebug :wear:assembleDebug :wear:verifyPaparazziDebug`, then `python3 check_faces.py`. The Python checks read packaged face resources and the Wear manifest. Use Google's [validator and memory tool](https://github.com/google/watchface/releases) with format version 2. The packaged lettering is checked in. To redraw it, install Inkscape, fonttools and skia-pathops and run `python3 tabico/art/lettering.py`. Export dial.svg and bubbles.svg at 456 px, badge.svg at 216 px and sparkle.svg at 20 px to their matching drawable-nodpi PNGs. The picker previews illustrate sample data.
 
 ### Pixel Watch 4 test pass
@@ -59,3 +74,6 @@ From android, run `bash gradlew :face:assembleDebug :tabico:assembleDebug :wear:
 6. Update Tabico over 1.0. Check the two original slot assignments and choose a new battery or shortcut provider. Test four simultaneous readings including 100%, five-digit steps, a negative temperature and an image. Change all three readout styles and check the sleeping cat transitions at 7 am and 9 pm.
 7. Update over 1.1.1 and test both the cat and the HookEcho button with every pose, including both sides of the day/night switch. Check the button with Doodle bubbles off and a full five-digit step reading above it. Verify TalkBack announces Open HookEcho.
 8. Check seconds at 09 → 10 and 59 → 00, turn Show seconds off and back on, and verify ambient mode never shows seconds. Confirm the first reading on wake is current.
+
+9. Try the watch gallery offline. Test grant denial, system cancellation, interrupted setup, successful install and reinstall. Check that the self-updater leaves face sessions intact.
+10. Try the phone Share button and launcher shortcut with zero, one and two watches. Confirm that only the selected watch shows the offer. Disable notifications, test the fallback, then check both designs with the phone locked after the prompt.

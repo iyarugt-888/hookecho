@@ -329,6 +329,12 @@ fun settingsRows(
         onChange(settings.copy(dashboard = !settings.dashboard && !settings.todayLaunch, todayLaunch = settings.dashboard))
     } },
     { ValueChip("Today", "Updates · units · rain", onDaily) },
+    {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        ValueChip("Watch faces", "Tabico · Scope") {
+            context.startActivity(android.content.Intent(context, FaceGallery::class.java))
+        }
+    },
     { ValueChip("Pinch gesture", "2× ${settings.pinchDouble.label} · 3× ${settings.pinchTriple.label}", onPinch) },
     { Toggle("Loop", settings.loop) { onChange(settings.copy(loop = it)) } },
     {

@@ -189,6 +189,10 @@ object WatchUpdateSync {
      */
     @JvmStatic
     fun action(context: Context, what: String) {
+        if (what == "faces") {
+            context.startActivity(Intent(context, FacePicker::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
         val app = context.applicationContext
         Thread {
             Log.i(TAG, "action $what")

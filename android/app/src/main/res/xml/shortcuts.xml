@@ -1,0 +1,8 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="watch_faces" android:shortcutShortLabel="@string/watch_faces"
+        android:icon="@mipmap/ic_launcher">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="io.hookecho.HookEcho"
+            android:targetClass="io.hookecho.HookEcho.FacePicker" />
+    </shortcut>
+</shortcuts>

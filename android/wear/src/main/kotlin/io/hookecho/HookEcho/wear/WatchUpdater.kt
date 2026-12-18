@@ -519,6 +519,7 @@ object WatchUpdater {
         val pi = context.packageManager.packageInstaller
         for (s in pi.mySessions) {
             if (s.sessionId == keep) continue
+            if (s.appPackageName != context.packageName) continue // Face installs have independent sessions.
             Log.i(TAG, "abandoning leftover session ${s.sessionId} (active=${s.isActive} progress=${s.progress})")
             runCatching { pi.abandonSession(s.sessionId) }
         }

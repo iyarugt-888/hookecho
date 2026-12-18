@@ -27,6 +27,11 @@ import java.time.Instant
  * writes the images to `src/test/snapshots`.
  */
 class ScreenshotTest {
+    @Test fun faceGallery() {
+        val rows = faceRows(io.hookecho.HookEcho.FaceCatalog.TABICO, null, true, null, {}, {})
+        round { WatchList(rows, static = true) }
+    }
+    @Test fun smallFaceGallery() { smallRound(); faceGallery() }
     @Test fun rainMaps() {
         round { WatchList(rainfallRows(view, "KATX", {}, {}).take(3), static = true) }
     }

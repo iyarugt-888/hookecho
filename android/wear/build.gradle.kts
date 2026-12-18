@@ -114,3 +114,22 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }
+
+// Package the signed, resource-only WFF apps with the matching watch variant.
+// A local install never needs a server, a phone or an APK supplied by a message.
+listOf("debug", "release").forEach { name ->
+    val faces = tasks.register<Sync>("bundleFaces" + name.replaceFirstChar { it.uppercase() }) {
+        for (module in listOf("tabico", "face")) {
+            dependsOn(":" + module + ":assemble" + name.replaceFirstChar { it.uppercase() })
+            from(rootProject.file("$module/build/outputs/apk/$name/$module-$name.apk")) {
+                rename { "$module.apk" }
+            }
+        }
+        into(layout.buildDirectory.dir("generated/faceAssets/$name/faces"))
+        doLast {
+            check(listOf("tabico", "face").all { destinationDir.resolve("$it.apk").isFile })
+        }
+    }
+    android.sourceSets.getByName(name).assets.srcDir(layout.buildDirectory.dir("generated/faceAssets/$name"))
+    tasks.matching { it.name == "pre" + name.replaceFirstChar { it.uppercase() } + "Build" }.configureEach { dependsOn(faces) }
+}

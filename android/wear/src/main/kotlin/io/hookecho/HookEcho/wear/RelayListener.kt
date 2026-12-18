@@ -23,6 +23,11 @@ import java.time.Instant
  * buzzes for a tornado near "me" ([RelayAlarm]).
  */
 class RelayListener : WearableListenerService() {
+    override fun onRequest(node: String, path: String, data: ByteArray): com.google.android.gms.tasks.Task<ByteArray> {
+        val reply = if (path == io.hookecho.HookEcho.FaceCatalog.PATH) offerFace(this, data) else "unsupported"
+        return com.google.android.gms.tasks.Tasks.forResult(reply.toByteArray())
+    }
+
     override fun onDataChanged(events: DataEventBuffer) {
         for (e in events) {
             if (e.type != DataEvent.TYPE_CHANGED) continue
