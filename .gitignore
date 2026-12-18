@@ -30,6 +30,7 @@ packaging/appimagetool-*.AppImage
 /android/wear/build/
 /android/face/build/
 /android/tabico/build/
+/android/stories/build/
 /android/wear/src/test/snapshots/
 /android/local.properties
 announce-drafts.md
