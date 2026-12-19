@@ -14,6 +14,7 @@ In a list, centre the action in the amber outline. A heading, note or paragraph 
 | Map layers | Choose a model or MRMS and step its timeline. | Open controls for valid times, products, playback, radar overlay when eligible and return to radar. |
 | Command wheel | Move through commands. Vertical drag also works. | Choose mode, play/pause, read the radar gate, centre, set home, pick nearest radar, forecast, METAR, send view to phone or open a screen. Close or turn past the start to cancel. |
 | Today | Scroll conditions, point alerts, precipitation, radar, hours, days, station, maps and settings. | Choose a row with ↻ ↺ ↻. Turn past the start for Back. |
+| Precip windows | Turn through consecutive hourly groups above or below the threshold. | Select the first hour with the highest chance in a group. Back returns to the list. |
 | Hourly and rain | Step through available hours. | Select the window to cycle 12, 24 and 48 hours. Select a period for wind, HRRR amount and map shortcuts. Request a 24-hour model download with a separate confirmation. |
 | Rain maps and gauge rainfall | Browse rain rate, flood outlook and five accumulation windows. | Choose a map at the current point or gauge. Return through the same menu. |
 | MRMS precipitation | Scrub rate in two-minute steps or totals in one-hour steps. Switch to zoom or pan in controls. | Select to inspect the sample, switch product or jump to an accumulation ending time. |
@@ -70,6 +71,12 @@ The optional pinch actions Today, Radar and Radar ↔ layer work with double or 
 - The tile bars span the current and following eleven hourly bins. The threshold summary finds the first qualifying forecast interval. It does not predict an exact onset. Hourly forecast age uses the source generation time when supplied, otherwise the phone fetch time. The watch flags hourly data at three hours and daily data after twelve hours. Only station reports up to 90 minutes old supply the header. The station page shows the original report time and an approximate three-hour station pressure change when a sample is within 30 minutes of the comparison time.
 - HRRR amounts use a single matching point and run less than six hours old. Adjacent accumulated precipitation samples must be exactly one hour apart and nondecreasing. Each amount ends at the next hour. Full-window totals require every interval, including the entire current hour. Snow can contribute liquid equivalent. Use **Get HRRR amounts** to request just the precipitation field. Forecast radar at a selected hour requires an exactly matching model time in the available cycle list. A listed frame can still be unavailable.
 - The Today tile and the precipitation chance and wind forecast complications use the watch cache. Complication validity ends at the hour boundary or the forecast freshness limit. Wear OS schedules updates and can leave gaps. Point alerts in Today come from the watch's NWS client. They do not alter the alert home or create new notifications.
+
+**Reading the rain outlook**
+
+Select **Precip windows** on the rain page for the chosen 12, 24 or 48 hours. Each row gives the local start, duration in whole forecast bins, threshold comparison and peak hourly chance. The current bin includes the elapsed portion of this hour. Missing probabilities and gaps split windows. Equal values count toward the threshold. These intervals describe forecast probabilities, including frozen precipitation. They cannot establish exact wet or dry times.
+
+The six-hour peak complication requires all six consecutive bins starting at the current hour. Both precipitation readings open the rain page. The static Rain shortcut continues to open map analysis. The Today tile labels incomplete coverage and stale forecasts. The HRRR tile retains historical curves but hides current values from runs six hours old or older.
 
 **Opt-in updates**
 
@@ -299,3 +306,11 @@ Update both apps. The phone advertises `hookecho_rain_v1` for new v2 requests. E
 4. Compare a dry and a partial HRRR forecast. Change precipitation and speed units, then check chart values, missing hours and local times on both sides of midnight.
 
 The rainScale previews use a crop of [NOAA MRMS 24 h Pass 2](https://noaa-mrms-pds.s3.amazonaws.com/CONUS/MultiSensor_QPE_24H_Pass2_00.00/20261214/MRMS_MultiSensor_QPE_24H_Pass2_00.00_20261214-000000.grib2.gz). The test fixture uses GDAL pixel window 600 600 350 250, Float32 values with negative samples masked, bilinear Mercator sampling at 47.75 N, 122.25 W and zoom 8.5 over a 600-pixel span. The gzip stream holds a 1024-byte RGBA palette followed by 256 × 256 indices. The basemap is omitted. The rainAmounts previews use the dry Oklahoma City HRRR fixture.
+
+
+### Device checks for forecast and map updates
+
+- Assign hourly chance, six-hour peak and NWS warning together. Alternate taps on live readings after cold launch and with HookEcho running. Confirm each destination and the saved point.
+- Turn through precipitation windows with the crown. Change the threshold, switch spans, open a peak hour and return. Check local times across midnight.
+- With a fresh saved forecast, disconnect the phone. Confirm the tile remains readable and the complications expire at the hour or freshness boundary. Reconnect and refresh. Verify the chosen point and source times.
+- Load a basemap, close the process, disconnect networking and reopen a nearby view one to three zoom levels closer. Check the lower-resolution cached backdrop. Reconnect and verify sharper tiles replace it without changing the radar overlay.

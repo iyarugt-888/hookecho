@@ -5,6 +5,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MapMotionTest {
+    @Test
+    fun cachedBackdropUsesNearestMatchingStyleWithoutNegativeZoom() {
+        val id = BaseKey(Basemap.Topo, 12, 1001, 501)
+        val available = setOf(id.parent(2), id.parent(1), id.copy(style = Basemap.Relief))
+        assertEquals(id.parent(1), cachedBase(id, available::contains))
+        assertEquals(id, cachedBase(id) { true })
+        assertNull(cachedBase(id) { it == id.parent(4) })
+        val visited = mutableListOf<Int>()
+        cachedBase(id.copy(z = 1)) { visited.add(it.z); false }
+        assertEquals(listOf(1, 0), visited)
+    }
+
+    @Test fun tileDigestMatchesExistingCacheKeys() {
+        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            digest("abc".toByteArray()))
+    }
+
     private val view = View(47.61, -122.33, 12.0)
 
     @Test

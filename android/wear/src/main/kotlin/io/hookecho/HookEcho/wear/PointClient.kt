@@ -62,10 +62,15 @@ internal class PointAttempt(val node: String, val token: String, val service: St
 }
 
 internal object PointClient {
-    private class Inbox(val attempt: PointAttempt) {
-        val channel = Channel<JSONObject>(8)
+    internal class Inbox(val attempt: PointAttempt) {
+        // Data and message callbacks can race. Filter before enqueue so repeated progress
+        // cannot displace a terminal reply. The consumer advances its retry clock separately.
+        private val ingress = PointAttempt(attempt.node, attempt.token, attempt.service)
+        val channel = Channel<JSONObject>(4) // queued, processing, receiving, terminal
+
+        @Synchronized
         fun offer(node: String, reply: JSONObject) {
-            if (attempt.matches(node,reply)) channel.trySend(reply)
+            if (ingress.advance(node, reply)) channel.trySend(reply)
         }
     }
     private val pending = ConcurrentHashMap<String, Inbox>()

@@ -56,9 +56,16 @@ object ForecastTile {
         WatchTime.date(it)
     } ?: "run unknown"
 
+    // The background job runs every few hours. Track each run independently of receipt.
+    internal fun currentRun(line: ForecastLine, now: Instant): Boolean =
+        line.run?.let { it <= now && now < it.plusSeconds(6 * 3600L) } == true
+
     /** "HRRR 6:00 am · 2 h ago · every 4 h": the tile's header. */
     fun header(f: PhoneForecast, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String {
         val run = f.run?.let { WatchTime.time(it, zone) }
+        if (f.generated > now || f.lines.any { it.times.isNotEmpty() && !currentRun(it, now) })
+            return "HRRR · stale or unknown run"
+        if (!f.done) return "HRRR · partial forecast"
         val age = Duration.between(f.generated, now).toMinutes().coerceAtLeast(0)
         val ago = when {
             age < 2 -> "now"
@@ -112,7 +119,10 @@ object ForecastTile {
             val y0 = top + i * rowH
             val series = forecastSeries(l)
             val ts = ChartMath.times(listOf(series))
-            val atNow = ts.getOrNull(ChartMath.nearest(ts, nowS))?.takeIf { kotlin.math.abs(it - nowS) <= 5400 }?.let { ChartMath.valueAt(series, it) }
+            val atNow = if (f.generated > now || !currentRun(l, now)) null
+                else ts.getOrNull(ChartMath.nearest(ts, nowS))
+                    ?.takeIf { kotlin.math.abs(it - nowS) <= 2700 }
+                    ?.let { ChartMath.valueAt(series, it) }
             // Name and value now on the left; the line across the rest.
             c.drawText(shortName(l.product), left, y0 + 16 * s, label)
             c.drawText(atNow?.let { ChartMath.format(it, l.unit, l.decimals) } ?: "—", left, y0 + 38 * s, value)
@@ -189,19 +199,20 @@ open class ForecastTileService : TileService() {
     private fun image() = if (today) File(filesDir, "today.png").takeIf { it.exists() } else ForecastTile.png(this)
 
     override fun onTileRequest(requestParams: RequestBuilders.TileRequest): ListenableFuture<TileBuilders.Tile> {
-        if (today) return CallbackToFutureAdapter.getFuture { completion ->
+        // Both tile types read local storage and may rasterize charts. Keep this off the main thread.
+        return CallbackToFutureAdapter.getFuture { completion ->
             executor.execute {
                 runCatching {
-                    TodayTile.write(this)
+                    if (today) TodayTile.write(this)
+                    else {
+                        val age = System.currentTimeMillis() - (ForecastTile.png(this)?.lastModified() ?: 0L)
+                        if (age !in 0L until 15 * 60_000L) ForecastTile.refresh(this, notify = false)
+                    }
                     buildTile()
                 }.onSuccess { completion.set(it) }.onFailure { completion.setException(it) }
             }
-            "today-tile"
+            if (today) "today-tile" else "forecast-tile"
         }
-        if (System.currentTimeMillis() - (ForecastTile.png(this)?.lastModified() ?: 0L) >= 15 * 60_000L) {
-            runCatching { ForecastTile.refresh(this, notify = false) }
-        }
-        return done(buildTile())
     }
 
     private fun buildTile(): TileBuilders.Tile {
@@ -244,6 +255,16 @@ open class ForecastTileService : TileService() {
     }
 
     override fun onTileResourcesRequest(requestParams: RequestBuilders.ResourcesRequest): ListenableFuture<ResourceBuilders.Resources> {
+        return CallbackToFutureAdapter.getFuture { completion ->
+            executor.execute {
+                runCatching { resourcesForTile() }
+                    .onSuccess { completion.set(it) }.onFailure { completion.setException(it) }
+            }
+            "forecast-resources"
+        }
+    }
+
+    private fun resourcesForTile(): ResourceBuilders.Resources {
         val png = image()
         val res = ResourceBuilders.Resources.Builder().setVersion(png?.lastModified()?.toString() ?: "none")
         if (png != null) {
@@ -261,11 +282,8 @@ open class ForecastTileService : TileService() {
                     .build(),
             )
         }
-        return done(res.build())
+        return res.build()
     }
-
-    private fun <T : Any> done(value: T): ListenableFuture<T> =
-        CallbackToFutureAdapter.getFuture { it.set(value); "forecast-tile" }
 
     private companion object {
         val executor = java.util.concurrent.Executors.newSingleThreadExecutor()

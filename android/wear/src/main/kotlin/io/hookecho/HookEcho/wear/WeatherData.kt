@@ -198,7 +198,14 @@ internal data class WeatherKey(
 }
 
 internal fun digest(data: ByteArray) =
-    MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
+    buildString(64) {
+        val hex = "0123456789abcdef"
+        for (byte in MessageDigest.getInstance("SHA-256").digest(data)) {
+            val value = byte.toInt() and 255
+            append(hex[value ushr 4])
+            append(hex[value and 15])
+        }
+    }
 
 internal fun unpack(b: JSONObject): Triple<IntArray, IntArray, ByteArray> {
     val n = b.getInt("size")

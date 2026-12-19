@@ -114,7 +114,7 @@ class MapActivity : CrownActivity() {
             SCREEN_TEMPERATURE -> openTemperature.intValue++
             SCREEN_TODAY -> openToday.intValue++
             SCREEN_ALERTS -> openAlerts.intValue++
-            SCREEN_RADAR, SCREEN_RAIN, SCREEN_GAUGES ->
+            SCREEN_RADAR, SCREEN_RAIN, SCREEN_GAUGES, SCREEN_PRECIP ->
                 mapLaunch.value = (mapLaunch.value.first + 1) to target
         }
     }
@@ -129,6 +129,7 @@ class MapActivity : CrownActivity() {
         const val EXTRA_SCREEN = "screen"
         const val SCREEN_TEMPERATURE = "temperature"
         const val SCREEN_RADAR = "radar"
+        const val SCREEN_PRECIP = "precip"
         const val SCREEN_RAIN = "rain"
         const val SCREEN_GAUGES = "gauges"
         const val SCREEN_TODAY = "today"
@@ -432,7 +433,9 @@ private fun WatchApp(
     var dailyPoint by remember { mutableStateOf(TodayStore.selected(context) ?: DailyPoint.of(tilePoint[0], tilePoint[1])) }
     var dailyVisit by remember { mutableIntStateOf(0) }
     var dailySetup by remember { mutableStateOf(false) }
-    fun today(point:DailyPoint?=null,setup:Boolean=false){
+    var dailyPrecip by remember { mutableStateOf(false) }
+    fun today(point:DailyPoint?=null,setup:Boolean=false,precip:Boolean=false){
+        dailyPrecip = precip
         dailyPoint=point ?: TodayStore.selected(context) ?: DailyPoint.of(tilePoint[0],tilePoint[1])
         dailyVisit++
         dailySetup=setup
@@ -450,6 +453,7 @@ private fun WatchApp(
             MapActivity.SCREEN_RADAR -> open(Screen.Map)
             MapActivity.SCREEN_GAUGES -> open(Screen.Rivers)
             MapActivity.SCREEN_RAIN -> open(Screen.Rain)
+            MapActivity.SCREEN_PRECIP -> today(precip=true)
         }
     }
     LaunchedEffect(screen) { if (screen != Screen.Map) layersOpen = false }
@@ -615,7 +619,7 @@ private fun WatchApp(
                 onDismiss = dismiss,
             )
             Screen.Today -> androidx.compose.runtime.key(dailyVisit) { TodayScreen(dailyPoint,
-                dailySetup, places, settings, update, site.id, clock, forecasts.values.toList()+listOfNotNull(background),
+                dailySetup, dailyPrecip, places, settings, update, site.id, clock, forecasts.values.toList()+listOfNotNull(background),
                 radar = { p ->
                     val nearest=Sites.nearest(sites,p.lat,p.lon,1).firstOrNull()
                     val z=maxOf(view.zoom,8.0)

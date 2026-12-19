@@ -39,6 +39,29 @@ internal fun MutableList<Row>.weatherReading(label: String, value: String, selec
     }
 }
 
+internal fun MutableList<Row>.precipRows(
+    window: List<OutlookHour>,
+    span: Int,
+    threshold: Int,
+    fresh: Boolean,
+    select: (OutlookHour) -> Unit,
+) {
+    val groups = window.precipWindows(threshold)
+    if (!fresh) info("Stale or missing forecast")
+    add {
+        Text("${window.count { it.pop != null }}/$span h · ≥$threshold%", fontSize = 13.sp,
+            color = Color(0xff65ead1))
+    }
+    groups.forEach { group ->
+        val level = if (group.elevated) "≥" else "<"
+        weatherReading(group.label, "$level$threshold% · peak ${group.peak.chance}") {
+            select(group.peak)
+        }
+    }
+    if (groups.isEmpty()) info("Hourly chances unavailable")
+    else info("Start · duration. Select for peak hour.")
+}
+
 internal fun todayRows(
     p: DailyPoint,
     data: TodayData?,
@@ -99,6 +122,7 @@ internal fun todayRows(
 internal fun TodayScreen(
     start: DailyPoint,
     setup: Boolean,
+    precip: Boolean,
     places: List<SavedPlace>,
     s: WatchSettings,
     update: (WatchSettings) -> Unit,
@@ -114,7 +138,13 @@ internal fun TodayScreen(
     var p by remember(start) { mutableStateOf(start) }
     val now = clock.epochSecond
     var stack by
-        remember(start, setup) { mutableStateOf(listOf(if (setup) "settings" else "home")) }
+        remember(start, setup, precip) {
+            mutableStateOf(when {
+                setup -> listOf("settings")
+                precip -> listOf("home", "rain")
+                else -> listOf("home")
+            })
+        }
     val page = stack.last()
     var status by remember(p) { mutableStateOf<String?>(null) }
     var tries by remember(p) { mutableIntStateOf(0) }
@@ -456,13 +486,23 @@ internal fun TodayScreen(
                         }
                         pick("Cancel", "Keep cached data", ::back)
                     }
+                    "windows" -> {
+                        precipRows(window, span, s.rainThreshold, d?.fresh(now) == true) {
+                            detail = it
+                            go("detail")
+                        }
+                        pick("Live radar", "Nearest site") { radar(p) }
+                    }
                     "hourly",
                     "rain" -> {
                         if (page == "rain") {
-                            pick("Next $span hours", window.rainSummary(s.rainThreshold)) {
+                            pick("Next $span hours", (if (d != null && !d.fresh(now)) "Stale · " else "") + window.rainSummary(s.rainThreshold)) {
                                 span = if (span == 48) 12 else span * 2
                             }
                             pick("Live radar", "Nearest site") { radar(p) }
+                            if (window.any { it.pop != null }) {
+                                pick("Precip windows", "Group by ${s.rainThreshold}% chance") { go("windows") }
+                            }
                             pick("Rain maps", "Rate · totals · WPC") { go("rainfall") }
                             info(
                                 rain?.let {

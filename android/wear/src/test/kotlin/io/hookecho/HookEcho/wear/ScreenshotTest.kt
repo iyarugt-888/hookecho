@@ -61,6 +61,15 @@ class ScreenshotTest {
         val bitmap=TodayTile.render(exampleToday(),WatchSettings(),testHour)
         round { androidx.compose.foundation.Image(bitmap.asImageBitmap(),null,Modifier.fillMaxSize()) }
     }
+    @Test fun precipWindows() {
+        val rows = buildList<Row> { precipRows(exampleToday().hours, 12, 40, true) {} }
+        round { WatchList(rows.take(3), static = true) }
+    }
+    @Test fun smallPrecipWindows() { smallRound(); precipWindows() }
+    @Test fun staleDailyTile() {
+        val bitmap = TodayTile.render(exampleToday(), WatchSettings(), testHour + 10800)
+        round { androidx.compose.foundation.Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize()) }
+    }
     @Test fun smallTodayTile(){smallRound();todayTile()}
 
     @get:Rule

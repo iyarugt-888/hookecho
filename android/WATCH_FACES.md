@@ -27,6 +27,12 @@ adb install -r scope-debug.apk
 
 Long-press the current face, choose Add, select your HookEcho face and open Customize. These packages appear in the face picker. If Wear OS asks for permission or leaves a default slot unassigned, choose the HookEcho provider under Complications. Slot assignments persist separately for each face instance.
 
+## Compare precipitation chances
+
+After updating the Wear app, choose **Customize → Complications** on any of the seven faces. Assign **Hourly precipitation chance** and **Peak hourly precipitation chance · 6 h** to separate short-text slots. Existing face installations work as they are. On Tabico, enable titles to distinguish the two percentages.
+
+The peak is the highest hourly chance in the current clock hour and the following five. It says nothing about the cumulative chance over that period. All six hours must be available and the forecast must be fresh. Tap either reading to open the selected Today point’s rain outlook. Choose **Precip windows** to see periods grouped by your threshold, then select one for the peak hour. Back returns to the outlook and then Today.
+
 ## Motion and local weather
 
 After updating the Wear app, open **Settings → Watch faces**. Choose **Update** for each older face. The gallery shows the installed and bundled versions. **Reinstall** is available for matching versions. The gallery leaves newer versions alone. No phone update is required.
@@ -93,7 +99,7 @@ The first two slot IDs are unchanged. Battery is now a complication. Choose Empt
 
 ## Scope
 
-Choose six palettes, dial markings, shortcut backgrounds, battery, seconds and digit weight. Tap the HookEcho name to launch the app. The six editable slots default to Today temperature, precipitation chance, wind, Radar, Today and Alerts. The top three are forecasts from the same selected Today point. They expire at the end of the hour or when the forecast exceeds its freshness window. Tap for Today.
+Choose six palettes, dial markings, shortcut backgrounds, battery, seconds and digit weight. Tap the HookEcho name to launch the app. The six editable slots default to Today temperature, precipitation chance, wind, Radar, Today and Alerts. The top three are forecasts from the same selected Today point. They expire at the end of the hour or when the forecast exceeds its freshness window. Temperature and wind open Today. Precipitation opens the rain outlook.
 
 On either face you can assign shortcuts for Radar, Today, Alerts, Rain, Gauges and Forecast (shown as Models). Rain and Gauges start at the watch map centre. These actions work without cached readings. Other choices include the HRRR tile temperature, nearby radar value and an active NWS warning. These can have different locations. The warning provider uses the watch home point, and a blank slot cannot establish safety. Radar readings expire 30 minutes after the scan. No new notifications or background jobs are scheduled.
 

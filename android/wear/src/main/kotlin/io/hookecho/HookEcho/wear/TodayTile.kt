@@ -9,13 +9,14 @@ class TodayTileService : ForecastTileService() {
     override val today = true
 }
 
-internal enum class TodayField { CHANCE, WIND, TEMP }
+internal enum class TodayField { CHANCE, WIND, TEMP, PEAK }
 
 internal fun TodayData.sample(now: Long, field: TodayField, s: WatchSettings): TemperatureSample? {
     if (!fresh(now)) return null
     val h = upcoming(now).firstOrNull()?.takeIf { it.at <= now } ?: return null
     val text =
         when (field) {
+            TodayField.PEAK -> peakSix(now)?.chance
             TodayField.CHANCE -> h.pop?.let { "$it%" }
             TodayField.WIND -> h.mph?.let { formatKnots((it / 1.15077945).toFloat(), s.speedUnit) }
             TodayField.TEMP -> h.f?.takeIf { it.isFinite() }?.let {
@@ -85,8 +86,22 @@ internal object TodayTile {
                 else if (v.pop >= s.rainThreshold) 0xff55dbc4.toInt() else 0xff5795cf.toInt()
             canvas.drawRoundRect(x, 276f - (v.pop ?: 0) * .46f, x + 16, 281f, 4f, 4f, paint)
         }
-        label("12 h precip · ≥${s.rainThreshold}%", 312, 22, width = 260)
-        label(hours.rainSummary(s.rainThreshold), 341, 19, width = 213)
+        val peak = hours.filter { it.pop != null }.maxByOrNull { it.pop!! }
+        val caption = when {
+            hours.none { it.pop != null } -> "No hourly chances"
+            !d.fresh(now) -> "Cached · 12 h precip"
+            hours.count { it.pop != null } != 12 -> "Partial · peak ${peak?.chance}"
+            else -> "12 h peak ${peak?.chance} · ≥${s.rainThreshold}%"
+        }
+        label(caption, 312, 21, width = 260)
+        val timing = when {
+            hours.isEmpty() -> "Open Today to refresh"
+            !d.fresh(now) -> "Open Today to refresh"
+            hours.any { (it.pop ?: -1) >= s.rainThreshold } -> hours.rainSummary(s.rainThreshold)
+            peak != null -> "Peak · " + peak.clock
+            else -> "Open Today for details"
+        }
+        label(timing, 341, 19, width = 213)
         return bitmap
     }
 }

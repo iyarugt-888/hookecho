@@ -9,4 +9,5 @@
     <string name="today_tile_label">Today</string>
     <string name="chance_label">Hourly precipitation chance</string>
     <string name="wind_label">Hourly wind forecast</string>
+    <string name="peak_chance_label">Peak hourly precipitation chance · 6 h</string>
 </resources>

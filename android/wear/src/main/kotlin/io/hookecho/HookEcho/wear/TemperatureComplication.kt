@@ -32,7 +32,14 @@ class TodayTemperatureComplication : TemperatureComplication() {
 
 class ChanceComplication : TemperatureComplication() {
     override val title = "Precip"
-    override val code = 93
+    override val code = 97
+    override val screen = MapActivity.SCREEN_PRECIP
+}
+
+class PeakChanceComplication : TemperatureComplication() {
+    override val title = "6h peak"
+    override val code = 98
+    override val screen = MapActivity.SCREEN_PRECIP
 }
 class WindComplication : TemperatureComplication() {
     override val title = "Wind"
@@ -42,13 +49,16 @@ class WindComplication : TemperatureComplication() {
 open class TemperatureComplication : SuspendingComplicationDataSourceService() {
     protected open val title = "HRRR"
     protected open val code = 92
+    protected open val screen: String get() =
+        if (code == 92) MapActivity.SCREEN_TEMPERATURE else MapActivity.SCREEN_TODAY
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
         val sample = withContext(Dispatchers.IO) {
             if (code != 92) {
                 val p = TodayStore.selected(this@TemperatureComplication) ?: return@withContext null
                 val data = TodayStore.read(this@TemperatureComplication, p) ?: return@withContext null
                 val field = when (code) {
-                    93 -> TodayField.CHANCE
+                    97 -> TodayField.CHANCE
+                    98 -> TodayField.PEAK
                     94 -> TodayField.WIND
                     else -> TodayField.TEMP
                 }
@@ -61,12 +71,14 @@ open class TemperatureComplication : SuspendingComplicationDataSourceService() {
     }
 
     override fun getPreviewData(type: ComplicationType): ComplicationData? =
-        render(type, TemperatureSample(when(code){93 -> "40%";94 -> "8 kt";else -> "36°F"}, "35.47, -97.52", Instant.MAX))
+        render(type, TemperatureSample(when(code){97 -> "40%";98 -> "70%";94 -> "8 kt";else -> "36°F"}, "35.47, -97.52", Instant.MAX))
 
     private fun render(type: ComplicationType, sample: TemperatureSample): ComplicationData? {
         fun text(s: String) = PlainComplicationText.Builder(s).build()
         val tap = PendingIntent.getActivity(this, code,
-            Intent(this, MapActivity::class.java).putExtra(MapActivity.EXTRA_SCREEN, if(code == 92) MapActivity.SCREEN_TEMPERATURE else MapActivity.SCREEN_TODAY)
+            Intent(this, MapActivity::class.java)
+                .setAction("$packageName.complication.$code")
+                .putExtra(MapActivity.EXTRA_SCREEN, screen)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val desc = text("$title forecast · ${sample.text} · ${sample.point}")

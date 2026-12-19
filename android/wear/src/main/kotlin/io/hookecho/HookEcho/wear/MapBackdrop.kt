@@ -48,6 +48,15 @@ internal fun visibleTiles(view: View, size: IntSize) =
             hypot(it.left + it.size / 2 - size.width / 2, it.top + it.size / 2 - size.height / 2)
         }
 
+// Limit disk probes per miss. A higher zoom number is a more detailed tile.
+internal fun cachedBase(id: BaseKey, available: (BaseKey) -> Boolean): BaseKey? {
+    for (up in 0..minOf(3, id.z)) {
+        val key = id.parent(up)
+        if (available(key)) return key
+    }
+    return null
+}
+
 private object TileStore {
     private val memory =
         object : LruCache<BaseKey, Bitmap>(12 * 1024 * 1024) {
@@ -85,29 +94,32 @@ private object TileStore {
             }
     }
 
+    // Recover context before starting a potentially slow network request. A cached
+    // parent is a temporary backdrop only and never satisfies an exact tile request.
+    suspend fun restore(dir: File, id: BaseKey): BaseKey? =
+        withContext(Dispatchers.IO) {
+            diskSlots.withPermit {
+                cachedBase(id) { key ->
+                    if (held(key) != null) return@cachedBase true
+                    val url = key.style.tileUrl(key.z, key.x, key.y) ?: return@cachedBase false
+                    val file = File(dir, digest(url.toByteArray()))
+                    val bitmap = runCatching {
+                        if (file.length() in 1..262144L &&
+                            System.currentTimeMillis() - file.lastModified() in 0..604800000L)
+                            decode(file.readBytes())
+                        else null
+                    }.getOrNull() ?: return@cachedBase false
+                    memory.put(key, bitmap)
+                    true
+                }
+            }
+        }
+
     suspend fun load(dir: File, id: BaseKey) =
         withContext(Dispatchers.IO) {
             if (held(id) != null) return@withContext true
             val url = id.style.tileUrl(id.z, id.x, id.y) ?: return@withContext false
             val file = File(dir, digest(url.toByteArray()))
-            // Cached tiles must not queue behind slow HTTP reads from an earlier view.
-            val disk =
-                diskSlots.withPermit {
-                    runCatching {
-                            if (
-                                file.length() in 1..262144L &&
-                                    System.currentTimeMillis() - file.lastModified() in
-                                        0..604800000L
-                            )
-                                decode(file.readBytes())
-                            else null
-                        }
-                        .getOrNull()
-                }
-            if (disk != null) {
-                memory.put(id, disk)
-                return@withContext true
-            }
             slots.withPermit {
                 ensureActive()
                 if (held(id) != null) return@withPermit true
@@ -211,6 +223,12 @@ internal fun MapBackdrop(
                         revision++
                         return@LaunchedEffect
                     }
+                    val restored = TileStore.restore(dir, id)
+                    if (restored != null) revision++
+                    if (restored == id) {
+                        failed.remove(id)
+                        return@LaunchedEffect
+                    }
                     delay(85)
                     for (wait in listOf(0L, 1200L, 5000L, 20000L)) {
                         delay(wait)
@@ -221,7 +239,7 @@ internal fun MapBackdrop(
                         }
                         failed[id] = true
                         if (
-                            wait == 0L &&
+                            wait == 0L && id.z >= 2 &&
                                 MapMath.ancestor(id.z, id.x, id.y, 8) { z, x, y ->
                                     TileStore.held(BaseKey(style, z, x, y))
                                 } == null

@@ -8,6 +8,21 @@ import org.junit.Test
 
 class LinkRecoveryTest {
     @Test
+    fun duplicateProgressCannotCrowdOutCompletion() {
+        val inbox = PointClient.Inbox(PointAttempt("p", "t", "map-frame"))
+        fun stage(name: String) = PointLink.envelope("t", "map-frame", 0).put("stage", name)
+        inbox.offer("other", stage("failed"))
+        inbox.offer("p", stage("done")) // missing body
+        for (name in listOf("queued", "processing", "receiving"))
+            repeat(20) { inbox.offer("p", stage(name)) }
+        inbox.offer("p", stage("done").put("body", JSONObject()))
+        inbox.offer("p", stage("failed"))
+        assertEquals(listOf("queued", "processing", "receiving", "done"),
+            List(4) { inbox.channel.tryReceive().getOrThrow().getString("stage") })
+        assertTrue(inbox.channel.tryReceive().isFailure)
+    }
+
+    @Test
     fun receivingAnAssetIsProgressAndTransferFailureIsTerminal() {
         val a = PointAttempt("p", "t", "map-frame")
         val reply = PointLink.envelope("t", "map-frame", 0).put("stage", "receiving")

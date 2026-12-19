@@ -36,6 +36,7 @@ internal object TodayStore {
             listOf(
                 TodayTemperatureComplication::class.java,
                 ChanceComplication::class.java,
+                PeakChanceComplication::class.java,
                 WindComplication::class.java,
             )) ComplicationDataSourceUpdateRequester.create(
                 c,
@@ -134,13 +135,14 @@ internal object TodayStore {
                     .drop(6)
                     .forEach { it.delete() }
                 changes.value++
-                refresh(c)
+                if (selected(c) == p) refresh(c)
                 true
             }
             .getOrDefault(false)
 
     // Compare independent source clocks. Preserve both the original issue time and attribution.
     fun merge(p: DailyPoint, o: JSONObject, previous: JSONObject?, now: Long): String? {
+        if (o.toString().toByteArray().size > PointLink.LIMIT) return null
         val next = TodayData.parse(p, o, now) ?: return null
         val old = previous?.let { TodayData.parse(p, it, now) }
         if (old != null) {
@@ -170,7 +172,8 @@ internal object TodayStore {
             }
         }
         val text = o.toString()
-        require(text.toByteArray().size <= PointLink.LIMIT)
+        if (text.toByteArray().size > PointLink.LIMIT || TodayData.parse(p, o, now) == null)
+            return null
 
         return text
     }

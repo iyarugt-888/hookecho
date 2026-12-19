@@ -43,6 +43,11 @@ internal fun testSnapshot(): JSONObject {
 internal fun exampleToday() = TodayData.parse(testPoint, testSnapshot(), testHour)!!
 
 class TodayTest {
+    @Test fun oversizedSnapshotDoesNotReplaceCache() {
+        val oversized = testSnapshot().put("junk", "x".repeat(io.hookecho.HookEcho.PointLink.LIMIT))
+        assertNull(TodayStore.merge(testPoint, oversized, testSnapshot(), testHour))
+    }
+
     @Test
     fun partialRepliesRespectSectionClocks() {
         val previous = testSnapshot()
@@ -138,5 +143,33 @@ class TodayTest {
         assertNull(available.amount(exampleToday().hours[1]))
         assertNull(rainLine(testPoint, listOf(f.copy(lat = 35.5)), testHour))
         assertNull(rainLine(testPoint, listOf(f), testHour + 21600))
+    }
+}
+
+class PrecipWindowsTest {
+    @Test fun contiguousBinsAndThresholdEquality() {
+        val groups = exampleToday().hours.precipWindows(40)
+        assertEquals(listOf(false, true, false), groups.map { it.elevated })
+        assertEquals(listOf(2, 5, 5), groups.map { it.hours.size })
+        assertEquals(80, groups[1].peak.pop)
+        assertEquals(testHour + 7 * 3600, groups[1].end)
+    }
+
+    @Test fun noBridgingUnknownOrMissingHours() {
+        val hours = exampleToday().hours
+        assertEquals(2, listOf(hours[2], hours[4]).precipWindows(40).size)
+        assertEquals(2, listOf(hours[2], hours[3].copy(pop = null), hours[4]).precipWindows(40).size)
+        assertTrue(listOf(hours[1].copy(pop = null)).precipWindows(40).isEmpty())
+    }
+
+    @Test fun complicationRequiresAllSixHoursAndExpiresAtRollover() {
+        val d = exampleToday()
+        val peak = d.sample(testHour + 900, TodayField.PEAK, WatchSettings())!!
+        assertEquals("80%", peak.text)
+        assertEquals(testHour + 3600, peak.expires.epochSecond)
+        assertNull(d.peakSix(testHour + 10800))
+        assertNull(d.copy(hours = d.hours.drop(1)).peakSix(testHour))
+        assertNull(d.copy(hours = d.hours.take(5)).peakSix(testHour))
+        assertNull(d.copy(hours = d.hours.map { if (it.pop == 40) it.copy(pop = null) else it }).peakSix(testHour))
     }
 }
