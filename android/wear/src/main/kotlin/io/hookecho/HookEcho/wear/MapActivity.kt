@@ -198,7 +198,7 @@ class MapActivity : CrownActivity() {
     }
 }
 
-private enum class Screen { Wheel, PhoneView, Today, Map, Dashboard, Places, Place, Observations, Rivers, Rain, Pinch, Settings, Sites, Alerts, Alert, Storms, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather }
+private enum class Screen { Wheel, PhoneView, Today, Map, Dashboard, Places, Place, Observations, Rivers, Rain, Pinch, Settings, Sites, Alerts, Alert, Storms, Track, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather }
 
 @Composable
 private fun WatchApp(
@@ -243,6 +243,7 @@ private fun WatchApp(
         fresh()?.let { fix = it }
     }
     val here = settings.home(fix)
+    var selectedTrack by remember { mutableStateOf<TrackSnapshot?>(null) }
     var opened by remember { mutableStateOf<Alert?>(null) }
     val scope = rememberCoroutineScope()
     // Keep the latest phone detections and recheck their age every minute.
@@ -299,13 +300,14 @@ private fun WatchApp(
     }
     // The radar's storm cells (NST, a few kB, plus NMD rotation), every volume or so while open:
     // drawn on the map and listed on the storms screen.
-    var storms by remember(site.id) { mutableStateOf<StormCells?>(null) }
+    var storms by remember(site.id, settings.archiveAt, settings.storms) { mutableStateOf<StormCells?>(null) }
+    var stormFailed by remember(site.id, settings.archiveAt, settings.storms) { mutableStateOf(false) }
     LaunchedEffect(site.id, settings.storms, settings.archiveAt) {
-        storms = null
         if (!settings.storms) return@LaunchedEffect
         val at = settings.archive
         while (true) {
             val got = withContext(Dispatchers.IO) { StormCells.fetch(site.id, at) }
+            stormFailed = got == null
             if (got != null) storms = got
             // An archive time's cells do not change: once is enough.
             if (got != null && at != null) return@LaunchedEffect
@@ -757,7 +759,20 @@ private fun WatchApp(
                 },
                 onDismiss = dismiss,
             )
+            Screen.Track -> selectedTrack?.let {
+                TrackScreen(it, clock, here, settings.speedUnit, alerts, { lat, lon ->
+                    if (site.id != it.site.id) toast(context, "Radar changed · now ${site.id}")
+                    showOnMap(lat, lon)
+                },
+                    { a -> opened = a; open(Screen.Alert) }, dismiss)
+            }
             Screen.Storms -> StormsScreen(
+                enableTracks = if (settings.storms) null else ({ update(settings.copy(storms = true)) }),
+                failed = stormFailed,
+                inspect = { cell, scan ->
+                    selectedTrack = TrackSnapshot(site, scan, cell, settings.archive != null)
+                    open(Screen.Track)
+                },
                 now = clock,
                 archive = settings.archive != null,
                 alerts = alerts,
@@ -878,6 +893,7 @@ private fun WatchApp(
                     startAt = Instant.now().epochSecond,
                     now = Instant.now().epochSecond,
                     onDismiss = dismiss,
+                    comparison = if (compare && lines.size == expected) lines else emptyList(),
                     action = if (chartProduct == HOURLY_PRECIP) null else (if (compare && chartFromBackground) "HRRR" else if (compare) group.model.uppercase() else "Compare…") to {
                         if (compare) compare = false else open(Screen.Comparison)
                     },

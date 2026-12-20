@@ -1,5 +1,6 @@
 package io.hookecho.HookEcho
 
+import io.hookecho.HookEcho.wear.compassName
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
@@ -36,7 +37,7 @@ internal class WatchPanel(private val host: Activity, private val body: LinearLa
         })
     }
     private val status = label("Checking connection…")
-    private fun time(epoch: Long) = DateTimeFormatter.ofPattern("MMM d h:mm a", Locale.US)
+    private fun time(epoch: Long) = DateTimeFormatter.ofPattern("MMM d yyyy h:mm a", Locale.US)
         .withZone(ZoneId.systemDefault()).format(Instant.ofEpochSecond(epoch))
         .replace(" AM"," am").replace(" PM"," pm")
 
@@ -56,8 +57,25 @@ internal class WatchPanel(private val host: Activity, private val body: LinearLa
         if (brief.title.startsWith("Today ·")) label(listOf(brief.title, brief.main, brief.detail, brief.footer).joinToString("\n"))
         if (incoming != null) {
             label("From watch · " + incoming.summary() + (incoming.gauge?.let { "\nNWPS gauge · $it" } ?: ""))
+            incoming.storm?.let { cell ->
+                val motion = cell.towardDeg?.let { "Toward ${compassName(it)} · ${cell.speedKt} kt" }
+                label("NST cell ${cell.id} · scan position\n" + (motion ?: "Motion unavailable"))
+                button("Live radar at scan location") {
+                    open(incoming.copy(storm = null, archive = 0), "REF")
+                }
+                if (cell.track.isNotEmpty()) {
+                    label("Estimated positions from this scan · motion may change. Open live radar at a location.")
+                    for (point in cell.track) {
+                        val valid = incoming.archive + point.minutes * 60L
+                        button("+${point.minutes} min · ${time(valid)}\n" +
+                            "%.3f, %.3f".format(Locale.US, point.lat, point.lon)) {
+                            open(incoming.copy(storm = null, archive = 0, lat = point.lat, lon = point.lon), "REF")
+                        }
+                    }
+                }
+            }
             val match = incoming.product in RadarOffer.moments
-            button(if (incoming.gauge != null) "Open gauge on phone" else if (match) "Open on phone · Level II" else "Open location only") {
+            button(if (incoming.gauge != null) "Open gauge on phone" else if (incoming.storm != null) "Request scan time · Level II" else if (match) "Open on phone · Level II" else "Open location only") {
                 open(incoming, incoming.product)
             }
         }

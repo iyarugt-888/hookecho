@@ -3,7 +3,7 @@ package io.hookecho.HookEcho.wear
 import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.Text
 
-internal data class ChartJump(val label: String, val time: Long, val value: Double? = null)
+internal data class ChartJump(val label: String, val time: Long, val value: Double? = null, val spread: Boolean = false)
 
 /** Use the earliest actual sample on ties. Nulls mark gaps, never zero. */
 internal fun chartJumps(lines: List<ChartSeries>, now: Long?): List<ChartJump> {
@@ -48,10 +48,44 @@ internal fun jumpRows(
 ) =
     buildList<Row> {
         add { ListHeader { Text("Chart controls") } }
+        for (j in jumps.filter { it.spread }) {
+            val delta = ChartMath.format(requireNotNull(j.value), unit, decimals)
+            weatherReading(j.label, "$delta · ${ChartMath.timeLabel(j.time)}") { jump(j.time) }
+        }
         action?.let { pick(it.first, "Models", it.second) }
-        for (j in jumps) {
+        for (j in jumps.filterNot { it.spread }) {
             val value = j.value?.let { ChartMath.format(it, unit, decimals) + " · " }.orEmpty()
             pick(j.label, value + ChartMath.datedTime(j.time)) { jump(j.time) }
         }
         pick("Return", "Keep cursor", back)
     }
+
+/** Spread across a fixed set. A missing model must not make the remaining models look closer. */
+internal fun spreadJumps(lines: List<ForecastLine>, cursor: Long?, now: Long?): List<ChartJump> {
+    val first = lines.firstOrNull() ?: return emptyList()
+    if (first.product !in setOf("t2m", "td2m", "wind10m", "gust", "cape", "mslp",
+            "rh2m", "pwat", "t850", "z500", "vis", "tcdc", "snod", "refc")) return emptyList()
+    if (lines.size < 2 || lines.map { it.model }.distinct().size != lines.size ||
+        lines.any { it.product != first.product || it.unit != first.unit || it.model.isBlank() }) return emptyList()
+    val samples = lines.map { line ->
+        if (line.times.distinct().size != line.times.size) return emptyList()
+        line.times.indices.mapNotNull { i ->
+            val t = line.times[i]
+            val v = line.values.getOrNull(i)
+            if (v == null || !v.isFinite() || t <= 0 || t < (line.run?.epochSecond ?: 0)) null else t to v
+        }.toMap()
+    }
+    val spreads = samples.first().keys.sorted().mapNotNull { time ->
+        val values = samples.map { it[time] ?: return@mapNotNull null }
+        val delta = values.max() - values.min()
+        if (delta.isFinite()) time to delta else null
+    }
+    return buildList {
+        spreads.firstOrNull { it.first == cursor }?.let {
+            add(ChartJump("Spread · ${lines.size} models", it.first, it.second, spread = true))
+        }
+        spreads.filter { now == null || it.first >= now }.maxByOrNull { it.second }?.let {
+            add(ChartJump("Widest ahead", it.first, it.second, spread = true))
+        }
+    }
+}

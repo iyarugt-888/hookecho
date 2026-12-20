@@ -311,6 +311,19 @@ class ScreenshotTest {
     }
 
     @Test
+    fun modelSpread() {
+        val lines = forecastLines().map { s ->
+            ForecastLine("t2m", "Temp", "°F", 1, s.label, s.label, s.color, null,
+                "done", null, s.times.size, s.times, s.values)
+        }
+        val now = lines.first().times.first()
+        val rows = jumpRows(spreadJumps(lines, now, now), "°F", 1, "HRRR" to {}, {}, {})
+        round { WatchList(rows, static = true) }
+    }
+
+    @Test fun modelSpreadSmall() { smallRound(); modelSpread() }
+
+    @Test
     fun chartControls() {
         val rows = jumpRows(chartJumps(forecastLines(), null), "°F", 0, null, {}, {})
         round { WatchList(rows, static = true) }
@@ -375,6 +388,18 @@ class ScreenshotTest {
             )
         }
     }
+
+    @Test fun trackDetail() {
+        val sc = StormCells.parse(javaClass.getResource("/nst_tlx_storms.txt")!!.readText())
+        val cell = sc.cells.first { it.id == "T3" }
+        val target = cell.track[1]
+        val snap = TrackSnapshot(Site("KTLX", "Oklahoma City", "OK", 35.33, -97.28), sc.time!!, cell, false)
+        val rows = snap.trackRows(snap.scan, doubleArrayOf(target.lat, target.lon), SpeedUnit.Knots,
+            WatchAlerts(), { _, _ -> }, {}, {}, null, {})
+        round { WatchList(rows.take(5), static=true) }
+    }
+
+    @Test fun trackDetailSmall() { smallRound(); trackDetail() }
 
     @Test fun stormImpact() {
         val sc = StormCells.parse(javaClass.getResource("/nst_tlx_storms.txt")!!.readText())

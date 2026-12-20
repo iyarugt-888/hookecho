@@ -15,7 +15,7 @@ import androidx.wear.compose.material.SwipeToDismissBox
 import androidx.wear.compose.material.Text
 
 /** One line of the storms list: what, where, and the two lines its chip shows. */
-data class StormEntry(val lat: Double, val lon: Double, val title: String, val detail: String, val rotation: Rotation?)
+data class StormEntry(val lat: Double, val lon: Double, val title: String, val detail: String, val rotation: Rotation?, val cell: StormCell? = null)
 
 /**
  * The storms list, as the full edition's storm table reads on a wrist: rotation first (tornado
@@ -38,7 +38,7 @@ fun stormEntries(sc: StormCells, site: Site, here: DoubleArray?, unit: SpeedUnit
             "new, no motion yet"
         }
         val near = approach?.takeIf { it.cell.id == c.id }?.let { if (it.minutes == 0) " · at you" else " · near you in ${it.minutes} min" } ?: ""
-        StormEntry(c.lat, c.lon, "Storm ${c.id}$near", "${whereText(doubleArrayOf(c.lat, c.lon), here, site)} · $motion", null)
+        StormEntry(c.lat, c.lon, "Storm ${c.id}$near", "${whereText(doubleArrayOf(c.lat, c.lon), here, site)} · $motion", null, c)
     }
     return spins + cells
 }
@@ -64,6 +64,9 @@ fun StormsScreen(
     now: java.time.Instant = java.time.Instant.now(),
     archive: Boolean = false,
     alerts: WatchAlerts = WatchAlerts(),
+    enableTracks: (() -> Unit)? = null,
+    failed: Boolean = false,
+    inspect: ((StormCell, java.time.Instant) -> Unit)? = null,
     onAlert: (Alert) -> Unit = {},
 ) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
@@ -74,6 +77,8 @@ fun StormsScreen(
                 for (a in alerts.here) pick(a.event, "Official NWS · home") { onAlert(a) }
                 alerts.notice?.let { info(it) }
             }
+            if (enableTracks != null) pick("Enable tracks", "Load cells & map overlay", enableTracks)
+            if (failed) info(if (storms == null) "NST unavailable · retrying" else "Refresh failed · last scan")
             storms?.time?.let { time ->
                 info((if (archive) "Archive · " else "Radar · ") + WatchTime.date(time))
                 if (!archive && now.epochSecond - time.epochSecond !in 0..900) info("Outdated track · estimates hidden")
@@ -119,7 +124,9 @@ fun StormsScreen(
                 )
             })
         }.orEmpty()
-        val body: List<Row> = if (entries.isEmpty() && fromPhone.isEmpty()) {
+        val body: List<Row> = if (entries.isEmpty() && fromPhone.isEmpty() && (failed || enableTracks != null)) {
+            emptyList()
+        } else if (entries.isEmpty() && fromPhone.isEmpty()) {
             listOf({
                 Text(
                     if (storms == null) "Storm tracks not loaded yet." else "No storm cells tracked.",
@@ -131,10 +138,14 @@ fun StormsScreen(
             fromPhone + entries.map { e ->
                 val row: Row = {
                     CrownChip(
-                        onClick = { onShow(e.lat, e.lon) },
+                        onClick = {
+                            val scan = storms?.time
+                            if (inspect != null && e.cell != null && scan != null) inspect(e.cell, scan)
+                            else onShow(e.lat, e.lon)
+                        },
                         label = {
                             Text(
-                                e.title,
+                                if (e.cell != null && storms?.time != null && inspect != null) e.title + " · track" else e.title,
                                 color = when {
                                     e.rotation?.tornadic == true -> Color(0xFFFF1744)
                                     e.rotation != null -> Color(0xFFFFEA00)

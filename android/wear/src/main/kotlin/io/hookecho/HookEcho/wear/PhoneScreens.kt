@@ -217,7 +217,7 @@ internal fun comparisonRows(product: String, select: (CompareSet) -> Unit): List
     val header: Row = { ListHeader { Text("Compare · " + ForecastTile.shortName(product)) } }
     return listOf(header) + CompareSet.values().map { choice ->
         val row: Row = {
-            ValueChip(choice.title, if (choice == CompareSet.Workspace) "Open phone app" else if (choice == CompareSet.Rapid) "Background · one field" else "NAM Nest · background") {
+            ValueChip(choice.title, if (choice == CompareSet.Workspace) "Open phone app" else if (choice == CompareSet.Rapid) "Background · one field" else if (choice == CompareSet.Global) "Three models · background" else "NAM Nest · background") {
                 select(choice)
             }
         }

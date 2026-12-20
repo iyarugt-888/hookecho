@@ -21,6 +21,8 @@ Long-press HookEcho's launcher icon and choose **Connected watch**. The existing
 | Radar controls | Switch REF ↔ VEL, return to the previous product, or select Radar status for source time, scan count and map width. |
 | Phone view | Review the latest incoming offer, check again, send a point, or restore the previous watch view during the same app session. |
 | Storm tracks | Select an official home alert or an estimated pass to inspect its radar location. Read phone trends separately. |
+| Storm detail | Choose a cell marked **track**. Select Radar to center the scan position, an NWS item for its bulletin, or a forecast time to center the map there. The radar time stays unchanged. Send to phone shares the pinned track for review. |
+| Forecast comparison | Select Jump / Models. Spread shows the difference between the highest and lowest model readings at the cursor. Widest ahead jumps to the first upcoming maximum difference. |
 | Flood gauges | Open a gauge to pin it. Up to eight IDs persist independently of the map centre. Move a gauge to first with Use on face. Send gauge offers its location and ID to the phone. |
 | Recent maps | Review disk usage, then clear cached phone maps with explicit confirmation. Radar basemaps and saved locations are separate. |
 
@@ -37,7 +39,11 @@ The optional pinch settings include map-only shortcuts for the wheel, previous p
 
 MessageClient request/reply paths are `/hookecho/view/v1/status` and `/hookecho/view/v1/offer`. Offers are bounded to 1 KiB and carry a version, site, coordinates, product, optional zoom and tilt index, optional NWPS ID, archive epoch seconds (zero for live intent) and send epoch milliseconds. One pending offer is kept with its source node. Offers expire after ten minutes and reject out-of-order replacements. The legacy open path remains available for older builds.
 
-The phone relay contains the last reported radar centre and product, without camera zoom or tilt index. Watch imports keep watch zoom and use lowest tilt for supported Level III equivalents. Other products offer location-only navigation. Watch exports request the corresponding Level II moment when possible. An equal tilt index can represent a different beam elevation. Check the receiving scan time and actual elevation. Model runs, individual cells and warning IDs are not transported in this version.
+The phone relay contains the last reported radar centre and product, without camera zoom or tilt index. Watch imports keep watch zoom and use lowest tilt for supported Level III equivalents. Other products offer location-only navigation. Watch exports request the corresponding Level II moment when possible. An equal tilt index can represent a different beam elevation. Check the receiving scan time and actual elevation. Radar and gauge offers retain schema 1. For NST cells the same path accepts schema 2 on matching builds. Older receivers decline it. The archive field pins the scan time. The cell ID, optional motion toward true degrees and speed in knots, and up to four ordered [lead minutes, latitude, longitude] positions travel with it. Home coordinates and alert IDs are omitted.
+
+In **Connected watch**, refresh and review the scan date and motion. Request the source time for Level II or choose live radar at the scan point or an estimated position. Each option asks before changing the phone map. The phone opens the coordinates and requests the radar time, without selecting an ID in a different cell tracker. Scan availability and the nearest Level II volume depend on the radar archive. Forecast positions are historical estimates from the stated scan. Only the watch filters live projections to remaining leads from scans up to 15 minutes old. A listed NWS polygon contains the observed scan point. Absence of a match gives no assurance of safety.
+
+Spread uses every model in the comparison, including models on later chart pages. Only exact shared valid times with finite values in the same unit qualify. Accumulated precipitation is excluded because run start times may differ. Gaps hide the corresponding spread. The calculation uses the chart data already on the watch and makes no additional phone requests. Spread describes disagreement among the selected models and does not measure forecast confidence.
 
 ## Paired-device checks
 
@@ -48,3 +54,7 @@ The phone relay contains the last reported radar centre and product, without cam
 5. Compare pass estimates with the track timestamps. Verify historic data never produces a live pass. Keep official warning access independent.
 6. Schedule one point, lock the phone and let Android run the next worker. Compare widget, watch and station timestamps. Disable updates and verify the phone widget clears. Check cache expiry and pressure and stage units.
 7. Compare frame latency, memory and overnight drain against the previous build on the same hardware. No physical performance figures are implied by unit or screenshot tests.
+
+8. Disable storm overlays and enter Storms. Enable tracks from the list, open a cell, then leave it open across a scan refresh. Verify the original site, timestamp and ID stay together. Check that stale live projections disappear and archive tracks show no live alerts.
+9. Send the track, refresh Connected watch and compare times in each device's local zone. Cancel one request, then try both scan-time and live location actions. Test an old receiver and the ten-minute expiry.
+10. Compare HRRR, Nest and GFS temperature. Check the spread against hand subtraction at a shared lead. Turn to a lead missing one model and confirm the cursor spread disappears. Check Widest ahead and verify precipitation totals omit both controls.

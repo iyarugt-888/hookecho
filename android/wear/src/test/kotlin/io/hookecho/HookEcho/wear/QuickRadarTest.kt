@@ -112,3 +112,53 @@ class RiverTrendTest {
         assertNull(h.copy(obs = h.obs.drop(1)).stageChange(t))
     }
 }
+
+class TrackSnapshotTest {
+    private val sc = StormCells.parse(javaClass.getResource("/nst_tlx_storms.txt")!!.readText())
+    private val snap = TrackSnapshot(Site("KTLX", "Oklahoma City", "OK", 35.33, -97.28),
+        sc.time!!, sc.cells.first { it.id == "T3" }, false)
+
+    @Test fun scanTimesAreIndependentOfDelivery() {
+        assertEquals(4, snap.positions(snap.scan).size)
+        assertEquals(30, snap.positions(snap.scan.plusSeconds(900)).first().minutes)
+        assertTrue(snap.positions(snap.scan.plusSeconds(901)).isEmpty())
+        assertTrue(snap.positions(snap.scan.minusSeconds(1)).isEmpty())
+        assertEquals(4, snap.copy(archive=true).positions(snap.scan.plusSeconds(9000)).size)
+        val view = snap.offer(snap.scan.plusSeconds(9000).toEpochMilli())
+        assertEquals(snap.scan.epochSecond, view.archive)
+        assertEquals(snap.cell, view.storm)
+    }
+
+    @Test fun activePolygonsOnlyAtObservedLocation() {
+        val ring = listOf(doubleArrayOf(35.1,-97.2), doubleArrayOf(35.2,-97.2),
+            doubleArrayOf(35.2,-97.0), doubleArrayOf(35.1,-97.0), doubleArrayOf(35.1,-97.2))
+        val warning = Alert("a","Warning","","","","",snap.scan.plusSeconds(60),"","",listOf(ring))
+        val alerts = WatchAlerts(area=listOf(warning,warning.copy(id="b",polygons=emptyList())))
+        assertEquals(listOf(warning),snap.warnings(alerts,snap.scan))
+        assertTrue(snap.warnings(alerts,snap.scan.plusSeconds(60)).isEmpty())
+        assertTrue(snap.copy(archive=true).warnings(alerts,snap.scan).isEmpty())
+        assertTrue(snap.copy(cell=snap.cell.copy(lat=35.4)).warnings(alerts,snap.scan).isEmpty())
+    }
+}
+
+class SpreadJumpTest {
+    private val a = ForecastLine("t2m","Temperature","°F",0,"hrrr","HRRR",0,Instant.EPOCH,
+        "done",null,4,longArrayOf(10,20,30,40),listOf(5.0,20.0,16.0,19.0))
+    private val b = a.copy(model="rap",times=longArrayOf(10,25,30,40),values=listOf(19.0,50.0,14.0,17.0))
+
+    @Test fun useExactTimesAndEarliestFutureTie() {
+        val jumps = spreadJumps(listOf(a,b),10,11)
+        assertEquals(listOf(10L,30L),jumps.map { it.time })
+        assertEquals(listOf(14.0,2.0),jumps.map { it.value })
+        assertTrue(spreadJumps(listOf(a,b),20,41).isEmpty())
+        assertTrue(spreadJumps(listOf(a,b,a.copy(model="gfs",values=listOf(null))),10,11).isEmpty())
+    }
+
+    @Test fun skipAmbiguousAndIncompatibleValues() {
+        for (bad in listOf(a,b.copy(unit="°C"),b.copy(product="gust"),
+            b.copy(times=longArrayOf(10,10)),b.copy(values=listOf(Double.NaN)),b.copy(run=Instant.ofEpochSecond(50)))) {
+            assertTrue(spreadJumps(listOf(a,bad),10,11).isEmpty())
+        }
+        assertTrue(spreadJumps(listOf(a,b).map { it.copy(product="precip") },10,11).isEmpty())
+    }
+}

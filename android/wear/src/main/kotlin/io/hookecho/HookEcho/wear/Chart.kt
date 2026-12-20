@@ -151,6 +151,7 @@ fun ChartScreen(
     now: Long?,
     onDismiss: () -> Unit,
     action: Pair<String, () -> Unit>? = null,
+    comparison: List<ForecastLine> = emptyList(),
 ) {
     val times = remember(series) { ChartMath.times(series) }
     var cursor by remember(times.size, title) {
@@ -169,14 +170,15 @@ fun ChartScreen(
     if (controls) {
         fun close() { controls = false }
         androidx.activity.compose.BackHandler { close() }
-        val rows = jumpRows(chartJumps(visible, now), unit, decimals,
+        val spreads = spreadJumps(comparison, times.getOrNull(cursor), now)
+        val rows = jumpRows(spreads + chartJumps(visible, now), unit, decimals,
             modelAction?.let { (label, go) -> label to { close(); go() } },
             { at -> cursor = ChartMath.nearest(times, at); close() }, ::close)
         WeatherMenu("chart-controls", rows, ::close)
         return
     }
     val activate: (() -> Unit)? = when {
-        times.size > 1 -> ({ steps.reset(); exit.reset(); controls = true })
+        times.size > 1 || comparison.size > 1 -> ({ steps.reset(); exit.reset(); controls = true })
         else -> modelAction?.second
     }
     CrownInput(onSelect = activate, onPinch = { gesture ->
@@ -254,7 +256,7 @@ fun ChartScreen(
             }
             activate?.let { open ->
                 val label = when {
-                    times.size < 2 -> modelAction?.first.orEmpty()
+                    times.size < 2 && comparison.size < 2 -> modelAction?.first.orEmpty()
                     modelAction == null -> "Jump to…"
                     else -> "Jump / Models"
                 }
