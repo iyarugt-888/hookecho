@@ -30,6 +30,10 @@ object WatchRelay {
     fun sendAt(context: Context, path: String, json: String) {
         if (!path.startsWith("/hookecho/")) return
         try {
+            if (path == PATH) {
+                val latest = RadarOffer.fromRelay(json, System.currentTimeMillis())
+                RadarOffer.prefs(context).edit().putString("outgoing", latest?.json()).apply()
+            }
             val req = PutDataMapRequest.create(path).apply {
                 dataMap.putString("json", json)
                 // Makes every send a change, so a heartbeat reaches the watch too.

@@ -58,6 +58,15 @@ enum class MapAction(val label: String) {
     Later("1 h later"),
     Archive("Archive…"),
     Live("Back to live"),
+    Switch("REF ↔ VEL"),
+    Previous("Previous product"),
+    Navigate("Navigate & places"),
+    RadarTools("Radar controls"),
+    Health("Radar status"),
+    Analysis("Weather & tools"),
+    EditWheel("Edit quick menu"),
+    PhoneView("Phone view"),
+    Quick("Quick menu"),
     Close("Close"),
 }
 

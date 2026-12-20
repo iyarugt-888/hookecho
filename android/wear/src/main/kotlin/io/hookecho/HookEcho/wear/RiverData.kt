@@ -349,3 +349,13 @@ internal suspend fun <T> riverFetch(
             }
         }
     }
+
+
+/** About three hours, choosing the nearest reading within 30 minutes of the target. */
+internal fun Hydro.stageChange(now: Long): Double? {
+    val latest = obs.lastOrNull { it.stage != null && now - it.at in 0..7200 } ?: return null
+    val target = latest.at - 10800
+    val past = obs.filter { it.stage != null && kotlin.math.abs(it.at - target) <= 1800 }
+        .minByOrNull { kotlin.math.abs(it.at - target) } ?: return null
+    return latest.stage!! - past.stage!!
+}

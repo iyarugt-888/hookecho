@@ -22,10 +22,10 @@ data class StormEntry(val lat: Double, val lon: Double, val title: String, val d
  * vortex signatures, then mesocyclones), then cells nearest [from] first. A cell whose forecast
  * track reaches [here] says when.
  */
-fun stormEntries(sc: StormCells, site: Site, here: DoubleArray?, unit: SpeedUnit): List<StormEntry> {
+fun stormEntries(sc: StormCells, site: Site, here: DoubleArray?, unit: SpeedUnit, includeApproach: Boolean = true): List<StormEntry> {
     val from = here ?: doubleArrayOf(site.lat, site.lon)
     fun km(lat: Double, lon: Double) = MapMath.km(from[0], from[1], lat, lon)
-    val approach = here?.let { sc.heading(it[0], it[1]) }
+    val approach = here?.takeIf { includeApproach }?.let { sc.heading(it[0], it[1]) }
     val spins = sc.rotations.sortedWith(compareBy<Rotation>({ !it.tornadic }, { km(it.lat, it.lon) })).map { r ->
         StormEntry(r.lat, r.lon, if (r.tornadic) "TVS · ${r.kind}" else "Mesocyclone · ${r.kind}", whereText(doubleArrayOf(r.lat, r.lon), here, site), r)
     }
@@ -61,11 +61,27 @@ fun StormsScreen(
     onDismiss: () -> Unit,
     phoneCells: Int? = null,
     onPhoneCells: () -> Unit = {},
+    now: java.time.Instant = java.time.Instant.now(),
+    archive: Boolean = false,
+    alerts: WatchAlerts = WatchAlerts(),
+    onAlert: (Alert) -> Unit = {},
 ) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
         val header: Row = { ListHeader { Text("Storms · ${site.id}") } }
-        val entries = storms?.let { stormEntries(it, site, here, unit) }.orEmpty()
+        val summary = buildList<Row> {
+            if (!archive) {
+                for (a in alerts.here) pick(a.event, "Official NWS · home") { onAlert(a) }
+                alerts.notice?.let { info(it) }
+            }
+            storms?.time?.let { time ->
+                info((if (archive) "Archive · " else "Radar · ") + WatchTime.date(time))
+                if (!archive && now.epochSecond - time.epochSecond !in 0..900) info("Outdated track · estimates hidden")
+            }
+            if (!archive && storms != null) addAll(impactRows(storms, here, now, onShow))
+            if (relayed?.marks?.isNotEmpty() == true) info("Experimental detections")
+        }
+        val entries = storms?.let { stormEntries(it, site, here, unit, includeApproach = false) }.orEmpty()
         // The phone's detections come first: they are the most serious things on the list.
         val fromPhone: List<Row> = relayed?.takeIf { it.marks.isNotEmpty() }?.let { r ->
             val head: Row = { Text(relayHeader(r, java.time.Instant.now()), fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(4.dp)) }
@@ -134,6 +150,6 @@ fun StormsScreen(
                 row
             }
         }
-        WatchList(listOf(header) + cellsRow + body)
+        WatchList(listOf(header) + summary + cellsRow + body)
     }
 }

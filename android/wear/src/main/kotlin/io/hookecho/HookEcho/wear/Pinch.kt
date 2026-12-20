@@ -16,7 +16,9 @@ enum class PinchAction(val label: String) {
     Next("Next"),
     Previous("Previous"),
     Select("Select"),
-    Off("Off"), Today("Today"), Radar("Radar"), Layers("Radar ↔ layer");
+    Off("Off"), Today("Today"), Radar("Radar"), Layers("Radar ↔ layer"),
+    Favorites("Quick menu"), PreviousProduct("Previous product"), Playback("Play / pause"),
+    Timeline("Scrub scans"), SendView("Review phone view");
 
     fun next() = values()[(ordinal + 1) % values().size]
 
@@ -30,6 +32,19 @@ enum class PinchAction(val label: String) {
 internal class PinchDetector(sensitivity: Int = 1, private val triples: Boolean = false) {
     var detected = 0
         private set
+
+    var rejected = 0
+        private set
+    var reason = ""
+        private set
+
+    fun reject(t: Long, why: String) {
+        if (first >= 0) {
+            rejected++
+            reason = why
+        }
+        reset(t)
+    }
 
     private var second = -1L
     private val threshold =
@@ -61,7 +76,7 @@ internal class PinchDetector(sensitivity: Int = 1, private val triples: Boolean 
                 rotation > .85f ||
                 delta > 6f
         ) {
-            reset(t)
+            reject(t, "Motion or sensor gap")
             return false
         }
         last = t
@@ -74,7 +89,7 @@ internal class PinchDetector(sensitivity: Int = 1, private val triples: Boolean 
                 return false
             }
             if (delta > .65f || triples && delta >= threshold) {
-                reset(t)
+                reject(t, "Extra motion")
                 return false
             }
             if (t >= settle) {
@@ -85,7 +100,11 @@ internal class PinchDetector(sensitivity: Int = 1, private val triples: Boolean 
             }
             return false
         }
-        if (first >= 0 && t - first > 550) first = -1
+        if (first >= 0 && t - first > 550) {
+            first = -1
+            rejected++
+            reason = "Too far apart"
+        }
         if (delta < threshold) return false
         if (first < 0) {
             first = t
@@ -93,7 +112,7 @@ internal class PinchDetector(sensitivity: Int = 1, private val triples: Boolean 
             return false
         }
         if (t - first < 160) {
-            reset(t)
+            reject(t, "Too close")
             return false
         }
         ready = t + 95
@@ -126,6 +145,7 @@ private fun MotionGesture(
     sensitivity: Int,
     triples: Boolean,
     status: (String?) -> Unit,
+    diagnostic: ((Int, String) -> Unit)? = null,
     hit: (Int) -> Unit,
 ) {
     val activity = LocalOnBackPressedDispatcherOwner.current as? ComponentActivity ?: return
@@ -136,6 +156,7 @@ private fun MotionGesture(
         val accel = manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         val gyro = manager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
         val detector = PinchDetector(sensitivity, triples)
+        var reported = 0
         var active = false
         var rotation = 0f
         var rotatedAt = -1L
@@ -148,12 +169,16 @@ private fun MotionGesture(
 
                 override fun onSensorChanged(event: SensorEvent) {
                     if (!active) return
+                    if (diagnostic != null && reported != detector.rejected) {
+                        reported = detector.rejected
+                        diagnostic(reported, detector.reason)
+                    }
                     val t = event.timestamp / 1000000
                     val a = event.values
                     if (event.sensor.type == Sensor.TYPE_GYROSCOPE) {
                         rotation = sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
                         rotatedAt = t
-                        if (rotation > .85f) detector.reset(t)
+                        if (rotation > .85f) detector.reject(t, "Wrist rotation")
                         return
                     }
                     val dx = a[0] - x
@@ -247,6 +272,7 @@ internal fun pinchRows(
     s: WatchSettings,
     update: (WatchSettings) -> Unit,
     back: () -> Unit,
+    diagnostic: String? = null,
 ) =
     buildList<Row> {
         add {
@@ -261,6 +287,7 @@ internal fun pinchRows(
         pick("Triple pinch", s.pinchTriple.label) {
             update(s.copy(pinchTriple = s.pinchTriple.next()))
         }
+        diagnostic?.let { info(it) }
         pick("Sensitivity", listOf("Low", "Normal", "High")[s.pinchSensitivity]) {
             update(s.copy(pinchSensitivity = (s.pinchSensitivity + 1) % 3))
         }
@@ -282,11 +309,14 @@ internal fun PinchLab(settings: WatchSettings, update: (WatchSettings) -> Unit, 
     var triples by remember(settings.pinchSensitivity) { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>("Checking sensors…") }
     val tick = rememberTick()
-    MotionGesture("test", settings.pinchSensitivity, true, { error = it }) {
+    var diagnostic by remember(settings.pinchSensitivity) { mutableStateOf("0 rejected") }
+    MotionGesture("test", settings.pinchSensitivity, true, { error = it }, { count, reason ->
+        diagnostic = "$count rejected · $reason"
+    }) {
         if (it == 3) triples++ else pairs++
         tick()
     }
-    WeatherMenu("pinch", pinchRows(pairs, triples, error, settings, update, back), back)
+    WeatherMenu("pinch", pinchRows(pairs, triples, error, settings, update, back, diagnostic), back)
 }
 
 // Confirmation expires when focus changes or any physical touch/crown input intervenes.

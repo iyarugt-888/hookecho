@@ -24,7 +24,12 @@ import java.time.Instant
  */
 class RelayListener : WearableListenerService() {
     override fun onRequest(node: String, path: String, data: ByteArray): com.google.android.gms.tasks.Task<ByteArray> {
-        val reply = if (path == io.hookecho.HookEcho.FaceCatalog.PATH) offerFace(this, data) else "unsupported"
+        val reply = when (path) {
+            io.hookecho.HookEcho.RadarOffer.PATH -> io.hookecho.HookEcho.RadarOffer.receive(this, node, data)
+            io.hookecho.HookEcho.RadarOffer.STATUS -> watchStatus(this, node)
+            io.hookecho.HookEcho.FaceCatalog.PATH -> offerFace(this, data)
+            else -> "unsupported"
+        }
         return com.google.android.gms.tasks.Tasks.forResult(reply.toByteArray())
     }
 

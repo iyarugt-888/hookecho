@@ -106,6 +106,7 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <action android:name="com.google.android.gms.wearable.REQUEST_RECEIVED" />
                 <!-- Each watch's update status (/hookecho/update-status). -->
                 <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
                 <data
@@ -144,6 +145,13 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_radar_info" />
+        </receiver>
+
+        <receiver android:name=".TodayWidget" android:label="HookEcho Today" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_today_info" />
         </receiver>
 
         <!-- Quick-settings tile: two swipes to the map. -->

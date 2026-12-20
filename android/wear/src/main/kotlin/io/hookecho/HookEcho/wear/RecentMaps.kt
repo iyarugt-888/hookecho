@@ -125,6 +125,11 @@ internal fun recentRows(series: List<List<LocalFrame>>?, open: (List<LocalFrame>
         info("Offline · local time · cache may be cleared by the system")
     }
 
+internal fun cacheFiles(dir: File): List<File> {
+    val digest = Regex("[0-9a-f]{64}")
+    return dir.listFiles().orEmpty().filter { it.isFile && digest.matches(it.name) }
+}
+
 @Composable
 internal fun RecentMaps(back: () -> Unit) {
     val context = LocalContext.current
@@ -132,8 +137,19 @@ internal fun RecentMaps(back: () -> Unit) {
     var series by remember { mutableStateOf<List<List<LocalFrame>>?>(null) }
     var group by remember { mutableStateOf<List<LocalFrame>?>(null) }
     val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-    LaunchedEffect(Unit) {
-        series = withContext(Dispatchers.IO) { scanFrames(dir, Instant.now().epochSecond) }
+    var bytes by remember { mutableLongStateOf(0L) }
+    var confirm by remember { mutableStateOf(false) }
+    var clear by remember { mutableIntStateOf(0) }
+    var working by remember { mutableStateOf(false) }
+    LaunchedEffect(clear) {
+        working = true
+        val result = withContext(Dispatchers.IO) {
+            if (clear > 0) cacheFiles(dir).forEach { it.delete() }
+            scanFrames(dir, Instant.now().epochSecond) to cacheFiles(dir).sumOf { it.length() }
+        }
+        series = result.first
+        bytes = result.second
+        working = false
     }
     val selected = group
     if (selected == null) {
@@ -141,7 +157,20 @@ internal fun RecentMaps(back: () -> Unit) {
             WeatherMenu(
                 "recent",
                 recentRows(series) { group = it } +
-                    buildList<Row> { pick("Back", "Phone analysis", back) },
+                    buildList<Row> {
+                        if (!working && bytes > 0L) {
+                            if (confirm) {
+                                pick("Cancel", "Keep maps") { confirm = false }
+                                pick("Confirm clear", "All offline phone maps") {
+                                    confirm = false
+                                    group = null
+                                    series = null
+                                    clear++
+                                }
+                            } else pick("Clear map cache", "${decimal(bytes / 1048576.0)} MiB · phone maps") { confirm = true }
+                        }
+                        pick("Back", "Phone analysis", back)
+                    },
                 back,
             )
         }

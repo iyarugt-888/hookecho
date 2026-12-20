@@ -41,21 +41,56 @@ class PeakChanceComplication : TemperatureComplication() {
     override val code = 98
     override val screen = MapActivity.SCREEN_PRECIP
 }
+
+internal enum class StationMetric { Gust, Dew, Pressure }
+
+internal fun TodayData.stationSample(now: Long, metric: StationMetric, settings: WatchSettings): TemperatureSample? {
+    val report = current(now)?.takeIf { it.at + 5400 > now } ?: return null
+    val value = when (metric) {
+        StationMetric.Gust -> report.gust?.let { formatKnots((it / 1.852).toFloat(), settings.speedUnit) }
+        StationMetric.Dew -> report.dew?.let { settings.degrees(it * 1.8 + 32) }
+        StationMetric.Pressure -> pressureTrend()?.let { "%+.1f".format(java.util.Locale.US, it) }
+    } ?: return null
+    return TemperatureSample(value, station + " · " + WatchTime.time(Instant.ofEpochSecond(report.at)),
+        Instant.ofEpochSecond(report.at + 5400))
+}
+
+class GustComplication : TemperatureComplication() {
+    override val title = "Gust"
+    override val code = 101
+    override val metric = StationMetric.Gust
+}
+class DewComplication : TemperatureComplication() {
+    override val title = "Dew"
+    override val code = 102
+    override val metric = StationMetric.Dew
+}
+class PressureComplication : TemperatureComplication() {
+    override val title = "Δ3h hPa"
+    override val code = 103
+    override val metric = StationMetric.Pressure
+}
+
 class WindComplication : TemperatureComplication() {
     override val title = "Wind"
     override val code = 94
 }
 
 open class TemperatureComplication : SuspendingComplicationDataSourceService() {
+    internal open val metric: StationMetric? = null
     protected open val title = "HRRR"
     protected open val code = 92
     protected open val screen: String get() =
         if (code == 92) MapActivity.SCREEN_TEMPERATURE else MapActivity.SCREEN_TODAY
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
         val sample = withContext(Dispatchers.IO) {
+            if (code == 104) return@withContext GaugePins.read(this@TemperatureComplication)
             if (code != 92) {
                 val p = TodayStore.selected(this@TemperatureComplication) ?: return@withContext null
                 val data = TodayStore.read(this@TemperatureComplication, p) ?: return@withContext null
+                metric?.let {
+                    return@withContext data.stationSample(Instant.now().epochSecond, it, WatchSettings.load(this@TemperatureComplication))
+                }
                 val field = when (code) {
                     97 -> TodayField.CHANCE
                     98 -> TodayField.PEAK
@@ -71,7 +106,7 @@ open class TemperatureComplication : SuspendingComplicationDataSourceService() {
     }
 
     override fun getPreviewData(type: ComplicationType): ComplicationData? =
-        render(type, TemperatureSample(when(code){97 -> "40%";98 -> "70%";94 -> "8 kt";else -> "36°F"}, "35.47, -97.52", Instant.MAX))
+        render(type, TemperatureSample(when(code){104 -> "8.2 ft";101 -> "20 kt";102 -> "12°C";103 -> "+1.2";97 -> "40%";98 -> "70%";94 -> "8 kt";else -> "36°F"}, "35.47, -97.52", Instant.MAX))
 
     private fun render(type: ComplicationType, sample: TemperatureSample): ComplicationData? {
         fun text(s: String) = PlainComplicationText.Builder(s).build()
@@ -81,7 +116,8 @@ open class TemperatureComplication : SuspendingComplicationDataSourceService() {
                 .putExtra(MapActivity.EXTRA_SCREEN, screen)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val desc = text("$title forecast · ${sample.text} · ${sample.point}")
+        val kind = if (metric == null && code != 104) "forecast" else "observed"
+        val desc = text("$title $kind · ${sample.text} · ${sample.point}")
         val valid = if (sample.expires == Instant.MAX) TimeRange.ALWAYS else TimeRange.before(sample.expires)
         return when (type) {
             ComplicationType.SHORT_TEXT -> ShortTextComplicationData.Builder(text(sample.text), desc)

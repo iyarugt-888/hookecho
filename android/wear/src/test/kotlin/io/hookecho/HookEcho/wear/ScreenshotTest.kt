@@ -376,6 +376,15 @@ class ScreenshotTest {
         }
     }
 
+    @Test fun stormImpact() {
+        val sc = StormCells.parse(javaClass.getResource("/nst_tlx_storms.txt")!!.readText())
+        val target = sc.cells.first { it.id == "T3" }.track[1]
+        val rows = impactRows(sc, doubleArrayOf(target.lat, target.lon), sc.time!!) { _, _ -> }
+        round { WatchList(rows.take(3), static=true) }
+    }
+
+    @Test fun smallStormImpact() { smallRound(); stormImpact() }
+
     @Test
     fun longPressMenu() {
         round {
@@ -386,7 +395,7 @@ class ScreenshotTest {
                     tile = { _, _, _, _ -> null }, tilesVersion = 0, reading = null, status = "",
                     onSettings = {}, onToggleLoop = {}, now = Instant.parse("2026-12-10T18:00:00Z"), clockText = "10:00 am",
                 )
-                MapMenu(MapMenuState(Offset(150f, 200f), 47.75, -122.25, mapMenuOptions(false), index = 2), onPick = {}, onClose = {})
+                MapMenu(MapMenuState(Offset(150f, 200f), 47.75, -122.25, wheelMenu(WatchSettings()), index = 2), onPick = {}, onClose = {})
             }
         }
     }

@@ -1,5 +1,7 @@
 # HookEcho on a round watch
 
+See [Paired radar and weather](PAIRED_RADAR.md) for quick controls, handoff, the Today widget and station and river complications.
+
 ## Operating the watch
 
 Turn to move. To select, pause for a little over half a second, then make three short turns **clockwise, counterclockwise, clockwise** (↻ ↺ ↻). The middle stroke ticks. Finish each reversal within 360 ms. Stop after the first or second stroke to cancel. Pending movement resumes as ordinary rotation. Nothing activates on dwell. A long turn scrolls normally. Short clockwise turns after rest can feel delayed by up to 360 ms.

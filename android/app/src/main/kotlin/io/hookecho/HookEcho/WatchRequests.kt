@@ -19,6 +19,14 @@ import java.io.File
  * service open it, so a notification offers the tap instead.
  */
 class WatchRequests : WearableListenerService() {
+    override fun onRequest(node: String, path: String, data: ByteArray): com.google.android.gms.tasks.Task<ByteArray> {
+        val reply = if (path == RadarOffer.PATH) RadarOffer.receive(this, node, data) else "unsupported"
+        if (reply == "ready") runCatching {
+            post(Intent(this, FacePicker::class.java), "Radar view from watch", "Review before opening on the phone")
+        }
+        return com.google.android.gms.tasks.Tasks.forResult(reply.toByteArray())
+    }
+
     /** Each watch's self-update report (WatchUpdater.kt there); the item's host is the watch. */
     override fun onDataChanged(events: DataEventBuffer) {
         for (e in events) {

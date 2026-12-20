@@ -16,6 +16,7 @@ import com.google.android.gms.wearable.Wearable
 
 /** Also available from the launcher shortcut. Opening the screen never sends a request. */
 class FacePicker : Activity() {
+    private lateinit var panel: WatchPanel
     private val timer = Handler(Looper.getMainLooper())
     private var generation = 0
     private lateinit var scroll: ScrollView
@@ -37,7 +38,14 @@ class FacePicker : Activity() {
             setPadding(0, dp(6), 0, dp(6))
             body.addView(this)
         }
-        label("HookEcho  ·  Watch faces", 24f).setTypeface(null, Typeface.BOLD)
+        label("Connected watch", 24f).setTypeface(null, Typeface.BOLD)
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        body.addView(container, LinearLayout.LayoutParams(-1, -2))
+        panel = WatchPanel(this, container)
+        label("Watch faces", 21f).setTypeface(null, Typeface.BOLD)
         status = label("Choose a face, then approve setup on your watch. Requires HookEcho on Wear OS 5 or newer.", 16f)
         for (face in FaceCatalog.values()) {
             val accent = Color.parseColor(if (face == FaceCatalog.TABICO) "#FFC2A6" else "#88DAFF")
@@ -83,6 +91,16 @@ class FacePicker : Activity() {
         if (busy) timer.postDelayed({
             if (generation == id) show("No reply. Check the watch for a prompt or update HookEcho on the watch.")
         }, 15000)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        panel.refresh()
+    }
+
+    override fun onStop() {
+        panel.stop()
+        super.onStop()
     }
 
     override fun onDestroy() {

@@ -1,6 +1,7 @@
 package io.hookecho.HookEcho.wear
 
 import io.hookecho.HookEcho.DailyPoint
+import io.hookecho.HookEcho.RadarOffer
 import android.Manifest
 import android.graphics.Bitmap
 import android.os.Bundle
@@ -197,7 +198,7 @@ class MapActivity : CrownActivity() {
     }
 }
 
-private enum class Screen { Today, Map, Dashboard, Places, Place, Observations, Rivers, Rain, Pinch, Settings, Sites, Alerts, Alert, Storms, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather }
+private enum class Screen { Wheel, PhoneView, Today, Map, Dashboard, Places, Place, Observations, Rivers, Rain, Pinch, Settings, Sites, Alerts, Alert, Storms, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather }
 
 @Composable
 private fun WatchApp(
@@ -220,8 +221,8 @@ private fun WatchApp(
     var settings by remember { mutableStateOf(load()) }
     val update: (WatchSettings) -> Unit = { s ->
         val dailyChanged = settings.rainThreshold != s.rainThreshold || settings.fahrenheit != s.fahrenheit || settings.speedUnit != s.speedUnit
-        settings = s
-        save(s)
+        settings = if (s.product == settings.product) s else s.copy(previousProduct = settings.product)
+        save(settings)
         if (dailyChanged) TodayStore.refresh(context)
     }
     val history = remember {
@@ -262,7 +263,7 @@ private fun WatchApp(
             clock = Instant.now()
         }
     }
-    val relayMarks = relayed?.takeIf { settings.relay && it.fresh(clock) }?.marks.orEmpty()
+    val relayMarks = relayed?.takeIf { settings.archive == null && settings.relay && it.fresh(clock) }?.marks.orEmpty()
     // "Same as phone" follows the radar HookEcho on the phone last relayed.
     val phoneSite = relayed?.takeIf { it.fresh(clock) }?.site
     val site = remember(settings.site, here, sites, phoneSite) {
@@ -476,9 +477,23 @@ private fun WatchApp(
         update(settings.copy(locationMode = LocationMode.Manual, homeLat = lat, homeLon = lon))
     }
     val setArchive: (java.time.Instant?) -> Unit = { t -> update(settings.copy(archiveAt = t?.epochSecond ?: 0)) }
+    var outgoing by remember { mutableStateOf<RadarOffer?>(null) }
+    var prior by remember { mutableStateOf<WatchSettings?>(null) }
     // The long-press menu's choices for the point pressed.
     val mapAction: (MapAction, Double, Double) -> Unit = { action, lat, lon ->
         when (action) {
+            MapAction.EditWheel -> open(Screen.Wheel)
+            MapAction.Switch, MapAction.Previous -> {
+                val product = if (action == MapAction.Previous) settings.previousProduct
+                    else if (settings.product == Product.Reflectivity) Product.Velocity else Product.Reflectivity
+                update(settings.copy(product = product))
+            }
+            MapAction.OpenOnPhone, MapAction.PhoneView -> {
+                outgoing = RadarOffer(site.id, lat, lon, view.zoom, settings.product.short,
+                    settings.shownTilt, settings.archiveAt, System.currentTimeMillis())
+                open(Screen.PhoneView)
+            }
+            MapAction.Navigate, MapAction.RadarTools, MapAction.Analysis, MapAction.Quick, MapAction.Health -> Unit
             MapAction.Places -> {
                 candidate = SavedPlace(site.id, lat, lon, view.zoom)
                 open(Screen.Places)
@@ -499,9 +514,6 @@ private fun WatchApp(
             MapAction.NearestRadar -> Sites.nearest(sites, lat, lon, 1).firstOrNull()?.let { s ->
                 update(settings.copy(site = s.id, lat = lat, lon = lon))
                 toast(context, "Radar ${s.id}")
-            }
-            MapAction.OpenOnPhone -> Relay.openOnPhone(context, gotoLink(site.id, lat, lon, view.zoom)) { n ->
-                toast(context, if (n == 0) "No phone connected" else "Sent to your phone")
             }
             MapAction.Earlier -> settings.archive?.let { setArchive(ArchiveTime.clamp(it.minusSeconds(3600), Instant.now())) }
             MapAction.Later -> settings.archive?.let { setArchive(ArchiveTime.clamp(it.plusSeconds(3600), Instant.now())) }
@@ -579,6 +591,27 @@ private fun WatchApp(
                 },
                 dismiss = dismiss,
             )
+            Screen.Wheel -> WeatherMenu("wheel", wheelRows(settings, update), dismiss)
+            Screen.PhoneView -> PhoneViewScreen(requireNotNull(outgoing), prior != null, restore = {
+                prior?.let { old ->
+                    view = View(old.lat, old.lon, old.zoom)
+                    update(settings.copy(site = old.site, lat = old.lat, lon = old.lon, zoom = old.zoom,
+                        product = old.product, tilt = old.tilt, archiveAt = old.archiveAt, followPhone = old.followPhone))
+                    prior = null
+                    open(Screen.Map)
+                }
+            }, apply = { r ->
+                if (sites.none { it.id == r.site }) toast(context, "Radar unavailable on watch")
+                else {
+                    prior = settings.copy(lat = view.lat, lon = view.lon, zoom = view.zoom)
+                    view = View(r.lat, r.lon, r.zoom ?: view.zoom)
+                    update(settings.copy(site = r.site, lat = r.lat, lon = r.lon, zoom = view.zoom,
+                        followPhone = false, archiveAt = r.archive,
+                        product = r.watchProduct() ?: settings.product,
+                        tilt = if (r.watchProduct() != null) 0 else settings.tilt))
+                    open(Screen.Map)
+                }
+            }, back = dismiss)
             Screen.Map -> MapScreen(
                 mapClock = clock,
                 layersOpen = layersOpen,
@@ -601,7 +634,9 @@ private fun WatchApp(
                 onViewSettled = { update(settings.copy(lat = it.lat, lon = it.lon, zoom = it.zoom, site = settings.site)) },
                 onSettings = { open(Screen.Settings) },
                 onToggleLoop = { update(settings.copy(loop = !settings.loop)) },
-                storms = storms,
+                storms = storms?.takeIf { track ->
+                    settings.archive != null || track.time?.let { clock.epochSecond - it.epochSecond in 0..900 } == true
+                },
                 relay = relayMarks,
                 onMapAction = mapAction,
                 onTilt = { update(settings.copy(tilt = it)) },
@@ -671,11 +706,7 @@ private fun WatchApp(
                     showPhoneView = {
                         relayed?.phoneCentre?.let { c -> showOnMap(c[0], c[1]) } ?: toast(context, "The phone has not sent its map yet")
                     },
-                    openHere = {
-                        Relay.openOnPhone(context, gotoLink(site.id, view.lat, view.lon, view.zoom)) { n ->
-                            toast(context, if (n == 0) "No phone connected" else "Sent to your phone")
-                        }
-                    },
+                    openHere = { mapAction(MapAction.PhoneView, view.lat, view.lon) },
                     forecast = { open(Screen.Forecast) },
                     cells = { open(Screen.PhoneCells) },
                     cellsText = phoneCells?.let { "${it.cells.size} cells · ${it.site} · graphs" },
@@ -727,14 +758,18 @@ private fun WatchApp(
                 onDismiss = dismiss,
             )
             Screen.Storms -> StormsScreen(
+                now = clock,
+                archive = settings.archive != null,
+                alerts = alerts,
+                onAlert = { opened = it; open(Screen.Alert) },
                 storms = storms,
-                relayed = relayed?.takeIf { settings.relay && it.fresh(clock) },
+                relayed = relayed?.takeIf { settings.archive == null && settings.relay && it.fresh(clock) },
                 site = site,
                 here = here,
                 unit = settings.speedUnit,
                 onShow = showOnMap,
                 onDismiss = dismiss,
-                phoneCells = phoneCells?.takeIf { it.fresh(clock) && it.cells.isNotEmpty() }?.cells?.size,
+                phoneCells = phoneCells?.takeIf { settings.archive == null && it.fresh(clock) && it.cells.isNotEmpty() }?.cells?.size,
                 onPhoneCells = { open(Screen.PhoneCells) },
             )
             Screen.PhoneCells -> PhoneCellsScreen(
@@ -903,9 +938,12 @@ private fun MapScreen(
             lastLayer, { lastLayer = it }, camera, closeLayers, quickLayer)
         return
     }
-    var dataVersion by remember { mutableIntStateOf(0) }
+    val sourceKey = listOf(site.id, settings.product, settings.shownTilt, settings.archiveAt, settings.frames)
+    var dataVersion by remember(sourceKey) { mutableIntStateOf(0) }
+    var cached by remember(sourceKey) { mutableStateOf(false) }
+    var expected by remember(sourceKey) { mutableIntStateOf(0) }
     var frame by remember { mutableIntStateOf(0) }
-    var reading by remember { mutableStateOf<Pair<Offset, String>?>(null) }
+    var reading by remember(sourceKey) { mutableStateOf<Pair<Offset, String>?>(null) }
     var status by remember { mutableStateOf("Loading ${site.id}…") }
     var legend by remember { mutableStateOf(IntArray(0)) }
     /** Scans in and wanted while a loop downloads, for the bezel arc; null when not loading. */
@@ -948,7 +986,10 @@ private fun MapScreen(
                     radar.load(site, settings.product, settings.frames, settings.shownTilt, settings.archive) { have, want ->
                         screen.launch {
                             fetching = if (have < want) have to want else null
-                            if (have == 1 && first) dataVersion++
+                            if (first && dataVersion == 0) {
+                                cached = radar.retained
+                                dataVersion++
+                            }
                         }
                     }
                 }.getOrDefault(false)
@@ -959,26 +1000,28 @@ private fun MapScreen(
                 dataVersion++
                 first = false
             }
+            cached = radar.retained
+            expected = radar.expected
             radar.problem?.let { status = it }
             // An archive loop is complete once held: nothing new will come.
-            if (held && settings.archive != null) return@LaunchedEffect
+            if (held && settings.archive != null && !cached) return@LaunchedEffect
             delay(if (held) 120_000 else 15_000)
         }
     }
     // Re-rasterise once the view has been still for a moment; until then the last loop is drawn
     // moved and scaled to the new view, so panning and zooming stay smooth.
-    LaunchedEffect(view, size, dataVersion) {
+    LaunchedEffect(view, size, dataVersion, sourceKey) {
         if (size.width == 0 || dataVersion == 0) return@LaunchedEffect
         delay(150)
         val l = withContext(Dispatchers.Default) {
-            runCatching { radar.render(view, size.width, size.height, RASTER_SCALE) }.getOrNull()
+            runCatching { radar.renderMatching(site, settings.product, settings.shownTilt, settings.archive, view, size.width, size.height, RASTER_SCALE) }.getOrNull()
         }
         if (l != null) {
             loop = l
             legend = withContext(Dispatchers.Default) { runCatching { radar.legend() }.getOrDefault(IntArray(0)) }
             frame = frame.coerceAtMost(l.frames.size - 1)
             status = ""
-        }
+        } else if (loop == null) status = radar.problem ?: "No readable scans · retrying"
         onViewSettled(view)
     }
     LaunchedEffect(loop?.frames?.size, settings.loop, settings.frameMs) {
@@ -1000,17 +1043,28 @@ private fun MapScreen(
     }
 
     // The crown: frames or zoom (see crownFrames), handed over by the activity (CrownBus).
-    fun options() = mapMenuOptions(settings.archive != null).filter { it != MapAction.Tilt || settings.product.tilts > 1 }
+    fun options() = wheelMenu(settings)
     fun pick(m: MapMenuState, action: MapAction) {
         menu = null
         menuSteps.reset()
         frameSteps.reset()
         menuExit.reset()
         when (action) {
+            MapAction.Navigate, MapAction.RadarTools, MapAction.Analysis, MapAction.Quick -> {
+                menu = MapMenuState(m.at, m.lat, m.lon, wheelMenu(settings, action))
+                CrownBus.quiet()
+            }
             MapAction.PanX, MapAction.PanY, MapAction.Zoom, MapAction.Tilt, MapAction.Frames -> {
                 mode = action
                 crownFrames = action == MapAction.Frames
                 if (crownFrames && settings.loop) onToggleLoop()
+            }
+            MapAction.Health -> {
+                val scan = loop?.times?.lastOrNull()
+                val count = loop?.frames?.size ?: 0
+                val health = radarHealth(scan, mapClock, settings.archive != null, cached, count, expected)
+                reading = m.at to "${site.id} · ${settings.code} · $health\n" +
+                    (scan?.let { WatchTime.date(it) } ?: status) + "\n$count scans · ${mapSpan(view, size.width)}"
             }
             MapAction.Loop -> onToggleLoop()
             MapAction.Reading -> {
@@ -1041,6 +1095,15 @@ private fun MapScreen(
     CrownInput(onSelect = ::selectMap, onPinch = { action ->
         val m = menu
         when (action) {
+            PinchAction.Favorites -> if (m == null) selectMap() else menu = null
+            PinchAction.PreviousProduct -> if (m == null) onMapAction(MapAction.Previous, view.lat, view.lon)
+            PinchAction.Playback -> if (m == null) onToggleLoop()
+            PinchAction.SendView -> if (m == null) onMapAction(MapAction.PhoneView, view.lat, view.lon)
+            PinchAction.Timeline -> if (m == null) {
+                if (settings.loop) onToggleLoop()
+                crownFrames = true
+                mode = MapAction.Frames
+            }
             PinchAction.Back -> menu = null
             PinchAction.Select -> {
                 if (m?.chosen in listOf(MapAction.Home, MapAction.OpenOnPhone, MapAction.NearestRadar)) {
@@ -1187,7 +1250,12 @@ private fun MapScreen(
     ) {
         MapFace(
             settings, site, here, view, loop, frame, null, 0,
-            reading, status, onSettings, onToggleLoop,
+            reading, if (loop != null && settings.archive == null) {
+                val newest = loop?.times?.lastOrNull()
+                val state = radarHealth(newest, mapClock, false, cached, loop?.frames?.size ?: 0, expected)
+                if (state == "Live") status else "${site.id} · ${settings.code} · $state\n" +
+                    (loop?.times?.getOrNull(frame)?.let { WatchTime.time(it) } ?: "No scan time")
+            } else status, onSettings, onToggleLoop,
             legend = legend,
             now = mapClock,
             crownFrames = crownFrames,
@@ -1469,7 +1537,7 @@ fun MapFace(
                         .clickable(onClick = onCaption)
                         .padding(horizontal = 3.dp, vertical = 2.dp),
                 )
-                if (settings.legend && legend.isNotEmpty() && status.isEmpty()) {
+                if (settings.legend && legend.isNotEmpty() && loop != null) {
                     Spacer(Modifier.height(3.dp))
                     Legend(settings.product, legend)
                 }

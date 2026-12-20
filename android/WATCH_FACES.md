@@ -1,5 +1,7 @@
 # HookEcho watch faces
 
+See [Paired radar and weather](PAIRED_RADAR.md) for quick controls, handoff, the Today widget and station and river complications.
+
 The seven HookEcho faces are independent Watch Face Format 2 packages for Wear OS 5 and later. They can coexist on Pixel Watch 4. All show watch-local 12-hour time and reduce to dim digits in ambient mode. They use no network, location, sensor or background service permissions. Wear OS controls the editor, touch targets and ambient transitions. Crown and pinch navigation are available inside HookEcho.
 
 ## Install from HookEcho
@@ -7,7 +9,7 @@ The seven HookEcho faces are independent Watch Face Format 2 packages for Wear O
 Update HookEcho on the watch first. All seven signed face packages travel inside the watch app. The gallery works offline, including when the phone is disconnected. The previews show example readings. Each face keeps its own complication assignments.
 
 - **Watch** — In HookEcho open **Settings → Watch faces**. Scroll with the crown to your preferred design.
-- **Phone** — In HookEcho open **Settings → Share → Watch faces · Tabico and Scope**. You can also hold the HookEcho launcher icon and select **Watch faces**. Choose the design, select the connected watch if prompted, then tap the setup notification on that watch. This requires matching HookEcho package IDs and signing certificates on both devices. If notifications are blocked, use the watch gallery directly.
+- **Phone** — In HookEcho open **Settings → Share → Watch faces · Tabico and Scope**. You can also hold the HookEcho launcher icon and select **Connected watch**. Choose the design, select the connected watch if prompted, then tap the setup notification on that watch. This requires matching HookEcho package IDs and signing certificates on both devices. If notifications are blocked, use the watch gallery directly.
 
 On the watch, grant HookEcho permission to install apps if requested. Return to the gallery, choose **Install**, then **Confirm** and approve the Wear OS prompt. To cancel, use **Cancel setup** or decline the system prompt. If a face is already installed, you can go straight to choosing it.
 

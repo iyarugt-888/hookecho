@@ -38,6 +38,9 @@ internal object TodayStore {
                 ChanceComplication::class.java,
                 PeakChanceComplication::class.java,
                 WindComplication::class.java,
+                GustComplication::class.java,
+                DewComplication::class.java,
+                PressureComplication::class.java,
             )) ComplicationDataSourceUpdateRequester.create(
                 c,
                 android.content.ComponentName(c, type),

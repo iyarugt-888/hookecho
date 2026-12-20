@@ -36,6 +36,14 @@ class Radar : AutoCloseable {
     /** The archive time loaded up to, or null for live. */
     private var at: Instant? = null
     private var keys: List<String> = emptyList()
+    // One previous product, compressed bytes only. Never reuse across sites or times.
+    private data class Source(val site: Site, val product: Product, val tilt: Int, val at: Instant?)
+    private var previous: Pair<Source, Map<String, ByteArray>>? = null
+    private var generation = 0L
+    @Volatile var retained = false
+        private set
+    @Volatile var expected = 0
+        private set
     private val held = LinkedHashMap<String, ByteArray>()
     private var decodedKeys: List<String> = emptyList()
     private var decodedProduct: Product? = null
@@ -68,21 +76,31 @@ class Radar : AutoCloseable {
         at: Instant? = null,
         onProgress: ((Int, Int) -> Unit)? = null,
     ): Boolean {
-        val context = listOf(site, product, tilt, at)
-        fun current() = listOf(this.site, this.product, this.tilt, this.at)
-        synchronized(this) {
-            if (current() != context) {
+        val target = Source(site, product, tilt, at)
+        val ticket = synchronized(this) {
+            val old = this.site?.let { Source(it, this.product, this.tilt, this.at) }
+            if (old != target) {
+                val restore = previous?.takeIf { it.first == target }?.second
+                previous = if (old != null && old.site == site && old.at == at &&
+                    held.isNotEmpty() && held.values.sumOf { it.size.toLong() } <= 4L * 1024 * 1024)
+                    old to keys.associateWith { held.getValue(it) } else null
                 held.clear()
-                keys = emptyList()
+                if (restore != null) held.putAll(restore)
+                keys = held.keys.toList()
+                problem = null
+                expected = frames
             }
             this.site = site
             this.product = product
             this.tilt = tilt
             this.at = at
+            retained = keys.isNotEmpty()
+            if (retained) onProgress?.invoke(keys.size, frames)
+            ++generation
         }
         val latest = Level3.latestKeys(site.id, product.codeAt(tilt), frames, at ?: Instant.now())
         val missing = synchronized(this) {
-            if (current() != context) return false
+            if (generation != ticket) return false
             if (latest.isEmpty()) {
                 problem = when {
                     held.isNotEmpty() -> null
@@ -91,12 +109,17 @@ class Radar : AutoCloseable {
                 }
                 return false
             }
-            if (latest == keys && latest.all { it in held }) return false
+            expected = latest.size
+            if (latest == keys && latest.all { it in held }) {
+                retained = false
+                problem = null
+                return false
+            }
             latest.filter { it !in held }
         }
         val wanted = latest.size
         fun store(k: String, bytes: ByteArray) = synchronized(this) {
-            if (current() != context) return@synchronized
+            if (generation != ticket) return@synchronized
             held[k] = bytes
             keys = latest.filter { it in held }
             onProgress?.invoke(keys.size, wanted)
@@ -109,7 +132,12 @@ class Radar : AutoCloseable {
             }
         }
         synchronized(this) {
-            if (current() != context) return false
+            if (generation != ticket) return false
+            if (latest.none { it in held } && keys.isNotEmpty()) {
+                retained = true
+                return false
+            }
+            retained = latest.last() !in held
             held.keys.retainAll(latest.toSet())
             keys = latest.filter { it in held }
             problem = if (keys.isEmpty()) "Could not download ${site.id} scans" else null
@@ -133,6 +161,12 @@ class Radar : AutoCloseable {
         val gates = bitmaps.indices.map { raster.reading(it, raster.width / 2, raster.height / 2) }
         val elevations = (0 until raster.frameCount).map { raster.elevation(it) }
         return Loop(s, product, view, w, h, bitmaps, times, elevations, gates)
+    }
+
+    @Synchronized
+    fun renderMatching(site: Site, product: Product, tilt: Int, at: Instant?, view: View, w: Int, h: Int, scale: Int): Loop? {
+        if (site != this.site || product != this.product || tilt != this.tilt || at != this.at) return null
+        return render(view, w, h, scale)
     }
 
     /** When the newest held scan was taken, or null before a load. */

@@ -36,6 +36,7 @@ class DailyWorker(context: Context, params: WorkerParameters) : Worker(context, 
                 val body = JSONObject(text)
                 require(cfg.point.matches(body) && body.getInt("v") == 1)
                 if (!active()) return Result.success()
+                runCatching { TodayWidget.accept(applicationContext, node, cfg, body) }
                 val item = PutDataMapRequest.create(DailyConfig.SNAPSHOT + node)
                 item.dataMap.putString("config", cfg.json())
                 item.dataMap.putString("json", text)
@@ -71,6 +72,7 @@ class DailyWorker(context: Context, params: WorkerParameters) : Worker(context, 
             val manager = WorkManager.getInstance(context)
             if (cfg.phone != local || cfg.minutes == 0) {
                 store.edit().putString(node, cfg.json()).commit()
+                runCatching { TodayWidget.configure(context, node, cfg, false) }
                 manager.cancelUniqueWork(name)
                 Wearable.getDataClient(context)
                     .deleteDataItems(
@@ -79,6 +81,7 @@ class DailyWorker(context: Context, params: WorkerParameters) : Worker(context, 
                 return
             }
             if (!store.edit().putString(node, cfg.json()).commit()) return
+            runCatching { TodayWidget.configure(context, node, cfg, true) }
             val request =
                 PeriodicWorkRequestBuilder<DailyWorker>(cfg.minutes.toLong(), TimeUnit.MINUTES)
                     .setConstraints(

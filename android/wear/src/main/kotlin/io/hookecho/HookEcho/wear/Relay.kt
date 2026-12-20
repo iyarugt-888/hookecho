@@ -187,8 +187,10 @@ object Relay {
             com.google.android.gms.wearable.Wearable.getNodeClient(app).connectedNodes
                 .addOnSuccessListener { nodes ->
                     val client = com.google.android.gms.wearable.Wearable.getMessageClient(app)
-                    nodes.forEach { client.sendMessage(it.id, PATH_OPEN, link.toByteArray(Charsets.UTF_8)) }
-                    done(nodes.size)
+                    val target = nodes.singleOrNull()
+                    if (target == null) done(0)
+                    else client.sendMessage(target.id, PATH_OPEN, link.toByteArray(Charsets.UTF_8))
+                        .addOnCompleteListener { done(if (it.isSuccessful) 1 else 0) }
                 }
                 .addOnFailureListener { done(0) }
         }.onFailure { done(0) }

@@ -131,7 +131,13 @@ internal fun RiverScreen(
 ) {
     var stack by remember { mutableStateOf(listOf("Gauges")) }
     val page = stack.last()
-    var selected by remember { mutableStateOf<Gauge?>(null) }
+    val context = LocalContext.current
+    var pins by remember { mutableStateOf(GaugePins.load(context)) }
+    var selected by remember { mutableStateOf("") }
+    fun select(id: String) {
+        selected = id
+        stack = stack + "Detail"
+    }
     var info by remember { mutableStateOf<GaugeInfo?>(null) }
     var levels by remember { mutableStateOf(emptyList<FloodLevel>()) }
     var index by remember { mutableIntStateOf(0) }
@@ -150,8 +156,7 @@ internal fun RiverScreen(
         }
     }
     BackHandler { back() }
-    val g = selected
-    val id = g?.lid.orEmpty()
+    val id = selected
     val chart = plot
     if (chart != null) {
         ChartScreen(
@@ -196,21 +201,42 @@ internal fun RiverScreen(
             "Gauges" -> {
                 val (result, msg) =
                     riverLoad(nearbyUrl(origin), refresh, 300) { gauges(it, origin) }
-                LaunchedEffect(result) { result?.let { publish(it.value) } }
+                LaunchedEffect(result) {
+                    result?.let { reply ->
+                        publish(reply.value)
+                        reply.value.firstOrNull { it.lid == pins.firstOrNull() }?.let { GaugePins.update(context, it) }
+                    }
+                }
+                pins.forEachIndexed { i, lid ->
+                    rows.pick("★ $lid", if (i == 0) "Watch face gauge" else "Saved gauge") {
+                        info = null
+                        select(lid)
+                    }
+                }
                 if (result != null)
                     rows +=
                         gaugeRows(result.value, origin, now.epochSecond) {
-                            selected = it
                             info = null
-                            go("Detail")
+                            select(it.lid)
                         }
                 rows.note("Near ${formatPoint(origin.lat,origin.lon)} · nearest 80 within ±0.5°")
                 footer(result, msg)
             }
             "Detail" -> {
+                val pinned = id in pins
+                if (pinned || pins.size < 8) rows.pick(if (pinned) "Unpin $id" else "Pin $id",
+                    if (pins.isEmpty()) "Use on watch face" else "Saved gauges · ${pins.size}/8") {
+                    pins = if (pinned) pins - id else pins + id
+                    GaugePins.save(context, pins)
+                }
+                if (pinned && pins.first() != id) rows.pick("Use on face", "Move $id to first") {
+                    pins = listOf(id) + (pins - id)
+                    GaugePins.save(context, pins)
+                }
                 val (result, msg) = riverLoad("$NWPS/$id", refresh, 300) { gaugeInfo(it, id) }
                 if (result != null) {
                     val d = result.value
+                    LaunchedEffect(result, pins) { GaugePins.update(context, d.gauge) }
                     rows +=
                         gaugeDetails(
                             d,
@@ -221,6 +247,22 @@ internal fun RiverScreen(
                             },
                             { show(d.gauge.point.lat, d.gauge.point.lon) },
                         )
+                    if (id.length <= 8) {
+                        val scope = rememberCoroutineScope()
+                        var sending by remember { mutableStateOf(false) }
+                        var sent by remember { mutableStateOf<String?>(null) }
+                        if (!sending) rows.pick("Send gauge", "Review on phone · $id") {
+                            sending = true
+                            scope.launch {
+                                val point = d.gauge.point
+                                sent = sendOffer(context, io.hookecho.HookEcho.RadarOffer(
+                                    site, point.lat, point.lon, point.zoom, "REF", 0, 0,
+                                    System.currentTimeMillis(), id))
+                                sending = false
+                            }
+                        }
+                        if (sending) rows.note("Sending…") else sent?.let { rows.note(it) }
+                    }
                 } else if (msg != "Loading NOAA…") {
                     rows.pick("Hydrograph", "Stage · flow") { go("History") }
                 }
@@ -260,10 +302,20 @@ internal fun RiverScreen(
                             .maxByOrNull { it.stage!! }
                     if (peak != null)
                         rows.note("Observed high · ${feet(peak.stage)}\n${riverDate(peak.at)}")
-                    val highest = h.fc.filter { it.stage != null }.maxByOrNull { it.stage!! }
+                    h.stageChange(now.epochSecond)?.let { change ->
+                        val trend = when {
+                            change >= .01 -> "Rising"
+                            change <= -.01 -> "Falling"
+                            else -> "Steady"
+                        }
+                        rows.note("$trend · ${feet(kotlin.math.abs(change))} in ~3 h")
+                    }
+                    val highest = h.fc.filter { it.stage != null && it.at >= now.epochSecond }.maxByOrNull { it.stage!! }
                     if (highest != null)
                         rows.note(
-                            "Forecast high · ${feet(highest.stage)}\n${riverDate(highest.at)}"
+                            "Forecast high · ${feet(highest.stage)}\n${riverDate(highest.at)}" +
+                                if (h.issued != null && now.epochSecond - h.issued in 0..43200)
+                                    " · in ${(highest.at - now.epochSecond + 3599)/3600} h" else " · check issue time"
                         )
                     if (h.obs.isNotEmpty())
                         rows.note("Last observation\n${riverDate(h.obs.last().at)}")

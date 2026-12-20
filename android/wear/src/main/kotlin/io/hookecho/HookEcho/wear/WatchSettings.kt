@@ -82,6 +82,8 @@ data class WatchSettings(
     val pinchDouble: PinchAction = PinchAction.Off,
     val pinchTriple: PinchAction = PinchAction.Off,
     val pinchSensitivity: Int = 1,
+    val wheel: String? = null,
+    val previousProduct: Product = Product.Velocity,
 ) {
     /** Whether a position (by hand or the watch's own) may stand for "me". */
     val useLocation: Boolean get() = locationMode != LocationMode.Off
@@ -119,6 +121,8 @@ data class WatchSettings(
                 rainMm=p.getBoolean("rainMm",true),
                 rainThreshold=p.getInt("rainThreshold",30),
                 dashboard = p.getBoolean("dashboard", false),
+                wheel = p.getString("wheel", null),
+                previousProduct = Product.saved(p.getString("previousProduct", null), true),
                 pinchSensitivity = p.getInt("pinchSensitivity", 1).coerceIn(0, 2),
                 pinchDouble = PinchAction.saved(p.getString("pinchDouble", null), if (p.getBoolean("pinchBack", false)) PinchAction.Back else PinchAction.Off),
                 pinchTriple = PinchAction.saved(p.getString("pinchTriple", null), PinchAction.Off),
@@ -169,6 +173,8 @@ data class WatchSettings(
                 .putInt("pinchSensitivity", s.pinchSensitivity)
                 .putString("pinchDouble", s.pinchDouble.name)
                 .putString("pinchTriple", s.pinchTriple.name)
+                .putString("wheel", s.wheel)
+                .putString("previousProduct", s.previousProduct.name)
                 .putString("product", s.product.name)
                 .putInt("tilt", s.tilt)
                 .putBoolean("loop", s.loop)
