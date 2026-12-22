@@ -64,7 +64,7 @@ internal fun watchTime(epoch: Long, zone: ZoneId = ZoneId.systemDefault()): Stri
 
 /** What the background forecast is set to do, in words. */
 internal fun forecastSchedule(c: ForecastWorker.Config): String = when (c.hours) {
-    0 -> "Off. Turn it on in the watch's Watch tiles or in Map settings here."
+    0 -> "Off. Turn it on in the watch's Watch tiles or in this app's Preferences."
     1 -> "Every hour, for " + (if (c.watchPosition() != null) "the watch's place" else "this phone's last position")
     else -> "Every ${c.hours} hours, for " + (if (c.watchPosition() != null) "the watch's place" else "this phone's last position")
 }
