@@ -38,3 +38,19 @@ internal fun TodayData.peakSix(now: Long): OutlookHour? {
         bins.zipWithNext().any { (a, b) -> b.at - a.at != 3600L }) return null
     return bins.maxBy { requireNotNull(it.pop) }
 }
+
+internal fun TodayData.outings(now: Long, duration: Int, horizon: Int, daytimeOnly: Boolean = false) =
+    io.hookecho.HookEcho.planOutings(hours.map { it.at to it.pop }, hourlyIssued, now, duration, horizon, daytimeOnly)
+
+/** Match hour-ending increments to the same run. A missing increment invalidates the total. */
+internal fun ForecastLine.outingTotal(slot: io.hookecho.HookEcho.Outing): Double? {
+    if (product != HOURLY_PRECIP || model != "hrrr" || unit != "mm") return null
+    var total = 0.0
+    for (i in slot.chances.indices) {
+        val end = slot.start + (i + 1) * 3600L
+        val index = times.indexOf(end)
+        if (index != times.lastIndexOf(end)) return null
+        total += values.getOrNull(index)?.takeIf { it.isFinite() && it >= 0 } ?: return null
+    }
+    return total.takeIf { it.isFinite() }
+}

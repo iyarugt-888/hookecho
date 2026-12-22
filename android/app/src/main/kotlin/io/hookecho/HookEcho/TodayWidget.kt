@@ -14,7 +14,10 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import org.json.JSONObject
 
-internal data class Brief(val title: String, val main: String, val detail: String, val footer: String)
+internal data class Brief(
+    val title: String, val main: String, val detail: String, val footer: String,
+    val hourly: List<Pair<Long, Int?>> = emptyList(), val issued: Long = 0,
+)
 
 /** Only a forecast with a current bin can supply the headline. Keep gaps in clock order. */
 internal fun dailyBrief(point: DailyPoint, body: JSONObject, now: Long, zone: ZoneId): Brief? = runCatching {
@@ -31,14 +34,17 @@ internal fun dailyBrief(point: DailyPoint, body: JSONObject, now: Long, zone: Zo
     if (now - issued >= 10800) return Brief(title,"Forecast stale","Waiting for phone refresh",footer)
     val rows = fc.getJSONArray("hourly")
     require(rows.length() <= 168)
-    val hours = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.associateBy { it.getLong("at") }
+    val values = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+    val hours = values.associateBy { it.getLong("at") }
+    fun chance(row: JSONObject?) = row?.optDouble("pop")?.takeIf { it in 0.0..100.0 }?.roundToInt()
+    val hourly = values.map { it.getLong("at") to chance(it) }
     val start = now - now % 3600
-    val h = hours[start] ?: return Brief(title,"Hourly gap","No value for this hour",footer)
+    val h = hours[start] ?: return Brief(title,"Hourly gap","No value for this hour",footer,hourly,issued)
     val f = h.optDouble("f")
     val temp = if (f in -150.0..160.0) "${f.roundToInt()}°F / ${((f - 32) / 1.8).roundToInt()}°C" else "—"
-    val pops = (0..5).map { i -> hours[start + i * 3600]?.optInt("pop", -1)?.takeIf { it in 0..100 } }
+    val pops = (0..5).map { i -> chance(hours[start + i * 3600]) }
     val line = pops.joinToString("  ") { it?.let { n -> "$n%" } ?: "—" }
-    Brief(title, temp + " · " + h.optString("text").take(24), "Precip · 6 h from " + time(start) + "\n" + line, footer)
+    Brief(title, temp + " · " + h.optString("text").take(24), "Precip · 6 h from " + time(start) + "\n" + line, footer, hourly, issued)
 }.getOrNull()
 
 class TodayWidget : AppWidgetProvider() {

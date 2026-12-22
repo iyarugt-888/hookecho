@@ -45,6 +45,36 @@ internal class WatchPanel(private val host: Activity, private val body: LinearLa
         (if (archive == 0L) "Live" else "Archive " + time(archive)) +
         "\n%.3f, %.3f".format(Locale.US, lat, lon)
 
+    private fun outingDialog(duration: Int, daytimeOnly: Boolean = true) {
+        val brief = TodayWidget.brief(host)
+        val options = planOutings(brief.hourly, brief.issued, Instant.now().epochSecond, duration, 24, daytimeOnly)
+        val message = buildString {
+            appendLine(brief.title)
+            appendLine(brief.footer)
+            appendLine(if (daytimeOnly) "7 am–9 pm local" else "All hours")
+            if (options.isEmpty()) appendLine("No complete upcoming interval. Refresh the forecast on your watch.")
+            else {
+                appendLine("Next 24 h · ranked by lowest peak hourly precipitation chance. Check warnings separately.")
+                for (slot in options) {
+                    appendLine()
+                    appendLine(time(slot.start) + " · $duration h")
+                    appendLine("Hourly  " + slot.chances.joinToString("  ") { "$it%" })
+                }
+            }
+        }
+        AlertDialog.Builder(host).setTitle("Outing planner · $duration h")
+            .setMessage(message)
+            .setNeutralButton("Duration") { _, _ ->
+                AlertDialog.Builder(host).setTitle("Duration")
+                    .setItems(arrayOf("1 hour", "2 hours", "3 hours", "4 hours")) { _, i -> outingDialog(i + 1, daytimeOnly) }
+                    .show()
+            }
+            .setNegativeButton(if (daytimeOnly) "All hours" else "7 am–9 pm") { _, _ ->
+                outingDialog(duration, !daytimeOnly)
+            }
+            .setPositiveButton("Close", null).show()
+    }
+
     fun refresh() {
         body.removeAllViews()
         body.addView(status)
@@ -55,6 +85,7 @@ internal class WatchPanel(private val host: Activity, private val body: LinearLa
         button("Refresh connection") { refresh() }
         val brief = TodayWidget.brief(host)
         if (brief.title.startsWith("Today ·")) label(listOf(brief.title, brief.main, brief.detail, brief.footer).joinToString("\n"))
+        if (brief.hourly.isNotEmpty()) button("Plan an outing · next 24 h") { outingDialog(2) }
         if (incoming != null) {
             label("From watch · " + incoming.summary() + (incoming.gauge?.let { "\nNWPS gauge · $it" } ?: ""))
             incoming.storm?.let { cell ->

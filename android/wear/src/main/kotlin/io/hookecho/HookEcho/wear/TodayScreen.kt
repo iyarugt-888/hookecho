@@ -12,6 +12,7 @@ import androidx.wear.compose.material.*
 import io.hookecho.HookEcho.DailyConfig
 import io.hookecho.HookEcho.DailyPoint
 import io.hookecho.HookEcho.PointLink
+import io.hookecho.HookEcho.Outing
 import java.time.*
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
@@ -60,6 +61,18 @@ internal fun MutableList<Row>.precipRows(
     }
     if (groups.isEmpty()) info("Hourly chances unavailable")
     else info("Start · duration. Select for peak hour.")
+}
+
+internal fun MutableList<Row>.outingRows(
+    slots: List<Outing>, duration: Int, daytimeOnly: Boolean,
+    change: () -> Unit, toggle: () -> Unit, select: (Outing) -> Unit,
+) {
+    weatherReading("$duration h outing", if (daytimeOnly) "7 am–9 pm" else "All hours", change)
+    for (slot in slots) {
+        val start = WatchTime.day(Instant.ofEpochSecond(slot.start))
+        weatherReading(start, "Peak chance ${slot.peak}%") { select(slot) }
+    }
+    weatherReading("Time filter", if (daytimeOnly) "7 am–9 pm" else "All hours", toggle)
 }
 
 internal fun todayRows(
@@ -171,6 +184,10 @@ internal fun TodayScreen(
             requesting = false
         }
     }
+    var duration by remember { mutableIntStateOf(2) }
+    var daytimeOnly by remember { mutableStateOf(true) }
+    var horizon by remember { mutableIntStateOf(24) }
+    var outing by remember(p) { mutableStateOf<Outing?>(null) }
     var span by remember { mutableIntStateOf(12) }
     var target by remember { mutableStateOf<Long?>(null) }
     var map by remember { mutableStateOf<WeatherKey?>(null) }
@@ -403,7 +420,7 @@ internal fun TodayScreen(
                         h.clock + " · " + s.degrees(h.f),
                         h.chance +
                             " · " +
-                            (if (page == "rain") rain?.amount(h)?.let(amount) else null)
+                            (if (page == "rain" || page == "outing") rain?.amount(h)?.let(amount) else null)
                                 .orEmpty()
                                 .ifBlank { h.text },
                     ) {
@@ -486,6 +503,47 @@ internal fun TodayScreen(
                         }
                         pick("Cancel", "Keep cached data", ::back)
                     }
+                    "planner" -> {
+                        val slots = d?.outings(now, duration, horizon, daytimeOnly).orEmpty()
+                        outingRows(slots, duration, daytimeOnly, { duration = duration % 4 + 1 },
+                            { daytimeOnly = !daytimeOnly }) {
+                            outing = it
+                            go("outing")
+                        }
+                        if (slots.isEmpty()) {
+                            if (d?.fresh(now) != true) pick("Refresh", "Forecast stale or missing") { go("refresh") }
+                            else info("No complete $duration h interval")
+                        }
+                        pick("Search span", "Next $horizon hours") { horizon = if (horizon == 48) 12 else horizon * 2 }
+                        info("Lowest peak hourly chances first. Only full hours with forecasts count.")
+                        if (d != null) info(d.source + " · " + stamp(d.hourlyIssued))
+                        pick("Live radar", "Nearest site") { radar(p) }
+                        pick("Back", "Precipitation", ::back)
+                    }
+                    "outing" -> {
+                        val slot = outing
+                        if (slot == null || d == null || slot !in d.outings(now, duration, horizon, daytimeOnly)) {
+                            pick("Review times", "Forecast or time changed", ::back)
+                        } else {
+                            val bins = d.hours.filter { it.at in slot.start until slot.end }
+                            info(WatchTime.day(Instant.ofEpochSecond(slot.start)) + " · $duration h")
+                            live.here.forEachIndexed { i, a -> pick(a.event, "Official NWS · now") { go("alert$i") } }
+                            val winds = bins.mapNotNull { it.mph }
+                            if (winds.size == duration) info("Peak wind · " + wind(winds.max() * 1.609344))
+                            val total = rain?.outingTotal(slot)
+                            if (total != null) {
+                                info("HRRR total · " + amount(total))
+                                info("Run " + stamp(rain.run!!.epochSecond))
+                            } else if (requesting) info(rainStatus ?: "Requesting HRRR…")
+                            else if (slot.end <= now + 86400) {
+                                pick("Get HRRR amounts", rainStatus ?: "24 h · phone download") { go("download") }
+                            } else info("HRRR total unavailable")
+                            bins.forEach(::hourRow)
+                            info(d.source + " · " + stamp(d.hourlyIssued))
+                            pick("Live radar", "Nearest site") { radar(p) }
+                            pick("Back", "Planner", ::back)
+                        }
+                    }
                     "windows" -> {
                         precipRows(window, span, s.rainThreshold, d?.fresh(now) == true) {
                             detail = it
@@ -501,6 +559,7 @@ internal fun TodayScreen(
                             }
                             pick("Live radar", "Nearest site") { radar(p) }
                             if (window.any { it.pop != null }) {
+                                pick("Outing planner", "Lowest peak chances") { go("planner") }
                                 pick("Precip windows", "Group by ${s.rainThreshold}% chance") { go("windows") }
                             }
                             pick("Rain maps", "Rate · totals · WPC") { go("rainfall") }

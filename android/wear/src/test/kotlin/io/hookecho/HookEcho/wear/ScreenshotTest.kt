@@ -61,6 +61,16 @@ class ScreenshotTest {
         val bitmap=TodayTile.render(exampleToday(),WatchSettings(),testHour)
         round { androidx.compose.foundation.Image(bitmap.asImageBitmap(),null,Modifier.fillMaxSize()) }
     }
+    @Test fun outingPlanner() {
+        val rows = buildList<Row> {
+            add { androidx.wear.compose.material.ListHeader { androidx.wear.compose.material.Text("Planner") } }
+            outingRows(exampleToday().outings(testHour, 2, 24, true), 2, true, {}, {}, {})
+        }
+        round { WatchList(rows, static = true) }
+    }
+
+    @Test fun outingPlannerSmall() { smallRound(); outingPlanner() }
+
     @Test fun precipWindows() {
         val rows = buildList<Row> { precipRows(exampleToday().hours, 12, 40, true) {} }
         round { WatchList(rows.take(3), static = true) }

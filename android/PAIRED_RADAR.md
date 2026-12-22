@@ -28,6 +28,16 @@ Long-press HookEcho's launcher icon and choose **Connected watch**. The existing
 
 The optional pinch settings include map-only shortcuts for the wheel, previous product, playback, timeline and phone review. The pinch test reports interrupted candidates and the last rejection reason. It measures wrist motion, so verify sensitivity on your wrist.
 
+## Outing planner
+
+On the watch choose **Today → Precip → Outing planner**. Select the first row with the crown to cycle through one to four hours. The default is two hours during 7 am–9 pm in the device's local zone. Change **Time filter** to include overnight hours. **Search span** cycles through 12, 24 and 48 hours of available forecasts.
+
+Select a start time for the hourly breakdown, forecast peak wind when complete, and current NWS alerts for the point. Select an hour to inspect it or open simulated HRRR reflectivity. Live radar always opens the current map. The watch sums HRRR hourly precipitation only for a matching point and complete set of hour-ending increments from one recent run. When eligible, Get HRRR amounts offers a separate phone download with confirmation.
+
+On Android, enable Today phone updates for one point from the watch. Open **Connected watch → Plan an outing** after the first forecast arrives. The phone uses that cached location and a 24-hour search. Match the point, forecast issue time, device zone, duration and search settings before comparing results. The planner adds no background jobs, notifications or new Data Layer messages.
+
+The planner lists up to three non-overlapping options. It skips hours that have already started, gaps and forecasts at least three hours old. It ranks by the lowest maximum hourly precipitation chance, then the lowest sum of hourly chances, then earliest start. The percentage describes the peak hour. It does not give the chance for the whole outing. Wind, heat, lightning, HRRR amounts and active warnings do not affect the ranking. Check official warnings before heading out.
+
 ## Reading the data
 
 - A radar loop keeps at most one previous compressed product up to 4 MiB for the same site and archive time. A failed refresh can retain a matching loop. Cached and partial states are identified separately. Delayed means the newest scan exceeds 15 minutes. Archive timestamps are historical.
@@ -58,3 +68,4 @@ Spread uses every model in the comparison, including models on later chart pages
 8. Disable storm overlays and enter Storms. Enable tracks from the list, open a cell, then leave it open across a scan refresh. Verify the original site, timestamp and ID stay together. Check that stale live projections disappear and archive tracks show no live alerts.
 9. Send the track, refresh Connected watch and compare times in each device's local zone. Cancel one request, then try both scan-time and live location actions. Test an old receiver and the ten-minute expiry.
 10. Compare HRRR, Nest and GFS temperature. Check the spread against hand subtraction at a shared lead. Turn to a lead missing one model and confirm the cursor spread disappears. Check Widest ahead and verify precipitation totals omit both controls.
+11. Enable scheduled Today for one point. Compare the planner on both devices with the same settings, including the 7 am and 9 pm boundaries. Turn the crown through durations and time filters, inspect one hour and return. Check missing HRRR increments and decline a download. Confirm expired forecasts stop producing suggestions.

@@ -173,3 +173,25 @@ class PrecipWindowsTest {
         assertNull(d.copy(hours = d.hours.map { if (it.pop == 40) it.copy(pop = null) else it }).peakSix(testHour))
     }
 }
+
+class OutingTest {
+    @Test fun ranksNonOverlappingWindowsAndSkipsStartedHours() {
+        val d = exampleToday()
+        val slots = d.outings(testHour, 2, 24)
+        assertEquals(listOf(10, 8, 0), slots.map { ((it.start - testHour) / 3600).toInt() })
+        assertTrue(d.outings(testHour + 1, 2, 24).all { it.start > testHour })
+        assertTrue(d.outings(testHour + 10800, 2, 24).isEmpty())
+        assertTrue(d.outings(testHour - 1, 2, 24).isEmpty())
+    }
+
+    @Test fun requireAllMatchingHourlyAmounts() {
+        val slot = io.hookecho.HookEcho.Outing(testHour, listOf(0, 5))
+        val line = ForecastLine(HOURLY_PRECIP, "Rain", "mm", 1, "hrrr", "HRRR", 0,
+            Instant.ofEpochSecond(testHour), "done", null, 3,
+            longArrayOf(testHour, testHour + 3600, testHour + 7200), listOf(20.0, 0.4, 1.1))
+        assertEquals(1.5, line.outingTotal(slot)!!, 0.001)
+        assertNull(line.copy(values = listOf(20.0, null, 1.1)).outingTotal(slot))
+        assertNull(line.copy(unit = "in").outingTotal(slot))
+        assertNull(line.copy(times = longArrayOf(testHour, testHour + 3600, testHour + 3600)).outingTotal(slot))
+    }
+}

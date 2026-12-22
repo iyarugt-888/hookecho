@@ -29,4 +29,12 @@ class TodayWidgetTest {
         assertNull(dailyBrief(point,body(),t-1,zone))
         assertNull(dailyBrief(point,body().put("v",2),t,zone))
     }
+    @Test fun futureOutingsRemainAvailableAcrossCurrentGap() {
+        val b = dailyBrief(point,body(),t+3600,zone)!!
+        assertTrue(planOutings(b.hourly,b.issued,t+3600,2,24).isEmpty())
+        val next = planOutings(b.hourly,b.issued,t+3600,1,24).single()
+        assertEquals(t+7200,next.start)
+        assertEquals(60,next.peak)
+        assertTrue(dailyBrief(point,body(),t+10800,zone)!!.hourly.isEmpty())
+    }
 }
