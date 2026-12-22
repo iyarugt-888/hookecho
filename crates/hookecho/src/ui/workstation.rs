@@ -87,6 +87,17 @@ impl Tokens {
         }
     }
 
+    /// The same roles for a phone, read at arm's length and in daylight: secondary text is
+    /// lighter, so even the faintest clears 4.5:1 on every panel colour. A desktop keeps its own.
+    pub fn outdoors(self) -> Tokens {
+        Tokens {
+            text: rgb(0xEEF1F5),
+            text_dim: rgb(0xA7B2C3),
+            text_faint: rgb(0x8C99AD),
+            ..self
+        }
+    }
+
     /// The accent as a translucent wash, for a selected row or an "on" button's fill.
     pub fn accent_soft(&self) -> Color32 {
         let [r, g, b, _] = self.accent.to_array();
