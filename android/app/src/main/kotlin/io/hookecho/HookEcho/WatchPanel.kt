@@ -1,19 +1,14 @@
 package io.hookecho.HookEcho
 
-import io.hookecho.HookEcho.wear.compassName
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
-import android.view.Gravity
 import android.widget.*
 import com.google.android.gms.wearable.Node
 import com.google.android.gms.wearable.Wearable
 import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** Launcher and Share panel. Incoming requests never change the active pane by themselves. */
@@ -21,25 +16,9 @@ internal class WatchPanel(private val host: Activity, private val body: LinearLa
     private val prefs = RadarOffer.prefs(host)
     private val timer = Handler(Looper.getMainLooper())
     private var generation = 0
-    private fun label(text: String) = TextView(host).also {
-        it.text = text
-        it.textSize = 16f
-        it.gravity = Gravity.CENTER
-        it.setTextColor(Color.rgb(177, 224, 244))
-        it.setPadding(0, 16, 0, 16)
-        body.addView(it)
-    }
-    private fun button(name: String, run: () -> Unit) {
-        body.addView(Button(host).apply {
-            text = name
-            isAllCaps = false
-            setOnClickListener { run() }
-        })
-    }
-    private val status = label("Checking connection…")
-    private fun time(epoch: Long) = DateTimeFormatter.ofPattern("MMM d yyyy h:mm a", Locale.US)
-        .withZone(ZoneId.systemDefault()).format(Instant.ofEpochSecond(epoch))
-        .replace(" AM"," am").replace(" PM"," pm")
+    private val cards = WatchCards(host, body)
+    private var name = "Your watch"
+    private fun time(epoch: Long) = watchTime(epoch)
 
     private fun RadarOffer.summary() = "$site · $product · " +
         (if (archive == 0L) "Live" else "Archive " + time(archive)) +
@@ -76,79 +55,51 @@ internal class WatchPanel(private val host: Activity, private val body: LinearLa
     }
 
     fun refresh() {
-        body.removeAllViews()
-        body.addView(status)
-        status.text = "Checking connection…"
-        val outgoing = RadarOffer.parse(prefs.getString("outgoing", null))
-        val previous = RadarOffer.parse(prefs.getString("previous", null))
         val incoming = RadarOffer.parse(prefs.getString("incoming", null))
-        button("Refresh connection") { refresh() }
-        val brief = TodayWidget.brief(host)
-        if (brief.title.startsWith("Today ·")) label(listOf(brief.title, brief.main, brief.detail, brief.footer).joinToString("\n"))
-        if (brief.hourly.isNotEmpty()) button("Plan an outing · next 24 h") { outingDialog(2) }
-        if (incoming != null) {
-            label("From watch · " + incoming.summary() + (incoming.gauge?.let { "\nNWPS gauge · $it" } ?: ""))
-            incoming.storm?.let { cell ->
-                val motion = cell.towardDeg?.let { "Toward ${compassName(it)} · ${cell.speedKt} kt" }
-                label("NST cell ${cell.id} · scan position\n" + (motion ?: "Motion unavailable"))
-                button("Live radar at scan location") {
-                    open(incoming.copy(storm = null, archive = 0), "REF")
+        val products = prefs.getString("tools", "REF,VEL,CC,ZDR,KDP,SW")!!.split(",")
+        cards.draw(
+            WatchView(
+                incoming = incoming,
+                outgoing = RadarOffer.parse(prefs.getString("outgoing", null)),
+                previous = RadarOffer.parse(prefs.getString("previous", null)),
+                brief = TodayWidget.brief(host),
+                forecast = ForecastWorker.Config.load(host),
+                forecastAt = ForecastWorker.lastRead(host),
+                products = products,
+            ),
+            object : WatchActions {
+                override fun check() = refresh()
+                override fun open(view: RadarOffer, product: String) = this@WatchPanel.open(view, product)
+                override fun send(view: RadarOffer) = connect(view)
+                override fun dismissOffer() {
+                    if (RadarOffer.parse(prefs.getString("incoming", null)) == incoming)
+                        prefs.edit().remove("incoming").apply()
+                    refresh()
                 }
-                if (cell.track.isNotEmpty()) {
-                    label("Estimated positions from this scan · motion may change. Open live radar at a location.")
-                    for (point in cell.track) {
-                        val valid = incoming.archive + point.minutes * 60L
-                        button("+${point.minutes} min · ${time(valid)}\n" +
-                            "%.3f, %.3f".format(Locale.US, point.lat, point.lon)) {
-                            open(incoming.copy(storm = null, archive = 0, lat = point.lat, lon = point.lon), "REF")
-                        }
-                    }
+                override fun chooseProducts() = productsDialog(products)
+                override fun planOuting() = outingDialog(2)
+                override fun readForecast() {
+                    ForecastWorker.runNow(host)
+                    // Queued, not done: the time above changes once one has really been read.
+                    Toast.makeText(host, "Asked for one. It is read when the phone is online.", Toast.LENGTH_LONG).show()
                 }
-            }
-            val match = incoming.product in RadarOffer.moments
-            button(if (incoming.gauge != null) "Open gauge on phone" else if (incoming.storm != null) "Request scan time · Level II" else if (match) "Open on phone · Level II" else "Open location only") {
-                open(incoming, incoming.product)
-            }
-        }
-        if (outgoing != null) {
-            label("Last phone view · " + time(outgoing.sent / 1000) + "\n" + outgoing.summary())
-            button("Send radar view to watch") { connect(outgoing) }
-        } else label("Enable watch relay and open phone radar to share a recent view.")
-        if (incoming != null) button("Dismiss watch offer") {
-            if (RadarOffer.parse(prefs.getString("incoming", null)) == incoming)
-                prefs.edit().remove("incoming").apply()
-            refresh()
-        }
-        if (previous != null) button("Return to ${previous.site} · ${previous.product}") {
-            open(previous, previous.product)
-        }
-        val target = incoming ?: outgoing
-        if (target != null) {
-            label("Quick products · " + target.site + if (incoming != null) " · watch" else " · phone")
-            val selected = prefs.getString("tools", "REF,VEL,CC,ZDR,KDP,SW")!!.split(",")
-            selected.chunked(3).forEach { row ->
-                val strip = LinearLayout(host)
-                for (code in row) strip.addView(Button(host).apply {
-                    text = code
-                    setOnClickListener { open(target, code) }
-                }, LinearLayout.LayoutParams(0, -2, 1f))
-                body.addView(strip)
-            }
-            button("Choose quick products") {
-                val all = RadarOffer.moments.toTypedArray()
-                val checked = BooleanArray(all.size) { all[it] in selected }
-                AlertDialog.Builder(host).setTitle("Choose up to six products")
-                    .setMultiChoiceItems(all, checked) { _, _, _ -> }
-                    .setPositiveButton("Save") { _, _ ->
-                        val chosen = all.filterIndexed { i, _ -> checked[i] }
-                        if (chosen.size in 1..6) {
-                            prefs.edit().putString("tools", chosen.joinToString(",")).apply()
-                            refresh()
-                        } else Toast.makeText(host, "Choose one to six products", Toast.LENGTH_SHORT).show()
-                    }.setNegativeButton("Cancel", null).show()
-            }
-        }
+            },
+        )
         connect(null)
+    }
+
+    private fun productsDialog(selected: List<String>) {
+        val all = RadarOffer.moments.toTypedArray()
+        val checked = BooleanArray(all.size) { all[it] in selected }
+        AlertDialog.Builder(host).setTitle("Choose up to six products")
+            .setMultiChoiceItems(all, checked) { _, i, on -> checked[i] = on }
+            .setPositiveButton("Save") { _, _ ->
+                val chosen = all.filterIndexed { i, _ -> checked[i] }
+                if (chosen.size in 1..6) {
+                    prefs.edit().putString("tools", chosen.joinToString(",")).apply()
+                    refresh()
+                } else Toast.makeText(host, "Choose one to six products", Toast.LENGTH_SHORT).show()
+            }.setNegativeButton("Cancel", null).show()
     }
 
     private fun open(view: RadarOffer, product: String) {
@@ -171,31 +122,35 @@ internal class WatchPanel(private val host: Activity, private val body: LinearLa
 
     private fun connect(offer: RadarOffer?) {
         val id = ++generation
+        cards.link(LinkState.Checking, name, if (offer == null) "Checking the connection…" else "Sending the radar view…")
         timer.postDelayed({
             if (id == generation) {
                 generation++
-                status.text = "No reply · check pairing and watch app version"
+                cards.link(LinkState.Trouble, name, "No reply. Check pairing and the watch app's version.")
             }
         }, 12000)
-        fun finish(text: String) {
+        fun finish(text: String, state: LinkState = LinkState.Trouble) {
             if (generation != id) return
             generation++
-            status.text = text
+            cards.link(state, name, text)
         }
         fun request(node: Node) {
             if (generation != id) return
-            if (offer != null && RadarOffer.parse(offer.json()) == null) return finish("View expired · refresh")
+            name = node.displayName
+            if (offer != null && RadarOffer.parse(offer.json()) == null) return finish("That view has expired. Open the radar again to share a new one.")
             val path = if (offer == null) RadarOffer.STATUS else RadarOffer.PATH
             val bytes = offer?.json()?.toByteArray() ?: byteArrayOf()
             Wearable.getMessageClient(host).sendRequest(node.id, path, bytes).addOnCompleteListener { task ->
                 val response = if (task.isSuccessful) task.result.decodeToString().take(512) else "unsupported"
                 val message = when {
-                    response == "ready" -> "Review in watch map → Phone view"
-                    response == "unsupported" -> "Update HookEcho on watch"
-                    offer != null -> "View declined · refresh and retry"
+                    response == "ready" -> if (offer == null) "Connected and ready" else "Sent. Review it on the watch: map, then Phone view."
+                    response == "unsupported" -> "Update HookEcho on the watch"
+                    offer != null -> "The watch declined it. Check again and retry."
                     else -> response
                 }
-                finish(node.displayName + "\n" + message)
+                // Any text but the two known refusals is the watch answering for itself.
+                val good = response == "ready" || offer == null && response != "unsupported"
+                finish(message, if (good) LinkState.Ready else LinkState.Trouble)
             }
         }
         runCatching {
