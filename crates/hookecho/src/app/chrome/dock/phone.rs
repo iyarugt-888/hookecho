@@ -1163,6 +1163,10 @@ mod tests {
     #[test]
     #[ignore = "GPU + network + isolated app storage: run in its own process with HOOKECHO_PHONE=1"]
     fn gpu_phone_station_at_every_shape() {
+        if !crate::platform::phone_layout() {
+            eprintln!("skipped: HOOKECHO_PHONE is not set, so there is no phone chrome to draw");
+            return;
+        }
         let (mut app, state, out) = super::super::page::tests::gpu_app();
         let mut frame = eframe::Frame::_new_kittest();
         let mut shoot = |name: &str, size, open: bool, app: &mut HookEchoApp| {
