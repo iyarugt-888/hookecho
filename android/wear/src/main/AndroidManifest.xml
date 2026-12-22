@@ -336,6 +336,40 @@
                 android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
                 android:value="1800" />
         </service>
+        <service
+            android:name=".NextRainComplication"
+            android:exported="true"
+            android:icon="@drawable/ic_next_rain"
+            android:label="@string/next_rain_label"
+            android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter>
+                <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+            </intent-filter>
+            <meta-data
+                android:name="android.support.wearable.complications.SUPPORTED_TYPES"
+                android:value="SHORT_TEXT,LONG_TEXT" />
+            <!-- The Today cache pushes updates; this is the system's fallback poll. -->
+            <meta-data
+                android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
+                android:value="1800" />
+        </service>
+        <service
+            android:name=".NearestStormComplication"
+            android:exported="true"
+            android:icon="@drawable/ic_nearest_storm"
+            android:label="@string/nearest_storm_label"
+            android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter>
+                <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+            </intent-filter>
+            <meta-data
+                android:name="android.support.wearable.complications.SUPPORTED_TYPES"
+                android:value="SHORT_TEXT,LONG_TEXT" />
+            <!-- The radar refresh and the phone's cells push updates; this is the system's fallback poll. -->
+            <meta-data
+                android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
+                android:value="1800" />
+        </service>
         <service android:name=".RadarShortcut" android:exported="true"
             android:icon="@drawable/ic_radar" android:label="HookEcho · Open Radar"
             android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
