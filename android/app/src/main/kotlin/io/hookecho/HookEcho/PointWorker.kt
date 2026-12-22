@@ -60,6 +60,7 @@ class PointWorker(context: Context, params: WorkerParameters) : Worker(context, 
             if (!report("processing")) return if (runAttemptCount < 1) Result.retry() else Result.failure()
             val result = runCatching {
                 System.loadLibrary("hookecho")
+                if (point.optString("source") == "goes") ForecastWorker.nativeMapCache(app.filesDir.absolutePath)
                 running = token
                 if (isStopped) return Result.failure()
                 JSONObject(ForecastWorker.nativeForecast(point.toString(), ForecastWorker.Config.load(app).fahrenheit))
@@ -67,6 +68,10 @@ class PointWorker(context: Context, params: WorkerParameters) : Worker(context, 
             if (isStopped) return Result.failure()
             if (result == null || result.toString().toByteArray().size > PointLink.MAX_FRAME - 512) {
                 report("failed")
+                return Result.failure()
+            }
+            if (result.optString("unavailable") == "coverage") {
+                report("noCoverage")
                 return Result.failure()
             }
             cache?.save(result)

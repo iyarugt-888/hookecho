@@ -54,6 +54,56 @@ class WeatherTest {
             )) assertFalse(field, k.matches(body().put(field, value), run + 90))
     }
 
+    private val ir = k.copy(source = "goes", field = "ir", run = 0, lead = 0)
+
+    private fun infrared(q: WeatherKey) = body(q)
+        .put("run", 0).put("valid", run + q.lead * 60).put("scale", "linear")
+        .put("satellite", "goes18").put("unit", "°C").put("min", -93.15).put("max", 46.85)
+
+    @Test fun infraredHistoryIsObservedAndAnchored() {
+        val b = infrared(ir)
+        assertTrue(ir.matches(b, run + 90))
+        assertTrue(ir.observed)
+        assertEquals("GOES", MapShortcut.parse("goes/ir")!!.name)
+        val anchor = ir.pinned(b)
+        assertEquals(run, anchor.run)
+        assertEquals(37, anchor.timeline().size)
+        assertEquals(-180, anchor.move(-100).lead)
+        assertEquals(0, anchor.move(1).lead)
+        assertEquals("−5 min", anchor.move(-1).positionLabel())
+        assertEquals(listOf(-25, -20, -15, -10, -5, 0), anchor.loopKeys(6).map { it.lead })
+        assertEquals("Old ", ir.freshness(b, run + 901, false))
+        val previous = anchor.move(-1)
+        assertTrue(previous.matches(infrared(previous).put("valid", run - 150), run + 90))
+        assertFalse(previous.matches(infrared(previous).put("valid", run - 149), run + 90))
+        assertFalse(previous.matches(infrared(previous).put("valid", run), run + 90))
+    }
+
+    @Test fun infraredChecksSatelliteUnitsAndProbe() {
+        val east = ir.copy(view = ir.view.copy(lon = -114.0))
+        assertFalse(east.matches(infrared(east), run + 90))
+        assertTrue(east.matches(infrared(east).put("satellite","goes19"), run + 90))
+        for ((key,value) in mapOf("unit" to "K", "scale" to "log", "min" to 180,
+                "max" to 320, "valid" to run + 180, "run" to run)) {
+            assertFalse(key, ir.matches(infrared(ir).put(key,value), run + 90))
+        }
+        val probe = ir.copy(service = "map-probe", run = run)
+        assertTrue(probe.matches(infrared(probe).put("value",-52.5), run + 90))
+        assertFalse(probe.matches(infrared(probe), run + 90))
+        for (bad in listOf(ir.copy(lead=-5), ir.copy(run=run,lead=-4), ir.copy(run=run,lead=-185),
+            ir.copy(field="refc"), ir.copy(service="map-manifest"))) {
+            assertFalse(PointLink.valid(bad.request(), bad.service))
+        }
+    }
+
+    @Test fun noCoverageTerminatesAttempt() {
+        val attempt = PointAttempt("p","t","map-frame")
+        val message = PointLink.envelope("t","map-frame",0).put("stage","noCoverage")
+        assertFalse(attempt.advance("other",message))
+        assertTrue(attempt.advance("p",message))
+        assertEquals(PointAttempt.Check.Stop,attempt.check(true))
+    }
+
     @Test
     fun pinnedTimeline() {
         assertEquals(2880, k.move(1000).lead)

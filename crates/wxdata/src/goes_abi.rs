@@ -208,6 +208,16 @@ pub fn decode_var(
     out_nx: usize,
     out_ny: usize,
 ) -> anyhow::Result<MrmsField> {
+    decode_grid(bytes, var, out_nx, out_ny, false)
+}
+
+fn decode_grid(
+    bytes: Vec<u8>,
+    var: &str,
+    out_nx: usize,
+    out_ny: usize,
+    strict_time: bool,
+) -> anyhow::Result<MrmsField> {
     let f = hdf5lite::File::open(bytes).map_err(|e| anyhow::anyhow!("{e}"))?;
     let proj_attrs = f
         .attributes("goes_imager_projection")
@@ -238,9 +248,14 @@ pub fn decode_var(
     let time = abi_epoch()
         .and_then(|epoch| {
             let t = f.read_f64("t").ok()?;
-            epoch.checked_add_signed(chrono::Duration::seconds(*t.first()? as i64))
+            let seconds = *t.first()?;
+            if !seconds.is_finite() {
+                return None;
+            }
+            epoch.checked_add_signed(chrono::Duration::try_seconds(seconds as i64)?)
         })
-        .unwrap_or_else(chrono::Utc::now);
+        .or_else(|| (!strict_time).then(chrono::Utc::now))
+        .ok_or_else(|| anyhow::anyhow!("missing ABI scan time"))?;
 
     // Forward-project every source pixel once, then bin it into whichever output cell it lands
     // in — the output grid's bounds are the scene's own projected extent.
@@ -914,6 +929,28 @@ pub async fn fetch_at(
         None => latest_key(client, satellite, sector, band).await?,
     };
     fetch_key(client, satellite, &key, out_nx, out_ny).await
+}
+
+/// One unblended CONUS clean infrared scan for memory-limited clients. The caller
+/// owns the single decoded frame. Never replace a missing midpoint with receipt time.
+pub async fn fetch_conus_ir(
+    client: &reqwest::Client,
+    satellite: Satellite,
+    at: Option<chrono::DateTime<chrono::Utc>>,
+) -> anyhow::Result<MrmsField> {
+    let key = match at {
+        Some(t) => key_near(client, satellite, Sector::Conus, 13, t).await?,
+        None => latest_key(client, satellite, Sector::Conus, 13).await?,
+    };
+    let bytes = granule_bytes(client, satellite, &key).await?;
+    let field = decode_grid(bytes, "CMI", 2400, 1400, true)?;
+    if let Some(target) = at {
+        anyhow::ensure!(
+            (field.time - target).num_seconds().abs() <= 150,
+            "missing GOES scan"
+        );
+    }
+    Ok(field)
 }
 
 /// Band `band` at `target`, interpolated between the scans either side when both lie within
@@ -1897,6 +1934,15 @@ mod tests {
                 "implausible brightness temp {v} K"
             );
         }
+    }
+
+    #[test]
+    fn watch_ir_requires_source_time_and_respects_coverage() {
+        let bytes = include_bytes!("../../hdf5lite/tests/data/regression/abi_cmip_m6c13.nc");
+        let field = decode_grid(bytes.to_vec(), "CMI", 200, 140, true).unwrap();
+        assert!(field.time.timestamp() > 1_480_000_000);
+        assert!(field.sample_bilinear(-149.9, 61.2).is_none());
+        assert!(field.values.iter().any(|&k| (180.0..320.0).contains(&k)));
     }
 
     /// Confirms `decode` actually reads the real fixture's own `DQF` band and hands it to

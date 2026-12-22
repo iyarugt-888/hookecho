@@ -10,6 +10,7 @@ import org.json.JSONObject
 /** Only fields that can be viewed at the selected time without another configuration step. */
 internal fun mapProducts(source: String, volume: JSONObject? = null): List<String> =
     when (source) {
+        "goes" -> listOf("ir")
         "mrms" -> listOf("refc", "low", "lowest") + PointLink.rain
         "hrrr15" -> listOf("refc")
         "l2" ->
@@ -39,7 +40,7 @@ internal fun WeatherKey.positionLabel(): String =
         source == "l2" -> site
         run == 0L -> "Latest"
         accumulation -> if (lead == 0) "End time" else "−${-lead / 60} h"
-        source == "mrms" -> if (lead == 0) "Anchor" else "−${-lead} min"
+        history -> if (lead == 0) "Anchor" else "−${-lead} min"
         lead % 60 == 0 -> "F+${lead/60}h"
         lead < 60 -> "F+${lead}m"
         else -> "F+${lead / 60}h ${lead % 60}m"
@@ -123,7 +124,7 @@ internal data class MapShortcut(val source: String, val field: String) {
         get() = "$source/$field"
 
     val name
-        get() = modelNames[source] ?: "MRMS"
+        get() = if (source == "goes") "GOES" else modelNames[source] ?: "MRMS"
 
     fun open(view: View, site: String) = WeatherKey(view, site, source, field)
 

@@ -33,8 +33,10 @@ internal data class WeatherKey(
 ) {
     val accumulation get() = source == "mrms" && field in PointLink.accumulation
     val rainfall get() = source == "mrms" && field in PointLink.rain
-    val observed
-        get() = source == "mrms" || source == "l2"
+    val satellite get() = source == "goes"
+    val satelliteId get() = if (view.lon < -114.0) "goes18" else "goes19"
+    val history get() = source == "mrms" || satellite
+    val observed get() = history || source == "l2"
 
     val span
         get() = 600.0 / MapMath.world(view.zoom)
@@ -42,6 +44,7 @@ internal data class WeatherKey(
     val step
         get() =
             when (source) {
+                "goes" -> 5
                 "mrms" -> if (accumulation) 60 else 2
                 "hrrr15" -> 15
                 "l2" -> 1
@@ -51,6 +54,7 @@ internal data class WeatherKey(
     val range
         get() =
             when (source) {
+                "goes" -> -180..0
                 "mrms" -> if (accumulation) -1440..0 else -180..0
                 "hrrr15" -> 15..1080
                 "nam-nest" -> 0..3600
@@ -70,7 +74,7 @@ internal data class WeatherKey(
         if (run != 0L || service != "map-frame") return this
         val init = b.getLong("run")
         return when (source) {
-            "mrms" -> copy(run = b.getLong("valid"))
+            "goes", "mrms" -> copy(run = b.getLong("valid"))
             "l2" -> copy(run = init)
             else -> copy(run = init, lead = ((b.getLong("valid") - init) / 60).toInt())
         }
@@ -146,7 +150,7 @@ internal data class WeatherKey(
                             }
                     }
                 val init = b.getLong("run")
-                if (source != "mrms") require(init in 1..now + 60 && (run == 0L || init == run))
+                if (!history) require(init in 1..now + 60 && (run == 0L || init == run))
                 if (service == "sounding")
                     return@runCatching b.getLong("valid") == init + lead * 3600 &&
                         b.optJSONObject("indices") != null &&
@@ -163,6 +167,14 @@ internal data class WeatherKey(
                     return@runCatching b.getDouble("km").isFinite() && b.getDouble("az").isFinite()
                 val valid = b.getLong("valid")
                 when (source) {
+                    "goes" -> {
+                        require(PointLink.valid(q, service) && init == 0L && valid in 1..now + 60)
+                        require(run == 0L || abs(valid - run - lead * 60L) <= 150)
+                        require(b.getString("satellite") == satelliteId && b.getString("unit") == "°C")
+                        if (service == "map-frame") require(b.getString("scale") == "linear" &&
+                            abs(b.getDouble("min") + 93.15) < .001 && abs(b.getDouble("max") - 46.85) < .001)
+                        else require(b.getDouble("value").isFinite())
+                    }
                     "mrms" ->
                         require(
                             valid in 1..now + 60 &&

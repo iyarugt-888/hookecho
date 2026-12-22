@@ -118,6 +118,9 @@ class ForecastWorker(context: Context, params: WorkerParameters) : Worker(contex
         external fun nativeForecast(request: String, fahrenheit: Boolean): String
 
         @JvmStatic
+        external fun nativeMapCache(filesDir: String)
+
+        @JvmStatic
         external fun nativeCancel(token: String)
 
         /** From the app's settings (Rust, `platform::configure_watch_forecast`). */

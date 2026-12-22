@@ -150,7 +150,7 @@ internal fun AreaMap(start: View, base: Basemap, feature: JSONObject, back: () -
 }
 
 internal fun WeatherKey.loopKeys(count: Int): List<WeatherKey> {
-    val direction = if (source == "mrms") -1 else 1
+    val direction = if (history) -1 else 1
     return (0 until count).map { move(direction * it) }.distinct().sortedBy { it.lead }
 }
 
@@ -270,14 +270,14 @@ internal fun WeatherMap(
         // Keep frames in arrival order. New MRMS scans are fetched backwards, so
         // playback steps backwards through the list to keep time increasing.
         launch {
-            val cursor = LoopCursor(start.source == "mrms")
+            val cursor = LoopCursor(start.history)
             snapshotFlow { frames.size }.first { it >= 2 }
             while (playing && frames.size >= 2) {
                 current = frames[cursor.advance(frames.size, pingPong)]
                 delay(interval)
             }
         }
-        for (next in if (start.source == "mrms") sequence.reversed() else sequence) {
+        for (next in if (start.history) sequence.reversed() else sequence) {
             if (next == start) frames.add(chosen)
             else {
                 val before = frames.size
@@ -326,7 +326,7 @@ internal fun WeatherMap(
                             mode = m
                             page = ""
                         }
-                        if ((!selected.observed || selected.accumulation) && selected.run > 0L)
+                        if ((!selected.observed || selected.accumulation || selected.satellite) && selected.run > 0L)
                             pick(if (selected.accumulation) "Ending times" else "Valid times", "Jump to local time") { page = "Valid times" }
                         if (radar != null) {
                             pick("Map layers", "Switch source", radar.layers)
@@ -339,6 +339,10 @@ internal fun WeatherMap(
                                 compareRadar = !compareRadar
                                 page = ""
                             }
+                        }
+                        if (key.satellite) {
+                            info("NOAA ABI · brightness temperature. High clouds may appear displaced from radar.")
+                            info("CONUS sector · about 4 MB per scan on phone. Alaska and Guam unavailable.")
                         }
                         if (key.rainfall) info(if (key.accumulation) "Pass 2 · delayed estimate. Time marks end of interval." else "MRMS estimated rate · liquid equivalent")
                         if (products.size > 1)
@@ -556,6 +560,7 @@ internal fun WeatherFace(
     val label =
         when (key.source) {
             "l2" -> key.site
+            "goes" -> if ((frame?.key ?: key).satelliteId == "goes18") "NOAA GOES-18" else "NOAA GOES-19"
             "mrms" -> "MRMS"
             else -> "FCST " + modelNames.getValue(key.source).replace(" 15 min", "15")
         }

@@ -15,6 +15,7 @@ internal val modelNames =
 internal val fields =
     mapOf(
         *rainFields.toList().toTypedArray(),
+        "ir" to "IR · band 13",
         "refc" to "Composite",
         "low" to "Low level",
         "lowest" to "Lowest altitude",
@@ -58,6 +59,7 @@ internal fun analysisRows(site: String, shortcut: MapShortcut? = null, go: (Stri
         pick("Recent maps", "Offline · saved frames") { go("recent") }
         pick("Level II · $site", "Volume · gates") { go("volume") }
         pick("Rain & flood risk", "MRMS · WPC"){go("rainfall")}
+        pick("GOES infrared", "NOAA · day & night") { go("goes") }
         pick("MRMS", "Regional mosaic") { go("mrms") }
         pick("Soundings", "Profiles · indices") { go("profiles") }
         pick("SPC", "Outlooks · MDs · watches") { go("spc") }
@@ -232,6 +234,7 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
             rows +=
                 analysisRows(site, shortcut) {
                     if (it == "shortcut") shortcut?.let { saved -> load(saved.open(start, site)) }
+                    else if (it == "goes") load(WeatherKey(start, site, "goes", "ir"))
                     else if (it == "volume")
                         select(WeatherKey(start, site, "l2", "REF", "map-manifest"), it)
                     else go(it)

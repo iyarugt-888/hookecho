@@ -28,6 +28,19 @@ Long-press HookEcho's launcher icon and choose **Connected watch**. The existing
 
 The optional pinch settings include map-only shortcuts for the wheel, previous product, playback, timeline and phone review. The pinch test reports interrupted candidates and the last rejection reason. It measures wrist motion, so verify sensitivity on your wrist.
 
+## GOES infrared satellite
+
+Open **Map layers → GOES infrared** or **Phone analysis → GOES infrared** on the watch. A paired Android phone with the matching native library is required for new scans. The watch can reopen saved frames through Recent maps. A single scan costs the phone about 4 MB on a cache miss. Playback requests unmetered data. Resolution determines the loop limit of 3, 6 or 12 frames at 384, 256 or 192 pixels.
+
+- The crown steps through a three-hour lookback in five-minute increments. **Valid times** jumps directly to a target. **Latest** resolves a new anchor. The GOES timeline is independent of the radar archive. Times use the watch's local clock. Old marks a scan older than 15 minutes.
+- Pan with the crown to sample the crosshair, or select Probe for the phone's interpolated brightness temperature. Warm areas are translucent to keep geography visible. This is thermal radiation from clouds or the surface, not an air temperature or precipitation measurement.
+- In Map layers, enable Overlay radar with a recent matching reflectivity scan. Check both timestamps. High cloud tops can appear displaced from radar echoes due to parallax. The radar image stays fixed during satellite playback.
+- Coverage uses the ABI CONUS sectors. West of 114° W the phone selects GOES-18, including Hawaii. Elsewhere it selects GOES-19, including Puerto Rico. Alaska and Guam are outside the supported sectors. A missing center sample returns a no-data message.
+
+**Source** · Derived from [NOAA GOES ABI L2 CMIPC band 13](https://registry.opendata.aws/noaa-goes/) with HookEcho color enhancement and resampling. NOAA does not endorse this application.
+
+**Transport** · The phone advertises `hookecho_goes_v1`. Existing map-frame and map-probe RPCs use source `goes`, field `ir`, and offsets −180 through 0 minutes. An unpinned request requires zero offset. The response identifies `goes18` or `goes19`, supplies the original midpoint as valid time, and has no model run. A pinned scan must be within 150 seconds of its target. The 2400 × 1400 intermediate grid stays on the phone. The watch receives the usual compressed EPSG:3857 indexed frame, with a linear −93.15 to 46.85 °C scale. Background workers initialize the phone's existing object store from its own private files directory. Android sweeps its 96 MiB GOES cache after each write.
+
 ## Outing planner
 
 On the watch choose **Today → Precip → Outing planner**. Select the first row with the crown to cycle through one to four hours. The default is two hours during 7 am–9 pm in the device's local zone. Change **Time filter** to include overnight hours. **Search span** cycles through 12, 24 and 48 hours of available forecasts.
@@ -69,3 +82,5 @@ Spread uses every model in the comparison, including models on later chart pages
 9. Send the track, refresh Connected watch and compare times in each device's local zone. Cancel one request, then try both scan-time and live location actions. Test an old receiver and the ten-minute expiry.
 10. Compare HRRR, Nest and GFS temperature. Check the spread against hand subtraction at a shared lead. Turn to a lead missing one model and confirm the cursor spread disappears. Check Widest ahead and verify precipitation totals omit both controls.
 11. Enable scheduled Today for one point. Compare the planner on both devices with the same settings, including the 7 am and 9 pm boundaries. Turn the crown through durations and time filters, inspect one hour and return. Check missing HRRR increments and decline a download. Confirm expired forecasts stop producing suggestions.
+12. With the phone app closed and screen locked, request GOES IR over Oklahoma City and Seattle. Verify NOAA attribution, satellite, local scan time, and crosshair temperature against the same NOAA scan. Pan across 114° W and confirm the satellite changes. Try Anchorage and an older phone build.
+13. On unmetered data play six frames across sunset. Disconnect during asset transfer, reopen Recent maps offline, and reconnect. Verify stale labels, scan gaps, memory use, time to first frame, and that metered connections block new loop downloads. Compare a radar overlay with displaced high clouds.

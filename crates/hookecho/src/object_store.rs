@@ -86,7 +86,11 @@ impl DiskStore {
         if std::fs::write(&tmp, &out).is_ok() && std::fs::rename(&tmp, &path).is_err() {
             let _ = std::fs::remove_file(&tmp);
         }
-        if self.puts.fetch_add(1, Ordering::Relaxed) % SWEEP_EVERY == SWEEP_EVERY - 1 {
+        // A single mobile ABI scan is several MiB. Waiting 64 writes would
+        // overshoot the entire 96 MiB quota during a short timeline session.
+        if (cfg!(target_os = "android") && space.slug == wxdata::objcache::GOES.slug)
+            || self.puts.fetch_add(1, Ordering::Relaxed) % SWEEP_EVERY == SWEEP_EVERY - 1
+        {
             let cap = self.cap_override.unwrap_or_else(|| cap(space));
             crate::tiles::sweep_cache_dir(&dir, space.label, cap);
         }

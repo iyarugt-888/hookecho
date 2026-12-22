@@ -18,6 +18,7 @@ use std::{
     time::Instant,
 };
 use wxdata::{
+    goes_abi::{self, Satellite},
     hrrr::{self, Model},
     level2::{self, Moment},
     model::ModelField,
@@ -74,17 +75,36 @@ async fn grid(
     let key = format!("{src}/{product}/{init}/{lead}");
     if let Some((id, at, r, t, field)) = GRID.lock().unwrap().as_ref() {
         // The first frame resolves "latest". Probes and pans pin its exact timestamp.
-        let same_frame = src == "mrms"
+        let same_frame = matches!(src, "mrms" | "goes18" | "goes19")
             && init > 0
             && lead == 0
             && *t == init
-            && id == &format!("mrms/{product}/0/0");
+            && id == &format!("{src}/{product}/0/0");
         if (id == &key || same_frame) && at.elapsed().as_secs() < 120 {
             return Ok((*r, *t, field.clone()));
         }
     }
     *GRID.lock().unwrap() = None;
-    let (run, valid, field) = if src == "mrms" {
+    let (run, valid, field) = if matches!(src, "goes18" | "goes19") {
+        ensure!(
+            product == "ir"
+                && (-180..=0).contains(&lead)
+                && lead % 5 == 0
+                && (init > 0 || lead == 0)
+        );
+        let satellite = if src == "goes18" {
+            Satellite::West
+        } else {
+            Satellite::East
+        };
+        let target = if init == 0 {
+            None
+        } else {
+            Some(DateTime::from_timestamp(init + lead * 60, 0).context("scan time")?)
+        };
+        let field = goes_abi::fetch_conus_ir(http, satellite, target).await?;
+        (0, field.time.timestamp(), field)
+    } else if src == "mrms" {
         let name = match product {
             "refc" => mrms::REFLECTIVITY,
             "low" => mrms::LOW_LEVEL_COMPOSITE_REFLECTIVITY,
@@ -206,7 +226,19 @@ fn encode(
     } else {
         None
     };
-    let (range, palette) = if let Some(ramp) = rain {
+    let (range, palette) = if b["source"] == "goes" {
+        let ramp = field_ramps::ramp_for(FieldLayer::GoesIr).context("IR palette")?;
+        let FieldScale::Ramp { stops, .. } = &ramp.scale else {
+            bail!("IR scale")
+        };
+        let mut lut = field_ramps::bake_ramp_lut(stops, ramp.alpha);
+        // Preserve the basemap under warm surfaces without discarding probe values.
+        for (i, rgba) in lut.chunks_exact_mut(4).enumerate().skip(2) {
+            let kelvin = 180. + (i - 2) as f32 * 140. / 253.;
+            rgba[3] = (255. - (kelvin - 250.).clamp(0., 45.) * 4.) as u8;
+        }
+        (range, lut)
+    } else if let Some(ramp) = rain {
         let FieldScale::Ramp {
             lo,
             hi,
@@ -357,8 +389,18 @@ async fn layer(http: &reqwest::Client, q: &ForecastRequest, b: &Value) -> Result
             .collect();
         return Ok(json!({"cycles":cycles}));
     }
-    let (run, valid, field) = grid(http, src, product, init, lead).await?;
+    let grid_source = if src == "goes" {
+        if q.lon < -114. {
+            "goes18"
+        } else {
+            "goes19"
+        }
+    } else {
+        src
+    };
+    let (run, valid, field) = grid(http, grid_source, product, init, lead).await?;
     let (limits, unit, mult, offset) = match product {
+        "ir" if src == "goes" => ((-93.15, 46.85), "°C", 1., -273.15),
         "preciprate" => ((0., 100.), "mm/hr", 1., 0.),
         "qpe1h" | "qpe3h" | "qpe6h" | "qpe12h" | "qpe24h" => ((0., 250.), "mm", 1., 0.),
         "temp" | "dew" => ((-65., 61.5), "°C", 1., -273.15),
@@ -370,6 +412,9 @@ async fn layer(http: &reqwest::Client, q: &ForecastRequest, b: &Value) -> Result
         _ => ((-32., 94.5), "dBZ", 1., 0.),
     };
     let read = |lon, lat| field.sample_bilinear(lon, lat).map(|x| x * mult + offset);
+    if src == "goes" && !read(q.lon, q.lat).is_some_and(f32::is_finite) {
+        return Ok(json!({"unavailable":"coverage"}));
+    }
     let mut frame = if probe {
         json!({"value":read(q.lon,q.lat),"unit":unit})
     } else {
@@ -382,6 +427,9 @@ async fn layer(http: &reqwest::Client, q: &ForecastRequest, b: &Value) -> Result
             read,
         )?
     };
+    if src == "goes" {
+        frame["satellite"] = json!(grid_source);
+    }
     frame["valid"] = json!(valid);
     frame["run"] = json!(run);
     Ok(frame)

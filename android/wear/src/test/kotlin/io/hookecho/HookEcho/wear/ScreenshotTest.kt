@@ -557,6 +557,36 @@ class ScreenshotTest {
     @Test fun layeredRadar() = mapPattern("Time", layered = true)
     @Test fun smallLayeredRadar() { smallRound(); layeredRadar() }
 
+    @Test fun goesInfrared() = infraredView(false)
+    @Test fun goesInfraredClouds() = infraredView(true)
+    @Test fun goesInfraredCloudsSmall() { smallRound(); infraredView(true) }
+
+    private fun infraredView(illinois: Boolean) {
+        // Derived NOAA ABI CMIPC M6C13 G19 s20263560101170, 2400x1400 grid over Oklahoma or Illinois.
+        val scan = Instant.parse("2026-12-22T01:02:36Z")
+        val k = if (illinois) WeatherKey(View(40.0, -90.0, 5.0), "KILX", "goes", "ir", run = scan.epochSecond)
+            else WeatherKey(View(35.5, -97.5, 5.0), "KTLX", "goes", "ir", run = scan.epochSecond)
+        val bytes = java.io.ByteArrayOutputStream()
+        val prefix = if (illinois) "goes_ir_il" else "goes_ir"
+        val raw = checkNotNull(javaClass.getResourceAsStream("/${prefix}_20261222_010236.bin.gz"))
+        java.util.zip.DeflaterOutputStream(bytes).use { out ->
+            java.util.zip.GZIPInputStream(raw).use { it.copyTo(out) }
+        }
+        val packed = bytes.toByteArray()
+        val body = k.request().put("v",1).put("done",true).put("requestedRun",k.run)
+            .put("valid",k.run).put("run",0).put("now",k.run).put("satellite","goes19")
+            .put("scale","linear").put("min",-93.15).put("max",46.85).put("unit","°C")
+            .put("projection","EPSG:3857").put("sha",digest(packed))
+            .put("pixels",java.util.Base64.getEncoder().encodeToString(packed))
+        val frame = WeatherResult(k, body, false)
+        check(frame.indices.size == 65536 && frame.indices.any { it.toInt() != 0 })
+        check(localFrame(body, k.run + 240)?.key == k)
+        round { WeatherFace(k, Basemap.None, frame, "Pan E/W", null, null, {}, {},
+            previewTime = scan.plusSeconds(240)) }
+    }
+
+    @Test fun goesInfraredSmall() { smallRound(); goesInfrared() }
+
     @Test fun rainScale() = mapPattern("Pan E/W", rain = true)
     @Test fun smallRainScale() { smallRound(); rainScale() }
     @Test fun rainAmounts() {

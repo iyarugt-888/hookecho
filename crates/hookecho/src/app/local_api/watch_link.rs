@@ -647,6 +647,28 @@ fn background_point(
     })
 }
 
+/// The worker may start in a fresh process. Only accept a storage root from
+/// Android itself, never from the Data Layer request.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_hookecho_HookEcho_ForecastWorker_nativeMapCache<'l>(
+    mut env: jni::JNIEnv<'l>,
+    _class: jni::objects::JClass<'l>,
+    files: jni::objects::JString<'l>,
+) {
+    if wxdata::objcache::store().is_some() {
+        return;
+    }
+    let Ok(dir) = env.get_string(&files) else { return };
+    let path = std::path::PathBuf::from(String::from(dir));
+    if path.is_absolute() {
+        let _ = std::panic::catch_unwind(|| {
+            crate::paths::set_base(path);
+            crate::object_store::install();
+        });
+    }
+}
+
 /// `ForecastWorker.nativeForecast(request, fahrenheit)`: the forecast message for a request in
 /// the watch's format, or "" when the request does not parse.
 #[cfg(target_os = "android")]

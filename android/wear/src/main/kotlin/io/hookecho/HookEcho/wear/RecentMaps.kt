@@ -22,6 +22,7 @@ internal data class LocalFrame(val key: WeatherKey, val valid: Long, val generat
         get() =
             when (key.source) {
                 "l2" -> "${key.site} ${key.field.uppercase()}"
+                "goes" -> "NOAA · ${key.satelliteId.uppercase()} IR"
                 "mrms" -> "MRMS · ${fields[key.field]}"
                 else -> "${modelNames[key.source]} · ${fields[key.field]}"
             }
