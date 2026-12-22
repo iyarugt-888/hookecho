@@ -21,6 +21,8 @@ same `.pal` tables as the desktop and phone app. The screens are Compose for Wea
 | **Alerts** | NWS alerts in force at your location first (from the point query, so zone-based ones count), then the rest of the site's state, most serious first, with time left; tap one for the full text and instructions | Crown or swipe to scroll; swipe right to go back |
 | **Radar tile** | The newest scan around you over the map, the most serious NWS alert at your location (`⚠ Tornado Warning`), a tornado vortex signature within 40 km (`TVS 11 km N`) or else a storm cell whose forecast track reaches you (`Storm T3 in 30 min`), the strongest echo within 15 km ("38 dBZ near you") and the site, product and age | Add it from the tile picker; tap to open the map |
 | **Complication** "Radar near you" | Short text: the strongest echo within 15 km (`38` / `dBZ`). Long text: the site, value and age. Small image: the radar picture | Add it to a watch face; tap to open the map |
+| **Complication** "Next rain time · 24 h" | The next hour whose precipitation chance reaches your rain threshold, at the Today point. Short text: `3 pm` or `Now`. Long text: `3 pm · 60%` and the point | Tap to open Precip |
+| **Complication** "Nearest storm distance · km" | The nearest tracked storm cell to your location. Short text: `12km NW`. Long text: `12 km NW · 4:05 pm` (the scan time) and the radar | Tap to open the radar map, which draws the cells |
 
 **Your location.** *Automatic* uses the watch's own position: the last one the OS has at once,
 then a fresh fix (fused, network or GPS, at most 20 s), saved so the tile has it too.
@@ -35,6 +37,32 @@ decode. The map refreshes the loop every two minutes while it is open (every 15 
 first scans arrive, so a watch whose link is still waking does not sit blank), and the alerts
 every five. While a new zoom level's map tiles load, the nearest coarser tile already held is
 stretched in their place, so zooming never flashes to black.
+
+### Rain and storm complications
+
+Both read saved data only. Neither starts a download, wakes the phone or asks for a location fix.
+Each says which of these it is showing:
+
+| State | Next rain | Nearest storm |
+| --- | --- | --- |
+| Reading | `3 pm`, or `Now` when this hour qualifies. `≤3 pm` means earlier hours are missing from the forecast | `12km NW`. Under 1 km there is no direction |
+| Clear | `<30%` (your threshold): at least six unbroken hours stay under it. The long text says until when | `None`: a fresh scan with no tracked cells |
+| Stale | `Stale`: hourly forecast issued three or more hours ago | `Stale`: scan taken 15 or more minutes ago |
+| Missing | `No data`: nothing saved, no hourly chances or too many gaps | `No data`: no saved scan, no location, or a radar over 230 km away |
+
+- **Next rain** uses the hourly chances saved for the Today point and the rain threshold in
+  settings. The chance covers any precipitation, snow included. It is a forecast for a whole hour,
+  so `Now` does not mean rain is falling.
+- **Nearest storm** uses your location setting and the cells the background refresh already
+  fetched for the radar tile, or the phone's cells when it relays them. Each radar's newest scan
+  counts. The phone sends only its 20 most severe cells, so a full list is ignored, as is an empty
+  one. With storm tracks off and no phone, there is no data. `None` is not an all-clear: rain, wind
+  and lightning need no tracked cell.
+- At a 30 or 60 minute refresh interval the storm reading is stale much of the time. That is
+  deliberate, since a cell can move 15 km in 15 minutes.
+- Times are 12-hour in the watch's time zone. Distances are km, as in the rest of the app.
+- Each update carries its later states, so the face can move to the next hour or to `Stale` by
+  itself. A face without timeline support goes blank at that moment instead.
 
 ## Build and install
 
@@ -57,6 +85,9 @@ The release APK is shrunk with R8 (about 3.6 MB). CI builds it next to the phone
   real KTLX storm cells (NST, 2020-03-31, the Rust core's text from `--example storm_text`)
   parsed, the cell whose track reaches a point and when, and the storm readout;
   and a snapshot record with and without an alert.
+- `FaceReadingTest.kt` covers the rain and storm complications: every state, gaps, expiry steps,
+  short-text length, half-hour zones, radar range, both cell sources, the saved scan and the
+  manifest entries.
 - `ScreenshotTest` (Paparazzi, no emulator) renders the map, the settings, the location rows, a warning polygon, the alerts list and the
   site picker on a
   456 px round screen. The map uses a real KATX scan from 2026-12-09 17:27:21Z, rasterised by the
