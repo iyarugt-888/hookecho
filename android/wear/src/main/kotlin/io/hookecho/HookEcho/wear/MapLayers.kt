@@ -68,7 +68,7 @@ internal fun layerRows(
 ) =
     buildList<Row> {
         add {
-            ListHeader { Text(if (source == null) "Map layers" else modelNames[source] ?: "MRMS") }
+            ListHeader { Text(if (source == null) "Map layers" else if (source == "storm") "MRMS storms" else modelNames[source] ?: "MRMS") }
         }
         if (source == null) {
             pick("HRRR radar", "Simulated · hourly") { show(MapShortcut("hrrr", "refc")) }
@@ -86,6 +86,7 @@ internal fun layerRows(
                 else pick(name, "Forecast fields") { choose(id) }
             }
             pick("GOES infrared", "NOAA · 5 min scans") { show(MapShortcut("goes", "ir")) }
+            pick("Storm analysis", "Lightning · hail · tops") { choose("storm") }
             pick("MRMS mosaic", "Radar · rain · totals") { choose("mrms") }
             info(
                 "Phone data · large downloads possible. Forecasts use their own time, independent of radar archive."
@@ -94,6 +95,7 @@ internal fun layerRows(
             for (field in mapProducts(source)) pick(
                 fields.getValue(field),
                 when {
+                    source == "storm" -> stormLayers.getValue(field).description
                     field in rainFields -> rainDescription(field)
                     source == "mrms" -> "Observed mosaic"
                     field == "refc" -> "Simulated radar"
@@ -180,7 +182,7 @@ internal fun MapLayers(
 
 /** Candidate leads for the pinned cycle. Only the selected lead requests a frame. */
 internal fun WeatherKey.timeline(): List<WeatherKey> =
-    if (run == 0L || (!satellite && !accumulation && source !in modelNames)) emptyList()
+    if (run == 0L || (!storm && !satellite && !accumulation && source !in modelNames)) emptyList()
     else (range step step).map { copy(lead = it) }
 
 internal fun timeRows(selected: WeatherKey, choose: (WeatherKey) -> Unit) =
@@ -190,5 +192,5 @@ internal fun timeRows(selected: WeatherKey, choose: (WeatherKey) -> Unit) =
             val marker = if (candidate.lead == selected.lead) " · Selected" else ""
             pick(stamp(valid), candidate.positionLabel() + marker) { choose(candidate) }
         }
-        info(if (selected.satellite) "Approximate scan midpoints. Gaps are possible." else if (selected.accumulation) "Pass 2 · estimated totals ending at the listed times." else "Availability varies by run. Only the selected frame is requested.")
+        info(if (selected.storm) "MRMS · nearest scan within 90 seconds." else if (selected.satellite) "Approximate scan midpoints. Gaps are possible." else if (selected.accumulation) "Pass 2 · estimated totals ending at the listed times." else "Availability varies by run. Only the selected frame is requested.")
     }

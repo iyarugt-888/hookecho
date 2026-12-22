@@ -557,6 +557,33 @@ class ScreenshotTest {
     @Test fun layeredRadar() = mapPattern("Time", layered = true)
     @Test fun smallLayeredRadar() { smallRound(); layeredRadar() }
 
+    @Test fun stormLayerMenu() = round {
+        WatchList(layerRows("storm", null, null, false, {}, {}, {}, {}), static = true)
+    }
+    @Test fun stormLayerMenuSmall() { smallRound(); stormLayerMenu() }
+    @Test fun stormLayerSmall() { smallRound(); stormLayer() }
+    @Test fun stormLayer() {
+        // NOAA MRMS_MESH_00.50_20260518-230039, pixel peaks over central Kansas.
+        val scan = Instant.parse("2026-05-18T23:00:39Z")
+        val k = WeatherKey(View(38.3, -98.1, 8.0), "KICT", "storm", "mesh", run = scan.epochSecond)
+        val bytes = java.io.ByteArrayOutputStream()
+        val raw = checkNotNull(javaClass.getResourceAsStream("/mrms_mesh_20260518_230039.bin.gz"))
+        java.util.zip.DeflaterOutputStream(bytes).use { out ->
+            java.util.zip.GZIPInputStream(raw).use { it.copyTo(out) }
+        }
+        val packed = bytes.toByteArray()
+        val body = k.request().put("v",1).put("done",true).put("requestedRun",k.run)
+            .put("valid",k.run).put("run",0).put("now",k.run)
+            .put("scale","linear").put("min",10).put("max",75).put("unit","mm")
+            .put("projection","EPSG:3857").put("sha",digest(packed))
+            .put("pixels",java.util.Base64.getEncoder().encodeToString(packed))
+        val frame = WeatherResult(k, body, false)
+        check(frame.indices.size == 65536 && frame.stormTarget != null)
+        check(localFrame(body, k.run + 240)?.key == k)
+        round { WeatherFace(k, Basemap.None, frame, "Pan E/W", null, null, {}, {},
+            previewTime = scan.plusSeconds(240)) }
+    }
+
     @Test fun goesInfrared() = infraredView(false)
     @Test fun goesInfraredClouds() = infraredView(true)
     @Test fun goesInfraredCloudsSmall() { smallRound(); infraredView(true) }

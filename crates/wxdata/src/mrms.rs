@@ -259,6 +259,46 @@ impl MrmsField {
         }
     }
 
+    /// Preserve sparse nonnegative storm signals while reducing resolution. Take the
+    /// peak among cell centres in the pixel. At finer resolution (including a point
+    /// probe) read only the containing cell, never interpolate across empty cells.
+    pub fn storm_peak(&self, lon: f64, lat: f64, half_lon: f64, half_lat: f64) -> Option<f32> {
+        fn axis(x: f64, half: f64, width: f64, n: usize) -> Option<std::ops::Range<usize>> {
+            if n == 0 || !(0.0..width).contains(&x) {
+                return None;
+            }
+            let scale = n as f64 / width;
+            if half * scale <= 0.5 {
+                let i = ((x * scale) as usize).min(n - 1);
+                return Some(i..i + 1);
+            }
+            let edge = |v: f64| (((v * scale - 0.5).ceil()) as usize).min(n);
+            Some(edge(x - half)..edge(x + half))
+        }
+        let xs = axis(
+            lon - self.lon_west,
+            half_lon,
+            self.lon_east - self.lon_west,
+            self.nx,
+        )?;
+        let ys = axis(
+            self.lat_north - lat,
+            half_lat,
+            self.lat_north - self.lat_south,
+            self.ny,
+        )?;
+        let mut peak = None;
+        for y in ys {
+            for x in xs.clone() {
+                let v = self.values[y * self.nx + x];
+                if v.is_finite() && v >= 0.0 {
+                    peak = Some(peak.map_or(v, |p: f32| p.max(v)));
+                }
+            }
+        }
+        peak
+    }
+
     /// Value at `(lon, lat)` by bilinear interpolation of the four surrounding cell centres, or
     /// `None` outside the grid. Point sampling for things that walk the field continuously rather
     /// than drawing it as pixels (wind advection); [`max_within_km`](Self::max_within_km) answers a
@@ -1354,6 +1394,21 @@ mod tests {
             lat_south: 36.0,
             time: chrono::Utc::now(),
         }
+    }
+
+    #[test]
+    fn storm_peak_preserves_isolated_cells_without_spreading_into_probes() {
+        let mut f = linear_field();
+        f.values[0] = f32::NAN;
+        f.values[5] = 32.;
+        f.values[6] = 64.;
+        assert_eq!(f.storm_peak(-99., 39., 1., 1.), Some(32.));
+        assert_eq!(f.storm_peak(-98., 38., 2., 2.), Some(64.));
+        assert_eq!(f.storm_peak(-99.01, 39., 0., 0.), None);
+        assert_eq!(f.storm_peak(-98.99, 39., 0., 0.), Some(32.));
+        assert_eq!(f.storm_peak(-100.1, 39., 1., 1.), None);
+        f.values[0] = 0.;
+        assert_eq!(f.storm_peak(-100., 40., 0., 0.), Some(0.));
     }
 
     #[test]

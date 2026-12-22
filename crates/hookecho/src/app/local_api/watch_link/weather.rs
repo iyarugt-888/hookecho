@@ -75,7 +75,7 @@ async fn grid(
     let key = format!("{src}/{product}/{init}/{lead}");
     if let Some((id, at, r, t, field)) = GRID.lock().unwrap().as_ref() {
         // The first frame resolves "latest". Probes and pans pin its exact timestamp.
-        let same_frame = matches!(src, "mrms" | "goes18" | "goes19")
+        let same_frame = matches!(src, "mrms" | "storm" | "goes18" | "goes19")
             && init > 0
             && lead == 0
             && *t == init
@@ -104,26 +104,48 @@ async fn grid(
         };
         let field = goes_abi::fetch_conus_ir(http, satellite, target).await?;
         (0, field.time.timestamp(), field)
-    } else if src == "mrms" {
-        let name = match product {
-            "refc" => mrms::REFLECTIVITY,
-            "low" => mrms::LOW_LEVEL_COMPOSITE_REFLECTIVITY,
-            "lowest" => mrms::REFLECTIVITY_LOWEST_ALTITUDE,
-            "preciprate" | "qpe1h" | "qpe3h" | "qpe6h" | "qpe12h" | "qpe24h" => {
-                let hourly = product.starts_with("qpe");
-                ensure!(
-                    (init != 0 || lead == 0)
-                        && if hourly {
-                            (-1440..=0).contains(&lead) && lead % 60 == 0
-                        } else {
-                            (-180..=0).contains(&lead) && lead % 2 == 0
-                        }
-                );
-                mrms::catalog::find(product)
-                    .context("rain product")?
-                    .path(0, 0, 0)
+    } else if matches!(src, "mrms" | "storm") {
+        let name = if src == "storm" {
+            ensure!(
+                matches!(
+                    product,
+                    "lightning"
+                        | "mesh"
+                        | "hailswath"
+                        | "posh"
+                        | "shi"
+                        | "mrms-vil"
+                        | "mrms-etop18"
+                        | "mrms-etop50"
+                ) && (init > 0 || lead == 0)
+                    && (-180..=0).contains(&lead)
+                    && lead % 2 == 0
+            );
+            // Five-minute CG density and rolling one-hour maximum MESH.
+            mrms::catalog::find(product)
+                .context("storm product")?
+                .path(30, 5, 60)
+        } else {
+            match product {
+                "refc" => mrms::REFLECTIVITY,
+                "low" => mrms::LOW_LEVEL_COMPOSITE_REFLECTIVITY,
+                "lowest" => mrms::REFLECTIVITY_LOWEST_ALTITUDE,
+                "preciprate" | "qpe1h" | "qpe3h" | "qpe6h" | "qpe12h" | "qpe24h" => {
+                    let hourly = product.starts_with("qpe");
+                    ensure!(
+                        (init != 0 || lead == 0)
+                            && if hourly {
+                                (-1440..=0).contains(&lead) && lead % 60 == 0
+                            } else {
+                                (-180..=0).contains(&lead) && lead % 2 == 0
+                            }
+                    );
+                    mrms::catalog::find(product)
+                        .context("rain product")?
+                        .path(0, 0, 0)
+                }
+                _ => bail!("MRMS product"),
             }
-            _ => bail!("MRMS product"),
         };
         let frame = if init == 0 {
             mrms::fetch_latest_stamped(http, name).await?
@@ -217,12 +239,14 @@ fn encode(
     let centre = q.lat.to_radians().tan().asinh();
     let coord = |i: usize| ((i as f64 + 0.5) / n as f64 - 0.5) * std::f64::consts::TAU * span;
     let mut bytes = Vec::with_capacity(n * n + 1024);
-    // Encode the same logarithmic indices as the main renderer. Reserve the second
+    // Encode the same indices as the main renderer. Reserve the second
     // transparent slot for measured values below the colour floor, separate from missing.
-    let rain = if matches!(unit, "mm" | "mm/hr") && b["source"] == "mrms" {
+    let rain = matches!(unit, "mm" | "mm/hr") && b["source"] == "mrms";
+    let lightning = b["source"] == "storm" && b["field"] == "lightning";
+    let indexed = if rain || (b["source"] == "storm" && !lightning) {
         let layer =
-            FieldLayer::from_slug(b["field"].as_str().context("field")?).context("rain layer")?;
-        Some(field_ramps::ramp_for(layer).context("rain ramp")?)
+            FieldLayer::from_slug(b["field"].as_str().context("field")?).context("map layer")?;
+        Some(field_ramps::ramp_for(layer).context("map ramp")?)
     } else {
         None
     };
@@ -238,16 +262,23 @@ fn encode(
             rgba[3] = (255. - (kelvin - 250.).clamp(0., 45.) * 4.) as u8;
         }
         (range, lut)
-    } else if let Some(ramp) = rain {
+    } else if lightning {
+        let mut lut = vec![0; 1024];
+        for rgba in lut.chunks_exact_mut(4).skip(2) {
+            rgba.copy_from_slice(&[255, 225, 65, 255]);
+        }
+        (range, lut)
+    } else if let Some(ramp) = indexed {
         let FieldScale::Ramp {
             lo,
             hi,
-            scale: RampScale::Log,
+            scale,
             stops,
         } = &ramp.scale
         else {
-            bail!("rain scale")
+            bail!("map scale")
         };
+        ensure!(matches!(scale, RampScale::Log) == rain);
         ((*lo, *hi), field_ramps::bake_ramp_lut(stops, ramp.alpha))
     } else {
         (
@@ -264,7 +295,7 @@ fn encode(
         let lat = (centre - coord(y)).sinh().atan().to_degrees();
         for x in 0..n {
             let v = sample(q.lon + coord(x).to_degrees(), lat);
-            bytes.push(match (rain, v) {
+            bytes.push(match (indexed, v) {
                 (Some(ramp), Some(a)) if a.is_finite() && a >= 0. => ramp.index(a).max(1),
                 (None, Some(a)) if a.is_finite() => {
                     2 + (((a - range.0) / (range.1 - range.0)).clamp(0., 1.) * 253.).round() as u8
@@ -278,7 +309,7 @@ fn encode(
     let compressed = z.finish()?;
     use sha2::Digest;
     Ok(
-        json!({"scale":if rain.is_some() {"log"} else {"linear"},"size":n,"span":span,"projection":"EPSG:3857","min":range.0,"max":range.1,"unit":unit,
+        json!({"scale":if rain {"log"} else {"linear"},"size":n,"span":span,"projection":"EPSG:3857","min":range.0,"max":range.1,"unit":unit,
         "pixels":STANDARD.encode(&compressed),"sha":format!("{:x}",sha2::Sha256::digest(&compressed))}),
     )
 }
@@ -400,6 +431,16 @@ async fn layer(http: &reqwest::Client, q: &ForecastRequest, b: &Value) -> Result
     };
     let (run, valid, field) = grid(http, grid_source, product, init, lead).await?;
     let (limits, unit, mult, offset) = match product {
+        "lightning" if src == "storm" => ((0., 1.), "CG", 1., 0.),
+        _ if src == "storm" => {
+            let ramp =
+                field_ramps::ramp_for(FieldLayer::from_slug(product).context("storm layer")?)
+                    .context("storm palette")?;
+            let FieldScale::Ramp { lo, hi, .. } = &ramp.scale else {
+                bail!("storm scale")
+            };
+            ((*lo, *hi), ramp.units, 1., 0.)
+        }
         "ir" if src == "goes" => ((-93.15, 46.85), "°C", 1., -273.15),
         "preciprate" => ((0., 100.), "mm/hr", 1., 0.),
         "qpe1h" | "qpe3h" | "qpe6h" | "qpe12h" | "qpe24h" => ((0., 250.), "mm", 1., 0.),
@@ -411,7 +452,30 @@ async fn layer(http: &reqwest::Client, q: &ForecastRequest, b: &Value) -> Result
         "snow" => ((0., 253.), "cm", 100., 0.),
         _ => ((-32., 94.5), "dBZ", 1., 0.),
     };
-    let read = |lon, lat| field.sample_bilinear(lon, lat).map(|x| x * mult + offset);
+    let half = if src == "storm" && !probe {
+        180. * b["span"].as_f64().context("span")? / b["size"].as_f64().context("size")?
+    } else {
+        0.
+    };
+    if src == "storm"
+        && (!(field.lon_west..field.lon_east).contains(&q.lon)
+            || q.lat <= field.lat_south
+            || q.lat > field.lat_north)
+    {
+        return Ok(json!({"unavailable":"coverage"}));
+    }
+    let read = |lon: f64, lat: f64| {
+        if src == "storm" {
+            let value = field.storm_peak(lon, lat, half, half * lat.to_radians().cos());
+            if product == "lightning" {
+                value.filter(|&x| x > 0.).map(|_| 1.)
+            } else {
+                value
+            }
+        } else {
+            field.sample_bilinear(lon, lat).map(|x| x * mult + offset)
+        }
+    };
     if src == "goes" && !read(q.lon, q.lat).is_some_and(f32::is_finite) {
         return Ok(json!({"unavailable":"coverage"}));
     }

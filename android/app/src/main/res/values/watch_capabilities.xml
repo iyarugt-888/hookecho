@@ -6,5 +6,6 @@
         <item>hookecho_daily_v1</item>
         <item>hookecho_rain_v1</item>
         <item>hookecho_goes_v1</item>
+        <item>hookecho_storm_maps_v1</item>
     </string-array>
 </resources>

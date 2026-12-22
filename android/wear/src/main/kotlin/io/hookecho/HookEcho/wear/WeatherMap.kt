@@ -326,7 +326,7 @@ internal fun WeatherMap(
                             mode = m
                             page = ""
                         }
-                        if ((!selected.observed || selected.accumulation || selected.satellite) && selected.run > 0L)
+                        if ((!selected.observed || selected.accumulation || selected.storm || selected.satellite) && selected.run > 0L)
                             pick(if (selected.accumulation) "Ending times" else "Valid times", "Jump to local time") { page = "Valid times" }
                         if (radar != null) {
                             pick("Map layers", "Switch source", radar.layers)
@@ -340,6 +340,11 @@ internal fun WeatherMap(
                                 page = ""
                             }
                         }
+                        if (key.storm) {
+                            info(stormLayers.getValue(key.field).description)
+                            info(if (key.field == "lightning") "Yellow = cloud-to-ground activity in a 5 min grid. Blank areas do not mean safe."
+                                else "MRMS estimates, not warnings. Map shows pixel peaks. Probe reads one grid cell.")
+                        }
                         if (key.satellite) {
                             info("NOAA ABI · brightness temperature. High clouds may appear displaced from radar.")
                             info("CONUS sector · about 4 MB per scan on phone. Alaska and Guam unavailable.")
@@ -351,6 +356,13 @@ internal fun WeatherMap(
                             selected.run != 0L &&
                                 current?.let { it.key.pinned(it.body) == selected } == true
                         ) {
+                            current?.stormTarget?.let { target ->
+                                pick(if (key.field == "lightning") "Nearest CG" else "Frame peak",
+                                    measure(selected.view, target).label("km")) {
+                                    mode = EW
+                                    change(selected.copy(view = target))
+                                }
+                            }
                             pick("Measure", "Distance · bearing") { page = "ruler" }
                             if (key.field !in listOf("etop", "vil"))
                                 pick("Probe", formatPoint(key.view.lat, key.view.lon)) {
@@ -468,6 +480,7 @@ internal fun WeatherMap(
                             info(
                                 if (b.optBoolean("folded")) "Range folded"
                                 else if (b.isNull("value")) "No sample"
+                                else if (key.storm && key.field == "lightning") "CG activity · 5 min"
                                 else if (key.rainfall) "%.2f %s".format(b.getDouble("value"), b.getString("unit"))
                                 else "${decimal(b.optDouble("value"))} ${b.optString("unit")}"
                             )
@@ -561,7 +574,7 @@ internal fun WeatherFace(
         when (key.source) {
             "l2" -> key.site
             "goes" -> if ((frame?.key ?: key).satelliteId == "goes18") "NOAA GOES-18" else "NOAA GOES-19"
-            "mrms" -> "MRMS"
+            "storm", "mrms" -> "MRMS"
             else -> "FCST " + modelNames.getValue(key.source).replace(" 15 min", "15")
         }
     Box(Modifier.fillMaxSize()) {
@@ -653,7 +666,9 @@ internal fun WeatherFace(
                         Size(dx + 1, size.height),
                     )
                 }
-                Caption(if (frame.key.rainfall) "Log · 0.25–${b.getInt("max")} ${b.getString("unit")}"
+                Caption(if (frame.key.storm && frame.stormTarget == null) "No plotted cells"
+                    else if (frame.key.field == "lightning") "CG · 5 min"
+                    else if (frame.key.rainfall) "Log · 0.25–${b.getInt("max")} ${b.getString("unit")}"
                     else "${b.get("min")}  ${b.optString("unit")}  ${b.get("max")}")
                 if (!key.observed) {
                     val prefix = if (ageFlag == "Old run ") ageFlag else "Run "

@@ -7,6 +7,8 @@ object PointLink {
     const val CAPABILITY = "hookecho_point_v2"
     const val REGIONAL = "hookecho_regional_v2"
     const val MAPS = "hookecho_maps_v1"
+    const val STORM_CAPABILITY = "hookecho_storm_maps_v1"
+    val storm = listOf("lightning", "mesh", "hailswath", "posh", "shi", "mrms-vil", "mrms-etop18", "mrms-etop50")
     const val GOES_CAPABILITY = "hookecho_goes_v1"
     const val RAIN_CAPABILITY = "hookecho_rain_v1"
     val accumulation = listOf("qpe1h", "qpe3h", "qpe6h", "qpe12h", "qpe24h")
@@ -66,6 +68,8 @@ object PointLink {
         if (service == "sounding") return src in setOf("hrrr", "rap", "nam-nest") && lead in 0..18 && run == 0L
         if (service == "map-frame") require(q.getInt("size") in setOf(192,256,384) && q.getDouble("span") in 0.00001..0.2)
         return when (src) {
+            "storm" -> field in storm && service in setOf("map-frame", "map-probe") &&
+                lead in -180..0 && lead % 2 == 0 && (run > 0L || lead == 0)
             "goes" -> field == "ir" && service in setOf("map-frame", "map-probe") &&
                 lead in -180..0 && lead % 5 == 0 && (run != 0L || lead == 0)
             "mrms" -> when (field) {

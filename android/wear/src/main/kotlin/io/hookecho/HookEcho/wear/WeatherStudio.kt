@@ -14,6 +14,7 @@ internal val modelNames =
     mapOf("hrrr" to "HRRR", "hrrr15" to "HRRR 15 min", "rap" to "RAP", "nam-nest" to "NAM 3 km")
 internal val fields =
     mapOf(
+        *stormLayers.map { it.key to it.value.name }.toTypedArray(),
         *rainFields.toList().toTypedArray(),
         "ir" to "IR · band 13",
         "refc" to "Composite",
@@ -60,6 +61,7 @@ internal fun analysisRows(site: String, shortcut: MapShortcut? = null, go: (Stri
         pick("Level II · $site", "Volume · gates") { go("volume") }
         pick("Rain & flood risk", "MRMS · WPC"){go("rainfall")}
         pick("GOES infrared", "NOAA · day & night") { go("goes") }
+        pick("Storm analysis", "Lightning · hail · tops") { go("storm") }
         pick("MRMS", "Regional mosaic") { go("mrms") }
         pick("Soundings", "Profiles · indices") { go("profiles") }
         pick("SPC", "Outlooks · MDs · watches") { go("spc") }
@@ -274,6 +276,12 @@ internal fun WeatherStudio(start: View, site: String, base: Basemap, dismiss: ()
             }
         }
         "fields",
+        "storm" -> {
+            header("MRMS storms")
+            for ((field, layer) in stormLayers) rows.pick(layer.name, layer.description) {
+                load(WeatherKey(start, site, "storm", field))
+            }
+        }
         "mrms" -> {
             val mosaic = page == "mrms"
             header(if (mosaic) "MRMS" else modelNames.getValue(src))

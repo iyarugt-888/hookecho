@@ -33,9 +33,10 @@ internal data class WeatherKey(
 ) {
     val accumulation get() = source == "mrms" && field in PointLink.accumulation
     val rainfall get() = source == "mrms" && field in PointLink.rain
+    val storm get() = source == "storm"
     val satellite get() = source == "goes"
     val satelliteId get() = if (view.lon < -114.0) "goes18" else "goes19"
-    val history get() = source == "mrms" || satellite
+    val history get() = source == "mrms" || storm || satellite
     val observed get() = history || source == "l2"
 
     val span
@@ -45,7 +46,7 @@ internal data class WeatherKey(
         get() =
             when (source) {
                 "goes" -> 5
-                "mrms" -> if (accumulation) 60 else 2
+                "storm", "mrms" -> if (accumulation) 60 else 2
                 "hrrr15" -> 15
                 "l2" -> 1
                 else -> 60
@@ -54,7 +55,7 @@ internal data class WeatherKey(
     val range
         get() =
             when (source) {
-                "goes" -> -180..0
+                "storm", "goes" -> -180..0
                 "mrms" -> if (accumulation) -1440..0 else -180..0
                 "hrrr15" -> 15..1080
                 "nam-nest" -> 0..3600
@@ -74,7 +75,7 @@ internal data class WeatherKey(
         if (run != 0L || service != "map-frame") return this
         val init = b.getLong("run")
         return when (source) {
-            "goes", "mrms" -> copy(run = b.getLong("valid"))
+            "storm", "goes", "mrms" -> copy(run = b.getLong("valid"))
             "l2" -> copy(run = init)
             else -> copy(run = init, lead = ((b.getLong("valid") - init) / 60).toInt())
         }
@@ -175,6 +176,21 @@ internal data class WeatherKey(
                             abs(b.getDouble("min") + 93.15) < .001 && abs(b.getDouble("max") - 46.85) < .001)
                         else require(b.getDouble("value").isFinite())
                     }
+                    "storm" -> {
+                        val layer = stormLayers.getValue(field)
+                        require(PointLink.valid(q, service) && init == 0L && valid in 1..now + 60)
+                        require(run == 0L || abs(valid - run - lead * 60) <= 90)
+                        require(b.getString("unit") == layer.unit)
+                        if (service == "map-frame") {
+                            require(b.getString("scale") == "linear")
+                            require(abs(b.getDouble("min") - layer.low) < .001 &&
+                                abs(b.getDouble("max") - layer.high) < .001)
+                        } else if (!b.isNull("value")) {
+                            val v = b.getDouble("value")
+                            require(v.isFinite() && v >= 0 && (field != "lightning" || v == 1.0) &&
+                                (field != "posh" || v <= 100))
+                        }
+                    }
                     "mrms" ->
                         require(
                             valid in 1..now + 60 &&
@@ -237,17 +253,20 @@ internal class WeatherResult(val key: WeatherKey, val body: JSONObject, val cach
     val image: Bitmap?
     val palette: IntArray
     val indices: ByteArray
+    val stormTarget: View?
 
     init {
         require(key.matches(body, Instant.now().epochSecond))
         if (key.service == "map-frame" && key.field != "section") {
             val (lut, colors, samples) = unpack(body)
             indices = samples
+            stormTarget = key.stormTarget(samples)
             palette = lut
             image = Bitmap.createBitmap(colors, key.size, key.size, Bitmap.Config.ARGB_8888)
         } else {
             palette = IntArray(0)
             indices = ByteArray(0)
+            stormTarget = null
             image = null
         }
     }

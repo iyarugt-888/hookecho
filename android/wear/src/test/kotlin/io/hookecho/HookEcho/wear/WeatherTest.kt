@@ -54,6 +54,43 @@ class WeatherTest {
             )) assertFalse(field, k.matches(body().put(field, value), run + 90))
     }
 
+    @Test fun stormProductsPinHistoryAndCheckUnits() {
+        assertEquals(stormLayers.keys.toList(), mapProducts("storm"))
+        for ((field, layer) in stormLayers) {
+            val q = k.copy(source = "storm", field = field, run = 0, lead = 0)
+            fun frame(key: WeatherKey) = body(key).put("run", 0).put("valid", run + key.lead * 60)
+                .put("unit", layer.unit).put("min", layer.low).put("max", layer.high).put("scale", "linear")
+            assertTrue(field, q.matches(frame(q), run + 90))
+            assertEquals(q, MapShortcut.parse("storm/$field")!!.open(q.view, q.site))
+            val anchor = q.pinned(frame(q))
+            assertEquals(91, anchor.timeline().size)
+            assertEquals(listOf(-4, -2, 0), anchor.loopKeys(3).map { it.lead })
+            val old = anchor.move(-1)
+            assertTrue(old.matches(frame(old), run + 90))
+            assertFalse(old.matches(frame(old).put("valid", run), run + 90))
+            assertFalse(q.matches(frame(q).put("unit", "dBZ"), run + 90))
+            assertFalse(q.matches(frame(q).put("scale", "log"), run + 90))
+            assertFalse(PointLink.valid(q.copy(lead = -2).request(), q.service))
+            assertFalse(PointLink.valid(anchor.copy(lead = -3).request(), q.service))
+            val probe = old.copy(service = "map-probe")
+            assertTrue(probe.matches(frame(probe).put("value", JSONObject.NULL), run + 90))
+            assertFalse(probe.matches(frame(probe).put("value", -1), run + 90))
+        }
+    }
+
+    @Test fun stormTargetSkipsMissingAndSubthresholdAndBreaksTiesByDistance() {
+        val q = k.copy(source = "storm", field = "mesh", size = 4)
+        val codes = ByteArray(16) { 1 }
+        assertNull(q.stormTarget(codes))
+        codes[0] = -1
+        codes[10] = 90
+        assertTrue(q.stormTarget(codes)!!.lon < q.view.lon)
+        codes[10] = -1
+        val target = q.stormTarget(codes)!!
+        assertTrue(target.lon > q.view.lon && target.lat < q.view.lat)
+        assertEquals("CG activity", q.copy(field = "lightning").sampleLabel(codes, target, JSONObject()))
+    }
+
     private val ir = k.copy(source = "goes", field = "ir", run = 0, lead = 0)
 
     private fun infrared(q: WeatherKey) = body(q)

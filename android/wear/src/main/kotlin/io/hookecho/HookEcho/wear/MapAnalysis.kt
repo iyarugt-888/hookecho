@@ -10,6 +10,7 @@ import org.json.JSONObject
 /** Only fields that can be viewed at the selected time without another configuration step. */
 internal fun mapProducts(source: String, volume: JSONObject? = null): List<String> =
     when (source) {
+        "storm" -> PointLink.storm
         "goes" -> listOf("ir")
         "mrms" -> listOf("refc", "low", "lowest") + PointLink.rain
         "hrrr15" -> listOf("refc")
@@ -58,6 +59,12 @@ internal fun WeatherKey.sampleLabel(codes: ByteArray, at: View, body: JSONObject
     val y = index(p[1])
     if (x !in 0 until size || y !in 0 until size) return "Outside frame"
     val code = codes[y * size + x].toInt() and 255
+    if (storm && code != 0) {
+        val layer = stormLayers.getValue(field)
+        if (field == "lightning") return "CG activity"
+        if (code == 1) return "<${layer.low} ${layer.unit}"
+        if (code == 255) return "≥${layer.high.toInt()} ${layer.unit}"
+    }
     if (rainfall && code != 0) {
         val min = body.getDouble("min")
         val max = body.getDouble("max")

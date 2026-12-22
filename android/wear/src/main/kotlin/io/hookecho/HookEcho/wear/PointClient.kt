@@ -140,6 +140,7 @@ internal object PointClient {
             val models = request.optJSONArray("models")
             val regional = models != null && (models.length() > 1 || models.optString(0) in listOf("rap", "nam-nest"))
             val name = when {
+                weather && request.optString("source") == "storm" -> PointLink.STORM_CAPABILITY
                 weather && request.optString("source") == "goes" -> PointLink.GOES_CAPABILITY
                 service == "wpc" || request.optString("field") in PointLink.rain -> PointLink.RAIN_CAPABILITY
                 service == PointLink.DAILY -> PointLink.DAILY_CAPABILITY
@@ -209,7 +210,7 @@ internal object PointClient {
                             "processing" -> status("Processing on phone")
                             "receiving" -> status("Receiving frame…")
                             "transferFailed" -> { status("Transfer failed · retry"); break }
-                            "noCoverage" -> { status("No GOES data at centre"); break }
+                            "noCoverage" -> { status("Outside map coverage"); break }
                             "metered" -> { status("Loop needs unmetered phone"); break }
                             "busy" -> { status("Phone busy · retry"); break }
                             "failed" -> { status("Phone request failed"); break }

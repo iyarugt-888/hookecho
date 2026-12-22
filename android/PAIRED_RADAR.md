@@ -84,3 +84,25 @@ Spread uses every model in the comparison, including models on later chart pages
 11. Enable scheduled Today for one point. Compare the planner on both devices with the same settings, including the 7 am and 9 pm boundaries. Turn the crown through durations and time filters, inspect one hour and return. Check missing HRRR increments and decline a download. Confirm expired forecasts stop producing suggestions.
 12. With the phone app closed and screen locked, request GOES IR over Oklahoma City and Seattle. Verify NOAA attribution, satellite, local scan time, and crosshair temperature against the same NOAA scan. Pan across 114° W and confirm the satellite changes. Try Anchorage and an older phone build.
 13. On unmetered data play six frames across sunset. Disconnect during asset transfer, reopen Recent maps offline, and reconnect. Verify stale labels, scan gaps, memory use, time to first frame, and that metered connections block new loop downloads. Compare a radar overlay with displaced high clouds.
+
+## MRMS storm analysis
+
+Open Storm analysis under Map layers or Phone analysis. The phone advertises
+`hookecho_storm_maps_v1` and handles map-frame and map-probe with source
+`storm`. The crown steps through three hours in two-minute increments. The
+nearest NOAA scan within 90 seconds supplies the displayed local valid time.
+Choose from five-minute NLDN cloud-to-ground activity, MESH estimated hail
+size, its 60-minute maximum, POSH severe hail probability, severe hail index,
+vertically integrated liquid, and 18 or 50 dBZ echo tops above sea level.
+
+Map pixels retain peaks when zoomed out. Probe reads one native grid cell.
+Frame peak and Nearest CG jump to a pixel centre in the downloaded square,
+including margins outside the round display. Range and true bearing are
+relative to the map centre. A yellow pixel indicates activity somewhere in
+the pixel, not an individual strike location. Blank areas may be missing,
+below the colour threshold or outside coverage. Never use them to infer
+lightning safety. These estimates do not change NWS warnings.
+
+On paired devices, try a locked phone, compare probes with NOAA at matching
+times, switch fields while pinned, and check an empty scan, cached replay,
+loss of connection and a phone without the capability.
