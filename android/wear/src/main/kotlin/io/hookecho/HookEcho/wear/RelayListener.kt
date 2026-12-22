@@ -55,6 +55,7 @@ class RelayListener : WearableListenerService() {
                 val body = m.getString("json") ?: continue
                 val at = m.getLong("sent").takeIf { it > 0 }?.let(Instant::ofEpochMilli) ?: continue
                 val kept = PhoneData.accept(applicationContext, path, body, minOf(at, Instant.now()))
+                if (kept && path == PhoneData.PATH_CELLS) NearestStormComplication.refresh(applicationContext)
                 // A new background forecast: redraw the forecast tile.
                 if (kept && path == PhoneData.PATH_BACKGROUND) runCatching { ForecastTile.refresh(applicationContext) }
                 continue

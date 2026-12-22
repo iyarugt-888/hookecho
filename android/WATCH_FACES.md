@@ -103,7 +103,7 @@ The first two slot IDs are unchanged. Battery is now a complication. Choose Empt
 
 Choose six palettes, dial markings, shortcut backgrounds, battery, seconds and digit weight. Tap the HookEcho name to launch the app. The six editable slots default to Today temperature, precipitation chance, wind, Radar, Today and Alerts. The top three are forecasts from the same selected Today point. They expire at the end of the hour or when the forecast exceeds its freshness window. Temperature and wind open Today. Precipitation opens the rain outlook.
 
-On either face you can assign shortcuts for Radar, Today, Alerts, Rain, Gauges and Forecast (shown as Models). Rain and Gauges start at the watch map centre. These actions work without cached readings. Other choices include the HRRR tile temperature, nearby radar value and an active NWS warning. These can have different locations. The warning provider uses the watch home point, and a blank slot cannot establish safety. Radar readings expire 30 minutes after the scan. No new notifications or background jobs are scheduled.
+On either face you can assign shortcuts for Radar, Today, Alerts, Rain, Gauges and Forecast (shown as Models). Rain and Gauges start at the watch map centre. These actions work without cached readings. Other choices include the next rain time, nearest storm distance, HRRR tile temperature, nearby radar value and an active NWS warning. These can have different locations. The warning provider uses the watch home point, and a blank slot cannot establish safety. Radar readings expire 30 minutes after the scan. No new notifications or background jobs are scheduled.
 
 ## Development and checks
 

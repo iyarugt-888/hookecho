@@ -59,6 +59,15 @@ class ScreenshotTest {
         round { WatchList(todayRows(testPoint,exampleToday(),WatchSettings(),testHour,null,WatchAlerts()){}.take(3),static=true) }
     }
     @Test fun smallToday(){smallRound();today()}
+    @Test fun ruleEditor() = rulePreview(false)
+    @Test fun ruleEditorSmall() { smallRound(); rulePreview(true) }
+    private fun rulePreview(small: Boolean) {
+        val rule = rulePresets.getValue("Rain or temp")
+        val preview = RuleData(today = exampleToday()).evaluate(rule, testHour).first().reading
+        val rows = ruleRows(0, rule, preview, "%") {}
+        round { WatchList(rows.take(if (small) 2 else 3), static = true) }
+    }
+
     @Test fun tileEditor() {
         val rows = tileRows(WatchSettings(), {}, TileActions(), {}, {}, TodayTile.render(exampleToday(), WatchSettings(), testHour))
         round { WatchList(rows.take(3), static = true) }

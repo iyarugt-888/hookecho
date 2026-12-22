@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A storm cloud with a bolt. One colour on clear: the watch face tints it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M7,13a4,4 0,0 1,-0.5 -7.97A5.5,5.5 0,0 1,17,5.6A3.75,3.75 0,0 1,17,13Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M12.5,14.5L8,19.5h3l-1,3.5l5,-5.5h-3.2l1.4,-3Z" />
+</vector>

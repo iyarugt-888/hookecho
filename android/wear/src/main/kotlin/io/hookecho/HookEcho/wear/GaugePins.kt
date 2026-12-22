@@ -28,7 +28,16 @@ internal object GaugePins {
         refresh(c)
     }
 
+    fun ruleSample(c: Context): RuleSample? {
+        val saved = prefs(c).all
+        val id = ids(saved["ids"] as? String ?: return null).firstOrNull() ?: return null
+        val at = saved["time"] as? Long ?: return null
+        val value = (saved["stage"] as? String)?.toDoubleOrNull() ?: return null
+        return RuleSample(value, "ft", at, id)
+    }
+
     private fun refresh(c: Context) {
+        RuleStore.refresh(c, RuleSource.River)
         runCatching {
             ComplicationDataSourceUpdateRequester.create(c, ComponentName(c, GaugeComplication::class.java))
                 .requestUpdateAll()

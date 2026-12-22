@@ -33,6 +33,8 @@ class WarningComplication : SuspendingComplicationDataSourceService() {
                 ComplicationDataSourceUpdateRequester.create(context, ComponentName(context, WarningComplication::class.java))
                     .requestUpdateAll()
             }
+            // The map calls this when the home point moves, which moves the storm distance too.
+            NearestStormComplication.refresh(context)
         }
 
         @Synchronized

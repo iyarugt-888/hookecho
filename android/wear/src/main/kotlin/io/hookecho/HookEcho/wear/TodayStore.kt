@@ -31,12 +31,14 @@ internal object TodayStore {
     }
 
     fun refresh(c: Context) = runCatching {
+        RuleStore.refresh(c, RuleSource.Today, RuleSource.Station)
         TileService.getUpdater(c).requestUpdate(TodayTileService::class.java)
         for (type in
             listOf(
                 TodayTemperatureComplication::class.java,
                 ChanceComplication::class.java,
                 PeakChanceComplication::class.java,
+                NextRainComplication::class.java,
                 WindComplication::class.java,
                 GustComplication::class.java,
                 DewComplication::class.java,

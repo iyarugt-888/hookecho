@@ -16,11 +16,14 @@ same `.pal` tables as the desktop and phone app. The screens are Compose for Wea
 
 | Surface | What it shows | How to use it |
 | --- | --- | --- |
-| **Map** (app) | The newest 4–10 scans of the chosen site, looping over a dimmed topo map, plus the site (white dot), your position (blue dot), NWS warning polygons in the NWS's colours, the radar's tracked storm cells (magenta dots) with their dashed 15–60 minute forecast tracks, rotation detections from its NMD product (a red triangle for a tornado vortex signature, a yellow ring for a mesocyclone), and the scan time and age | **Drag** to pan, **turn the crown** to zoom, **double tap** to zoom in, **tap** a storm cell for its id, heading and speed and whether its track reaches you (`Storm T3 · moving NE 38 kt` / `Near you in about 30 min`), or anywhere else to read the gate under your finger (`37.5 dBZ`, `-39 kt inbound`, `CC 0.97`, `Range folded`, `Below threshold`, `No data`, plus how far and which way it is from you: `36 km E of you`), **long-press** to set your location there. **❚❚/▶** pauses the loop, **⚠13** (shown when alerts are in force; filled in the alert's colour when one covers you) opens the alerts, and **⚙** opens the settings. The crown press leaves. Swipe-to-close is off on the map because a drag pans |
-| **Radar settings** | Product (reflectivity / velocity / correlation coefficient; the tile and complication stay on reflectivity while CC is chosen, since CC has no "strongest echo"), site (nearest, or pick one from the 30 nearest), loop on/off, frames (4/6/10), loop speed, radar opacity, basemap (topo / shaded relief / none), velocity unit (kt / m/s / mph), my location (Automatic / Set by hand / Off), set location to the map's centre, locate me now, warning polygons on/off, storm tracks on/off, NWS alerts, tile refresh interval, refresh now | Tap a chip to change it; **turn the crown** or swipe up to scroll; swipe right to go back |
+| **Map** (app) | The newest 4–10 scans of the chosen site, looping over a dimmed topo map, plus the site (white dot), your position (blue dot), NWS warning polygons in the NWS's colours, the radar's tracked storm cells (magenta dots) with their dashed 15–60 minute forecast tracks, rotation detections from its NMD product (a red triangle for a tornado vortex signature, a yellow ring for a mesocyclone), and the scan time and age | **Drag** to pan, **turn the crown** to zoom, **double tap** to zoom in, **tap** a storm cell for its id, heading and speed and whether its track reaches you (`Storm T3 · moving NE 38 kt` / `Near you in about 30 min`), or anywhere else to read the gate under your finger (`37.5 dBZ`, `-39 kt inbound`, `CC 0.97`, `Range folded`, `Below threshold`, `No data`, plus how far and which way it is from you: `36 km E of you`), **long-press** to set your location there. **Pause/play** pauses the loop, the **warning triangle** with a count (shown when alerts are in force; filled in the alert's colour when one covers you) opens the alerts, and the **sliders** open the settings. Tap the caption to turn the crown between zoom and scans. The crown press leaves. Swipe-to-close is off on the map because a drag pans |
+| **Dashboard** | Conditions, a 12-hour rain bar strip, NWS alerts, the nearest tracked storm, the background HRRR graphs and the phone link, then every tool. All from what the watch already holds, with its age | Tap a card for its screen. **Edit dashboard**, at the end, hides and orders the cards |
+| **Settings** | Quick moves, then a page each for Radar, Map, Location, Alerts, Phone companion, Tiles & faces, App (accent, closer rows, reduce motion) and Updates. Product (reflectivity / velocity / correlation coefficient; the tile and complication stay on reflectivity while CC is chosen, since CC has no "strongest echo"), site (nearest, or pick one from the 30 nearest), loop on/off, frames (4/6/10), loop speed, radar opacity, basemap (topo / shaded relief / none), velocity unit (kt / m/s / mph), my location (Automatic / Set by hand / Off), set location to the map's centre, locate me now, warning polygons on/off, storm tracks on/off, NWS alerts, tile refresh interval, refresh now | Tap a chip to change it; **turn the crown** or swipe up to scroll; swipe right to go back |
 | **Alerts** | NWS alerts in force at your location first (from the point query, so zone-based ones count), then the rest of the site's state, most serious first, with time left; tap one for the full text and instructions | Crown or swipe to scroll; swipe right to go back |
 | **Radar tile** | The newest scan around you over the map, the most serious NWS alert at your location (`⚠ Tornado Warning`), a tornado vortex signature within 40 km (`TVS 11 km N`) or else a storm cell whose forecast track reaches you (`Storm T3 in 30 min`), the strongest echo within 15 km ("38 dBZ near you") and the site, product and age | Add it from the tile picker; tap to open the map |
 | **Complication** "Radar near you" | Short text: the strongest echo within 15 km (`38` / `dBZ`). Long text: the site, value and age. Small image: the radar picture | Add it to a watch face; tap to open the map |
+| **Complication** "Next rain time · 24 h" | The next hour whose precipitation chance reaches your rain threshold, at the Today point. Short text: `3 pm` or `Now`. Long text: `3 pm · 60%` and the point | Tap to open Precip |
+| **Complication** "Nearest storm distance · km" | The nearest tracked storm cell to your location. Short text: `12km NW`. Long text: `12 km NW · 4:05 pm` (the scan time) and the radar | Tap to open the radar map, which draws the cells |
 
 **Your location.** *Automatic* uses the watch's own position: the last one the OS has at once,
 then a fresh fix (fused, network or GPS, at most 20 s), saved so the tile has it too.
@@ -35,6 +38,32 @@ decode. The map refreshes the loop every two minutes while it is open (every 15 
 first scans arrive, so a watch whose link is still waking does not sit blank), and the alerts
 every five. While a new zoom level's map tiles load, the nearest coarser tile already held is
 stretched in their place, so zooming never flashes to black.
+
+### Rain and storm complications
+
+Both read saved data only. Neither starts a download, wakes the phone or asks for a location fix.
+Each says which of these it is showing:
+
+| State | Next rain | Nearest storm |
+| --- | --- | --- |
+| Reading | `3 pm`, or `Now` when this hour qualifies. `≤3 pm` means earlier hours are missing from the forecast | `12km NW`. Under 1 km there is no direction |
+| Clear | `<30%` (your threshold): at least six unbroken hours stay under it. The long text says until when | `None`: a fresh scan with no tracked cells |
+| Stale | `Stale`: hourly forecast issued three or more hours ago | `Stale`: scan taken 15 or more minutes ago |
+| Missing | `No data`: nothing saved, no hourly chances or too many gaps | `No data`: no saved scan, no location, or a radar over 230 km away |
+
+- **Next rain** uses the hourly chances saved for the Today point and the rain threshold in
+  settings. The chance covers any precipitation, snow included. It is a forecast for a whole hour,
+  so `Now` does not mean rain is falling.
+- **Nearest storm** uses your location setting and the cells the background refresh already
+  fetched for the radar tile, or the phone's cells when it relays them. Each radar's newest scan
+  counts. The phone sends only its 20 most severe cells, so a full list is ignored, as is an empty
+  one. With storm tracks off and no phone, there is no data. `None` is not an all-clear: rain, wind
+  and lightning need no tracked cell.
+- At a 30 or 60 minute refresh interval the storm reading is stale much of the time. That is
+  deliberate, since a cell can move 15 km in 15 minutes.
+- Times are 12-hour in the watch's time zone. Distances are km, as in the rest of the app.
+- Each update carries its later states, so the face can move to the next hour or to `Stale` by
+  itself. A face without timeline support goes blank at that moment instead.
 
 ## Build and install
 
@@ -57,6 +86,9 @@ The release APK is shrunk with R8 (about 3.6 MB). CI builds it next to the phone
   real KTLX storm cells (NST, 2020-03-31, the Rust core's text from `--example storm_text`)
   parsed, the cell whose track reaches a point and when, and the storm readout;
   and a snapshot record with and without an alert.
+- `FaceReadingTest.kt` covers the rain and storm complications: every state, gaps, expiry steps,
+  short-text length, half-hour zones, radar range, both cell sources, the saved scan and the
+  manifest entries.
 - `ScreenshotTest` (Paparazzi, no emulator) renders the map, the settings, the location rows, a warning polygon, the alerts list and the
   site picker on a
   456 px round screen. The map uses a real KATX scan from 2026-12-09 17:27:21Z, rasterised by the
@@ -70,3 +102,57 @@ The release APK is shrunk with R8 (about 3.6 MB). CI builds it next to the phone
 Not yet run: the app on a physical watch or a Wear OS emulator. This container has no KVM, and
 there is no watch to pair. The tile and complication have not been seen on a watch face. See
 [`docs/certification/wearos`](../../docs/certification/wearos/README.md).
+
+### Custom weather complications
+
+On the watch go to **HookEcho → Settings → Complications → Custom A**.
+Choose Presets for a starting point, or select Reading and a source. Choose
+the time window, comparison, threshold and what Then and Otherwise should
+display. The top row opens a preview with source details. Set the tap
+destination and use **Save rule**. In the system face editor assign
+**HookEcho · Custom A** to a short or long text slot. Repeat with B, C
+or D. A letter has one rule across all faces using it. Installing a rule
+doesn't grant the app control of the system face editor.
+
+Examples:
+
+* **Rain or temp** shows the chance when it reaches 40% and the same
+  hour's temperature otherwise. Change the threshold or choose °C.
+* **Umbrella** checks the six-hour maximum, including this hour. It
+  shows “Bring ☂” above or at 50% and the actual peak below that.
+* Select **Station → Gust → kt**, then **At least → 30**. Set Then to
+  “Windy” and Otherwise to Value + unit. Set Tap to Radar.
+* Pin a river gauge, choose **River → Pinned stage**, and enter a local
+  threshold in feet. A different first pin requires reselecting the gauge.
+
+Use the crown to select and adjust items. For arbitrary labels, templates
+and typed thresholds, use the Wear OS keyboard. Choose Value + unit,
+Number, Local time, Direction where offered, a phrase, or Custom text.
+Templates accept `{v}` (rounded number), `{u}` (units), `{t}` (local
+sample time) and `{d}` (direction where available). The comparison uses
+the unrounded value. Short slots have seven characters. A longer number
+with units can drop the units, so put them in the title when needed.
+Long text supports more detail. The face controls its font, layout and
+whether it shows titles. Conditions affect display only, never warnings
+or notifications.
+
+Rules read the existing caches. They do not schedule downloads.
+
+| Source | Available inputs | Expiry |
+| --- | --- | --- |
+| Hourly | Today location's precipitation chance, air temperature and wind | 3 h from hourly issuance |
+| Station | Temperature, dew point, humidity, wind, gust, wind direction, pressure and three-hour change | 90 min from station observation |
+| HRRR | Products downloaded for the background forecast tile, at that tile's point | 6 h from model initialization |
+| Radar | Nearest tracked storm from a covering scan, or strongest value in the radar tile's 15 km search area for its cached product | 15 min from scan |
+| River | Observed stage of the first pinned gauge at setup | 2 h from observation |
+
+An alternate reading comes from the same source, time and location, and
+for HRRR the same run. A changed HRRR unit requires rechecking the
+threshold. High and low windows require every hour. Missing inputs never
+take the Otherwise branch. A blank or expired slot is not evidence of
+safe conditions. Wear OS controls update timing and timeline support.
+
+On a Pixel Watch, test two different slots on the same face, a repeated
+slot on a second face, a custom keyboard label, crown threshold changes,
+short and long layouts, the assigned tap routes, refresh on new data,
+offline expiry through the next hour and loss of the pinned gauge.

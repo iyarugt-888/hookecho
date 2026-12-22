@@ -58,6 +58,7 @@ class RefreshWorker(context: Context, params: WorkerParameters) : Worker(context
             ComplicationDataSourceUpdateRequester
                 .create(context, ComponentName(context, RadarComplicationService::class.java))
                 .requestUpdateAll()
+            NearestStormComplication.refresh(context)
         }
     }
 }

@@ -556,6 +556,12 @@ fun settingsGroups(
             }
         },
         {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            ValueChip("Complications", "Create weather rules") {
+                context.startActivity(android.content.Intent(context, RuleEditor::class.java))
+            }
+        },
+        {
             CrownChip(
                 onClick = onRefreshNow,
                 label = { Text("Refresh tile now") },

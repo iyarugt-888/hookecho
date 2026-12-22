@@ -48,7 +48,7 @@ class RadarComplicationService : SuspendingComplicationDataSourceService() {
         val number = strongestText(meta, unit)
         val units = strongestUnit(meta, unit)
         val line = "${meta.site}: $number $units within ${Snapshot.NEAR_KM.toInt()} km · " +
-            tileCaption(meta, Instant.now()).substringAfterLast("· ")
+            WatchTime.time(meta.scan)
         val description = plain(line)
         return when (type) {
             ComplicationType.SHORT_TEXT -> ShortTextComplicationData.Builder(plain(number), description)
