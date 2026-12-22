@@ -37,6 +37,7 @@ internal object TodayStore {
                 TodayTemperatureComplication::class.java,
                 ChanceComplication::class.java,
                 PeakChanceComplication::class.java,
+                NextRainComplication::class.java,
                 WindComplication::class.java,
                 GustComplication::class.java,
                 DewComplication::class.java,

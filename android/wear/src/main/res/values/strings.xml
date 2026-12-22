@@ -10,6 +10,8 @@
     <string name="chance_label">Hourly precipitation chance</string>
     <string name="wind_label">Hourly wind forecast</string>
     <string name="peak_chance_label">Peak hourly precipitation chance · 6 h</string>
+    <string name="next_rain_label">Next rain time · 24 h</string>
+    <string name="nearest_storm_label">Nearest storm distance · km</string>
     <string name="gust_label">Station wind gust</string>
     <string name="dew_label">Station dew point</string>
     <string name="pressure_label">Station pressure change · 3 h (hPa)</string>

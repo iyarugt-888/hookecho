@@ -103,7 +103,10 @@ object Snapshot {
                 ?.maxByOrNull { RelayAlarm.rank(it) }
                 ?.let { relayLine(it, home[0], home[1]) }
             val storm = relayLine
-                ?: if (settings.storms) StormCells.fetch(site.id)?.let { sc -> tileStormLine(sc, home[0], home[1]) } else null
+                ?: if (settings.storms) StormCells.fetch(site.id)?.let { sc ->
+                    StormCache.save(context, site, sc)
+                    tileStormLine(sc, home[0], home[1])
+                } else null
             val out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
             canvas.drawColor(android.graphics.Color.BLACK)
