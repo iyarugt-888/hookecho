@@ -665,9 +665,40 @@ class WearLogicTest {
     }
 
     @Test
+    fun theDashboardKeepsAPersonsCardsAndOrder() {
+        assertEquals(listOf(DashCard.Storms, DashCard.Now), DashCard.parse("Storms,Gone,Now,Storms"))
+        assertEquals(emptyList<DashCard>(), DashCard.parse(""))
+        assertEquals(DashCard.entries, DashCard.parse(DashCard.entries.joinToString(",") { it.name }))
+    }
+
+    @Test
+    fun theNearestStormSaysHowFarAndWhichWay() {
+        val near = StormCell("A1", 35.0, -97.5, 55f, null, emptyList())
+        val far = StormCell("B2", 37.0, -97.5, 55f, 40f, emptyList())
+        val (where, what) = nearestStorm(StormCells(null, listOf(far, near)), 35.5, -97.5, SpeedUnit.entries.first())!!
+        assertEquals("56 km S", where)
+        assertEquals("Cell A1 · no motion yet", what)
+        assertNull(nearestStorm(StormCells(null, emptyList()), 35.5, -97.5, SpeedUnit.entries.first()))
+    }
+
+    @Test
+    fun aCaptionSplitsIntoWhatAndWhen() {
+        assertEquals("KTLX · REF 0.5°" to "4:04 pm · 3 min", splitCaption("KTLX · REF 0.5° · 4:04 pm · 3 min"))
+        assertEquals("No signal" to "4:04 pm", splitCaption("No signal\n4:04 pm"))
+        assertEquals("Loading…" to null, splitCaption("Loading…"))
+    }
+
+    @Test
+    fun chartRunsStopAtGaps() {
+        val s = ChartSeries("a", 0, listOf(100L, 200L, 300L, 9000L, 9100L).toLongArray(), listOf(1.0, 2.0, null, 4.0, 5.0), maxGapSeconds = 500)
+        assertEquals(listOf(0..1, 3..4), ChartMath.runs(s))
+    }
+
+    @Test
     fun turningPastAnEdgeLeavesOnlyAfterAFirmTurn() {
         val e = EdgeExit(100f)
         assertFalse(e.push(-60f))
+        assertEquals(.6f, e.progress, .001f)
         assertTrue(e.push(-50f))
         assertFalse(e.push(-60f))
         e.reset()

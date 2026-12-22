@@ -3,7 +3,6 @@ package io.hookecho.HookEcho.wear
 import android.content.Context
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
-import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.Text
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.Wearable

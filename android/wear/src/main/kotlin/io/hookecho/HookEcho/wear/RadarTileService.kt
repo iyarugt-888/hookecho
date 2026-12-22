@@ -1,6 +1,7 @@
 package io.hookecho.HookEcho.wear
 
 import androidx.concurrent.futures.CallbackToFutureAdapter
+import androidx.compose.ui.graphics.toArgb
 import androidx.wear.protolayout.ColorBuilders.argb
 import androidx.wear.protolayout.DimensionBuilders.dp
 import androidx.wear.protolayout.DimensionBuilders.expand
@@ -46,11 +47,22 @@ class RadarTileService : TileService() {
                     .setWidth(expand())
                     .setHeight(expand())
                     .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_BOTTOM)
+                    .setModifiers(
+                        ModifiersBuilders.Modifiers.Builder()
+                            .setPadding(ModifiersBuilders.Padding.Builder().setBottom(dp(16f)).build()).build(),
+                    )
                     .addContent(
                         LayoutElementBuilders.Column.Builder()
                             .setModifiers(
+                                // The same dark plate the map puts behind its text.
                                 ModifiersBuilders.Modifiers.Builder()
-                                    .setPadding(ModifiersBuilders.Padding.Builder().setBottom(dp(18f)).build())
+                                    .setBackground(
+                                        ModifiersBuilders.Background.Builder()
+                                            .setColor(androidx.wear.protolayout.ColorBuilders.argb(Ink.plate.toArgb()))
+                                            .setCorner(ModifiersBuilders.Corner.Builder().setRadius(dp(12f)).build())
+                                            .build(),
+                                    )
+                                    .setPadding(ModifiersBuilders.Padding.Builder().setStart(dp(10f)).setEnd(dp(10f)).setTop(dp(3f)).setBottom(dp(4f)).build())
                                     .build(),
                             )
                             .apply {
@@ -61,17 +73,17 @@ class RadarTileService : TileService() {
                                 text(
                                     "${strongestText(meta, settings.speedUnit)} ${strongestUnit(meta, settings.speedUnit)} near you",
                                     15f,
-                                    0xFFFFFFFF.toInt(),
+                                    Ink.TEXT.toInt(),
                                 ),
                             )
-                            .addContent(text(tileCaption(meta, Instant.now()), 12f, 0xFFB0BEC5.toInt()))
+                            .addContent(text(tileCaption(meta, Instant.now()), 12f, Ink.QUIET.toInt()))
                             .build(),
                     )
                     .build(),
             )
         } else {
             root.setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
-            root.addContent(text("HookEcho radar\nLoading the first scan…", 14f, 0xFFFFFFFF.toInt()))
+            root.addContent(text("HookEcho radar\nLoading the first scan…", 14f, Ink.TEXT.toInt()))
         }
         val zones = if (settings.radarPanel) listOf(
             TileZone("radar", "Open radar", 62f), TileZone("plot/radar", "Scan details", 38f)

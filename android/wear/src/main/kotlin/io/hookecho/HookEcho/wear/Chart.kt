@@ -3,13 +3,16 @@ package io.hookecho.HookEcho.wear
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -18,19 +21,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material.CompactChip
-import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.SwipeToDismissBox
 import androidx.wear.compose.material.Text
 import java.time.Instant
@@ -68,6 +73,22 @@ object ChartMath {
     fun valueAt(s: ChartSeries, t: Long): Double? {
         val i = s.times.indexOf(t)
         return if (i < 0) null else s.values.getOrNull(i)
+    }
+
+    /** Index runs of [s] with values and no gap over its limit between them: what a line joins. */
+    fun runs(s: ChartSeries): List<IntRange> {
+        val out = ArrayList<IntRange>()
+        var from = -1
+        for (i in s.times.indices) {
+            val ok = s.values.getOrNull(i) != null && s.times[i] > 0
+            if (from >= 0 && (!ok || s.times[i] - s.times[i - 1] > s.maxGapSeconds)) {
+                out += from until i
+                from = -1
+            }
+            if (ok && from < 0) from = i
+        }
+        if (from >= 0) out += from..s.times.lastIndex
+        return out
     }
 
     /** The step nearest [t] (for "now" on a forecast, or a tap). */
@@ -163,6 +184,16 @@ fun ChartScreen(
     val buzz = rememberExitBuzz()
     val steps = remember { CrownSteps(CHART_STEP_PX) }
     val exit = remember { EdgeExit() }
+    val bump = rememberEndBump()
+    var leaving by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    LaunchedEffect(leaving) {
+        // A turn past the start that stops short is forgotten, as in a list.
+        if (leaving > 0f) {
+            kotlinx.coroutines.delay(EXIT_REST_MS)
+            exit.reset()
+            leaving = 0f
+        }
+    }
     // Keep the cursor in place while reading more than three comparison models.
     var firstLine by remember(title, series.size) { mutableIntStateOf(0) }
     val more = action != null && firstLine + 3 < series.size
@@ -193,7 +224,10 @@ fun ChartScreen(
     }) { px ->
         // Back past the first point closes the chart.
         if (px < 0 && cursor == 0) {
-            if (exit.push(px)) {
+            bump(true)
+            val out = exit.push(px)
+            leaving = if (out) 1f else exit.progress
+            if (out) {
                 buzz()
                 CrownBus.quiet()
                 onDismiss()
@@ -201,7 +235,9 @@ fun ChartScreen(
             return@CrownInput
         }
         exit.reset()
+        leaving = 0f
         val n = steps.feed(px)
+        if (n != 0) bump(n > 0 && cursor == times.lastIndex)
         if (n != 0 && times.isNotEmpty()) {
             val next = (cursor + n).coerceIn(0, times.size - 1)
             if (next != cursor) {
@@ -212,55 +248,68 @@ fun ChartScreen(
     }
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
+        val t = times.getOrNull(cursor)
         Column(
-            Modifier.fillMaxSize().padding(top = 16.dp, start = 22.dp, end = 22.dp, bottom = 4.dp),
+            Modifier.fillMaxSize().padding(top = 13.dp, start = 20.dp, end = 20.dp, bottom = 5.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(title, modifier = Modifier.fillMaxWidth(0.76f), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-            subtitle?.let { Text(it, fontSize = 10.sp, color = Color(0xFFB0B0B0), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            val t = times.getOrNull(cursor)
-            val chartHeight = if (tilePanel)
-                (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp - 134).coerceIn(52, 90).dp
-            else if (activate != null) 56.dp else 88.dp
-            Box(Modifier.fillMaxWidth().height(chartHeight).padding(top = 4.dp)) {
-                fun seek(x: Float, width: Int) {
-                    if (times.isEmpty() || width <= 0) return
-                    val frac = ((x - width * CHART_LEFT) / (width * (1 - CHART_LEFT - CHART_RIGHT))).coerceIn(0f, 1f)
-                    val next = ChartMath.nearest(times, times.first() + ((times.last() - times.first()) * frac).toLong())
-                    if (next != cursor) {
-                        cursor = next
-                        tick()
-                    }
-                }
-                LineChart(
-                    series = series,
-                    unit = unit,
-                    decimals = decimals,
-                    cursor = t,
-                    now = now,
-                    modifier = Modifier.fillMaxSize().pointerInput(times) {
-                        detectTapGestures { p -> seek(p.x, size.width) }
-                    }.pointerInput(times, tilePanel) {
-                        if (tilePanel) detectHorizontalDragGestures { change, _ ->
-                            change.consume()
-                            seek(change.position.x, size.width)
-                        }
-                    },
-                )
+            Text(title, Modifier.fillMaxWidth(0.74f), fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, color = Ink.text,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            subtitle?.let {
+                Text(it, Modifier.fillMaxWidth(0.84f), fontSize = 10.sp, lineHeight = 12.sp, color = Ink.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             }
             if (t == null) {
-                Text("No values yet", fontSize = 11.sp)
+                Text("No values yet", Modifier.weight(1f).padding(top = 20.dp), fontSize = 13.sp, color = Ink.quiet)
             } else {
+                // One line's value is the answer, so it is the largest thing here. Several share a row under the plot.
+                visible.singleOrNull()?.let { s ->
+                    val v = ChartMath.valueAt(s, t)
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(v?.let { ChartMath.format(it, unit, decimals) } ?: "No value", fontSize = if (v == null) 15.sp else 22.sp,
+                            lineHeight = 25.sp, fontWeight = FontWeight.Medium, color = if (v == null) Ink.quiet else Color(s.color))
+                        if (s.label.isNotEmpty() && s.label != title) Text(
+                            "  " + s.label, Modifier.padding(bottom = 3.dp), fontSize = 11.sp, color = Ink.quiet, maxLines = 1)
+                    }
+                }
                 val rel = now?.let { " · ${ChartMath.relative(t, it)}" } ?: ""
                 val label = if (times.last() - times.first() >= 7 * 86400L) ChartMath.datedTime(t)
                     else ChartMath.timeLabel(t)
-                Text(label + rel, fontSize = 11.sp, color = Color(0xFFE0E0E0))
-                visible.forEach { s ->
-                    val v = ChartMath.valueAt(s, t)
-                    Text(
-                        "${s.label}  ${v?.let { ChartMath.format(it, unit, decimals) } ?: "—"}",
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp,
+                Text(label + rel, fontSize = 12.sp, lineHeight = 14.sp, color = Ink.text)
+                Box(Modifier.fillMaxWidth().weight(1f).padding(top = 3.dp)) {
+                    fun seek(x: Float, width: Int) {
+                        if (times.isEmpty() || width <= 0) return
+                        val frac = ((x - width * CHART_LEFT) / (width * (1 - CHART_LEFT - CHART_RIGHT))).coerceIn(0f, 1f)
+                        val next = ChartMath.nearest(times, times.first() + ((times.last() - times.first()) * frac).toLong())
+                        if (next != cursor) {
+                            cursor = next
+                            tick()
+                        }
+                    }
+                    LineChart(
+                        series = series,
+                        unit = unit,
+                        decimals = decimals,
+                        cursor = t,
+                        now = now,
+                        modifier = Modifier.fillMaxSize().semantics {
+                            contentDescription = "$title chart. $label. " + visible.joinToString { s ->
+                                s.label + " " + (ChartMath.valueAt(s, t)?.let { ChartMath.format(it, unit, decimals) } ?: "no value")
+                            }
+                        }.pointerInput(times) {
+                            detectTapGestures { p -> seek(p.x, size.width) }
+                        }.pointerInput(times, tilePanel) {
+                            if (tilePanel) detectHorizontalDragGestures { change, _ ->
+                                change.consume()
+                                seek(change.position.x, size.width)
+                            }
+                        },
+                    )
+                }
+                if (visible.size > 1) for (pair in visible.chunked(2)) Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    for (s in pair) Text(
+                        "${s.label} ${ChartMath.valueAt(s, t)?.let { ChartMath.format(it, unit, decimals) } ?: "—"}",
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
                         color = Color(s.color),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -274,10 +323,10 @@ fun ChartScreen(
                     tilePanel -> "Jump / Tiles"
                     else -> "Jump / Models"
                 }
-                CompactChip(onClick = open, label = { Text(label, fontSize = 10.sp) },
-                    colors = ChipDefaults.secondaryChipColors())
+                CompactChip(onClick = open, label = { Text(label, fontSize = 11.sp) }, colors = rowColors())
             }
         }
+        ExitArc(leaving)
     }
 }
 
@@ -303,7 +352,7 @@ fun LineChart(
     val range = remember(series, unit) { ChartMath.range(series, unit) }
     val paint = remember {
         android.graphics.Paint().apply {
-            color = android.graphics.Color.rgb(150, 150, 150)
+            color = Ink.QUIET.toInt()
             isAntiAlias = true
         }
     }
@@ -318,9 +367,9 @@ fun LineChart(
         // Reserve a separate time axis so the bottom series never hides the day labels.
         val bottom = if (labels) (size.height - 11.sp.toPx()).coerceAtLeast(size.height * .65f) else size.height
         fun y(v: Double) = (bottom * (1 - (v - lo) / (hi - lo))).toFloat()
-        val grid = Color(0x33FFFFFF)
+        val grid = Ink.line
         if (labels) {
-            paint.textSize = 9.sp.toPx()
+            paint.textSize = 10.sp.toPx()
             for (k in 0..2) {
                 val v = lo + (hi - lo) * (0.15 + 0.35 * k)
                 val yy = y(v)
@@ -345,7 +394,21 @@ fun LineChart(
         if (now != null && now in t0..times.last()) {
             drawLine(Color(0x88FFFFFF), Offset(x(now), 0f), Offset(x(now), bottom), 1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
         }
+        // Rain amounts and chances stand on zero, so one line of them is filled down to it. Other
+        // values have no such floor and stay lines. A gap in the data is a gap in the fill.
+        val filled = series.size == 1 && unit in listOf("%", "mm", "in") && lo == 0.0
         for (s in series) {
+            if (filled) {
+                val shade = Brush.verticalGradient(listOf(Color(s.color).copy(alpha = .34f), Color(s.color).copy(alpha = .05f)), 0f, bottom)
+                for (run in ChartMath.runs(s)) {
+                    val area = Path()
+                    area.moveTo(x(s.times[run.first]), bottom)
+                    for (i in run) area.lineTo(x(s.times[i]), y(s.values[i]!!))
+                    area.lineTo(x(s.times[run.last]), bottom)
+                    area.close()
+                    drawPath(area, shade)
+                }
+            }
             val path = Path()
             var pen = false
             var lone: Offset? = null
@@ -371,9 +434,14 @@ fun LineChart(
         }
         if (cursor != null) {
             val cx = x(cursor)
-            drawLine(Color.White, Offset(cx, 0f), Offset(cx, bottom), 1.5f)
+            // Solid amber is the cursor; the pale dashes are now. They differ in more than colour.
+            drawLine(Color.Black, Offset(cx, 0f), Offset(cx, bottom), 5f)
+            drawLine(Ink.select, Offset(cx, 0f), Offset(cx, bottom), 2.5f)
             for (s in series) {
-                ChartMath.valueAt(s, cursor)?.let { v -> drawCircle(Color(s.color), 4f, Offset(cx, y(v))) }
+                ChartMath.valueAt(s, cursor)?.let { v ->
+                    drawCircle(Color.Black, 6.5f, Offset(cx, y(v)))
+                    drawCircle(Color(s.color), 5f, Offset(cx, y(v)))
+                }
             }
         }
     }

@@ -5,7 +5,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
-import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.Text
 import io.hookecho.HookEcho.RadarOffer
 import java.time.Instant
@@ -48,12 +47,12 @@ internal fun TrackSnapshot.trackRows(
         fresh(now) -> "NST · " + WatchTime.date(scan)
         else -> "Old scan · " + WatchTime.full(scan)
     }
-    add { Text(source, fontSize = 11.sp, color = Color(0xffa9d7e9), textAlign = TextAlign.Center) }
+    add { Text(source, fontSize = 11.sp, color = Ink.quiet, textAlign = TextAlign.Center) }
     for (a in warnings(alerts, now)) pick(a.event, "NWS · scan location") { alert(a) }
     if (fresh(now)) closestPass(cell, scan, now, here)?.let {
         val distance = if (it.km < 1) "<1" else "~${kotlin.math.round(it.km).toInt()}"
         val estimate = "Est. $distance km · ${WatchTime.time(it.at)}"
-        add { Text(estimate, fontSize = 11.sp, color = Color(0xff65ead1), textAlign = TextAlign.Center) }
+        add { Text(estimate, fontSize = 11.sp, color = accentColor, textAlign = TextAlign.Center) }
     }
     status?.let { info(it) }
     pick("Send to phone", "Review scan & track", send)

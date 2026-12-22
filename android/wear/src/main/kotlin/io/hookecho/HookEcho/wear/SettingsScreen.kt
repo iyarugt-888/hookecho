@@ -4,7 +4,19 @@ import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.wear.compose.material.ToggleChipDefaults
+import androidx.wear.compose.material.scrollAway
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
@@ -24,7 +36,6 @@ import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
-import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.PositionIndicator
 import androidx.wear.compose.material.Scaffold
 import androidx.wear.compose.material.SwipeToDismissBox
@@ -45,10 +56,13 @@ typealias Row = @Composable () -> Unit
  * first-scroll effect, so it would show nothing). The rows are the same either way.
  */
 @Composable
-fun WatchList(rows: List<Row>, static: Boolean = false, centre: Int = 1) {
+fun WatchList(rows: List<Row>, static: Boolean = false, centre: Int = 1, clock: String? = null,
+    /** How far above the middle the first row opens, to show more of what follows it. */
+    lift: androidx.compose.ui.unit.Dp = 0.dp,
+) {
     if (static) {
         Column(
-            Modifier.fillMaxSize().padding(top = 24.dp, start = 10.dp, end = 10.dp),
+            Modifier.fillMaxSize().padding(top = if (clock != null) 36.dp else 24.dp, start = 10.dp, end = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -56,17 +70,22 @@ fun WatchList(rows: List<Row>, static: Boolean = false, centre: Int = 1) {
                 FocusRow(i == centre, row)
             }
         }
+        clock?.let { ClockText(null, it) }
         return
     }
     // Opens with [centre] in the middle (the current choice in a picker), a crown turn from either way.
-    val list = rememberScalingLazyListState(initialCenterItemIndex = centre.coerceIn(0, maxOf(0, rows.size - 1)))
+    val list = rememberScalingLazyListState(
+        initialCenterItemIndex = centre.coerceIn(0, maxOf(0, rows.size - 1)),
+        initialCenterItemScrollOffset = with(androidx.compose.ui.platform.LocalDensity.current) { lift.roundToPx() },
+    )
     // The scaling list takes no crown input by itself: CrownScroll routes it there (from the
     // activity, not through focus), with a tick an item.
     val target = remember { RowTarget() }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     val confirmation = remember { PinchConfirmation() }
-    CrownScroll(list, onPinch = { action ->
+    var leaving by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    CrownScroll(list, onEdge = { leaving = it }, onPinch = { action ->
         if (!list.isScrollInProgress && rows.isNotEmpty()) {
             when (action) {
                 PinchAction.Next, PinchAction.Previous -> {
@@ -84,10 +103,15 @@ fun WatchList(rows: List<Row>, static: Boolean = false, centre: Int = 1) {
     }, onSelect = {
         if (!list.isScrollInProgress) target.action?.invoke()
     })
-    Scaffold(positionIndicator = { PositionIndicator(list) }) {
+    val gap = if (LocalLook.current.compact) 2.dp else 4.dp
+    Scaffold(
+        timeText = { clock?.let { shown -> ClockText(list, shown) } },
+        positionIndicator = { PositionIndicator(list) },
+    ) {
         ScalingLazyColumn(
             state = list,
             modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(gap, Alignment.Top),
         ) {
             rows.forEachIndexed { index, row ->
                 item {
@@ -99,14 +123,43 @@ fun WatchList(rows: List<Row>, static: Boolean = false, centre: Int = 1) {
             }
         }
     }
+    ExitArc(leaving)
 }
 
+/** The time over a list's first screen; it leaves with the first row instead of covering the next. */
+@Composable
+private fun ClockText(list: androidx.wear.compose.foundation.lazy.ScalingLazyListState?, shown: String) {
+    androidx.wear.compose.material.TimeText(
+        modifier = if (list == null) Modifier else Modifier.scrollAway(list, itemIndex = 0),
+        timeTextStyle = androidx.wear.compose.material.TimeTextDefaults.timeTextStyle(color = Ink.quiet),
+        timeSource = object : androidx.wear.compose.material.TimeSource {
+            override val currentTime: String @Composable get() = shown
+        },
+    )
+}
+
+/** Where the crown is: an amber edge that arrives with the row and leaves with it. */
 @Composable
 private fun FocusRow(focused: Boolean, row: Row) {
+    val edge by androidx.compose.animation.core.animateFloatAsState(
+        if (focused) 1f else 0f,
+        androidx.compose.animation.core.tween(if (LocalLook.current.still) 0 else Motion.SELECT), label = "selection",
+    )
     Box(
         Modifier.fillMaxWidth().padding(horizontal = 6.dp)
-            .then(if (focused) Modifier.border(1.dp, Color(0xFFFFC94D), RoundedCornerShape(22.dp)) else Modifier)
-            .padding(2.dp),
+            .drawWithContent {
+                drawContent()
+                if (edge > 0f) {
+                    val w = 2.dp.toPx()
+                    drawRoundRect(
+                        Ink.select, androidx.compose.ui.geometry.Offset(w / 2, w / 2),
+                        androidx.compose.ui.geometry.Size(size.width - w, size.height - w),
+                        androidx.compose.ui.geometry.CornerRadius(minOf(26.dp.toPx(), size.height / 2)),
+                        androidx.compose.ui.graphics.drawscope.Stroke(w), alpha = edge,
+                    )
+                }
+            }
+            .padding(3.dp),
         contentAlignment = Alignment.Center,
     ) { row() }
 }
@@ -118,18 +171,28 @@ internal fun CrownChip(
     colors: ChipColors,
     modifier: Modifier,
     secondaryLabel: (@Composable RowScope.() -> Unit)? = null,
+    icon: (@Composable BoxScope.() -> Unit)? = null,
 ) {
     CrownAction(onClick)
-    Chip(onClick = onClick, label = label, secondaryLabel = secondaryLabel, colors = colors, modifier = modifier)
+    Chip(
+        onClick = onClick, label = label, secondaryLabel = secondaryLabel, colors = colors, icon = icon,
+        modifier = modifier.heightIn(min = if (LocalLook.current.compact) 44.dp else 50.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 5.dp),
+    )
 }
 
 @Composable
-internal fun ValueChip(label: String, value: String, onClick: () -> Unit) {
+internal fun ValueChip(label: String, value: String, onClick: () -> Unit) = MarkedChip(label, value, null, onClick)
+
+/** A row with a coloured bar at its start: a warning's own colour beside its name, never instead of it. */
+@Composable
+internal fun MarkedChip(label: String, value: String, mark: Color?, onClick: () -> Unit) {
     CrownChip(
         onClick = onClick,
         label = { Text(label) },
-        secondaryLabel = { Text(value) },
-        colors = ChipDefaults.secondaryChipColors(),
+        secondaryLabel = { Text(value, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        icon = mark?.let { tint -> { Box(Modifier.size(5.dp, 26.dp).background(tint, RoundedCornerShape(3.dp))) } },
+        colors = rowColors(),
         modifier = Modifier.fillMaxWidth(),
     )
 }
@@ -142,7 +205,12 @@ internal fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit
         onCheckedChange = onChange,
         label = { Text(label) },
         toggleControl = { Switch(checked = checked) },
-        modifier = Modifier.fillMaxWidth(),
+        colors = ToggleChipDefaults.toggleChipColors(
+            checkedStartBackgroundColor = Ink.surface, checkedEndBackgroundColor = Ink.surface,
+            uncheckedStartBackgroundColor = Ink.surface, uncheckedEndBackgroundColor = Ink.surface,
+            checkedToggleControlColor = accentColor,
+        ),
+        modifier = Modifier.fillMaxWidth().heightIn(min = if (LocalLook.current.compact) 44.dp else 50.dp),
     )
 }
 
@@ -177,23 +245,36 @@ fun SettingsScreen(
     onDaily: () -> Unit = {},
     onPinch: () -> Unit = {},
 ) {
+    val groups = settingsGroups(
+        settings, site, onChange, onSites, onLocation, onRefreshNow, onAlerts, alertCount, here,
+        onStorms = onStorms, stormCount = stormCount, onCentre = onCentre, onCentreSite = onCentreSite,
+        onProducts = onProducts,
+        relayed = relayed,
+        phone = phone,
+        onArchive = onArchive,
+        tile = tile,
+        updates = updates,
+        onPinch = onPinch, onDaily = onDaily,
+    )
+    // One level down: the group open, by title, kept while a screen it leads to is up.
+    var opened by rememberSaveable { mutableStateOf<String?>(null) }
+    val group = groups.firstOrNull { it.title == opened }
+    if (group != null) {
+        androidx.activity.compose.BackHandler { opened = null }
+        WeatherMenu("settings-${group.title}", group.rows, { opened = null })
+        return
+    }
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
-        WatchList(
-            settingsRows(
-                settings, site, onChange, onSites, onLocation, onRefreshNow, onAlerts, alertCount, here,
-                onStorms = onStorms, stormCount = stormCount, onCentre = onCentre, onCentreSite = onCentreSite,
-                onProducts = onProducts,
-                relayed = relayed,
-                phone = phone,
-                onArchive = onArchive,
-                tile = tile,
-                updates = updates,
-                onPinch = onPinch, onDaily = onDaily,
-            ),
-        )
+        val list = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+        list.SaveableStateProvider("settings") { WatchList(settingsIndex(groups) { opened = it }) }
     }
 }
+
+/** The settings screen: quick moves, then a row a group with what it is set to. */
+internal fun settingsIndex(groups: List<SettingsGroup>, open: (String) -> Unit): List<Row> =
+    groups.first().rows + listOf<Row>({ ListHeader { Text("Settings") } }) +
+        groups.drop(1).map { g -> { ValueChip(g.title, g.now ?: "Open") { open(g.title) } } }
 
 /** What the location rows can do; the activity wires them to permissions and the OS. */
 class LocationActions(
@@ -275,181 +356,242 @@ fun settingsRows(
     updates: UpdateUi = UpdateUi(),
     onDaily: () -> Unit = {},
     onPinch: () -> Unit = {},
-): List<Row> = listOf<Row>(
-    // Quick moves first, so a turn or two of the crown reaches them.
-    { ListHeader { Text("Go to") } },
-    { ValueChip("My location", if (here != null) "Centre the map on me" else "Not known · centres on the radar", onCentre) },
-    { ValueChip("Radar ${site.id}", "Centre the map on the radar", onCentreSite) },
-    {
-        ValueChip(
-            "Storm cells",
-            when {
-                !settings.storms -> "Storm tracks are off"
-                stormCount == null -> "Loading…"
-                stormCount == 0 -> "None tracked"
-                else -> "$stormCount tracked · list"
-            },
-            onStorms,
-        )
-    },
-    {
-        ValueChip(
-            "Archive",
-            settings.archive?.let { "Showing ${ArchiveTime.captionText(it)}" } ?: "Live · pick any date and time",
-            onArchive,
-        )
-    },
-    // The phone's graphs: forecast lines and cell trends it computes, drawn here.
-    { ValueChip("Forecasts", "HRRR · GFS · environment", phone.forecast) },
-    { ValueChip("Cell trends", phone.cellsText ?: "From your phone · none yet", phone.cells) },
-    { ListHeader { Text("Radar settings") } },
-    {
-        ValueChip("Product", "${settings.product.label} (${settings.code})", onProducts)
-    },
-    {
-        if (settings.product.tilted) {
-            ValueChip("Tilt", "${tiltLabel(settings.shownTilt)} of ${settings.product.tilts}") {
-                onChange(settings.copy(tilt = (settings.shownTilt + 1) % settings.product.tilts))
+): List<Row> = settingsGroups(
+    settings, site, onChange, onSites, onLocation, onRefreshNow, onAlerts, alertCount, here, onStorms, stormCount, onCentre,
+    onCentreSite, onProducts, relayed, phone, onArchive, tile, updates, onDaily, onPinch,
+).flatMap { it.rows }
+
+/** One part of the settings: a title, what it is set to now, and its rows. */
+class SettingsGroup(val title: String, val now: String?, val rows: List<Row>)
+
+/** The settings in their groups. The first, quick moves, shows on the settings screen itself. */
+fun settingsGroups(
+    settings: WatchSettings,
+    site: Site,
+    onChange: (WatchSettings) -> Unit,
+    onSites: () -> Unit,
+    onLocation: LocationActions,
+    onRefreshNow: () -> Unit,
+    onAlerts: () -> Unit = {},
+    alertCount: Int? = 0,
+    here: DoubleArray? = null,
+    onStorms: () -> Unit = {},
+    /** Cells plus rotations tracked; null when storm tracks are off or not fetched yet. */
+    stormCount: Int? = null,
+    onCentre: () -> Unit = {},
+    onCentreSite: () -> Unit = {},
+    onProducts: () -> Unit = {},
+    relayed: Relayed? = null,
+    phone: PhoneActions = PhoneActions(),
+    onArchive: () -> Unit = {},
+    tile: TileActions = TileActions(),
+    updates: UpdateUi = UpdateUi(),
+    onDaily: () -> Unit = {},
+    onPinch: () -> Unit = {},
+): List<SettingsGroup> = listOf(
+    SettingsGroup("Go to", null, listOf<Row>(
+        { ListHeader { Text("Go to") } },
+        { ValueChip("My location", if (here != null) "Centre the map on me" else "Not known · centres on the radar", onCentre) },
+        { ValueChip("Radar ${site.id}", "Centre the map on the radar", onCentreSite) },
+        {
+            ValueChip(
+                "Storm cells",
+                when {
+                    !settings.storms -> "Storm tracks are off"
+                    stormCount == null -> "Loading…"
+                    stormCount == 0 -> "None tracked"
+                    else -> "$stormCount tracked · list"
+                },
+                onStorms,
+            )
+        },
+        {
+            ValueChip(
+                "Archive",
+                settings.archive?.let { "Showing ${ArchiveTime.captionText(it)}" } ?: "Live · pick any date and time",
+                onArchive,
+            )
+        },
+        { ValueChip("Forecasts", "HRRR · GFS · environment", phone.forecast) },
+        { ValueChip("Cell trends", phone.cellsText ?: "From your phone · none yet", phone.cells) },
+    )),
+    SettingsGroup("Radar", "${site.id} · ${settings.product.label}", listOf<Row>(
+        { ListHeader { Text("Radar") } },
+        {
+            ValueChip("Product", "${settings.product.label} (${settings.code})", onProducts)
+        },
+        {
+            if (settings.product.tilted) {
+                ValueChip("Tilt", "${tiltLabel(settings.shownTilt)} of ${settings.product.tilts}") {
+                    onChange(settings.copy(tilt = (settings.shownTilt + 1) % settings.product.tilts))
+                }
+            } else {
+                ValueChip("Tilt", "Whole volume (no tilts)") {}
             }
-        } else {
-            ValueChip("Tilt", "Whole volume (no tilts)") {}
-        }
-    },
-    {
-        ValueChip(
-            "Site",
-            when (settings.site) {
-                "" -> "Nearest · ${site.id}"
-                PHONE_SITE -> "Same as phone · ${site.id}"
-                else -> "${site.id} · ${site.city}"
-            },
-            onSites,
-        )
-    },
-    { ValueChip("Start screen", if(settings.todayLaunch) "Today" else if(settings.dashboard) "Dashboard" else "Radar") {
-        onChange(settings.copy(dashboard = !settings.dashboard && !settings.todayLaunch, todayLaunch = settings.dashboard))
-    } },
-    { ValueChip("Watch tiles", "Today · HRRR · Radar", tile.edit) },
-    { ValueChip("Today", "Updates · units · rain", onDaily) },
-    {
-        val context = androidx.compose.ui.platform.LocalContext.current
-        ValueChip("Watch faces", "7 faces · Tabico & Scope") {
-            context.startActivity(android.content.Intent(context, FaceGallery::class.java))
-        }
-    },
-    { ValueChip("Pinch gesture", "2× ${settings.pinchDouble.label} · 3× ${settings.pinchTriple.label}", onPinch) },
-    { Toggle("Loop", settings.loop) { onChange(settings.copy(loop = it)) } },
-    {
-        ValueChip("Frames", "${settings.frames}") {
-            onChange(settings.copy(frames = cycle(WatchSettings.FRAME_CHOICES, settings.frames)))
-        }
-    },
-    {
-        ValueChip("Loop speed", "${settings.frameMs} ms a frame") {
-            onChange(settings.copy(frameMs = cycle(WatchSettings.SPEED_CHOICES, settings.frameMs)))
-        }
-    },
-    {
-        ValueChip("Radar opacity", "${(settings.opacity * 100).toInt()}%") {
-            onChange(settings.copy(opacity = cycle(WatchSettings.OPACITY_CHOICES, settings.opacity)))
-        }
-    },
-    {
-        ValueChip("Basemap", settings.basemap.label) {
-            onChange(settings.copy(basemap = cycle(Basemap.entries, settings.basemap)))
-        }
-    },
-    {
-        ValueChip("Velocity unit", settings.speedUnit.label) {
-            onChange(settings.copy(speedUnit = cycle(SpeedUnit.entries, settings.speedUnit)))
-        }
-    },
-    {
-        ValueChip(
-            "My location",
-            when (settings.locationMode) {
-                LocationMode.Auto -> "Automatic · " + (here?.let { formatPoint(it[0], it[1]) } ?: "no fix yet")
-                LocationMode.Manual -> "Set by hand · " + formatPoint(settings.homeLat, settings.homeLon)
-                LocationMode.Off -> "Off"
-            },
-        ) { onLocation.setMode(cycle(LocationMode.entries, settings.locationMode)) }
-    },
-    {
-        CrownChip(
-            onClick = onLocation.setToMapCentre,
-            label = { Text("Set location here") },
-            secondaryLabel = { Text("the map's centre · or long-press the map") },
-            colors = ChipDefaults.secondaryChipColors(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-    },
-    {
-        CrownChip(
-            onClick = onLocation.locateNow,
-            label = { Text("Locate me now") },
-            secondaryLabel = { Text("fresh fix · switches to Automatic") },
-            colors = ChipDefaults.secondaryChipColors(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-    },
-    { Toggle("Warning polygons", settings.warnings) { onChange(settings.copy(warnings = it)) } },
-    { Toggle("Storm tracks", settings.storms) { onChange(settings.copy(storms = it)) } },
-    { Toggle("Recent map reports", settings.surfaceReports) { onChange(settings.copy(surfaceReports = it)) } },
-    { Toggle("Range rings", settings.rings) { onChange(settings.copy(rings = it)) } },
-    { ListHeader { Text("Phone companion") } },
-    // Tap the state to ask the Data Layer for the phone's latest at once.
-    { ValueChip("Phone link", phoneLinkText(relayed, phone.now) + " · select to check", phone.refresh) },
-    {
-        ValueChip(
-            "Phone shows",
-            relayed?.let { phoneShowsText(it) }?.ifEmpty { null } ?: "Nothing yet",
-            phone.showPhoneView,
-        )
-    },
-    { ValueChip("Phone detections", relayed?.counts ?: "none yet", onStorms) },
-    { Toggle("Follow phone's map", settings.followPhone) { onChange(settings.copy(followPhone = it)) } },
-    {
-        CrownChip(
-            onClick = phone.openHere,
-            label = { Text("Open this map on phone") },
-            secondaryLabel = { Text("${site.id} at the watch's view") },
-            colors = ChipDefaults.primaryChipColors(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-    },
-    { Toggle("Show phone detections", settings.relay) { onChange(settings.copy(relay = it)) } },
-    {
-        Toggle("Tornado alerts from phone", settings.notifyRelay) {
-            onChange(settings.copy(notifyRelay = it))
-        }
-    },
-    { Toggle("Colour legend", settings.legend) { onChange(settings.copy(legend = it)) } },
-    {
-        Toggle("Warning alerts on watch", settings.notifyWarnings) {
-            onChange(settings.copy(notifyWarnings = it))
-        }
-    },
-    {
-        ValueChip("NWS alerts", if (alertCount == null) "Check coverage" else if (alertCount == 0) "none in force" else "$alertCount in force", onAlerts)
-    },
-    {
-        CrownChip(
-            onClick = onRefreshNow,
-            label = { Text("Refresh tile now") },
-            colors = ChipDefaults.primaryChipColors(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-    },
-) + updateRows(updates) + listOf<Row>(
-    {
-        Text(
-            "Radar: NOAA NEXRAD Level 3 (Unidata bucket). Alerts: NWS. Map: USGS. No account; " +
-                "nothing leaves the watch but the data requests.",
-            fontSize = 10.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-        )
-    },
+        },
+        {
+            ValueChip(
+                "Site",
+                when (settings.site) {
+                    "" -> "Nearest · ${site.id}"
+                    PHONE_SITE -> "Same as phone · ${site.id}"
+                    else -> "${site.id} · ${site.city}"
+                },
+                onSites,
+            )
+        },
+        { Toggle("Loop", settings.loop) { onChange(settings.copy(loop = it)) } },
+        {
+            ValueChip("Frames", "${settings.frames}") {
+                onChange(settings.copy(frames = cycle(WatchSettings.FRAME_CHOICES, settings.frames)))
+            }
+        },
+        {
+            ValueChip("Loop speed", "${settings.frameMs} ms a frame") {
+                onChange(settings.copy(frameMs = cycle(WatchSettings.SPEED_CHOICES, settings.frameMs)))
+            }
+        },
+        {
+            ValueChip("Velocity unit", settings.speedUnit.label) {
+                onChange(settings.copy(speedUnit = cycle(SpeedUnit.entries, settings.speedUnit)))
+            }
+        },
+    )),
+    SettingsGroup("Map", "${settings.basemap.label} · overlays", listOf<Row>(
+        { ListHeader { Text("Map") } },
+        {
+            ValueChip("Radar opacity", "${(settings.opacity * 100).toInt()}%") {
+                onChange(settings.copy(opacity = cycle(WatchSettings.OPACITY_CHOICES, settings.opacity)))
+            }
+        },
+        {
+            ValueChip("Basemap", settings.basemap.label) {
+                onChange(settings.copy(basemap = cycle(Basemap.entries, settings.basemap)))
+            }
+        },
+        { Toggle("Warning polygons", settings.warnings) { onChange(settings.copy(warnings = it)) } },
+        { Toggle("Storm tracks", settings.storms) { onChange(settings.copy(storms = it)) } },
+        { Toggle("Recent map reports", settings.surfaceReports) { onChange(settings.copy(surfaceReports = it)) } },
+        { Toggle("Range rings", settings.rings) { onChange(settings.copy(rings = it)) } },
+        { Toggle("Colour legend", settings.legend) { onChange(settings.copy(legend = it)) } },
+    )),
+    SettingsGroup("Location", settings.locationMode.label, listOf<Row>(
+        { ListHeader { Text("Location") } },
+        {
+            ValueChip(
+                "My location",
+                when (settings.locationMode) {
+                    LocationMode.Auto -> "Automatic · " + (here?.let { formatPoint(it[0], it[1]) } ?: "no fix yet")
+                    LocationMode.Manual -> "Set by hand · " + formatPoint(settings.homeLat, settings.homeLon)
+                    LocationMode.Off -> "Off"
+                },
+            ) { onLocation.setMode(cycle(LocationMode.entries, settings.locationMode)) }
+        },
+        {
+            CrownChip(
+                onClick = onLocation.setToMapCentre,
+                label = { Text("Set location here") },
+                secondaryLabel = { Text("the map's centre · or long-press the map") },
+                colors = rowColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        {
+            CrownChip(
+                onClick = onLocation.locateNow,
+                label = { Text("Locate me now") },
+                secondaryLabel = { Text("fresh fix · switches to Automatic") },
+                colors = rowColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+    )),
+    SettingsGroup("Alerts", if (alertCount == null) "Check coverage" else if (alertCount == 0) "None in force" else "$alertCount in force", listOf<Row>(
+        { ListHeader { Text("Alerts") } },
+        {
+            ValueChip("NWS alerts", if (alertCount == null) "Check coverage" else if (alertCount == 0) "none in force" else "$alertCount in force", onAlerts)
+        },
+        {
+            Toggle("Warning alerts on watch", settings.notifyWarnings) {
+                onChange(settings.copy(notifyWarnings = it))
+            }
+        },
+        {
+            Toggle("Tornado alerts from phone", settings.notifyRelay) {
+                onChange(settings.copy(notifyRelay = it))
+            }
+        },
+    )),
+    SettingsGroup("Phone companion", phoneLinkText(relayed, phone.now), listOf<Row>(
+        { ListHeader { Text("Phone companion") } },
+        { ValueChip("Phone link", phoneLinkText(relayed, phone.now) + " · select to check", phone.refresh) },
+        {
+            ValueChip(
+                "Phone shows",
+                relayed?.let { phoneShowsText(it) }?.ifEmpty { null } ?: "Nothing yet",
+                phone.showPhoneView,
+            )
+        },
+        { ValueChip("Phone detections", relayed?.counts ?: "none yet", onStorms) },
+        { Toggle("Follow phone's map", settings.followPhone) { onChange(settings.copy(followPhone = it)) } },
+        {
+            CrownChip(
+                onClick = phone.openHere,
+                label = { Text("Open this map on phone") },
+                secondaryLabel = { Text("${site.id} at the watch's view") },
+                colors = actionColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        { Toggle("Show phone detections", settings.relay) { onChange(settings.copy(relay = it)) } },
+    )),
+    SettingsGroup("Tiles & faces", "Today · HRRR · Radar", listOf<Row>(
+        { ListHeader { Text("Tiles & faces") } },
+        { ValueChip("Watch tiles", "Today · HRRR · Radar", tile.edit) },
+        { ValueChip("Today", "Updates · units · rain", onDaily) },
+        {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            ValueChip("Watch faces", "7 faces · Tabico & Scope") {
+                context.startActivity(android.content.Intent(context, FaceGallery::class.java))
+            }
+        },
+        {
+            CrownChip(
+                onClick = onRefreshNow,
+                label = { Text("Refresh tile now") },
+                colors = actionColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+    )),
+    SettingsGroup("App", "Start screen · look · pinch", listOf<Row>(
+        { ListHeader { Text("App") } },
+        { ValueChip("Start screen", if(settings.todayLaunch) "Today" else if(settings.dashboard) "Dashboard" else "Radar") {
+            onChange(settings.copy(dashboard = !settings.dashboard && !settings.todayLaunch, todayLaunch = settings.dashboard))
+        } },
+        { ValueChip("Pinch gesture", "2× ${settings.pinchDouble.label} · 3× ${settings.pinchTriple.label}", onPinch) },
+        { ListHeader { Text("Look") } },
+        {
+            MarkedChip("Accent", settings.accent.label, Color(settings.accent.argb)) {
+                onChange(settings.copy(accent = cycle(Accent.entries, settings.accent)))
+            }
+        },
+        { Toggle("Closer rows", settings.compact) { onChange(settings.copy(compact = it)) } },
+        { Toggle("Reduce motion", settings.still) { onChange(settings.copy(still = it)) } },
+    )),
+    SettingsGroup("Updates", updates.installed.ifEmpty { null }, updateRows(updates)),
+    SettingsGroup("Sources", "NOAA · NWS · USGS", listOf<Row>(
+
+        {
+            Text(
+                "Radar: NOAA NEXRAD Level 3 (Unidata bucket). Alerts: NWS. Map: USGS. No account; " +
+                    "nothing leaves the watch but the data requests.",
+                fontSize = 10.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        },
+    )),
 )
 
 /** Pick a site: "nearest" first, then the sites around the watch (or the map), nearest first. */
@@ -491,7 +633,7 @@ fun siteRows(
                 onClick = { onPick("") },
                 label = { Text("Nearest to me") },
                 secondaryLabel = { Text(if (current.isEmpty()) "selected" else "follows the watch") },
-                colors = if (current.isEmpty()) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+                colors = if (current.isEmpty()) actionColors() else rowColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
         },
@@ -508,7 +650,7 @@ fun siteRows(
                         },
                     )
                 },
-                colors = if (current == PHONE_SITE) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+                colors = if (current == PHONE_SITE) actionColors() else rowColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
         },
@@ -520,7 +662,7 @@ fun siteRows(
                 onClick = { onPick(s.id) },
                 label = { Text("${s.id} · ${s.city}") },
                 secondaryLabel = { Text("${s.state} · %.0f km".format(km)) },
-                colors = if (s.id == current) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+                colors = if (s.id == current) actionColors() else rowColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
         }

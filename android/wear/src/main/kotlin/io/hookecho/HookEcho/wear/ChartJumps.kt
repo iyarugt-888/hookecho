@@ -1,6 +1,5 @@
 package io.hookecho.HookEcho.wear
 
-import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.Text
 
 internal data class ChartJump(val label: String, val time: Long, val value: Double? = null, val spread: Boolean = false)

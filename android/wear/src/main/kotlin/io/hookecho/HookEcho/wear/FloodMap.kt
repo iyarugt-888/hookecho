@@ -130,19 +130,13 @@ internal fun FloodFace(
                 }
             }
             drawCircle(Color.Black, 9f, point)
-            drawCircle(Color(0xffffcc52), 7f, point)
+            drawCircle(Color.White, 7f, point)
         }
-        Column(
-            Modifier.align(Alignment.TopCenter).padding(top = 13.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+        Plate(Modifier.align(Alignment.TopCenter).padding(top = 12.dp)) {
             Caption(g.lid + " · FIM", true)
             Caption("Scenario · " + feet(level.height))
         }
-        Column(
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+        Plate(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)) {
             Caption(status ?: level.name.replaceFirstChar { it.uppercase() })
             Caption("$mode · Z${decimal(view.zoom)}", true)
         }

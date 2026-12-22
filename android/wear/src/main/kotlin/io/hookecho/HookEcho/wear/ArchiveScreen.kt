@@ -135,9 +135,9 @@ fun ArchiveScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("Archive", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Text("↻ ↺ ↻ " + if (adjusting) "Finish ${field.label}" else choices[index], fontSize = 10.sp, color = Color(0xFFB0B0B0))
+            Text("↻ ↺ ↻ " + if (adjusting) "Finish ${field.label}" else choices[index], fontSize = 10.sp, color = Ink.quiet)
             Spacer(Modifier.height(3.dp))
-            Text(z.format(DateTimeFormatter.ofPattern("EEEE", Locale.getDefault())), fontSize = 11.sp, color = Color(0xFFB0B0B0))
+            Text(z.format(DateTimeFormatter.ofPattern("EEEE", Locale.getDefault())), fontSize = 11.sp, color = Ink.quiet)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Part(z.dayOfMonth.toString(), index < fields.size && field == TimeField.Day) { edit(TimeField.Day) }
                 Part(z.format(DateTimeFormatter.ofPattern("MMM", Locale.getDefault())), index < fields.size && field == TimeField.Month) { edit(TimeField.Month) }
@@ -154,10 +154,10 @@ fun ArchiveScreen(
                 CompactChip(
                     onClick = { onLoad(t) },
                     label = { Text("Load") },
-                    colors = ChipDefaults.primaryChipColors(),
+                    colors = actionColors(),
                 )
                 if (current != null) {
-                    CompactChip(onClick = onLive, label = { Text("Live") }, colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.padding(start = 4.dp))
+                    CompactChip(onClick = onLive, label = { Text("Live") }, colors = rowColors(), modifier = Modifier.padding(start = 4.dp))
                 }
             }
         }
@@ -172,7 +172,7 @@ private fun Part(text: String, selected: Boolean, big: Boolean = false, onClick:
         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
         color = if (selected) Color.Black else Color.White,
         modifier = Modifier
-            .background(if (selected) Color(0xFFFFC94D) else Color(0x33FFFFFF), RoundedCornerShape(3.dp))
+            .background(if (selected) Ink.select else Color(0x33FFFFFF), RoundedCornerShape(3.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 1.dp),
     )

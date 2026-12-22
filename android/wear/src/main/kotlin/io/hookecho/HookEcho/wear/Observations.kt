@@ -15,7 +15,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.Text
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
@@ -182,7 +181,7 @@ internal fun stationRows(
                 Text(
                     "${WatchTime.time(r.time)} · ${r.age(now)}",
                     fontSize = 12.sp,
-                    color = if (r.recent(now)) Color(0xFF95CBFF) else Color(0xFFFFC94D),
+                    color = if (r.recent(now)) Color(0xFF95CBFF) else Ink.caution,
                 )
                 val temperatures =
                     listOfNotNull(
@@ -232,7 +231,7 @@ internal fun StationRow(report: StationReport, now: Instant, expand: () -> Unit)
     Column(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF202124))
+            .background(Ink.surface)
             .clickable(onClick = expand)
             .padding(horizontal = 14.dp, vertical = 7.dp)
     ) {
@@ -240,7 +239,7 @@ internal fun StationRow(report: StationReport, now: Instant, expand: () -> Unit)
         Text(
             "$time · $age",
             fontSize = 11.sp,
-            color = if (recent) Color(0xFF95CBFF) else Color(0xFFFFC94D),
+            color = if (recent) Color(0xFF95CBFF) else Ink.caution,
         )
         Text(report.summary.ifBlank { "Open raw report" }, fontSize = 12.sp)
     }

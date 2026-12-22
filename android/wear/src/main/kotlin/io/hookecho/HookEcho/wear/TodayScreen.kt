@@ -29,12 +29,12 @@ internal fun MutableList<Row>.weatherReading(label: String, value: String, selec
                 Text(
                     value,
                     fontSize = 12.sp,
-                    color = Color(0xff9edff5),
+                    color = Ink.quiet,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             },
-            colors = ChipDefaults.secondaryChipColors(),
+            colors = rowColors(),
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -51,7 +51,7 @@ internal fun MutableList<Row>.precipRows(
     if (!fresh) info("Stale or missing forecast")
     add {
         Text("${window.count { it.pop != null }}/$span h · ≥$threshold%", fontSize = 13.sp,
-            color = Color(0xff65ead1))
+            color = accentColor)
     }
     groups.forEach { group ->
         val level = if (group.elevated) "≥" else "<"
@@ -89,7 +89,7 @@ internal fun todayRows(
         val hours = data?.upcoming(now).orEmpty()
         val hour = hours.firstOrNull()?.takeIf { it.at <= now }
         val temp = obs?.c?.let { it * 1.8 + 32 } ?: hour?.f
-        add { Text("Today", color = Color(0xff65ead1), fontSize = 14.sp) }
+        add { ListHeader { Text("Today") } }
         weatherReading(
             settings.degrees(temp) +
                 " · " +

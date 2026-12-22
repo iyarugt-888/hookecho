@@ -45,7 +45,7 @@ internal fun impactRows(sc: StormCells, here: DoubleArray?, now: Instant,
     if (passes.isNotEmpty()) {
         add {
             androidx.wear.compose.material.Text("Est. closest pass", fontSize = 13.sp,
-                color = androidx.compose.ui.graphics.Color(0xff65ead1))
+                color = accentColor)
         }
         for ((cell, pass) in passes.take(3)) {
             val distance = if (pass.km < 1) "<1" else "~${pass.km.roundToInt()}"

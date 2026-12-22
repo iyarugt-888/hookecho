@@ -176,6 +176,9 @@ internal fun CrownAction(action: () -> Unit) {
 class EdgeExit(private val thresholdPx: Float = EXIT_PX) {
     private var acc = 0f
 
+    /** 0 to 1: how much of the turn that leaves has been made. */
+    val progress: Float get() = (acc / thresholdPx).coerceIn(0f, 1f)
+
     /** [px] turned past the edge; true when that makes enough to leave. */
     fun push(px: Float): Boolean {
         acc += Math.abs(px)
@@ -208,32 +211,73 @@ fun rememberExitBuzz(): () -> Unit {
  * Turning on up past the top closes the screen ([onExit], back by default).
  */
 @Composable
-fun CrownScroll(list: ScalingLazyListState, onExit: (() -> Unit)? = rememberBack(), onPinch: (PinchAction) -> Unit, onSelect: () -> Unit = {}) {
+fun CrownScroll(
+    list: ScalingLazyListState,
+    onExit: (() -> Unit)? = rememberBack(),
+    onPinch: (PinchAction) -> Unit,
+    onSelect: () -> Unit = {},
+    /** 0 to 1 as a turn past the top goes toward leaving; back to 0 when it stops or reverses. */
+    onEdge: (Float) -> Unit = {},
+) {
     val scope = rememberCoroutineScope()
     val tick = rememberTick()
     val buzz = rememberExitBuzz()
     val steps = remember { CrownSteps(LIST_TICK_PX) }
     val exit = remember { EdgeExit() }
     val leaving = remember(list) { java.util.concurrent.atomic.AtomicBoolean() }
+    val bump = rememberEndBump()
+    val edge by rememberUpdatedState(onEdge)
+    val rest = remember { arrayOfNulls<Job>(1) }
+    fun settle() {
+        rest[0]?.cancel()
+        exit.reset()
+        edge(0f)
+    }
     CrownInput(onSelect, onPinch) { px ->
         if (steps.feed(px) != 0) tick()
         scope.launch {
             if (leaving.get()) return@launch
             val used = list.scrollBy(px)
+            val stuck = kotlin.math.abs(used) < kotlin.math.abs(px) * 0.5f
+            bump(stuck)
             // Up, and the list hardly moved: it is at the top.
-            if (px < 0 && used > px * 0.5f) {
-                if (onExit != null && exit.push(px - used)) {
+            if (px < 0 && stuck) {
+                val out = onExit != null && exit.push(px - used)
+                if (onExit != null) edge(if (out) 1f else exit.progress)
+                // A turn that stops short is a nudge, not half a goodbye: it does not add to the next.
+                rest[0]?.cancel()
+                rest[0] = scope.launch {
+                    delay(EXIT_REST_MS)
+                    settle()
+                }
+                if (out && onExit != null) {
                     leaving.set(true)
                     buzz()
                     CrownBus.quiet()
                     onExit()
                 }
             } else {
-                exit.reset()
+                settle()
             }
         }
     }
 }
+
+/** One soft knock on reaching an end, and no more until the turn moves something again. */
+@Composable
+internal fun rememberEndBump(): (Boolean) -> Unit {
+    val view = LocalView.current
+    return remember(view) {
+        var held = false
+        { stuck: Boolean ->
+            if (stuck && !held) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            held = stuck
+        }
+    }
+}
+
+/** A pause this long forgets a turn past the end that did not go far enough to leave. */
+const val EXIT_REST_MS = 700L
 
 /** Crown travel past an end that closes a screen: a firm turn, more than a nudge. */
 const val EXIT_PX = 150f

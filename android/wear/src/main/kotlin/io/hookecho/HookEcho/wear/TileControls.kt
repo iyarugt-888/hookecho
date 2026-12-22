@@ -1,7 +1,12 @@
 package io.hookecho.HookEcho.wear
 
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.*
-import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.Text
 import androidx.wear.protolayout.ActionBuilders
 import androidx.wear.protolayout.DimensionBuilders.expand
@@ -69,8 +74,16 @@ internal fun tileTargets(pkg: String, zones: List<TileZone>): LayoutElementBuild
 }
 
 internal fun tileRows(s: WatchSettings, save: (WatchSettings) -> Unit, actions: TileActions,
-                      preview: (String) -> Unit, refresh: () -> Unit) = buildList<Row> {
+                      preview: (String) -> Unit, refresh: () -> Unit, today: android.graphics.Bitmap? = null) = buildList<Row> {
     add { ListHeader { Text("Watch tiles") } }
+    // The Today tile as it will draw with these choices, from what the watch already holds.
+    if (today != null) add {
+        androidx.compose.foundation.Image(
+            today.asImageBitmap(), "Today tile preview",
+            Modifier.size(112.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                .border(1.dp, Ink.line, androidx.compose.foundation.shape.CircleShape),
+        )
+    }
     pick("Today graph", s.tileMetric.label) {
         save(s.copy(tileMetric = TileMetric.entries[(s.tileMetric.ordinal + 1) % TileMetric.entries.size]))
     }

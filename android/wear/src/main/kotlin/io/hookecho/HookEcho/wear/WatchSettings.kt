@@ -88,6 +88,12 @@ data class WatchSettings(
     val pinchSensitivity: Int = 1,
     val wheel: String? = null,
     val previousProduct: Product = Product.Velocity,
+    /** How the app looks ([Look]): its accent, closer rows, and no animation. */
+    val accent: Accent = Accent.Sky,
+    val compact: Boolean = false,
+    val still: Boolean = false,
+    /** The dashboard's cards, in order. The tools under them always show. */
+    val cards: List<DashCard> = DashCard.entries,
 ) {
     /** Whether a position (by hand or the watch's own) may stand for "me". */
     val useLocation: Boolean get() = locationMode != LocationMode.Off
@@ -125,6 +131,10 @@ data class WatchSettings(
                 rainMm=p.getBoolean("rainMm",true),
                 rainThreshold=p.getInt("rainThreshold",30),
                 dashboard = p.getBoolean("dashboard", false),
+                accent = Accent.entries.firstOrNull { it.name == p.getString("accent", null) } ?: d.accent,
+                compact = p.getBoolean("compact", d.compact),
+                still = p.getBoolean("still", d.still),
+                cards = p.getString("cards", null)?.let(DashCard::parse) ?: d.cards,
                 wheel = p.getString("wheel", null),
                 previousProduct = Product.saved(p.getString("previousProduct", null), true),
                 pinchSensitivity = p.getInt("pinchSensitivity", 1).coerceIn(0, 2),
@@ -178,6 +188,10 @@ data class WatchSettings(
                 .putBoolean("todayLaunch",s.todayLaunch).putBoolean("dailyF",s.fahrenheit)
                 .putBoolean("rainMm",s.rainMm).putInt("rainThreshold",s.rainThreshold)
                 .putBoolean("dashboard", s.dashboard)
+                .putString("accent", s.accent.name)
+                .putBoolean("compact", s.compact)
+                .putBoolean("still", s.still)
+                .putString("cards", s.cards.joinToString(",") { it.name })
                 .putInt("pinchSensitivity", s.pinchSensitivity)
                 .putString("pinchDouble", s.pinchDouble.name)
                 .putString("pinchTriple", s.pinchTriple.name)

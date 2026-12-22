@@ -77,26 +77,28 @@ object ForecastTile {
     fun render(f: PhoneForecast?, products: List<String>, now: Instant, zone: ZoneId = ZoneId.systemDefault(), size: Int = SIZE): Bitmap {
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        c.drawColor(0xFF000000.toInt())
-        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textAlign = Paint.Align.CENTER }
+        c.drawColor(android.graphics.Color.BLACK)
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ink.TEXT.toInt(); textAlign = Paint.Align.CENTER }
         val s = size / 384f
         if (f == null) {
-            text.textSize = 22 * s
+            text.textSize = 28 * s
             c.drawText("HRRR forecast", size / 2f, size * 0.42f, text)
-            text.textSize = 16 * s
-            text.color = 0xFFB0B0B0.toInt()
-            c.drawText("Turn it on in the watch's", size / 2f, size * 0.52f, text)
-            c.drawText("settings or HookEcho on the phone", size / 2f, size * 0.58f, text)
+            text.textSize = 21 * s
+            text.color = Ink.QUIET.toInt()
+            c.drawText("Turn it on in Watch tiles", size / 2f, size * 0.53f, text)
+            c.drawText("or HookEcho on your phone", size / 2f, size * 0.60f, text)
             return bmp
         }
-        text.textSize = 15 * s
-        text.color = 0xFFB0B0B0.toInt()
-        c.drawText(header(f, now, zone), size / 2f, 62 * s, text)
-        text.textSize = 12 * s
-        c.drawText(formatPoint(f.lat, f.lon), size / 2f, 78 * s, text)
+        // Where, then the run and its age: the longer line goes where the round screen is wider.
+        text.textSize = 18 * s
+        text.color = Ink.QUIET.toInt()
+        c.drawText(formatPoint(f.lat, f.lon), size / 2f, 43 * s, text)
+        text.textSize = 20 * s
+        text.color = Ink.TEXT.toInt()
+        c.drawText(splitCaption(header(f, now, zone)).first, size / 2f, 69 * s, text)
         val rows = products.take(MAX).mapNotNull { p -> f.lines.firstOrNull { it.product == p } }
         if (rows.isEmpty()) {
-            text.textSize = 18 * s
+            text.textSize = 24 * s
             c.drawText("No values yet", size / 2f, size / 2f, text)
             return bmp
         }
@@ -105,10 +107,10 @@ object ForecastTile {
         val rowH = (bottom - top) / rows.size
         val left = 54 * s
         val right = size - 54 * s
-        val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFB0B0B0.toInt(); textSize = 13 * s }
-        val value = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = 20 * s; isFakeBoldText = true }
-        val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF9E9E9E.toInt(); textSize = 11 * s; textAlign = Paint.Align.RIGHT }
-        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.4f * s }
+        val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ink.QUIET.toInt(); textSize = 20 * s }
+        val value = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ink.TEXT.toInt(); textSize = 26 * s; isFakeBoldText = true }
+        val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ink.QUIET.toInt(); textSize = 18 * s; textAlign = Paint.Align.RIGHT }
+        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3f * s; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
         val dash = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0x99FFFFFF.toInt(); strokeWidth = 1.2f * s; pathEffect = DashPathEffect(floatArrayOf(4 * s, 4 * s), 0f)
         }
@@ -122,11 +124,11 @@ object ForecastTile {
                     ?.takeIf { kotlin.math.abs(it - nowS) <= 2700 }
                     ?.let { ChartMath.valueAt(series, it) }
             // Name and value now on the left; the line across the rest.
-            c.drawText(shortName(l.product), left, y0 + 16 * s, label)
-            c.drawText(atNow?.let { ChartMath.format(it, l.unit, l.decimals) } ?: "—", left, y0 + 38 * s, value)
-            val gx0 = left + 104 * s
+            c.drawText(shortName(l.product), left, y0 + 19 * s, label)
+            c.drawText(atNow?.let { ChartMath.format(it, l.unit, l.decimals) } ?: "—", left, y0 + 45 * s, value)
+            val gx0 = left + 112 * s
             val gy0 = y0 + 6 * s
-            val gy1 = y0 + rowH - 10 * s
+            val gy1 = y0 + rowH - 25 * s
             val range = ChartMath.range(listOf(series))
             if (range != null && ts.size >= 2) {
                 val (lo, hi) = range
@@ -150,17 +152,17 @@ object ForecastTile {
                 }
                 line.color = l.color.toInt()
                 c.drawPath(path, line)
-                ChartMath.spread(series, l.unit, l.decimals)?.let { c.drawText(it, right, gy1 + 9 * s, small) }
+                ChartMath.spread(series, l.unit, l.decimals)?.let { c.drawText(it, right, gy1 + 19 * s, small) }
             }
         }
         // The day's end in local time, so the axis is read as the watch's clock.
-        text.textSize = 12 * s
-        text.color = 0xFF9E9E9E.toInt()
+        text.textSize = 19 * s
+        text.color = Ink.QUIET.toInt()
         val t1 = rows.flatMap { it.times.toList() }.maxOrNull()
         if (t1 != null) {
             c.drawText(
                 "to " + WatchTime.day(Instant.ofEpochSecond(t1), zone),
-                size / 2f, size - 34 * s, text,
+                size / 2f, size - 29 * s, text,
             )
         }
         return bmp
