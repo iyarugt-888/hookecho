@@ -101,3 +101,57 @@ The release APK is shrunk with R8 (about 3.6 MB). CI builds it next to the phone
 Not yet run: the app on a physical watch or a Wear OS emulator. This container has no KVM, and
 there is no watch to pair. The tile and complication have not been seen on a watch face. See
 [`docs/certification/wearos`](../../docs/certification/wearos/README.md).
+
+### Custom weather complications
+
+On the watch go to **HookEcho → Settings → Complications → Custom A**.
+Choose Presets for a starting point, or select Reading and a source. Choose
+the time window, comparison, threshold and what Then and Otherwise should
+display. The top row opens a preview with source details. Set the tap
+destination and use **Save rule**. In the system face editor assign
+**HookEcho · Custom A** to a short or long text slot. Repeat with B, C
+or D. A letter has one rule across all faces using it. Installing a rule
+doesn't grant the app control of the system face editor.
+
+Examples:
+
+* **Rain or temp** shows the chance when it reaches 40% and the same
+  hour's temperature otherwise. Change the threshold or choose °C.
+* **Umbrella** checks the six-hour maximum, including this hour. It
+  shows “Bring ☂” above or at 50% and the actual peak below that.
+* Select **Station → Gust → kt**, then **At least → 30**. Set Then to
+  “Windy” and Otherwise to Value + unit. Set Tap to Radar.
+* Pin a river gauge, choose **River → Pinned stage**, and enter a local
+  threshold in feet. A different first pin requires reselecting the gauge.
+
+Use the crown to select and adjust items. For arbitrary labels, templates
+and typed thresholds, use the Wear OS keyboard. Choose Value + unit,
+Number, Local time, Direction where offered, a phrase, or Custom text.
+Templates accept `{v}` (rounded number), `{u}` (units), `{t}` (local
+sample time) and `{d}` (direction where available). The comparison uses
+the unrounded value. Short slots have seven characters. A longer number
+with units can drop the units, so put them in the title when needed.
+Long text supports more detail. The face controls its font, layout and
+whether it shows titles. Conditions affect display only, never warnings
+or notifications.
+
+Rules read the existing caches. They do not schedule downloads.
+
+| Source | Available inputs | Expiry |
+| --- | --- | --- |
+| Hourly | Today location's precipitation chance, air temperature and wind | 3 h from hourly issuance |
+| Station | Temperature, dew point, humidity, wind, gust, wind direction, pressure and three-hour change | 90 min from station observation |
+| HRRR | Products downloaded for the background forecast tile, at that tile's point | 6 h from model initialization |
+| Radar | Nearest tracked storm from a covering scan, or strongest value in the radar tile's 15 km search area for its cached product | 15 min from scan |
+| River | Observed stage of the first pinned gauge at setup | 2 h from observation |
+
+An alternate reading comes from the same source, time and location, and
+for HRRR the same run. A changed HRRR unit requires rechecking the
+threshold. High and low windows require every hour. Missing inputs never
+take the Otherwise branch. A blank or expired slot is not evidence of
+safe conditions. Wear OS controls update timing and timeline support.
+
+On a Pixel Watch, test two different slots on the same face, a repeated
+slot on a second face, a custom keyboard label, crown threshold changes,
+short and long layouts, the assigned tap routes, refresh on new data,
+offline expiry through the next hour and loss of the pinned gauge.

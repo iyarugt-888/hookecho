@@ -189,6 +189,7 @@ object ForecastTile {
         val rows = settings.tileProducts.filter { id -> forecast?.lines?.any { it.product == id } == true }
         clockPrefs(context).edit().putString("zone12", zone.id).putString("rows", rows.joinToString(",")).apply()
         if (notify) {
+            RuleStore.refresh(context, RuleSource.Model)
             TileService.getUpdater(context).requestUpdate(ForecastTileService::class.java)
             androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
                 .create(context, android.content.ComponentName(context, TemperatureComplication::class.java))

@@ -158,6 +158,7 @@ class NearestStormComplication : StatefulComplication() {
 
     companion object {
         fun refresh(context: Context) {
+            RuleStore.refresh(context, RuleSource.Radar)
             runCatching {
                 ComplicationDataSourceUpdateRequester
                     .create(context, ComponentName(context, NearestStormComplication::class.java))

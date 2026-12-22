@@ -16,4 +16,8 @@
     <string name="dew_label">Station dew point</string>
     <string name="pressure_label">Station pressure change · 3 h (hPa)</string>
     <string name="gauge_label">Pinned river stage · ft</string>
+    <string name="rule_a">HookEcho · Custom A</string>
+    <string name="rule_b">HookEcho · Custom B</string>
+    <string name="rule_c">HookEcho · Custom C</string>
+    <string name="rule_d">HookEcho · Custom D</string>
 </resources>

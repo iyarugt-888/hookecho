@@ -115,7 +115,7 @@ class MapActivity : CrownActivity() {
             SCREEN_TEMPERATURE -> openTemperature.intValue++
             SCREEN_TODAY -> openToday.intValue++
             SCREEN_ALERTS -> openAlerts.intValue++
-            "layers", "tiles", SCREEN_RADAR, SCREEN_RAIN, SCREEN_GAUGES, SCREEN_PRECIP ->
+            "rules", "layers", "tiles", SCREEN_RADAR, SCREEN_RAIN, SCREEN_GAUGES, SCREEN_PRECIP ->
                 mapLaunch.value = (mapLaunch.value.first + 1) to target
         }
     }
@@ -465,6 +465,7 @@ private fun WatchApp(
                 quickLayer = true
                 layersOpen = true
             }
+            "rules" -> context.startActivity(android.content.Intent(context, RuleEditor::class.java))
             "tiles" -> open(Screen.Tiles)
             MapActivity.SCREEN_RADAR -> open(Screen.Map)
             MapActivity.SCREEN_GAUGES -> open(Screen.Rivers)

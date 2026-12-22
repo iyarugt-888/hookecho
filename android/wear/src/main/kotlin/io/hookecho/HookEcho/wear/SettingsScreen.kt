@@ -337,6 +337,12 @@ fun settingsRows(
             context.startActivity(android.content.Intent(context, FaceGallery::class.java))
         }
     },
+    {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        ValueChip("Complications", "Create weather rules") {
+            context.startActivity(android.content.Intent(context, RuleEditor::class.java))
+        }
+    },
     { ValueChip("Pinch gesture", "2× ${settings.pinchDouble.label} · 3× ${settings.pinchTriple.label}", onPinch) },
     { Toggle("Loop", settings.loop) { onChange(settings.copy(loop = it)) } },
     {

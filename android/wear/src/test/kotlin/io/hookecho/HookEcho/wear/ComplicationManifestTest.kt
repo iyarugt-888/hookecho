@@ -12,7 +12,7 @@ class ComplicationManifestTest {
         val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/AndroidManifest.xml"))
         fun all(e: Element, tag: String) = e.getElementsByTagName(tag).let { n -> List(n.length) { n.item(it) as Element } }
         val strings = File("src/main/res/values/strings.xml").readText()
-        for (type in listOf(NextRainComplication::class.java, NearestStormComplication::class.java)) {
+        for (type in listOf(NextRainComplication::class.java, NearestStormComplication::class.java) + RuleStore.providers) {
             val s = all(doc.documentElement, "service").single { it.getAttribute("android:name") == "." + type.simpleName }
             assertEquals("true", s.getAttribute("android:exported"))
             assertEquals("com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER", s.getAttribute("android:permission"))
