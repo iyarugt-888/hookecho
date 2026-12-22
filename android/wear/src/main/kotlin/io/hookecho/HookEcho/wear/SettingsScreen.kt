@@ -220,6 +220,7 @@ fun phoneLinkText(r: Relayed?, now: java.time.Instant): String {
 /** What the phone companion rows do; the defaults do nothing (off-device renders). */
 /** The forecast tile's settings: the phone's interval, a reading now, the graphs shown. */
 data class TileActions(
+    val edit: () -> Unit = {},
     val every: () -> Unit = {},
     val now: () -> Unit = {},
     val toggle: (String) -> Unit = {},
@@ -328,6 +329,7 @@ fun settingsRows(
     { ValueChip("Start screen", if(settings.todayLaunch) "Today" else if(settings.dashboard) "Dashboard" else "Radar") {
         onChange(settings.copy(dashboard = !settings.dashboard && !settings.todayLaunch, todayLaunch = settings.dashboard))
     } },
+    { ValueChip("Watch tiles", "Today · HRRR · Radar", tile.edit) },
     { ValueChip("Today", "Updates · units · rain", onDaily) },
     {
         val context = androidx.compose.ui.platform.LocalContext.current
@@ -394,13 +396,6 @@ fun settingsRows(
     { Toggle("Storm tracks", settings.storms) { onChange(settings.copy(storms = it)) } },
     { Toggle("Recent map reports", settings.surfaceReports) { onChange(settings.copy(surfaceReports = it)) } },
     { Toggle("Range rings", settings.rings) { onChange(settings.copy(rings = it)) } },
-    { ListHeader { Text("Forecast tile") } },
-    { ValueChip("Phone reads the HRRR", everyLabel(settings.forecastEveryH) + " · select to change", tile.every) },
-    { ValueChip("Read one now", "Your phone reads it and sends it", tile.now) },
-) + ForecastTile.PRODUCTS.map { (slug, name) ->
-    val row: Row = { Toggle("Graph: $name", slug in settings.tileProducts) { tile.toggle(slug) } }
-    row
-} + listOf<Row>(
     { ListHeader { Text("Phone companion") } },
     // Tap the state to ask the Data Layer for the phone's latest at once.
     { ValueChip("Phone link", phoneLinkText(relayed, phone.now) + " · select to check", phone.refresh) },
@@ -436,11 +431,6 @@ fun settingsRows(
     },
     {
         ValueChip("NWS alerts", if (alertCount == null) "Check coverage" else if (alertCount == 0) "none in force" else "$alertCount in force", onAlerts)
-    },
-    {
-        ValueChip("Tile refresh", "every ${settings.refreshMin} min") {
-            onChange(settings.copy(refreshMin = cycle(WatchSettings.REFRESH_CHOICES, settings.refreshMin)))
-        }
     },
     {
         CrownChip(

@@ -1,7 +1,6 @@
 package io.hookecho.HookEcho.wear
 
 import androidx.concurrent.futures.CallbackToFutureAdapter
-import androidx.wear.protolayout.ActionBuilders
 import androidx.wear.protolayout.ColorBuilders.argb
 import androidx.wear.protolayout.DimensionBuilders.dp
 import androidx.wear.protolayout.DimensionBuilders.expand
@@ -29,23 +28,10 @@ class RadarTileService : TileService() {
         if (meta == null || png == null) RefreshWorker.runNow(this)
         val settings = WatchSettings.load(this)
         val version = png?.lastModified()?.toString() ?: "none"
-        val open = ModifiersBuilders.Clickable.Builder()
-            .setId("open")
-            .setOnClick(
-                ActionBuilders.LaunchAction.Builder()
-                    .setAndroidActivity(
-                        ActionBuilders.AndroidActivity.Builder()
-                            .setPackageName(packageName)
-                            .setClassName(MapActivity::class.java.name)
-                            .build(),
-                    )
-                    .build(),
-            )
-            .build()
         val root = LayoutElementBuilders.Box.Builder()
             .setWidth(expand())
             .setHeight(expand())
-            .setModifiers(ModifiersBuilders.Modifiers.Builder().setClickable(open).build())
+
         if (meta != null && png != null) {
             root.addContent(
                 LayoutElementBuilders.Image.Builder()
@@ -87,6 +73,10 @@ class RadarTileService : TileService() {
             root.setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
             root.addContent(text("HookEcho radar\nLoading the first scan…", 14f, 0xFFFFFFFF.toInt()))
         }
+        val zones = if (settings.radarPanel) listOf(
+            TileZone("radar", "Open radar", 62f), TileZone("plot/radar", "Scan details", 38f)
+        ) else listOf(TileZone("radar", "Open radar", 100f))
+        root.addContent(tileTargets(packageName, zones))
         val tile = TileBuilders.Tile.Builder()
             .setResourcesVersion(version)
             .setFreshnessIntervalMillis(settings.refreshMin * 60_000L)

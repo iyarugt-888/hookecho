@@ -2,6 +2,7 @@ package io.hookecho.HookEcho.wear
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -152,6 +153,7 @@ fun ChartScreen(
     onDismiss: () -> Unit,
     action: Pair<String, () -> Unit>? = null,
     comparison: List<ForecastLine> = emptyList(),
+    tilePanel: Boolean = false,
 ) {
     val times = remember(series) { ChartMath.times(series) }
     var cursor by remember(times.size, title) {
@@ -217,7 +219,19 @@ fun ChartScreen(
             Text(title, modifier = Modifier.fillMaxWidth(0.76f), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             subtitle?.let { Text(it, fontSize = 10.sp, color = Color(0xFFB0B0B0), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             val t = times.getOrNull(cursor)
-            Box(Modifier.fillMaxWidth().height(if (activate != null) 56.dp else 88.dp).padding(top = 4.dp)) {
+            val chartHeight = if (tilePanel)
+                (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp - 134).coerceIn(52, 90).dp
+            else if (activate != null) 56.dp else 88.dp
+            Box(Modifier.fillMaxWidth().height(chartHeight).padding(top = 4.dp)) {
+                fun seek(x: Float, width: Int) {
+                    if (times.isEmpty() || width <= 0) return
+                    val frac = ((x - width * CHART_LEFT) / (width * (1 - CHART_LEFT - CHART_RIGHT))).coerceIn(0f, 1f)
+                    val next = ChartMath.nearest(times, times.first() + ((times.last() - times.first()) * frac).toLong())
+                    if (next != cursor) {
+                        cursor = next
+                        tick()
+                    }
+                }
                 LineChart(
                     series = series,
                     unit = unit,
@@ -225,12 +239,11 @@ fun ChartScreen(
                     cursor = t,
                     now = now,
                     modifier = Modifier.fillMaxSize().pointerInput(times) {
-                        detectTapGestures { p ->
-                            if (times.isEmpty()) return@detectTapGestures
-                            val frac = ((p.x - size.width * CHART_LEFT) / (size.width * (1 - CHART_LEFT - CHART_RIGHT))).coerceIn(0f, 1f)
-                            val at = times.first() + ((times.last() - times.first()) * frac).toLong()
-                            cursor = ChartMath.nearest(times, at)
-                            tick()
+                        detectTapGestures { p -> seek(p.x, size.width) }
+                    }.pointerInput(times, tilePanel) {
+                        if (tilePanel) detectHorizontalDragGestures { change, _ ->
+                            change.consume()
+                            seek(change.position.x, size.width)
                         }
                     },
                 )
@@ -258,6 +271,7 @@ fun ChartScreen(
                 val label = when {
                     times.size < 2 && comparison.size < 2 -> modelAction?.first.orEmpty()
                     modelAction == null -> "Jump to…"
+                    tilePanel -> "Jump / Tiles"
                     else -> "Jump / Models"
                 }
                 CompactChip(onClick = open, label = { Text(label, fontSize = 10.sp) },

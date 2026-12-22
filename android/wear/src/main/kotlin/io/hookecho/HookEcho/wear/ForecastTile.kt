@@ -7,10 +7,8 @@ import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import androidx.concurrent.futures.CallbackToFutureAdapter
-import androidx.wear.protolayout.ActionBuilders
 import androidx.wear.protolayout.DimensionBuilders.expand
 import androidx.wear.protolayout.LayoutElementBuilders
-import androidx.wear.protolayout.ModifiersBuilders
 import androidx.wear.protolayout.ResourceBuilders
 import androidx.wear.protolayout.TimelineBuilders
 import androidx.wear.tiles.RequestBuilders
@@ -170,6 +168,9 @@ object ForecastTile {
 
     private fun clockPrefs(context: Context) = context.getSharedPreferences("forecast_clock", Context.MODE_PRIVATE)
 
+    fun rows(context: Context) = clockPrefs(context).getString("rows", "").orEmpty()
+        .split(",").filter { it in SLUGS }.take(MAX)
+
     fun png(context: Context): File? = File(context.filesDir, PNG).takeIf {
         it.exists() && clockPrefs(context).getString("zone12", null) == ZoneId.systemDefault().id
     }
@@ -180,11 +181,13 @@ object ForecastTile {
         PhoneData.load(context)
         val settings = WatchSettings.load(context)
         val zone = ZoneId.systemDefault()
-        val bmp = render(PhoneData.background.value, settings.tileProducts, Instant.now(), zone)
+        val forecast = PhoneData.background.value
+        val bmp = render(forecast, settings.tileProducts, Instant.now(), zone)
         val tmp = File(context.filesDir, "$PNG.tmp")
         tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         if (!tmp.renameTo(File(context.filesDir, PNG))) return
-        clockPrefs(context).edit().putString("zone12", zone.id).apply()
+        val rows = settings.tileProducts.filter { id -> forecast?.lines?.any { it.product == id } == true }
+        clockPrefs(context).edit().putString("zone12", zone.id).putString("rows", rows.joinToString(",")).apply()
         if (notify) {
             TileService.getUpdater(context).requestUpdate(ForecastTileService::class.java)
             androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
@@ -206,7 +209,7 @@ open class ForecastTileService : TileService() {
                     if (today) TodayTile.write(this)
                     else {
                         val age = System.currentTimeMillis() - (ForecastTile.png(this)?.lastModified() ?: 0L)
-                        if (age !in 0L until 15 * 60_000L) ForecastTile.refresh(this, notify = false)
+                        if (age !in 0L until 15 * 60_000L || ForecastTile.rows(this).isEmpty()) ForecastTile.refresh(this, notify = false)
                     }
                     buildTile()
                 }.onSuccess { completion.set(it) }.onFailure { completion.setException(it) }
@@ -217,24 +220,10 @@ open class ForecastTileService : TileService() {
 
     private fun buildTile(): TileBuilders.Tile {
         val png = image()
-        val open = ModifiersBuilders.Clickable.Builder()
-            .setId("forecast")
-            .setOnClick(
-                ActionBuilders.LaunchAction.Builder()
-                    .setAndroidActivity(
-                        ActionBuilders.AndroidActivity.Builder()
-                            .setPackageName(packageName)
-                            .setClassName(MapActivity::class.java.name)
-                            .addKeyToExtraMapping(MapActivity.EXTRA_SCREEN, ActionBuilders.stringExtra(if (today) MapActivity.SCREEN_TODAY else MapActivity.SCREEN_FORECAST))
-                            .build(),
-                    )
-                    .build(),
-            )
-            .build()
         val root = LayoutElementBuilders.Box.Builder()
             .setWidth(expand())
             .setHeight(expand())
-            .setModifiers(ModifiersBuilders.Modifiers.Builder().setClickable(open).build())
+
         if (png != null) {
             root.addContent(
                 LayoutElementBuilders.Image.Builder()
@@ -245,6 +234,14 @@ open class ForecastTileService : TileService() {
                     .build(),
             )
         }
+        val settings = WatchSettings.load(this)
+        val zones = when {
+            !settings.tilePlots -> listOf(if (today) TileZone("today", "Today", 1f) else TileZone("forecast", "Forecast", 1f))
+            today -> listOf(TileZone("today", "Open Today", 218f),
+                TileZone("plot/${settings.tileMetric.name}", settings.tileMetric.label, 166f))
+            else -> forecastZones(ForecastTile.rows(this))
+        }
+        root.addContent(tileTargets(packageName, zones))
         val tile = TileBuilders.Tile.Builder()
             .setResourcesVersion(png?.lastModified()?.toString() ?: "none")
             // Ages in the header move on: redrawn every half hour regardless.

@@ -91,6 +91,13 @@
         </service>
 
         <activity
+            android:name=".TilePanelActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/WatchTheme.Map" />
+
+        <activity
             android:name=".MapActivity"
             android:exported="true"
             android:taskAffinity=""

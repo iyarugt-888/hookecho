@@ -115,7 +115,7 @@ class MapActivity : CrownActivity() {
             SCREEN_TEMPERATURE -> openTemperature.intValue++
             SCREEN_TODAY -> openToday.intValue++
             SCREEN_ALERTS -> openAlerts.intValue++
-            SCREEN_RADAR, SCREEN_RAIN, SCREEN_GAUGES, SCREEN_PRECIP ->
+            "layers", "tiles", SCREEN_RADAR, SCREEN_RAIN, SCREEN_GAUGES, SCREEN_PRECIP ->
                 mapLaunch.value = (mapLaunch.value.first + 1) to target
         }
     }
@@ -198,7 +198,7 @@ class MapActivity : CrownActivity() {
     }
 }
 
-private enum class Screen { Wheel, PhoneView, Today, Map, Dashboard, Places, Place, Observations, Rivers, Rain, Pinch, Settings, Sites, Alerts, Alert, Storms, Track, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather }
+private enum class Screen { Wheel, PhoneView, Today, Map, Dashboard, Places, Place, Observations, Rivers, Rain, Pinch, Tiles, Settings, Sites, Alerts, Alert, Storms, Track, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather }
 
 @Composable
 private fun WatchApp(
@@ -219,11 +219,18 @@ private fun WatchApp(
 ) {
     val context = LocalContext.current
     var settings by remember { mutableStateOf(load()) }
+    val tileScope = rememberCoroutineScope()
     val update: (WatchSettings) -> Unit = { s ->
         val dailyChanged = settings.rainThreshold != s.rainThreshold || settings.fahrenheit != s.fahrenheit || settings.speedUnit != s.speedUnit
+        val tileChanged = settings.tileMetric != s.tileMetric || settings.tileHours != s.tileHours ||
+            settings.tilePlots != s.tilePlots || settings.radarPanel != s.radarPanel || settings.tileProducts != s.tileProducts
         settings = if (s.product == settings.product) s else s.copy(previousProduct = settings.product)
         save(settings)
-        if (dailyChanged) TodayStore.refresh(context)
+        if (dailyChanged || tileChanged) TodayStore.refresh(context)
+        if (tileChanged) tileScope.launch(Dispatchers.IO) {
+            androidx.wear.tiles.TileService.getUpdater(context).requestUpdate(RadarTileService::class.java)
+            runCatching { ForecastTile.refresh(context) }
+        }
     }
     val history = remember {
         RouteHistory(Screen.Map).apply {
@@ -376,9 +383,9 @@ private fun WatchApp(
     LaunchedEffect(background?.everyH) {
         background?.everyH?.takeIf { it > 0 && it != settings.forecastEveryH }?.let { update(settings.copy(forecastEveryH = it)) }
     }
-    val tileScope = rememberCoroutineScope()
     val tilePoint = here ?: doubleArrayOf(view.lat, view.lon)
     val tileActions = TileActions(
+        edit = { open(Screen.Tiles) },
         every = {
             val next = FORECAST_EVERY[(FORECAST_EVERY.indexOf(settings.forecastEveryH) + 1) % FORECAST_EVERY.size]
             update(settings.copy(forecastEveryH = next))
@@ -398,7 +405,7 @@ private fun WatchApp(
             } else {
                 update(settings.copy(tileProducts = next))
                 PhoneData.configureBackground(context, products = next, position = tilePoint)
-                tileScope.launch(Dispatchers.IO) { runCatching { ForecastTile.refresh(context) } }
+
             }
         },
     )
@@ -453,6 +460,12 @@ private fun WatchApp(
         quickLayer = false
         analysisView = view
         when (mapLaunch.second) {
+            "layers" -> {
+                open(Screen.Map)
+                quickLayer = true
+                layersOpen = true
+            }
+            "tiles" -> open(Screen.Tiles)
             MapActivity.SCREEN_RADAR -> open(Screen.Map)
             MapActivity.SCREEN_GAUGES -> open(Screen.Rivers)
             MapActivity.SCREEN_RAIN -> open(Screen.Rain)
@@ -663,6 +676,10 @@ private fun WatchApp(
                     update(settings.copy(site=nearest?.id?:site.id,lat=p.lat,lon=p.lon,zoom=z,archiveAt=0,followPhone=false))
                     showOnMap(p.lat,p.lon)
                 }, forecast = { p -> mapAction(MapAction.Forecast,p.lat,p.lon) }, dismiss=dismiss) }
+            Screen.Tiles -> WeatherMenu("tiles", tileRows(settings, update, tileActions, { id ->
+                context.startActivity(android.content.Intent(context, TilePanelActivity::class.java)
+                    .putExtra(MapActivity.EXTRA_SCREEN, "plot/$id"))
+            }, refreshNow), dismiss)
             Screen.Pinch -> PinchLab(settings, update, dismiss)
             Screen.Settings -> SettingsScreen(
                 onPinch = { open(Screen.Pinch) },

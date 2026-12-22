@@ -61,7 +61,7 @@ internal object TodayTile {
             return bitmap
         }
         val obs = d.current(now)?.takeIf { it.c != null }
-        val hours = d.window(now, 12)
+        val hours = d.window(now, s.tileHours)
         val h = hours.firstOrNull()?.takeIf { it.at <= now }
         label(formatPoint(d.point.lat, d.point.lon), 85, 23, width = 248)
         label(s.degrees(obs?.c?.let { it * 1.8 + 32 } ?: h?.f), 149, 64)
@@ -78,20 +78,45 @@ internal object TodayTile {
             25,
             0xff95deff,
         )
+        val spacing = 276f / s.tileHours
+        if (s.tileMetric != TileMetric.Rain) {
+            val chart = s.tileMetric.series(d, now, s, s.tileHours)
+            val values = chart.series.values.filterNotNull()
+            val low = values.minOrNull() ?: 0.0
+            val high = values.maxOrNull() ?: 0.0
+            var previous: Pair<Float, Float>? = null
+            paint.strokeWidth = 4f
+            paint.color = s.tileMetric.tint.toInt()
+            chart.series.values.forEachIndexed { i, value ->
+                if (value == null) previous = null
+                else {
+                    val x = 54f + (i + .5f) * spacing
+                    val y = if (high == low) 255f else 277f - ((value - low) * 44 / (high - low)).toFloat()
+                    previous?.let { canvas.drawLine(it.first, it.second, x, y, paint) }
+                    canvas.drawCircle(x, y, 4f, paint)
+                    previous = x to y
+                }
+            }
+            val range = if (values.isEmpty()) "Unavailable" else
+                ChartMath.format(low, chart.unit, 0) + " – " + ChartMath.format(high, chart.unit, 0)
+            label("${s.tileHours} h ${chart.title}", 308, 21, s.tileMetric.tint, 250)
+            label(if (values.size in 1 until s.tileHours) "Partial · $range" else range, 338, 19, width = 210)
+            return bitmap
+        }
         for (v in hours) {
             val i = (v.at / 3600 - now / 3600).toInt()
-            val x = 58f + i * 23
+            val x = 54f + (i + .15f) * spacing
             paint.color =
                 if (v.pop == null) 0xff697682.toInt()
                 else if (v.pop >= s.rainThreshold) 0xff55dbc4.toInt() else 0xff5795cf.toInt()
-            canvas.drawRoundRect(x, 276f - (v.pop ?: 0) * .46f, x + 16, 281f, 4f, 4f, paint)
+            canvas.drawRoundRect(x, 276f - (v.pop ?: 0) * .46f, x + spacing * .7f, 281f, 4f, 4f, paint)
         }
         val peak = hours.filter { it.pop != null }.maxByOrNull { it.pop!! }
         val caption = when {
             hours.none { it.pop != null } -> "No hourly chances"
-            !d.fresh(now) -> "Cached · 12 h precip"
-            hours.count { it.pop != null } != 12 -> "Partial · peak ${peak?.chance}"
-            else -> "12 h peak ${peak?.chance} · ≥${s.rainThreshold}%"
+            !d.fresh(now) -> "Cached · ${s.tileHours} h precip"
+            hours.count { it.pop != null } != s.tileHours -> "Partial · peak ${peak?.chance}"
+            else -> "${s.tileHours} h peak ${peak?.chance} · ≥${s.rainThreshold}%"
         }
         label(caption, 312, 21, width = 260)
         val timing = when {

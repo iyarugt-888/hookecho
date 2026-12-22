@@ -106,3 +106,58 @@ lightning safety. These estimates do not change NWS warnings.
 On paired devices, try a locked phone, compare probes with NOAA at matching
 times, switch fields while pinned, and check an empty scan, cached replay,
 loss of connection and a phone without the capability.
+
+## Watch tiles and quick panels
+
+Add Today, HRRR or Radar from the Wear OS tile carousel or the Pixel Watch
+app. Wear OS controls placement. In HookEcho on the watch, open **Settings
+→ Watch tiles** to configure them. Settings persist locally.
+
+| Surface | Tap | Customization |
+| --- | --- | --- |
+| Today | Top opens Today. Lower graph opens the matching cached hourly chart. | Choose precipitation chance, temperature or wind and 6, 12 or 24 hours. Units follow watch settings. |
+| HRRR | Header opens Forecast. Each plotted row opens that product. | Choose one to four products, rotate the first to the end, request a reading or change the phone schedule. |
+| Radar | Opens the map. With Quick panel enabled, the lower caption opens the cached scan summary. | Enable the panel, set the refresh interval or request a scan. |
+
+Disable **Tap graphs** for whole-tile Today and Forecast shortcuts.
+The system owns tile swipes and rotary input. The transparent ProtoLayout
+targets launch a separate Wear activity. In a chart, turn the crown, drag
+horizontally or tap a point. Use Jump / Tiles for extremes and the tile
+menu. Swipe back or rotate past the first point to reach the panel. Choose
+another graph, open the main app, adjust tiles or close. Pinch gestures
+follow the watch's existing mappings. Charts and summaries read local
+snapshots, retain stale labels and preserve missing hours. Opening a
+panel does not start a model request. The selected Today location and
+the phone's HRRR background location can differ. Check each panel's
+coordinates before comparing. Cache updates can arrive between a tap
+and opening the panel.
+
+On Pixel Watch 4, try every tap region with one and four graphs, including
+a missing product. Change the graph order and confirm the labels and hit
+regions move together after refresh. Try airplane mode, old data, both
+temperature units, a gap in the hourly series and a time zone change.
+Confirm rapid crown input stops on dismissal and side swipes outside the
+chart still dismiss it. Check the radar panel and whole-tile shortcuts
+with Today set as the launch screen.
+
+## HRRR publication-aware map playback
+
+For hourly HRRR maps the paired phone checks NOAA's public CONUS object
+listing for the latest two 00/06/12/18 UTC extended cycles first. A complete
+48-hour cycle takes precedence over a newer incomplete extended cycle.
+Manual run selection remains available. HRRR 15 min uses its own hourly
+cycles and four substeps per published file through hour 18.
+
+A lead requires both GRIB2 and its range index. The phone caches up to
+24 listings for one minute. The additive `published` array and third entry
+of each HRRR `cycles` row contain minutes from initialization. On the
+watch the valid-time list, playback and crown use these leads, even with
+internal gaps. Open Run again to check for newly posted hours. Older
+phones and older cached images can lack this metadata. A listing outage
+can limit a new frame to the verified time alone. Publication does not
+guarantee every field can be decoded or the network will stay available.
+
+On a paired phone and watch, check an extended cycle while files are
+arriving. Compare the last available time against NOAA, spin past the end,
+play a loop, then select a short run and return. Reopen Run after a new
+file appears and check that a cached earlier frame does not trim the list.

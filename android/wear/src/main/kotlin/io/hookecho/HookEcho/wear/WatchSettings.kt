@@ -66,6 +66,10 @@ data class WatchSettings(
     val followPhone: Boolean = false,
     /** Archive mode: the map shows the scans up to this time (epoch s, UTC); 0 is live. */
     val archiveAt: Long = 0,
+    val tileMetric: TileMetric = TileMetric.Rain,
+    val tileHours: Int = 12,
+    val tilePlots: Boolean = true,
+    val radarPanel: Boolean = false,
     /** The forecast tile's graphs, product slugs in order (at most [ForecastTile.MAX]). */
     val tileProducts: List<String> = ForecastTile.DEFAULT,
     /** How often the phone reads the tile's forecast, hours; 0 off (the phone keeps the record). */
@@ -154,7 +158,11 @@ data class WatchSettings(
                 notifyRelay = p.getBoolean("notifyRelay", d.notifyRelay),
                 followPhone = p.getBoolean("followPhone", d.followPhone),
                 archiveAt = p.getLong("archiveAt", d.archiveAt),
-                tileProducts = p.getString("tileProducts", null)?.split(",")?.filter { it in ForecastTile.SLUGS }?.take(ForecastTile.MAX)
+                tileMetric = TileMetric.entries.firstOrNull { it.name == p.getString("tileMetric", null) } ?: d.tileMetric,
+                tileHours = p.getInt("tileHours", 12).takeIf { it in listOf(6, 12, 24) } ?: 12,
+                tilePlots = p.getBoolean("tilePlots", true),
+                radarPanel = p.getBoolean("radarPanel", false),
+                tileProducts = p.getString("tileProducts", null)?.split(",")?.filter { it in ForecastTile.SLUGS }?.distinct()?.take(ForecastTile.MAX)?.takeIf { it.isNotEmpty() }
                     ?: d.tileProducts,
                 forecastEveryH = p.getInt("forecastEveryH", d.forecastEveryH),
                 lat = p.getFloat("lat", Float.NaN).toDouble(),
@@ -197,6 +205,10 @@ data class WatchSettings(
                 .putBoolean("notifyRelay", s.notifyRelay)
                 .putBoolean("followPhone", s.followPhone)
                 .putLong("archiveAt", s.archiveAt)
+                .putString("tileMetric", s.tileMetric.name)
+                .putInt("tileHours", s.tileHours)
+                .putBoolean("tilePlots", s.tilePlots)
+                .putBoolean("radarPanel", s.radarPanel)
                 .putString("tileProducts", s.tileProducts.joinToString(","))
                 .putInt("forecastEveryH", s.forecastEveryH)
                 .putFloat("lat", s.lat.toFloat())

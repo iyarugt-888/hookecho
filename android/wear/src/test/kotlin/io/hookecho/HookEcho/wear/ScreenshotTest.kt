@@ -57,6 +57,26 @@ class ScreenshotTest {
         round { WatchList(todayRows(testPoint,exampleToday(),WatchSettings(),testHour,null,WatchAlerts()){}.take(3),static=true) }
     }
     @Test fun smallToday(){smallRound();today()}
+    @Test fun tileEditor() {
+        val rows = tileRows(WatchSettings(), {}, TileActions(), {}, {})
+        round { WatchList(rows.take(3), static = true) }
+    }
+    @Test fun tileEditorSmall() {
+        smallRound()
+        val rows = tileRows(WatchSettings(tileMetric = TileMetric.Wind), {}, TileActions(), {}, {})
+        round { WatchList(rows.take(2), static = true) }
+    }
+    @Test fun tileTemperature() {
+        val bitmap = TodayTile.render(exampleToday(), WatchSettings(tileMetric = TileMetric.Temperature, tileHours = 24), testHour)
+        round { androidx.compose.foundation.Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize()) }
+    }
+    @Test fun tileTemperatureSmall() { smallRound(); tileTemperature() }
+    @Test fun tileCursor() {
+        val plot = TileMetric.Temperature.series(exampleToday(), testHour, WatchSettings(), 12)
+        round(500) { ChartScreen(plot.title, "Issued " + stamp(testHour), listOf(plot.series),
+            plot.unit, 0, testHour + 3600, testHour, {}, "Tile menu" to {}, tilePanel = true) }
+    }
+    @Test fun tileCursorSmall() { smallRound(); tileCursor() }
     @Test fun todayTile() {
         val bitmap=TodayTile.render(exampleToday(),WatchSettings(),testHour)
         round { androidx.compose.foundation.Image(bitmap.asImageBitmap(),null,Modifier.fillMaxSize()) }
