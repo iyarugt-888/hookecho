@@ -63,7 +63,21 @@ internal data class WeatherKey(
                 else -> 0..(if (run / 3600 % 6 == 0L) 2880 else 1080)
             }
 
-    fun move(n: Int, cuts: List<Int> = emptyList()): WeatherKey {
+    fun published(a: org.json.JSONArray?): List<Int>? {
+        if (a == null) return null
+        require(source == "hrrr" || source == "hrrr15")
+        require(a.length() in 1..72)
+        return List(a.length()) { a.getInt(it) }.also { leads ->
+            require(leads.all { it in range && it % step == 0 } &&
+                leads.zipWithNext().all { (a, b) -> a < b })
+        }
+    }
+
+    fun move(n: Int, cuts: List<Int> = emptyList(), available: List<Int>? = null): WeatherKey {
+        if (available != null) {
+            val i = available.indexOf(lead)
+            return if (i < 0) this else copy(lead = available[(i + n).coerceIn(available.indices)])
+        }
         if (run == 0L) return this
         return if (source == "l2") {
             if (cuts.isEmpty()) this
@@ -147,7 +161,8 @@ internal data class WeatherKey(
                         cycles.length() in 1..6 &&
                             (0 until cycles.length()).all {
                                 val cycle = cycles.getJSONArray(it)
-                                cycle.getLong(0) in 1..now + 60 && cycle.getInt(1) in 1..60
+                                cycle.getLong(0) in 1..now + 60 && cycle.getInt(1) in 1..60 &&
+                                    (cycle.length() < 3 || copy(run = cycle.getLong(0)).published(cycle.getJSONArray(2)) != null)
                             }
                     }
                 val init = b.getLong("run")
@@ -199,6 +214,7 @@ internal data class WeatherKey(
                     "l2" -> require(valid == init)
                     else -> {
                         val pinned = pinned(b)
+                        if (b.has("published")) require(pinned.lead in pinned.published(b.getJSONArray("published"))!!)
                         require(
                             pinned.lead in pinned.range &&
                                 pinned.lead % step == 0 &&
@@ -314,7 +330,7 @@ internal suspend fun fetchWeather(
                     val old = saved.body
                     if (
                         body.getLong("now") < old.getLong("now") ||
-                            body.optLong("run") < old.optLong("run") ||
+                            (key.source != "hrrr" && body.optLong("run") < old.optLong("run")) ||
                             (key.observed && body.optLong("valid") < old.optLong("valid"))
                     )
                         return@withContext null

@@ -54,6 +54,18 @@ class WeatherTest {
             )) assertFalse(field, k.matches(body().put(field, value), run + 90))
     }
 
+    @Test fun publishedHoursLimitTimePickerCrownAndLoop() {
+        val leads = listOf(0, 60, 180, 240)
+        val b = body().put("published", org.json.JSONArray(leads))
+        assertTrue(k.matches(b, run + 90))
+        assertEquals(leads, k.timeline(leads).map { it.lead })
+        assertEquals(180, k.move(1, available = leads).lead)
+        assertEquals(240, k.move(80, available = leads).lead)
+        assertEquals(listOf(60, 180, 240), k.loopKeys(6, leads).map { it.lead })
+        for (bad in listOf(listOf(0), listOf(60, 60), listOf(60, 15), listOf(60, 2940)))
+            assertFalse(k.matches(b.put("published", org.json.JSONArray(bad)), run + 90))
+    }
+
     @Test fun stormProductsPinHistoryAndCheckUnits() {
         assertEquals(stormLayers.keys.toList(), mapProducts("storm"))
         for ((field, layer) in stormLayers) {

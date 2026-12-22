@@ -63,7 +63,9 @@ class PointWorker(context: Context, params: WorkerParameters) : Worker(context, 
                 if (point.optString("source") in setOf("goes", "storm")) ForecastWorker.nativeMapCache(app.filesDir.absolutePath)
                 running = token
                 if (isStopped) return Result.failure()
-                JSONObject(ForecastWorker.nativeForecast(point.toString(), ForecastWorker.Config.load(app).fahrenheit))
+                HrrrInventory.execute(point, { isStopped }) { request ->
+                    JSONObject(ForecastWorker.nativeForecast(request.toString(), ForecastWorker.Config.load(app).fahrenheit))
+                }
             }.getOrNull()
             if (isStopped) return Result.failure()
             if (result == null || result.toString().toByteArray().size > PointLink.MAX_FRAME - 512) {

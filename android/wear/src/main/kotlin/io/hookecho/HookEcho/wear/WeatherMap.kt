@@ -149,9 +149,9 @@ internal fun AreaMap(start: View, base: Basemap, feature: JSONObject, back: () -
     }
 }
 
-internal fun WeatherKey.loopKeys(count: Int): List<WeatherKey> {
+internal fun WeatherKey.loopKeys(count: Int, available: List<Int>? = null): List<WeatherKey> {
     val direction = if (history) -1 else 1
-    return (0 until count).map { move(direction * it) }.distinct().sortedBy { it.lead }
+    return (0 until count).map { move(direction * it, available = available) }.distinct().sortedBy { it.lead }
 }
 
 @Composable
@@ -207,6 +207,16 @@ internal fun WeatherMap(
     var pingPong by remember { mutableStateOf(preferences.getBoolean("bounce", false)) }
     val frames = remember { mutableStateListOf<WeatherResult>() }
     val selected = current?.takeIf { it.key == key }?.let { key.pinned(it.body) } ?: key
+    // Older cached images can have shorter inventories. Never shrink a known cycle
+    // when scrubbing back to a cached frame, or carry hours across run boundaries.
+    val inventory = remember(key.source) { mutableStateMapOf<Long, List<Int>>() }
+    LaunchedEffect(current) {
+        val frame = current ?: return@LaunchedEffect
+        val pinned = frame.key.pinned(frame.body)
+        val hours = pinned.published(frame.body.optJSONArray("published")) ?: return@LaunchedEffect
+        inventory[pinned.run] = (inventory[pinned.run].orEmpty() + hours).distinct().sorted()
+    }
+    val available = inventory[selected.run]
     var compareRadar by remember(key.view, key.field) { mutableStateOf(false) }
     LaunchedEffect(selected) {
         if (radar != null) {
@@ -264,7 +274,7 @@ internal fun WeatherMap(
                     384 -> 3
                     256 -> 6
                     else -> 12
-                }
+                }, available
             )
         loopTarget = sequence.size
         // Keep frames in arrival order. New MRMS scans are fetched backwards, so
@@ -368,7 +378,7 @@ internal fun WeatherMap(
                                 pick("Probe", formatPoint(key.view.lat, key.view.lon)) {
                                     page = "probe"
                                 }
-                            if (key.source != "l2" && selected.loopKeys(2).size > 1)
+                            if (key.source != "l2" && selected.loopKeys(2, available).size > 1)
                                 pick("Play loop", "Unmetered phone") {
                                     page = ""
                                     playing = true
@@ -454,7 +464,7 @@ internal fun WeatherMap(
                             }
                         }
                     }
-                    "Valid times" -> addAll(timeRows(selected) { next ->
+                    "Valid times" -> addAll(timeRows(selected, available) { next ->
                         mode = TIME
                         change(next)
                     })
@@ -465,13 +475,19 @@ internal fun WeatherMap(
                             for (i in 0 until a.length()) {
                                 val cycle = a.getJSONArray(i)
                                 val run = cycle.getLong(0)
+                                val next = key.copy(run = run)
+                                val hours = next.published(cycle.optJSONArray(2))
                                 pick(
                                     stamp(run),
-                                    if (key.source == "hrrr15") "15 min · 18 h"
+                                    if (hours != null) {
+                                        val label = if (key.source == "hrrr" && run % 21600L == 0L) "48 h run" else if (key.source == "hrrr15") "15 min" else "Hourly"
+                                        "$label · to +${hours.last() / 60} h"
+                                    } else if (key.source == "hrrr15") "15 min · 18 h"
                                     else "Up to ${cycle.getInt(1)} h",
                                 ) {
-                                    val next = key.copy(run = run)
-                                    change(next.copy(lead = selected.lead.coerceIn(next.range)))
+                                    if (hours != null) inventory[run] = hours
+                                    change(next.copy(lead = hours?.minByOrNull { kotlin.math.abs(it - selected.lead) }
+                                        ?: selected.lead.coerceIn(next.range)))
                                 }
                             }
                     }
@@ -501,7 +517,7 @@ internal fun WeatherMap(
                 (if (page == "cycles" || page == "probe") detailStatus else status)?.let { info(it) }
                 pick("Return", "Map") { page = "" }
             }
-        val centre = if (page == "Valid times") 1 + (selected.lead - selected.range.first) / selected.step else 1
+        val centre = if (page == "Valid times") 1 + selected.timeline(available).indexOf(selected).coerceAtLeast(0) else 1
         WeatherMenu(page, rows, ::close, centre)
         return
     }
@@ -515,7 +531,7 @@ internal fun WeatherMap(
             val n = steps.feed(px)
             if (n != 0) {
                 tick()
-                val next = target.move(n, activeCuts.map { it.first })
+                val next = target.move(n, activeCuts.map { it.first }, inventory[target.run])
                 if (next != target) change(next)
             }
         } else change(target.copy(view = target.view.adjust(mode, px)))

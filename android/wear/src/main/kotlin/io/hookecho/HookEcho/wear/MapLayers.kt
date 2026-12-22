@@ -181,16 +181,16 @@ internal fun MapLayers(
 }
 
 /** Candidate leads for the pinned cycle. Only the selected lead requests a frame. */
-internal fun WeatherKey.timeline(): List<WeatherKey> =
+internal fun WeatherKey.timeline(available: List<Int>? = null): List<WeatherKey> =
     if (run == 0L || (!storm && !satellite && !accumulation && source !in modelNames)) emptyList()
-    else (range step step).map { copy(lead = it) }
+    else (available ?: (range step step).toList()).map { copy(lead = it) }
 
-internal fun timeRows(selected: WeatherKey, choose: (WeatherKey) -> Unit) =
+internal fun timeRows(selected: WeatherKey, available: List<Int>? = null, choose: (WeatherKey) -> Unit) =
     buildList<Row> {
-        for (candidate in selected.timeline()) {
+        for (candidate in selected.timeline(available)) {
             val valid = candidate.run + candidate.lead * 60L
             val marker = if (candidate.lead == selected.lead) " · Selected" else ""
             pick(stamp(valid), candidate.positionLabel() + marker) { choose(candidate) }
         }
-        info(if (selected.storm) "MRMS · nearest scan within 90 seconds." else if (selected.satellite) "Approximate scan midpoints. Gaps are possible." else if (selected.accumulation) "Pass 2 · estimated totals ending at the listed times." else "Availability varies by run. Only the selected frame is requested.")
+        info(if (available != null) "Published hours only · reopen Run for updates." else if (selected.storm) "MRMS · nearest scan within 90 seconds." else if (selected.satellite) "Approximate scan midpoints. Gaps are possible." else if (selected.accumulation) "Pass 2 · estimated totals ending at the listed times." else "Availability varies by run. Only the selected frame is requested.")
     }
