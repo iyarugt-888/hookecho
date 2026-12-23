@@ -30,8 +30,7 @@
      "KDDC 2020-01-15 06:00",
      "KDGX 2023-03-25 00:55",
      "KFFC 2017-06-15 20:10",
-     "KHGX 2017-08-25 19:15",
-     "KMLB 2024-10-09 17:55"
+     "KHGX 2017-08-25 19:15"
     ],
     "no_tornado_truth": 28,
     "storm_type_unlabelled": 2,
@@ -119,7 +118,6 @@
     "no_dual_pol": [],
     "no_hail_truth": 39,
     "no_sounding": [
-     "KHGX 2024-04-01 23:09",
      "KTLX 2024-03-05 08:42"
     ],
     "no_tornado_truth": 39,
@@ -153,10 +151,7 @@
     "no_dual_pol": [],
     "no_hail_truth": 24,
     "no_sounding": [
-     "KDTX 2018-08-27 04:04",
-     "KGLD 2018-04-20 16:15",
      "KGWX 2018-03-06 00:12",
-     "KLSX 2018-07-14 21:21",
      "KMPX 2018-07-03 17:06"
     ],
     "no_tornado_truth": 34,
@@ -237,7 +232,6 @@
     "no_dual_pol": [],
     "no_hail_truth": 27,
     "no_sounding": [
-     "KFFC 2021-07-27 20:10",
      "KLVX 2021-08-30 16:40"
     ],
     "no_tornado_truth": 37,
@@ -273,8 +267,6 @@
     "no_sounding": [
      "KABR 2022-07-23 10:55",
      "KFWS 2022-06-27 00:35",
-     "KHTX 2022-05-05 23:06",
-     "KJGX 2022-08-10 00:17",
      "KVNX 2022-05-05 15:44"
     ],
     "no_tornado_truth": 19,
@@ -304,7 +296,6 @@
     "no_hail_truth": 9,
     "no_sounding": [
      "KGSP 2023-06-20 21:22",
-     "KIND 2023-07-18 02:11",
      "KNQA 2023-04-05 16:52"
     ],
     "no_tornado_truth": 19,
@@ -332,9 +323,7 @@
     ],
     "no_dual_pol": [],
     "no_hail_truth": 11,
-    "no_sounding": [
-     "KLCH 2024-05-28 20:33"
-    ],
+    "no_sounding": [],
     "no_tornado_truth": 17,
     "storm_type_unlabelled": 20,
     "survey_query_failed": [],
@@ -366,10 +355,6 @@
     "no_dual_pol": [],
     "no_hail_truth": 26,
     "no_sounding": [
-     "KBMX 2025-05-24 23:07",
-     "KCAE 2025-05-02 20:20",
-     "KEAX 2025-07-25 21:10",
-     "KJGX 2025-07-01 22:10",
      "KLSX 2025-04-02 19:53"
     ],
     "no_tornado_truth": 37,
@@ -462,11 +447,9 @@
     "no_sounding": [
      "KBMX 2017-01-22 18:46",
      "KBOX 2017-02-26 00:03",
-     "KCAE 2018-10-11 08:02",
      "KDDC 2017-04-15 23:18",
      "KDGX 2017-01-21 09:45",
      "KFSD 2017-08-19 00:27",
-     "KFWS 2017-01-16 01:51",
      "KHGX 2017-08-26 21:00",
      "KIWX 2017-03-01 01:52",
      "KJGX 2017-01-03 03:12",
@@ -521,7 +504,6 @@
      "KBMX 2022-11-30 09:18",
      "KCAE 2017-04-03 20:51",
      "KDIX 2020-08-04 12:50",
-     "KFWS 2022-04-05 03:21",
      "KJGX 2017-04-03 17:43",
      "KLZK 2017-03-01 00:47"
     ],
@@ -560,16 +542,11 @@
     "no_dual_pol": [],
     "no_hail_truth": 57,
     "no_sounding": [
-     "KBMX 2022-04-05 15:49",
      "KDGX 2017-04-30 13:56",
-     "KDGX 2025-03-05 00:04",
-     "KFSD 2025-06-29 00:50",
      "KGSP 2017-10-08 20:16",
      "KJGX 2017-01-22 20:17",
      "KLIX 2017-02-07 16:32",
      "KLVX 2017-03-01 04:43",
-     "KOAX 2023-05-12 22:26",
-     "KPAH 2025-05-16 20:43",
      "KSHV 2017-01-21 22:57"
     ],
     "no_tornado_truth": 2,
@@ -4450,13 +4427,13 @@
    "by": "all",
    "csi": {
     "ci95": [
-     0.185391,
-     0.364533
+     0.182479,
+     0.368219
     ],
     "ci_method": "bootstrap",
     "value": 0.27738
    },
-   "days": 54,
+   "days": 55,
    "design": "hand_picked",
    "detections": 705,
    "detector": "hail",
@@ -4470,16 +4447,16 @@
    },
    "false_per_hour": {
     "ci95": [
-     7.095092,
-     16.435496
+     7.365693,
+     15.806968
     ],
     "ci_method": "bootstrap",
-    "value": 11.371237
+    "value": 11.151603
    },
    "far": {
     "ci95": [
-     0.637268,
-     0.810979
+     0.634429,
+     0.805893
     ],
     "ci_method": "bootstrap",
     "value": 0.723404
@@ -4497,7 +4474,7 @@
    },
    "median_lead_min": {
     "ci95": [
-     8.0,
+     8.5,
      11.0
     ],
     "ci_method": "bootstrap",
@@ -4505,31 +4482,31 @@
    },
    "pod": {
     "ci95": [
-     0.436161,
-     0.684757
+     0.437089,
+     0.692445
     ],
     "ci_method": "bootstrap",
     "value": 0.5803
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 44.85,
+   "radar_hours": 45.733333,
    "role": "development",
    "stratum": "all",
    "truths": 467,
-   "windows": 59,
-   "windows_unusable": 6
+   "windows": 60,
+   "windows_unusable": 5
   },
   {
    "by": "distance",
    "csi": {
     "ci95": [
-     0.032768,
-     0.465029
+     0.04132,
+     0.430389
     ],
     "ci_method": "bootstrap",
     "value": 0.234375
    },
-   "days": 54,
+   "days": 55,
    "design": "hand_picked",
    "detections": 29,
    "detector": "hail",
@@ -4543,16 +4520,16 @@
    },
    "false_per_hour": {
     "ci95": [
-     0.067782,
-     1.152945
+     0.061991,
+     1.164087
     ],
     "ci_method": "bootstrap",
-    "value": 0.490524
+    "value": 0.48105
    },
    "far": {
     "ci95": [
-     0.25,
-     0.947368
+     0.26625,
+     0.95
     ],
     "ci_method": "bootstrap",
     "value": 0.758621
@@ -4562,8 +4539,8 @@
    "leads_full": 21,
    "median_lead_full_min": {
     "ci95": [
-     5.5,
-     13.0
+     7.85,
+     12.0
     ],
     "ci_method": "bootstrap",
     "value": 11.0
@@ -4571,38 +4548,38 @@
    "median_lead_min": {
     "ci95": [
      3.0,
-     12.0
+     11.0
     ],
     "ci_method": "bootstrap",
     "value": 10.0
    },
    "pod": {
     "ci95": [
-     0.039197,
-     0.542334
+     0.054054,
+     0.532617
     ],
     "ci_method": "bootstrap",
     "value": 0.283019
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 44.85,
+   "radar_hours": 45.733333,
    "role": "development",
    "stratum": "0-30 km",
    "truths": 106,
-   "windows": 59,
-   "windows_unusable": 6
+   "windows": 60,
+   "windows_unusable": 5
   },
   {
    "by": "distance",
    "csi": {
     "ci95": [
-     0.223462,
-     0.603494
+     0.213974,
+     0.6094
     ],
     "ci_method": "bootstrap",
     "value": 0.429719
    },
-   "days": 54,
+   "days": 55,
    "design": "hand_picked",
    "detections": 176,
    "detector": "hail",
@@ -4616,16 +4593,16 @@
    },
    "false_per_hour": {
     "ci95": [
-     1.246601,
-     3.634353
+     1.23376,
+     3.595653
     ],
     "ci_method": "bootstrap",
-    "value": 2.318841
+    "value": 2.274052
    },
    "far": {
     "ci95": [
-     0.390241,
-     0.803448
+     0.38253,
+     0.811478
     ],
     "ci_method": "bootstrap",
     "value": 0.590909
@@ -4651,31 +4628,31 @@
    },
    "pod": {
     "ci95": [
-     0.514664,
-     0.876778
+     0.516031,
+     0.871319
     ],
     "ci_method": "bootstrap",
     "value": 0.737931
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 44.85,
+   "radar_hours": 45.733333,
    "role": "development",
    "stratum": "30-60 km",
    "truths": 145,
-   "windows": 59,
-   "windows_unusable": 6
+   "windows": 60,
+   "windows_unusable": 5
   },
   {
    "by": "distance",
    "csi": {
     "ci95": [
-     0.07741,
-     0.353557
+     0.090876,
+     0.352993
     ],
     "ci_method": "bootstrap",
     "value": 0.214067
    },
-   "days": 54,
+   "days": 55,
    "design": "hand_picked",
    "detections": 253,
    "detector": "hail",
@@ -4689,16 +4666,16 @@
    },
    "false_per_hour": {
     "ci95": [
-     2.584291,
-     7.010352
+     2.67371,
+     6.824561
     ],
     "ci_method": "bootstrap",
-    "value": 4.659978
+    "value": 4.569971
    },
    "far": {
     "ci95": [
-     0.711617,
-     0.904122
+     0.717144,
+     0.90141
     ],
     "ci_method": "bootstrap",
     "value": 0.826087
@@ -4709,7 +4686,7 @@
    "median_lead_full_min": {
     "ci95": [
      11.0,
-     12.0
+     13.0
     ],
     "ci_method": "bootstrap",
     "value": 12.0
@@ -4724,31 +4701,31 @@
    },
    "pod": {
     "ci95": [
-     0.357945,
-     0.743249
+     0.4,
+     0.741384
     ],
     "ci_method": "bootstrap",
     "value": 0.59322
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 44.85,
+   "radar_hours": 45.733333,
    "role": "development",
    "stratum": "60-100 km",
    "truths": 118,
-   "windows": 59,
-   "windows_unusable": 6
+   "windows": 60,
+   "windows_unusable": 5
   },
   {
    "by": "distance",
    "csi": {
     "ci95": [
-     0.122439,
-     0.318443
+     0.113136,
+     0.317202
     ],
     "ci_method": "bootstrap",
     "value": 0.222656
    },
-   "days": 54,
+   "days": 55,
    "design": "hand_picked",
    "detections": 247,
    "detector": "hail",
@@ -4762,16 +4739,16 @@
    },
    "false_per_hour": {
     "ci95": [
-     2.407681,
-     5.590051
+     2.432028,
+     5.405779
     ],
     "ci_method": "bootstrap",
-    "value": 3.901895
+    "value": 3.826531
    },
    "far": {
     "ci95": [
-     0.592529,
-     0.83909
+     0.592279,
+     0.845165
     ],
     "ci_method": "bootstrap",
     "value": 0.708502
@@ -4789,7 +4766,7 @@
    },
    "median_lead_min": {
     "ci95": [
-     3.0,
+     4.4875,
      12.0
     ],
     "ci_method": "bootstrap",
@@ -4797,31 +4774,31 @@
    },
    "pod": {
     "ci95": [
-     0.545455,
-     0.810163
+     0.545318,
+     0.80986
     ],
     "ci_method": "bootstrap",
     "value": 0.703704
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 44.85,
+   "radar_hours": 45.733333,
    "role": "development",
    "stratum": "100-150 km",
    "truths": 81,
-   "windows": 59,
-   "windows_unusable": 6
+   "windows": 60,
+   "windows_unusable": 5
   },
   {
    "by": "distance",
    "csi": {
     "ci95": [
      0.0,
-     0.733421
+     0.709793
     ],
     "ci_method": "bootstrap",
     "value": 0.411765
    },
-   "days": 54,
+   "days": 55,
    "design": "hand_picked",
    "detections": 0,
    "detector": "hail",
@@ -4836,7 +4813,7 @@
    "false_per_hour": {
     "ci95": [
      0.0,
-     0.082249
+     0.080661
     ],
     "ci_method": "poisson_exact",
     "value": 0.0
@@ -4862,18 +4839,18 @@
    "pod": {
     "ci95": [
      0.0,
-     0.733421
+     0.709793
     ],
     "ci_method": "bootstrap",
     "value": 0.411765
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 44.85,
+   "radar_hours": 45.733333,
    "role": "development",
    "stratum": "150+ km",
    "truths": 17,
-   "windows": 59,
-   "windows_unusable": 6
+   "windows": 60,
+   "windows_unusable": 5
   },
   {
    "by": "storm_type",
@@ -4946,7 +4923,7 @@
    "stratum": "line",
    "truths": 71,
    "windows": 21,
-   "windows_unusable": 6
+   "windows_unusable": 5
   },
   {
    "by": "storm_type",
@@ -5007,7 +4984,7 @@
    "stratum": "mixed",
    "truths": 0,
    "windows": 1,
-   "windows_unusable": 6
+   "windows_unusable": 5
   },
   {
    "by": "storm_type",
@@ -5065,7 +5042,7 @@
    "stratum": "no_storm",
    "truths": 0,
    "windows": 2,
-   "windows_unusable": 6
+   "windows_unusable": 5
   },
   {
    "by": "storm_type",
@@ -5138,7 +5115,7 @@
    "stratum": "supercell",
    "truths": 361,
    "windows": 29,
-   "windows_unusable": 6
+   "windows_unusable": 5
   },
   {
    "by": "storm_type",
@@ -5147,7 +5124,7 @@
     "ci_method": "undefined",
     "value": null
    },
-   "days": 4,
+   "days": 5,
    "design": "hand_picked",
    "detections": 0,
    "detector": "hail",
@@ -5162,7 +5139,7 @@
    "false_per_hour": {
     "ci95": [
      0.0,
-     0.983701
+     0.796161
     ],
     "ci_method": "poisson_exact",
     "value": 0.0
@@ -5191,12 +5168,12 @@
     "value": null
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 3.75,
+   "radar_hours": 4.633333,
    "role": "development",
    "stratum": "tropical",
    "truths": 0,
-   "windows": 4,
-   "windows_unusable": 6
+   "windows": 5,
+   "windows_unusable": 5
   },
   {
    "by": "storm_type",
@@ -5251,7 +5228,7 @@
    "stratum": "unlabelled",
    "truths": 35,
    "windows": 2,
-   "windows_unusable": 6
+   "windows_unusable": 5
   },
   {
    "by": "all",
@@ -6330,18 +6307,18 @@
    "by": "all",
    "csi": {
     "ci95": [
-     0.082765,
-     0.149775
+     0.084357,
+     0.147595
     ],
     "ci_method": "bootstrap",
-    "value": 0.117284
+    "value": 0.117685
    },
-   "days": 90,
+   "days": 95,
    "design": "random_ef2_tornado",
-   "detections": 1175,
+   "detections": 1244,
    "detector": "hail",
    "episodes": 0,
-   "false": 996,
+   "false": 1053,
    "false_episodes": 0,
    "false_episodes_per_hour": {
     "ci95": null,
@@ -6350,23 +6327,23 @@
    },
    "false_per_hour": {
     "ci95": [
-     7.438731,
-     14.568357
+     7.895943,
+     14.35271
     ],
     "ci_method": "bootstrap",
-    "value": 10.823146
+    "value": 10.877163
    },
    "far": {
     "ci95": [
-     0.806126,
-     0.884592
+     0.81028,
+     0.882161
     ],
     "ci_method": "bootstrap",
-    "value": 0.84766
+    "value": 0.846463
    },
-   "found": 171,
-   "leads": 171,
-   "leads_full": 97,
+   "found": 181,
+   "leads": 181,
+   "leads_full": 103,
    "median_lead_full_min": {
     "ci95": [
      9.0,
@@ -6378,43 +6355,43 @@
    "median_lead_min": {
     "ci95": [
      7.0,
-     11.0
+     10.0
     ],
     "ci_method": "bootstrap",
     "value": 9.0
    },
    "pod": {
     "ci95": [
-     0.294243,
-     0.493207
+     0.295026,
+     0.492014
     ],
     "ci_method": "bootstrap",
-    "value": 0.37013
+    "value": 0.373196
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 92.025,
+   "radar_hours": 96.808333,
    "role": "held_out",
    "stratum": "all",
-   "truths": 462,
-   "windows": 120,
-   "windows_unusable": 17
+   "truths": 485,
+   "windows": 126,
+   "windows_unusable": 11
   },
   {
    "by": "distance",
    "csi": {
     "ci95": [
-     0.057539,
-     0.263164
+     0.059402,
+     0.271856
     ],
     "ci_method": "bootstrap",
-    "value": 0.142857
+    "value": 0.148515
    },
-   "days": 90,
+   "days": 95,
    "design": "random_ef2_tornado",
-   "detections": 63,
+   "detections": 66,
    "detector": "hail",
    "episodes": 0,
-   "false": 50,
+   "false": 52,
    "false_episodes": 0,
    "false_episodes_per_hour": {
     "ci95": null,
@@ -6423,27 +6400,27 @@
    },
    "false_per_hour": {
     "ci95": [
-     0.213227,
-     0.953633
+     0.219932,
+     0.944969
     ],
     "ci_method": "bootstrap",
-    "value": 0.543331
+    "value": 0.537144
    },
    "far": {
     "ci95": [
-     0.636364,
-     0.906995
+     0.632626,
+     0.894771
     ],
     "ci_method": "bootstrap",
-    "value": 0.793651
+    "value": 0.787879
    },
-   "found": 28,
-   "leads": 28,
-   "leads_full": 15,
+   "found": 30,
+   "leads": 30,
+   "leads_full": 17,
    "median_lead_full_min": {
     "ci95": [
-     8.0,
-     13.0
+     7.0,
+     12.5
     ],
     "ci_method": "bootstrap",
     "value": 11.0
@@ -6451,43 +6428,43 @@
    "median_lead_min": {
     "ci95": [
      4.0,
-     12.0125
+     11.5125
     ],
     "ci_method": "bootstrap",
-    "value": 11.0
+    "value": 10.5
    },
    "pod": {
     "ci95": [
-     0.081471,
-     0.41107
+     0.08821,
+     0.449318
     ],
     "ci_method": "bootstrap",
-    "value": 0.191781
+    "value": 0.2
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 92.025,
+   "radar_hours": 96.808333,
    "role": "held_out",
    "stratum": "0-30 km",
-   "truths": 146,
-   "windows": 120,
-   "windows_unusable": 17
+   "truths": 150,
+   "windows": 126,
+   "windows_unusable": 11
   },
   {
    "by": "distance",
    "csi": {
     "ci95": [
-     0.04885,
-     0.181436
+     0.052381,
+     0.180606
     ],
     "ci_method": "bootstrap",
-    "value": 0.111111
+    "value": 0.115044
    },
-   "days": 90,
+   "days": 95,
    "design": "random_ef2_tornado",
-   "detections": 247,
+   "detections": 279,
    "detector": "hail",
    "episodes": 0,
-   "false": 206,
+   "false": 233,
    "false_episodes": 0,
    "false_episodes_per_hour": {
     "ci95": null,
@@ -6496,71 +6473,71 @@
    },
    "false_per_hour": {
     "ci95": [
-     1.41474,
-     3.243313
+     1.509997,
+     3.447903
     ],
     "ci_method": "bootstrap",
-    "value": 2.238522
+    "value": 2.406818
    },
    "far": {
     "ci95": [
-     0.713401,
-     0.929034
+     0.729422,
+     0.924143
     ],
     "ci_method": "bootstrap",
-    "value": 0.834008
+    "value": 0.835125
    },
-   "found": 34,
-   "leads": 34,
-   "leads_full": 23,
+   "found": 39,
+   "leads": 39,
+   "leads_full": 26,
    "median_lead_full_min": {
     "ci95": [
      10.0,
-     14.0
+     13.5
     ],
     "ci_method": "bootstrap",
     "value": 10.0
    },
    "median_lead_min": {
     "ci95": [
-     -10.0,
-     13.0125
+     3.0,
+     11.0
     ],
     "ci_method": "bootstrap",
     "value": 10.0
    },
    "pod": {
     "ci95": [
-     0.163906,
-     0.666667
+     0.18695,
+     0.685736
     ],
     "ci_method": "bootstrap",
-    "value": 0.34
+    "value": 0.367925
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 92.025,
+   "radar_hours": 96.808333,
    "role": "held_out",
    "stratum": "30-60 km",
-   "truths": 100,
-   "windows": 120,
-   "windows_unusable": 17
+   "truths": 106,
+   "windows": 126,
+   "windows_unusable": 11
   },
   {
    "by": "distance",
    "csi": {
     "ci95": [
-     0.061889,
-     0.252798
+     0.056304,
+     0.245766
     ],
     "ci_method": "bootstrap",
-    "value": 0.15122
+    "value": 0.146572
    },
-   "days": 90,
+   "days": 95,
    "design": "random_ef2_tornado",
-   "detections": 342,
+   "detections": 354,
    "detector": "hail",
    "episodes": 0,
-   "false": 288,
+   "false": 300,
    "false_episodes": 0,
    "false_episodes_per_hour": {
     "ci95": null,
@@ -6569,19 +6546,19 @@
    },
    "false_per_hour": {
     "ci95": [
-     2.052314,
-     4.38051
+     2.093512,
+     4.325275
     ],
     "ci_method": "bootstrap",
-    "value": 3.129584
+    "value": 3.098907
    },
    "far": {
     "ci95": [
-     0.759431,
-     0.910636
+     0.761698,
+     0.912541
     ],
     "ci_method": "bootstrap",
-    "value": 0.842105
+    "value": 0.847458
    },
    "found": 62,
    "leads": 62,
@@ -6597,43 +6574,43 @@
    "median_lead_min": {
     "ci95": [
      2.0,
-     10.0125
+     10.5
     ],
     "ci_method": "bootstrap",
     "value": 8.0
    },
    "pod": {
     "ci95": [
-     0.375,
-     0.58183
+     0.344809,
+     0.573951
     ],
     "ci_method": "bootstrap",
-    "value": 0.508197
+    "value": 0.504065
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 92.025,
+   "radar_hours": 96.808333,
    "role": "held_out",
    "stratum": "60-100 km",
-   "truths": 122,
-   "windows": 120,
-   "windows_unusable": 17
+   "truths": 123,
+   "windows": 126,
+   "windows_unusable": 11
   },
   {
    "by": "distance",
    "csi": {
     "ci95": [
-     0.048994,
-     0.13281
+     0.053606,
+     0.136389
     ],
     "ci_method": "bootstrap",
-    "value": 0.086142
+    "value": 0.087971
    },
-   "days": 90,
+   "days": 95,
    "design": "random_ef2_tornado",
-   "detections": 523,
+   "detections": 545,
    "detector": "hail",
    "episodes": 0,
-   "false": 452,
+   "false": 468,
    "false_episodes": 0,
    "false_episodes_per_hour": {
     "ci95": null,
@@ -6642,30 +6619,30 @@
    },
    "false_per_hour": {
     "ci95": [
-     3.022405,
-     7.224076
+     3.033535,
+     6.781932
     ],
     "ci_method": "bootstrap",
-    "value": 4.911709
+    "value": 4.834295
    },
    "far": {
     "ci95": [
-     0.79891,
-     0.923386
+     0.791615,
+     0.916842
     ],
     "ci_method": "bootstrap",
-    "value": 0.864245
+    "value": 0.858716
    },
-   "found": 46,
-   "leads": 46,
-   "leads_full": 26,
+   "found": 49,
+   "leads": 49,
+   "leads_full": 27,
    "median_lead_full_min": {
     "ci95": [
      8.0,
-     12.0125
+     14.0
     ],
     "ci_method": "bootstrap",
-    "value": 11.5
+    "value": 12.0
    },
    "median_lead_min": {
     "ci95": [
@@ -6677,31 +6654,31 @@
    },
    "pod": {
     "ci95": [
-     0.383295,
-     0.702989
+     0.388868,
+     0.688176
     ],
     "ci_method": "bootstrap",
-    "value": 0.560976
+    "value": 0.550562
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 92.025,
+   "radar_hours": 96.808333,
    "role": "held_out",
    "stratum": "100-150 km",
-   "truths": 82,
-   "windows": 120,
-   "windows_unusable": 17
+   "truths": 89,
+   "windows": 126,
+   "windows_unusable": 11
   },
   {
    "by": "distance",
    "csi": {
     "ci95": [
      0.0,
-     0.4
+     0.285714
     ],
     "ci_method": "bootstrap",
-    "value": 0.083333
+    "value": 0.058824
    },
-   "days": 90,
+   "days": 95,
    "design": "random_ef2_tornado",
    "detections": 0,
    "detector": "hail",
@@ -6716,7 +6693,7 @@
    "false_per_hour": {
     "ci95": [
      0.0,
-     0.040086
+     0.038105
     ],
     "ci_method": "poisson_exact",
     "value": 0.0
@@ -6742,35 +6719,35 @@
    "pod": {
     "ci95": [
      0.0,
-     0.4
+     0.285714
     ],
     "ci_method": "bootstrap",
-    "value": 0.083333
+    "value": 0.058824
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 92.025,
+   "radar_hours": 96.808333,
    "role": "held_out",
    "stratum": "150+ km",
-   "truths": 12,
-   "windows": 120,
-   "windows_unusable": 17
+   "truths": 17,
+   "windows": 126,
+   "windows_unusable": 11
   },
   {
    "by": "storm_type",
    "csi": {
     "ci95": [
-     0.082765,
-     0.149775
+     0.084357,
+     0.147595
     ],
     "ci_method": "bootstrap",
-    "value": 0.117284
+    "value": 0.117685
    },
-   "days": 90,
+   "days": 95,
    "design": "random_ef2_tornado",
-   "detections": 1175,
+   "detections": 1244,
    "detector": "hail",
    "episodes": 0,
-   "false": 996,
+   "false": 1053,
    "false_episodes": 0,
    "false_episodes_per_hour": {
     "ci95": null,
@@ -6779,23 +6756,23 @@
    },
    "false_per_hour": {
     "ci95": [
-     7.438731,
-     14.568357
+     7.895943,
+     14.35271
     ],
     "ci_method": "bootstrap",
-    "value": 10.823146
+    "value": 10.877163
    },
    "far": {
     "ci95": [
-     0.806126,
-     0.884592
+     0.81028,
+     0.882161
     ],
     "ci_method": "bootstrap",
-    "value": 0.84766
+    "value": 0.846463
    },
-   "found": 171,
-   "leads": 171,
-   "leads_full": 97,
+   "found": 181,
+   "leads": 181,
+   "leads_full": 103,
    "median_lead_full_min": {
     "ci95": [
      9.0,
@@ -6807,26 +6784,26 @@
    "median_lead_min": {
     "ci95": [
      7.0,
-     11.0
+     10.0
     ],
     "ci_method": "bootstrap",
     "value": 9.0
    },
    "pod": {
     "ci95": [
-     0.294243,
-     0.493207
+     0.295026,
+     0.492014
     ],
     "ci_method": "bootstrap",
-    "value": 0.37013
+    "value": 0.373196
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 92.025,
+   "radar_hours": 96.808333,
    "role": "held_out",
    "stratum": "unlabelled",
-   "truths": 462,
-   "windows": 120,
-   "windows_unusable": 17
+   "truths": 485,
+   "windows": 126,
+   "windows_unusable": 11
   },
   {
    "by": "all",
@@ -6835,7 +6812,7 @@
     "ci_method": "too_few_days",
     "value": 0.058824
    },
-   "days": 67,
+   "days": 68,
    "design": "random_quiet_day",
    "detections": 16,
    "detector": "hail",
@@ -6849,11 +6826,11 @@
    },
    "false_per_hour": {
     "ci95": [
-     0.015854,
-     0.640758
+     0.015396,
+     0.597417
     ],
     "ci_method": "bootstrap",
-    "value": 0.240096
+    "value": 0.2365
    },
    "far": {
     "ci95": null,
@@ -6879,12 +6856,12 @@
     "value": 0.5
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 62.475,
+   "radar_hours": 63.425,
    "role": "held_out",
    "stratum": "all",
    "truths": 2,
-   "windows": 77,
-   "windows_unusable": 2
+   "windows": 78,
+   "windows_unusable": 1
   },
   {
    "by": "distance",
@@ -6893,7 +6870,7 @@
     "ci_method": "undefined",
     "value": null
    },
-   "days": 67,
+   "days": 68,
    "design": "random_quiet_day",
    "detections": 0,
    "detector": "hail",
@@ -6908,7 +6885,7 @@
    "false_per_hour": {
     "ci95": [
      0.0,
-     0.059046
+     0.058161
     ],
     "ci_method": "poisson_exact",
     "value": 0.0
@@ -6937,12 +6914,12 @@
     "value": null
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 62.475,
+   "radar_hours": 63.425,
    "role": "held_out",
    "stratum": "0-30 km",
    "truths": 0,
-   "windows": 77,
-   "windows_unusable": 2
+   "windows": 78,
+   "windows_unusable": 1
   },
   {
    "by": "distance",
@@ -6954,7 +6931,7 @@
     "ci_method": "wilson",
     "value": 0.0
    },
-   "days": 67,
+   "days": 68,
    "design": "random_quiet_day",
    "detections": 1,
    "detector": "hail",
@@ -6969,10 +6946,10 @@
    "false_per_hour": {
     "ci95": [
      0.0,
-     0.049476
+     0.052474
     ],
     "ci_method": "bootstrap",
-    "value": 0.016006
+    "value": 0.015767
    },
    "far": {
     "ci95": [
@@ -7001,12 +6978,12 @@
     "value": null
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 62.475,
+   "radar_hours": 63.425,
    "role": "held_out",
    "stratum": "30-60 km",
    "truths": 0,
-   "windows": 77,
-   "windows_unusable": 2
+   "windows": 78,
+   "windows_unusable": 1
   },
   {
    "by": "distance",
@@ -7018,7 +6995,7 @@
     "ci_method": "wilson",
     "value": 0.0
    },
-   "days": 67,
+   "days": 68,
    "design": "random_quiet_day",
    "detections": 0,
    "detector": "hail",
@@ -7033,7 +7010,7 @@
    "false_per_hour": {
     "ci95": [
      0.0,
-     0.059046
+     0.058161
     ],
     "ci_method": "poisson_exact",
     "value": 0.0
@@ -7065,12 +7042,12 @@
     "value": 0.0
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 62.475,
+   "radar_hours": 63.425,
    "role": "held_out",
    "stratum": "60-100 km",
    "truths": 1,
-   "windows": 77,
-   "windows_unusable": 2
+   "windows": 78,
+   "windows_unusable": 1
   },
   {
    "by": "distance",
@@ -7082,7 +7059,7 @@
     "ci_method": "wilson",
     "value": 0.0
    },
-   "days": 67,
+   "days": 68,
    "design": "random_quiet_day",
    "detections": 15,
    "detector": "hail",
@@ -7097,10 +7074,10 @@
    "false_per_hour": {
     "ci95": [
      0.0,
-     0.622938
+     0.595497
     ],
     "ci_method": "bootstrap",
-    "value": 0.22409
+    "value": 0.220733
    },
    "far": {
     "ci95": null,
@@ -7126,12 +7103,12 @@
     "value": null
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 62.475,
+   "radar_hours": 63.425,
    "role": "held_out",
    "stratum": "100-150 km",
    "truths": 0,
-   "windows": 77,
-   "windows_unusable": 2
+   "windows": 78,
+   "windows_unusable": 1
   },
   {
    "by": "distance",
@@ -7143,7 +7120,7 @@
     "ci_method": "wilson",
     "value": 1.0
    },
-   "days": 67,
+   "days": 68,
    "design": "random_quiet_day",
    "detections": 0,
    "detector": "hail",
@@ -7158,7 +7135,7 @@
    "false_per_hour": {
     "ci95": [
      0.0,
-     0.059046
+     0.058161
     ],
     "ci_method": "poisson_exact",
     "value": 0.0
@@ -7190,12 +7167,12 @@
     "value": 1.0
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 62.475,
+   "radar_hours": 63.425,
    "role": "held_out",
    "stratum": "150+ km",
    "truths": 1,
-   "windows": 77,
-   "windows_unusable": 2
+   "windows": 78,
+   "windows_unusable": 1
   },
   {
    "by": "storm_type",
@@ -7204,7 +7181,7 @@
     "ci_method": "too_few_days",
     "value": 0.058824
    },
-   "days": 67,
+   "days": 68,
    "design": "random_quiet_day",
    "detections": 16,
    "detector": "hail",
@@ -7218,11 +7195,11 @@
    },
    "false_per_hour": {
     "ci95": [
-     0.015854,
-     0.640758
+     0.015396,
+     0.597417
     ],
     "ci_method": "bootstrap",
-    "value": 0.240096
+    "value": 0.2365
    },
    "far": {
     "ci95": null,
@@ -7248,29 +7225,29 @@
     "value": 0.5
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 62.475,
+   "radar_hours": 63.425,
    "role": "held_out",
    "stratum": "unlabelled",
    "truths": 2,
-   "windows": 77,
-   "windows_unusable": 2
+   "windows": 78,
+   "windows_unusable": 1
   },
   {
    "by": "all",
    "csi": {
     "ci95": [
-     0.078246,
-     0.161741
+     0.081554,
+     0.161796
     ],
     "ci_method": "bootstrap",
-    "value": 0.111864
+    "value": 0.116318
    },
-   "days": 208,
+   "days": 218,
    "design": "random_severe_day",
-   "detections": 1763,
+   "detections": 1795,
    "detector": "hail",
    "episodes": 0,
-   "false": 1456,
+   "false": 1482,
    "false_episodes": 0,
    "false_episodes_per_hour": {
     "ci95": null,
@@ -7279,34 +7256,34 @@
    },
    "false_per_hour": {
     "ci95": [
-     6.023264,
-     12.554169
+     5.93028,
+     12.131677
     ],
     "ci_method": "bootstrap",
-    "value": 9.094789
+    "value": 8.785259
    },
    "far": {
     "ci95": [
-     0.757963,
-     0.87168
+     0.763516,
+     0.873462
     ],
     "ci_method": "bootstrap",
-    "value": 0.825865
+    "value": 0.825627
    },
-   "found": 198,
-   "leads": 198,
-   "leads_full": 150,
+   "found": 211,
+   "leads": 211,
+   "leads_full": 155,
    "median_lead_full_min": {
     "ci95": [
      11.0,
-     13.0
+     12.0
     ],
     "ci_method": "bootstrap",
     "value": 12.0
    },
    "median_lead_min": {
     "ci95": [
-     9.0,
+     10.0,
      12.0
     ],
     "ci_method": "bootstrap",
@@ -7314,31 +7291,31 @@
    },
    "pod": {
     "ci95": [
-     0.548809,
-     0.710633
+     0.560863,
+     0.71297
     ],
     "ci_method": "bootstrap",
-    "value": 0.630573
+    "value": 0.635542
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 160.091667,
+   "radar_hours": 168.691667,
    "role": "held_out",
    "stratum": "all",
-   "truths": 314,
-   "windows": 236,
-   "windows_unusable": 21
+   "truths": 332,
+   "windows": 248,
+   "windows_unusable": 9
   },
   {
    "by": "distance",
    "csi": {
     "ci95": [
-     0.042827,
-     0.256789
+     0.048766,
+     0.2593
     ],
     "ci_method": "bootstrap",
     "value": 0.142857
    },
-   "days": 208,
+   "days": 218,
    "design": "random_severe_day",
    "detections": 55,
    "detector": "hail",
@@ -7352,16 +7329,16 @@
    },
    "false_per_hour": {
     "ci95": [
-     0.063691,
-     0.500712
+     0.055945,
+     0.477452
     ],
     "ci_method": "bootstrap",
-    "value": 0.256103
+    "value": 0.243047
    },
    "far": {
     "ci95": [
-     0.433333,
-     0.913613
+     0.449934,
+     0.912514
     ],
     "ci_method": "bootstrap",
     "value": 0.745455
@@ -7387,31 +7364,31 @@
    },
    "pod": {
     "ci95": [
-     0.125,
-     0.555556
+     0.14809,
+     0.560063
     ],
     "ci_method": "bootstrap",
     "value": 0.305556
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 160.091667,
+   "radar_hours": 168.691667,
    "role": "held_out",
    "stratum": "0-30 km",
    "truths": 36,
-   "windows": 236,
-   "windows_unusable": 21
+   "windows": 248,
+   "windows_unusable": 9
   },
   {
    "by": "distance",
    "csi": {
     "ci95": [
-     0.075098,
-     0.319477
+     0.074263,
+     0.315829
     ],
     "ci_method": "bootstrap",
     "value": 0.160338
    },
-   "days": 208,
+   "days": 218,
    "design": "random_severe_day",
    "detections": 231,
    "detector": "hail",
@@ -7425,16 +7402,16 @@
    },
    "false_per_hour": {
     "ci95": [
-     0.502142,
-     2.067353
+     0.468222,
+     1.899535
     ],
     "ci_method": "bootstrap",
-    "value": 1.174327
+    "value": 1.114459
    },
    "far": {
     "ci95": [
-     0.633121,
-     0.906584
+     0.642495,
+     0.904927
     ],
     "ci_method": "bootstrap",
     "value": 0.813853
@@ -7444,7 +7421,7 @@
    "leads_full": 27,
    "median_lead_full_min": {
     "ci95": [
-     9.0,
+     8.5,
      13.0
     ],
     "ci_method": "bootstrap",
@@ -7460,36 +7437,36 @@
    },
    "pod": {
     "ci95": [
-     0.638874,
-     0.903869
+     0.639984,
+     0.896552
     ],
     "ci_method": "bootstrap",
     "value": 0.77551
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 160.091667,
+   "radar_hours": 168.691667,
    "role": "held_out",
    "stratum": "30-60 km",
    "truths": 49,
-   "windows": 236,
-   "windows_unusable": 21
+   "windows": 248,
+   "windows_unusable": 9
   },
   {
    "by": "distance",
    "csi": {
     "ci95": [
-     0.050449,
-     0.141728
+     0.05934,
+     0.16222
     ],
     "ci_method": "bootstrap",
-    "value": 0.087237
+    "value": 0.102167
    },
-   "days": 208,
+   "days": 218,
    "design": "random_severe_day",
-   "detections": 646,
+   "detections": 659,
    "detector": "hail",
    "episodes": 0,
-   "false": 546,
+   "false": 556,
    "false_episodes": 0,
    "false_episodes_per_hour": {
     "ci95": null,
@@ -7498,34 +7475,34 @@
    },
    "false_per_hour": {
     "ci95": [
-     2.050572,
-     5.078289
+     1.972243,
+     4.775627
     ],
     "ci_method": "bootstrap",
-    "value": 3.410546
+    "value": 3.295954
    },
    "far": {
     "ci95": [
-     0.760488,
-     0.905948
+     0.768855,
+     0.90276
     ],
     "ci_method": "bootstrap",
-    "value": 0.845201
+    "value": 0.843703
    },
-   "found": 54,
-   "leads": 54,
-   "leads_full": 44,
+   "found": 66,
+   "leads": 66,
+   "leads_full": 48,
    "median_lead_full_min": {
     "ci95": [
-     11.0,
+     10.0,
      13.0
     ],
     "ci_method": "bootstrap",
-    "value": 12.0
+    "value": 11.5
    },
    "median_lead_min": {
     "ci95": [
-     9.0,
+     9.4875,
      13.0
     ],
     "ci_method": "bootstrap",
@@ -7533,36 +7510,36 @@
    },
    "pod": {
     "ci95": [
-     0.628482,
-     0.831507
+     0.630932,
+     0.81554
     ],
     "ci_method": "bootstrap",
-    "value": 0.739726
+    "value": 0.733333
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 160.091667,
+   "radar_hours": 168.691667,
    "role": "held_out",
    "stratum": "60-100 km",
-   "truths": 73,
-   "windows": 236,
-   "windows_unusable": 21
+   "truths": 90,
+   "windows": 248,
+   "windows_unusable": 9
   },
   {
    "by": "distance",
    "csi": {
     "ci95": [
-     0.074102,
-     0.165207
+     0.06991,
+     0.162994
     ],
     "ci_method": "bootstrap",
-    "value": 0.111922
+    "value": 0.110846
    },
-   "days": 208,
+   "days": 218,
    "design": "random_severe_day",
-   "detections": 831,
+   "detections": 850,
    "detector": "hail",
    "episodes": 0,
-   "false": 681,
+   "false": 697,
    "false_episodes": 0,
    "false_episodes_per_hour": {
     "ci95": null,
@@ -7571,23 +7548,23 @@
    },
    "false_per_hour": {
     "ci95": [
-     2.965656,
-     5.707293
+     2.91788,
+     5.587499
     ],
     "ci_method": "bootstrap",
-    "value": 4.253813
+    "value": 4.131799
    },
    "far": {
     "ci95": [
-     0.754886,
-     0.867239
+     0.761168,
+     0.869937
     ],
     "ci_method": "bootstrap",
-    "value": 0.819495
+    "value": 0.82
    },
-   "found": 92,
-   "leads": 92,
-   "leads_full": 65,
+   "found": 93,
+   "leads": 93,
+   "leads_full": 66,
    "median_lead_full_min": {
     "ci95": [
      11.0,
@@ -7606,31 +7583,31 @@
    },
    "pod": {
     "ci95": [
-     0.53891,
-     0.762932
+     0.537004,
+     0.769912
     ],
     "ci_method": "bootstrap",
-    "value": 0.652482
+    "value": 0.65493
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 160.091667,
+   "radar_hours": 168.691667,
    "role": "held_out",
    "stratum": "100-150 km",
-   "truths": 141,
-   "windows": 236,
-   "windows_unusable": 21
+   "truths": 142,
+   "windows": 248,
+   "windows_unusable": 9
   },
   {
    "by": "distance",
    "csi": {
     "ci95": [
      0.0,
-     0.4
+     0.444444
     ],
     "ci_method": "bootstrap",
     "value": 0.2
    },
-   "days": 208,
+   "days": 218,
    "design": "random_severe_day",
    "detections": 0,
    "detector": "hail",
@@ -7645,7 +7622,7 @@
    "false_per_hour": {
     "ci95": [
      0.0,
-     0.023042
+     0.021868
     ],
     "ci_method": "poisson_exact",
     "value": 0.0
@@ -7671,35 +7648,35 @@
    "pod": {
     "ci95": [
      0.0,
-     0.4
+     0.444444
     ],
     "ci_method": "bootstrap",
     "value": 0.2
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 160.091667,
+   "radar_hours": 168.691667,
    "role": "held_out",
    "stratum": "150+ km",
    "truths": 15,
-   "windows": 236,
-   "windows_unusable": 21
+   "windows": 248,
+   "windows_unusable": 9
   },
   {
    "by": "storm_type",
    "csi": {
     "ci95": [
-     0.078246,
-     0.161741
+     0.081554,
+     0.161796
     ],
     "ci_method": "bootstrap",
-    "value": 0.111864
+    "value": 0.116318
    },
-   "days": 208,
+   "days": 218,
    "design": "random_severe_day",
-   "detections": 1763,
+   "detections": 1795,
    "detector": "hail",
    "episodes": 0,
-   "false": 1456,
+   "false": 1482,
    "false_episodes": 0,
    "false_episodes_per_hour": {
     "ci95": null,
@@ -7708,34 +7685,34 @@
    },
    "false_per_hour": {
     "ci95": [
-     6.023264,
-     12.554169
+     5.93028,
+     12.131677
     ],
     "ci_method": "bootstrap",
-    "value": 9.094789
+    "value": 8.785259
    },
    "far": {
     "ci95": [
-     0.757963,
-     0.87168
+     0.763516,
+     0.873462
     ],
     "ci_method": "bootstrap",
-    "value": 0.825865
+    "value": 0.825627
    },
-   "found": 198,
-   "leads": 198,
-   "leads_full": 150,
+   "found": 211,
+   "leads": 211,
+   "leads_full": 155,
    "median_lead_full_min": {
     "ci95": [
      11.0,
-     13.0
+     12.0
     ],
     "ci_method": "bootstrap",
     "value": 12.0
    },
    "median_lead_min": {
     "ci95": [
-     9.0,
+     10.0,
      12.0
     ],
     "ci_method": "bootstrap",
@@ -7743,36 +7720,36 @@
    },
    "pod": {
     "ci95": [
-     0.548809,
-     0.710633
+     0.560863,
+     0.71297
     ],
     "ci_method": "bootstrap",
-    "value": 0.630573
+    "value": 0.635542
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 160.091667,
+   "radar_hours": 168.691667,
    "role": "held_out",
    "stratum": "unlabelled",
-   "truths": 314,
-   "windows": 236,
-   "windows_unusable": 21
+   "truths": 332,
+   "windows": 248,
+   "windows_unusable": 9
   },
   {
    "by": "all",
    "csi": {
     "ci95": [
-     0.067764,
-     0.152737
+     0.069587,
+     0.159693
     ],
     "ci_method": "bootstrap",
-    "value": 0.106145
+    "value": 0.10662
    },
-   "days": 132,
+   "days": 134,
    "design": "random_tornado",
-   "detections": 1254,
+   "detections": 1256,
    "detector": "hail",
    "episodes": 0,
-   "false": 1086,
+   "false": 1087,
    "false_episodes": 0,
    "false_episodes_per_hour": {
     "ci95": null,
@@ -7781,27 +7758,27 @@
    },
    "false_per_hour": {
     "ci95": [
-     7.216098,
-     13.026859
+     7.020753,
+     12.758159
     ],
     "ci_method": "bootstrap",
-    "value": 9.756682
+    "value": 9.611672
    },
    "far": {
     "ci95": [
-     0.822039,
-     0.90206
+     0.818006,
+     0.902568
     ],
     "ci_method": "bootstrap",
-    "value": 0.866029
+    "value": 0.865446
    },
-   "found": 152,
-   "leads": 152,
+   "found": 153,
+   "leads": 153,
    "leads_full": 113,
    "median_lead_full_min": {
     "ci95": [
      10.0,
-     11.5
+     12.0
     ],
     "ci_method": "bootstrap",
     "value": 11.0
@@ -7816,33 +7793,33 @@
    },
    "pod": {
     "ci95": [
-     0.328301,
-     0.552525
+     0.331284,
+     0.561404
     ],
     "ci_method": "bootstrap",
-    "value": 0.439306
+    "value": 0.439655
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 111.308333,
+   "radar_hours": 113.091667,
    "role": "held_out",
    "stratum": "all",
-   "truths": 346,
-   "windows": 155,
-   "windows_unusable": 22
+   "truths": 348,
+   "windows": 157,
+   "windows_unusable": 20
   },
   {
    "by": "distance",
    "csi": {
     "ci95": [
-     0.037004,
-     0.2
+     0.046503,
+     0.207437
     ],
     "ci_method": "bootstrap",
-    "value": 0.1125
+    "value": 0.121951
    },
-   "days": 132,
+   "days": 134,
    "design": "random_tornado",
-   "detections": 22,
+   "detections": 23,
    "detector": "hail",
    "episodes": 0,
    "false": 15,
@@ -7854,22 +7831,22 @@
    },
    "false_per_hour": {
     "ci95": [
-     0.026742,
-     0.336715
+     0.025902,
+     0.310249
     ],
     "ci_method": "bootstrap",
-    "value": 0.134761
+    "value": 0.132636
    },
    "far": {
     "ci95": [
-     0.357143,
-     0.913134
+     0.3075,
+     0.88
     ],
     "ci_method": "bootstrap",
-    "value": 0.681818
+    "value": 0.652174
    },
-   "found": 9,
-   "leads": 9,
+   "found": 10,
+   "leads": 10,
    "leads_full": 9,
    "median_lead_full_min": {
     "ci95": [
@@ -7881,44 +7858,44 @@
    },
    "median_lead_min": {
     "ci95": [
-     9.0,
+     7.0,
      14.0
     ],
     "ci_method": "bootstrap",
-    "value": 12.0
+    "value": 11.0
    },
    "pod": {
     "ci95": [
-     0.047162,
-     0.240061
+     0.058824,
+     0.255829
     ],
     "ci_method": "bootstrap",
-    "value": 0.138462
+    "value": 0.149254
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 111.308333,
+   "radar_hours": 113.091667,
    "role": "held_out",
    "stratum": "0-30 km",
-   "truths": 65,
-   "windows": 155,
-   "windows_unusable": 22
+   "truths": 67,
+   "windows": 157,
+   "windows_unusable": 20
   },
   {
    "by": "distance",
    "csi": {
     "ci95": [
-     0.069306,
-     0.153854
+     0.067822,
+     0.156995
     ],
     "ci_method": "bootstrap",
-    "value": 0.11336
+    "value": 0.112903
    },
-   "days": 132,
+   "days": 134,
    "design": "random_tornado",
-   "detections": 228,
+   "detections": 229,
    "detector": "hail",
    "episodes": 0,
-   "false": 189,
+   "false": 190,
    "false_episodes": 0,
    "false_episodes_per_hour": {
     "ci95": null,
@@ -7927,26 +7904,26 @@
    },
    "false_per_hour": {
     "ci95": [
-     1.10155,
-     2.385735
+     1.078021,
+     2.356533
     ],
     "ci_method": "bootstrap",
-    "value": 1.697986
+    "value": 1.680053
    },
    "far": {
     "ci95": [
-     0.768705,
-     0.889478
+     0.769539,
+     0.886016
     ],
     "ci_method": "bootstrap",
-    "value": 0.828947
+    "value": 0.829694
    },
    "found": 28,
    "leads": 28,
    "leads_full": 19,
    "median_lead_full_min": {
     "ci95": [
-     10.0,
+     9.4875,
      12.0
     ],
     "ci_method": "bootstrap",
@@ -7962,31 +7939,31 @@
    },
    "pod": {
     "ci95": [
-     0.321379,
-     0.647059
+     0.327586,
+     0.666791
     ],
     "ci_method": "bootstrap",
     "value": 0.482759
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 111.308333,
+   "radar_hours": 113.091667,
    "role": "held_out",
    "stratum": "30-60 km",
    "truths": 58,
-   "windows": 155,
-   "windows_unusable": 22
+   "windows": 157,
+   "windows_unusable": 20
   },
   {
    "by": "distance",
    "csi": {
     "ci95": [
-     0.062495,
-     0.210532
+     0.06535,
+     0.218703
     ],
     "ci_method": "bootstrap",
     "value": 0.127953
    },
-   "days": 132,
+   "days": 134,
    "design": "random_tornado",
    "detections": 479,
    "detector": "hail",
@@ -8000,16 +7977,16 @@
    },
    "false_per_hour": {
     "ci95": [
-     2.636884,
-     4.894546
+     2.531778,
+     4.741629
     ],
     "ci_method": "bootstrap",
-    "value": 3.638542
+    "value": 3.581166
    },
    "far": {
     "ci95": [
-     0.777476,
-     0.90804
+     0.774718,
+     0.903019
     ],
     "ci_method": "bootstrap",
     "value": 0.845511
@@ -8035,31 +8012,31 @@
    },
    "pod": {
     "ci95": [
-     0.443178,
-     0.766122
+     0.444413,
+     0.769752
     ],
     "ci_method": "bootstrap",
     "value": 0.631068
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 111.308333,
+   "radar_hours": 113.091667,
    "role": "held_out",
    "stratum": "60-100 km",
    "truths": 103,
-   "windows": 155,
-   "windows_unusable": 22
+   "windows": 157,
+   "windows_unusable": 20
   },
   {
    "by": "distance",
    "csi": {
     "ci95": [
-     0.04825,
-     0.135469
+     0.049638,
+     0.137536
     ],
     "ci_method": "bootstrap",
     "value": 0.085763
    },
-   "days": 132,
+   "days": 134,
    "design": "random_tornado",
    "detections": 525,
    "detector": "hail",
@@ -8073,16 +8050,16 @@
    },
    "false_per_hour": {
     "ci95": [
-     2.728534,
-     6.499087
+     2.649586,
+     6.302855
     ],
     "ci_method": "bootstrap",
-    "value": 4.285393
+    "value": 4.217817
    },
    "far": {
     "ci95": [
-     0.853728,
-     0.946885
+     0.856587,
+     0.94631
     ],
     "ci_method": "bootstrap",
     "value": 0.908571
@@ -8109,18 +8086,18 @@
    "pod": {
     "ci95": [
      0.333333,
-     0.595256
+     0.598178
     ],
     "ci_method": "bootstrap",
     "value": 0.471698
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 111.308333,
+   "radar_hours": 113.091667,
    "role": "held_out",
    "stratum": "100-150 km",
    "truths": 106,
-   "windows": 155,
-   "windows_unusable": 22
+   "windows": 157,
+   "windows_unusable": 20
   },
   {
    "by": "distance",
@@ -8132,7 +8109,7 @@
     "ci_method": "wilson",
     "value": 0.0
    },
-   "days": 132,
+   "days": 134,
    "design": "random_tornado",
    "detections": 0,
    "detector": "hail",
@@ -8147,7 +8124,7 @@
    "false_per_hour": {
     "ci95": [
      0.0,
-     0.033141
+     0.032618
     ],
     "ci_method": "poisson_exact",
     "value": 0.0
@@ -8179,29 +8156,29 @@
     "value": 0.0
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 111.308333,
+   "radar_hours": 113.091667,
    "role": "held_out",
    "stratum": "150+ km",
    "truths": 14,
-   "windows": 155,
-   "windows_unusable": 22
+   "windows": 157,
+   "windows_unusable": 20
   },
   {
    "by": "storm_type",
    "csi": {
     "ci95": [
-     0.067764,
-     0.152737
+     0.069587,
+     0.159693
     ],
     "ci_method": "bootstrap",
-    "value": 0.106145
+    "value": 0.10662
    },
-   "days": 132,
+   "days": 134,
    "design": "random_tornado",
-   "detections": 1254,
+   "detections": 1256,
    "detector": "hail",
    "episodes": 0,
-   "false": 1086,
+   "false": 1087,
    "false_episodes": 0,
    "false_episodes_per_hour": {
     "ci95": null,
@@ -8210,27 +8187,27 @@
    },
    "false_per_hour": {
     "ci95": [
-     7.216098,
-     13.026859
+     7.020753,
+     12.758159
     ],
     "ci_method": "bootstrap",
-    "value": 9.756682
+    "value": 9.611672
    },
    "far": {
     "ci95": [
-     0.822039,
-     0.90206
+     0.818006,
+     0.902568
     ],
     "ci_method": "bootstrap",
-    "value": 0.866029
+    "value": 0.865446
    },
-   "found": 152,
-   "leads": 152,
+   "found": 153,
+   "leads": 153,
    "leads_full": 113,
    "median_lead_full_min": {
     "ci95": [
      10.0,
-     11.5
+     12.0
     ],
     "ci_method": "bootstrap",
     "value": 11.0
@@ -8245,19 +8222,19 @@
    },
    "pod": {
     "ci95": [
-     0.328301,
-     0.552525
+     0.331284,
+     0.561404
     ],
     "ci_method": "bootstrap",
-    "value": 0.439306
+    "value": 0.439655
    },
    "point": "hail POSH >= 0.5",
-   "radar_hours": 111.308333,
+   "radar_hours": 113.091667,
    "role": "held_out",
    "stratum": "unlabelled",
-   "truths": 346,
-   "windows": 155,
-   "windows_unusable": 22
+   "truths": 348,
+   "windows": 157,
+   "windows_unusable": 20
   },
   {
    "by": "all",
