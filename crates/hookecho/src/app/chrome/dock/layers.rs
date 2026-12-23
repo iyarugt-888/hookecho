@@ -275,11 +275,14 @@ impl HookEchoApp {
                                 .show(ui, |ui| {
                                     ui.spacing_mut().item_spacing.y = 4.0;
                                     shortcut = self.model_shortcuts(ui, &model_input);
-                                    self.model_group_ui(ui);
+                                    if !self.dock.phone {
+                                        self.model_group_ui(ui);
+                                    }
                                     let models = &mut self.views[self.active].models;
                                     crate::ui::model_panel::show(
                                         ui,
                                         &model_input,
+                                        self.dock.phone,
                                         &model_on,
                                         model_tz,
                                         &mut models.env_cape_ml,
@@ -287,6 +290,9 @@ impl HookEchoApp {
                                         &mut self.fields,
                                         &mut ui_actions,
                                     );
+                                    if self.dock.phone {
+                                        self.model_group_ui(ui);
+                                    }
                                 });
                         }
                         if plain && self.dock.tab == DockTab::Satellite {

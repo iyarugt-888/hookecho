@@ -62,6 +62,7 @@ pub fn status_line(
 pub(crate) fn show(
     ui: &mut egui::Ui,
     input: &Input,
+    compact: bool,
     on: &HashSet<FL>,
     tz: Option<wxdata::tz::Tz>,
     env_cape_ml: &mut bool,
@@ -81,51 +82,107 @@ pub(crate) fn show(
     let mut changed = false;
     let showing = on.contains(&sel.layer());
 
-    // Models, regional first: those are the ones worth reading a storm from.
-    for family in crate::model_browser::Family::ALL {
+    if compact {
+        // Leave the run picker visible even when a model has dozens of fields.
+        ui.horizontal(|ui| {
+            ui.spacing_mut().interact_size.y = 48.0;
+            let width = (ui.available_width() - ui.spacing().item_spacing.x) * 0.5;
+            egui::ComboBox::from_id_salt("phone_model")
+                .width(width)
+                .truncate()
+                .selected_text(sel.model.label())
+                .show_ui(ui, |ui| {
+                    for family in crate::model_browser::Family::ALL {
+                        ui.weak(family.label());
+                        for m in BModel::ALL.into_iter().filter(|m| m.family() == family) {
+                            let why = m.unreadable_here();
+                            if ui
+                                .add_enabled(
+                                    why.is_none(),
+                                    egui::Button::selectable(sel.model == m, m.label()),
+                                )
+                                .on_hover_text(m.blurb())
+                                .on_disabled_hover_text(why.unwrap_or_default())
+                                .clicked()
+                            {
+                                actions.palette = Some(PaletteAction::SetModel(m));
+                                ui.close();
+                            }
+                        }
+                    }
+                });
+            egui::ComboBox::from_id_salt("phone_model_product")
+                .width(width)
+                .truncate()
+                .selected_text(sel.product.label())
+                .show_ui(ui, |ui| {
+                    for p in sel.model.products() {
+                        let label = if on.contains(&p.layer()) {
+                            format!("● {}", p.label())
+                        } else {
+                            p.label().to_string()
+                        };
+                        if ui
+                            .selectable_label(sel.product == *p, label)
+                            .on_hover_text(p.blurb())
+                            .clicked()
+                        {
+                            actions.palette = Some(PaletteAction::SetModelProduct(*p));
+                            ui.close();
+                        }
+                    }
+                });
+        });
+    } else {
+        // Models, regional first: those are the ones worth reading a storm from.
+        for family in crate::model_browser::Family::ALL {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new(family.label()).small().weak());
+                for m in BModel::ALL.into_iter().filter(|m| m.family() == family) {
+                    let why = m.unreadable_here();
+                    if ui
+                        .add_enabled(
+                            why.is_none(),
+                            egui::Button::selectable(sel.model == m, m.label()),
+                        )
+                        .on_hover_text(m.blurb())
+                        .on_disabled_hover_text(why.unwrap_or_default())
+                        .clicked()
+                    {
+                        actions.palette = Some(PaletteAction::SetModel(m));
+                    }
+                }
+            });
+        }
+        ui.add_space(2.0);
+
+        // Products this model publishes. A dot marks the ones already on the map.
         ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(family.label()).small().weak());
-            for m in BModel::ALL.into_iter().filter(|m| m.family() == family) {
-                let why = m.unreadable_here();
+            ui.label(egui::RichText::new("Show").small().weak());
+            for p in sel.model.products() {
+                let drawn = on.contains(&p.layer());
+                let text = if drawn {
+                    format!("● {}", p.label())
+                } else {
+                    p.label().to_string()
+                };
                 if ui
-                    .add_enabled(
-                        why.is_none(),
-                        egui::Button::selectable(sel.model == m, m.label()),
-                    )
-                    .on_hover_text(m.blurb())
-                    .on_disabled_hover_text(why.unwrap_or_default())
+                    .selectable_label(sel.product == *p, text)
+                    .on_hover_text(p.blurb())
                     .clicked()
                 {
-                    actions.palette = Some(PaletteAction::SetModel(m));
+                    actions.palette = Some(PaletteAction::SetModelProduct(*p));
                 }
             }
         });
     }
-    ui.add_space(2.0);
-
-    // Products this model publishes. A dot marks the ones already on the map.
-    ui.horizontal_wrapped(|ui| {
-        ui.label(egui::RichText::new("Show").small().weak());
-        for p in sel.model.products() {
-            let drawn = on.contains(&p.layer());
-            let text = if drawn {
-                format!("● {}", p.label())
-            } else {
-                p.label().to_string()
-            };
-            if ui
-                .selectable_label(sel.product == *p, text)
-                .on_hover_text(p.blurb())
-                .clicked()
-            {
-                actions.palette = Some(PaletteAction::SetModelProduct(*p));
-            }
-        }
-    });
 
     // Which cycle of the model to read. "Latest" walks back to the newest one that has posted;
     // naming a run pins it, so two people looking at "the 12Z HRRR" see the same thing.
     ui.horizontal(|ui| {
+        if compact {
+            ui.spacing_mut().interact_size.y = 48.0;
+        }
         ui.label(if sel.model.has_lead() { "Run" } else { "Hour" });
         let current = match run {
             Some(r) => sel.model.run_label(*r),

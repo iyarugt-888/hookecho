@@ -1,0 +1,64 @@
+{
+  "adapter": "llvmpipe (LLVM 19.1.7, 256 bits)",
+  "adapter_type": "Cpu",
+  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "driver": "Mesa 25.0.7-2+deb13u1 (LLVM 19.1.7)",
+  "profile": "debug",
+  "runs": [
+    {
+      "grid_scans_painted": 0,
+      "label": "fluid linked",
+      "map_scan_changes": 34,
+      "pass_ms": {
+        "max": 1212.457216,
+        "median": 309.75128,
+        "p95": 1026.84211
+      },
+      "passes": 38,
+      "passes_3d_blank": 37,
+      "passes_mixed_scans": 35,
+      "passes_section_behind_map": 35,
+      "rss_mib": {
+        "after": 841.0703125,
+        "before": 769.94921875,
+        "peak": 851.26171875
+      },
+      "seconds": 15.173853093,
+      "ui_ms": {
+        "max": 1122.537376,
+        "median": 207.082946,
+        "p95": 921.089814
+      }
+    },
+    {
+      "grid_scans_painted": 6,
+      "label": "strict linked",
+      "map_scan_changes": 6,
+      "pass_ms": {
+        "max": 391.136583,
+        "median": 167.305241,
+        "p95": 350.095721
+      },
+      "passes": 80,
+      "passes_3d_blank": 0,
+      "passes_mixed_scans": 0,
+      "passes_section_behind_map": 0,
+      "rss_mib": {
+        "after": 870.3046875,
+        "before": 842.6875,
+        "peak": 881.046875
+      },
+      "seconds": 15.038983706,
+      "ui_ms": {
+        "max": 249.446021,
+        "median": 20.983314,
+        "p95": 216.281744
+      }
+    }
+  ],
+  "threads": 2,
+  "window": [
+    1280,
+    800
+  ]
+}

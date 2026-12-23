@@ -3,6 +3,37 @@
 use super::*;
 use crate::ui::a11y::Named as _;
 
+// Only collapse provider failures. Warning banners, operation errors and hints remain distinct.
+fn provider_failure(t: &Toast) -> bool {
+    matches!(t.kind, ToastKind::Error)
+        && t.text.contains("unavailable")
+        && (t.text.contains(" — ") || t.text.contains("https://") || t.text.contains("list_files("))
+}
+
+fn provider_notice(toasts: &[&Toast]) -> String {
+    let alerts = toasts.iter().any(|t| {
+        let text = t.text.to_ascii_lowercase();
+        text.contains("alert") || text.contains("warning") || text.contains("watch box")
+    });
+    let title = if alerts {
+        "Alert coverage incomplete".to_owned()
+    } else if toasts.len() == 1 {
+        let text = &toasts[0].text;
+        let label = text
+            .split_once("unavailable")
+            .map(|(name, _)| name.trim())
+            .unwrap_or("");
+        if !label.is_empty() && label.len() <= 44 && !label.contains("://") {
+            format!("{label} unavailable")
+        } else {
+            "Weather data unavailable".to_owned()
+        }
+    } else {
+        "Some weather data unavailable".to_owned()
+    };
+    format!("{title} · tap to copy details ({})", toasts.len())
+}
+
 impl HookEchoApp {
     /// Persistent, session-only notice while the automatic performance guard is active.
     pub(crate) fn quality_chip(&self, ctx: &egui::Context) {
@@ -81,6 +112,14 @@ impl HookEchoApp {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
         let accent = crate::theme::accent(self.settings.theme);
         let mut dismiss = None;
+        let phone = crate::platform::phone_layout();
+        let failures: Vec<_> = self
+            .toasts
+            .iter()
+            .filter(|t| phone && provider_failure(t))
+            .collect();
+        let summary = (!failures.is_empty()).then(|| provider_notice(&failures));
+        let mut copied = false;
         egui::Area::new(egui::Id::new("toasts"))
             .constrain_to(self.chrome_rect)
             .anchor(
@@ -92,6 +131,15 @@ impl HookEchoApp {
             )
             .show(ctx, |ui| {
                 for (i, t) in self.toasts.iter().enumerate() {
+                    let grouped = phone && provider_failure(t);
+                    if grouped && !failures.last().is_some_and(|last| std::ptr::eq(*last, t)) {
+                        continue;
+                    }
+                    let label = if grouped {
+                        summary.as_deref().unwrap_or(&t.text)
+                    } else {
+                        &t.text
+                    };
                     let left = LIFE - t.at.elapsed().as_secs_f32();
                     let alpha = left.min(1.0).clamp(0.0, 1.0);
                     // The kind is the border colour and a glyph, not the colour alone
@@ -110,7 +158,11 @@ impl HookEchoApp {
                     let resp = crate::ui::style::glass(ui, (220.0 * alpha) as u8)
                         .stroke(egui::Stroke::new(1.0, stripe.gamma_multiply(alpha)))
                         .show(ui, |ui| {
-                            ui.set_max_width(320.0);
+                            ui.set_max_width(if phone {
+                                (self.chrome_rect.width() - 100.0).clamp(100.0, 320.0)
+                            } else {
+                                320.0
+                            });
                             ui.horizontal_top(|ui| {
                                 ui.label(
                                     egui::RichText::new(glyph)
@@ -119,7 +171,7 @@ impl HookEchoApp {
                                 );
                                 ui.add(
                                     egui::Label::new(
-                                        egui::RichText::new(&t.text)
+                                        egui::RichText::new(label)
                                             .size(crate::ui::style::FONT_BASE)
                                             .color(
                                                 egui::Color32::from_gray(235).gamma_multiply(alpha),
@@ -131,12 +183,26 @@ impl HookEchoApp {
                         })
                         .response;
                     if resp.interact(egui::Sense::click()).clicked() {
-                        dismiss = Some(i);
+                        if grouped {
+                            ctx.copy_text(
+                                failures
+                                    .iter()
+                                    .map(|t| t.text.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("\n"),
+                            );
+                            copied = true;
+                        } else {
+                            dismiss = Some(i);
+                        }
                     }
                     ui.add_space(6.0);
                 }
             });
-        if let Some(i) = dismiss {
+        if copied {
+            self.toasts.retain(|t| !provider_failure(t));
+            self.toast(ToastKind::Success, "Diagnostics copied");
+        } else if let Some(i) = dismiss {
             self.toasts.remove(i);
         }
     }
@@ -450,5 +516,28 @@ impl HookEchoApp {
             self.toast(ToastKind::Success, "Error copied");
             self.error_chip = Some((msg, now - HOLD_SECS - 1.0));
         }
+    }
+}
+
+#[cfg(test)]
+mod phone_notice_tests {
+    use super::*;
+
+    #[test]
+    fn failures_preserve_alert_priority_without_drawing_urls() {
+        let failure = |text: &str| Toast {
+            kind: ToastKind::Error,
+            text: text.into(),
+            at: Instant::now(),
+        };
+        let alerts = failure("Weather alerts unavailable — https://example.org");
+        let radar = failure("Archive frame list unavailable — list_files(KTLX)");
+        assert!(provider_failure(&alerts) && provider_failure(&radar));
+        assert!(!provider_failure(&failure("Unable to save a case")));
+        assert_eq!(
+            provider_notice(&[&alerts, &radar]),
+            "Alert coverage incomplete · tap to copy details (2)"
+        );
+        assert!(provider_notice(&[&radar]).starts_with("Archive frame list unavailable"));
     }
 }

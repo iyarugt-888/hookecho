@@ -316,6 +316,7 @@ impl HookEchoApp {
                                 crate::ui::model_panel::show(
                                     ui,
                                     &model_input,
+                                    false,
                                     &model_on_map,
                                     tz,
                                     &mut models.env_cape_ml,
