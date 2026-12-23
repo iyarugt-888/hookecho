@@ -19,7 +19,12 @@ internal val ruleMetrics = buildList {
     fun metric(source: RuleSource, id: String, name: String, unit: String) =
         add(RuleMetric(id, name, unit, source))
     metric(RuleSource.Today, "chance", "Rain chance", "%")
+    metric(RuleSource.Today, "windDir", "Wind from", "°")
     for (unit in listOf("°F", "°C")) {
+        metric(RuleSource.Today, "chill$unit", "Wind chill", unit)
+        metric(RuleSource.Station, "stationChill$unit", "Wind chill", unit)
+        metric(RuleSource.Station, "spread$unit", "Dew point spread", unit)
+        metric(RuleSource.Station, "delta3$unit", "Temp change · 3 h", unit)
         metric(RuleSource.Today, "temp$unit", "Temperature", unit)
         metric(RuleSource.Station, "obs$unit", "Temperature", unit)
         metric(RuleSource.Station, "dew$unit", "Dew point", unit)
@@ -27,6 +32,7 @@ internal val ruleMetrics = buildList {
     for (unit in listOf("mph", "kt", "m/s")) {
         metric(RuleSource.Today, "wind$unit", "Wind", unit)
         metric(RuleSource.Station, "obsWind$unit", "Wind", unit)
+        metric(RuleSource.Station, "excess$unit", "Gust − wind", unit)
         metric(RuleSource.Station, "gust$unit", "Gust", unit)
     }
     metric(RuleSource.Station, "rh", "Humidity", "%")
@@ -134,6 +140,10 @@ internal val rulePresets = linkedMapOf(
     "Gusts" to WeatherRule("gustmph", "Gust", test = RuleTest.AtLeast, limit = 30.0, yes = "Windy"),
     "Storm nearby" to WeatherRule("storm", "Storm", test = RuleTest.AtMost, limit = 20.0, yes = "By {d}"),
     "Peak time" to WeatherRule("chance", "Peak 6h", window = RuleWindow.Peak, yes = "{t}", tap = "precip"),
+    "Wind from" to WeatherRule("windDir", "Wind", yes = "{d}"),
+    "Wind chill" to WeatherRule("chill°F", "Chill"),
+    "Dew spread" to WeatherRule("spread°C", "T − Td", digits = 1),
+    "Temp change" to WeatherRule("delta3°F", "ΔT 3h", digits = 1),
     "Pressure drop" to WeatherRule("trend", "Δ3h", test = RuleTest.Below, limit = -2.0, yes = "Falling", digits = 1),
 )
 

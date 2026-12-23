@@ -2,6 +2,16 @@ package io.hookecho.HookEcho.wear
 
 import android.content.Context
 import java.time.Instant
+import kotlin.math.abs
+import kotlin.math.pow
+
+// NWS wind chill index. Outside the defined domain we have no wind chill reading.
+// https://www.weather.gov/safety/cold-wind-chill-chart
+internal fun windChillF(f: Double?, mph: Double?): Double? {
+    if (f == null || mph == null || !f.isFinite() || !mph.isFinite() || f > 50 || mph <= 3) return null
+    val wind = mph.pow(0.16)
+    return 35.74 + 0.6215 * f - 35.75 * wind + 0.4275 * f * wind
+}
 
 /** One immutable source snapshot per request. Preview and provider use the same evaluator. */
 internal data class RuleData(
@@ -33,25 +43,41 @@ internal data class RuleData(
         it.model == "hrrr" && it.product == rule.field.removePrefix("model/")
     }
 
-    private fun value(metric: RuleMetric, at: Long): Double? {
+    private fun value(metric: RuleMetric, at: Long, hour: OutlookHour? = null): Double? {
         val unit = metric.unit
         val id = metric.id
         fun temp(c: Double) = if (unit == "°F") c * 1.8 + 32 else c
+        fun fromF(f: Double) = if (unit == "°F") f else (f - 32) / 1.8
+        fun difference(c: Double) = if (unit == "°F") c * 1.8 else c
         fun speed(kmh: Double) = when (unit) {
             "mph" -> kmh / 1.609344
             "kt" -> kmh / 1.852
             else -> kmh / 3.6
         }
         if (metric.source == RuleSource.Today) {
-            val h = today?.hours?.firstOrNull { it.at == at } ?: return null
+            val h = hour ?: today?.hours?.firstOrNull { it.at == at } ?: return null
             return when {
                 id == "chance" -> h.pop?.toDouble()
-                id.startsWith("temp") -> h.f?.let { if (unit == "°F") it else (it - 32) / 1.8 }
-                else -> h.mph?.let { speed(it * 1.609344) }
+                id == "windDir" -> h.dir?.takeUnless { h.mph == 0.0 }
+                id.startsWith("chill") -> windChillF(h.f, h.mph)?.let(::fromF)
+                id.startsWith("temp") -> h.f?.let(::fromF)
+                id.startsWith("wind") -> h.mph?.let { speed(it * 1.609344) }
+                else -> null
             }
         }
         val obs = today?.obs?.lastOrNull()?.takeIf { it.at == at } ?: return null
         return when {
+            id.startsWith("stationChill") ->
+                windChillF(obs.c?.let { it * 1.8 + 32 }, obs.kmh?.div(1.609344))?.let(::fromF)
+            id.startsWith("spread") -> difference((obs.c ?: return null) - (obs.dew ?: return null))
+            id.startsWith("delta3") -> {
+                val target = at - 10800
+                val earlier = today.obs.filter { it.c != null && abs(it.at - target) <= 1800 }
+                    .minByOrNull { abs(it.at - target) }?.c ?: return null
+                difference((obs.c ?: return null) - earlier)
+            }
+            id.startsWith("excess") ->
+                ((obs.gust ?: return null) - (obs.kmh ?: return null)).takeIf { it >= 0 }?.let(::speed)
             id.startsWith("obsWind") -> obs.kmh?.let(::speed)
             id.startsWith("obs") -> obs.c?.let(::temp)
             id.startsWith("dew") -> obs.dew?.let(::temp)
@@ -59,7 +85,8 @@ internal data class RuleData(
             id == "pressure" -> obs.pa?.div(100)
             id == "trend" -> today.pressureTrend()
             id == "dir" -> obs.dir
-            else -> obs.rh
+            id == "rh" -> obs.rh
+            else -> null
         }
     }
 
@@ -74,23 +101,37 @@ internal data class RuleData(
         val unit = rule.metric.unit
         // Missing data cannot satisfy either branch, even for an OR.
         fun passes(sample: RuleSample): Boolean? {
+            if (!sample.value.isFinite()) return null
             val primary = rule.test.passes(sample.value, rule.limit)
             val second = rule.second ?: return primary
             val other = value(ruleMetrics.getValue(second.field), sample.at)?.takeIf { it.isFinite() } ?: return null
             val matches = second.test.passes(other, second.limit)
             return if (second.join == RuleJoin.And) primary && matches else primary || matches
         }
+        fun Double.compact() = java.math.BigDecimal.valueOf(this).setScale(3, java.math.RoundingMode.HALF_UP)
+            .stripTrailingZeros().toPlainString()
         fun show(sample: RuleSample): FaceReading {
             val passed = passes(sample) ?: return empty("Missing second reading").reading
             val output = if (passed) rule.yes else rule.no
-            if (!output.startsWith("@field:")) return rule.display(sample, passed = passed)
+            fun explain(reading: FaceReading): FaceReading {
+                if (rule.test == RuleTest.Always) return reading
+                val branch = if (passed) "Then" else "Otherwise"
+                val primary = "${rule.metric.label} ${sample.value.compact()}${sample.unit} (test ${rule.test.label} ${rule.limit.compact()})"
+                val extra = rule.second?.let {
+                    val metric = ruleMetrics.getValue(it.field)
+                    val other = value(metric, sample.at) ?: return@let null
+                    " ${it.join.name.lowercase()} ${metric.label} ${other.compact()}${metric.unit} (test ${it.test.label} ${it.limit.compact()})"
+                }.orEmpty()
+                return reading.copy(description = "${reading.description}. $branch · $primary$extra")
+            }
+            if (!output.startsWith("@field:")) return explain(rule.display(sample, passed = passed))
             val metric = ruleMetrics.getValue(output.removePrefix("@field:"))
             val other = WeatherRule(metric.id, rule.title, digits = rule.digits)
             val alternate = if (metric.source == RuleSource.Model) {
                 val l = line(other)?.takeIf { it.run == line(rule)?.run }
                 l?.values?.getOrNull(l.times.indexOf(sample.at))?.let { sample.copy(value = it, unit = l.unit) }
             } else value(metric, sample.at)?.let { sample.copy(value = it, unit = metric.unit) }
-            return if (alternate != null && alternate.value.isFinite()) other.display(alternate)
+            return if (alternate != null && alternate.value.isFinite()) explain(other.display(alternate))
                 else empty("${metric.label} unavailable").reading
         }
         fun slot(sample: RuleSample, expires: Long): List<FaceSlot> {
@@ -126,8 +167,11 @@ internal data class RuleData(
                 if (rule.metric.source == RuleSource.Today) {
                     val source = "${d.source} · ${formatPoint(d.point.lat, d.point.lon)}"
                     val samples = d.hours.mapNotNull { h ->
-                        val v = value(rule.metric, h.at)
-                        v?.let { RuleSample(it, unit, h.at, source) }
+                        val v = value(rule.metric, h.at, h)
+                        v?.let {
+                            val dir = if (rule.field == "windDir") compassName(it.toFloat()) else null
+                            RuleSample(it, unit, h.at, source, dir.orEmpty())
+                        }
                     }
                     return hourly(samples, d.hourlyIssued, 10800, source)
                 }

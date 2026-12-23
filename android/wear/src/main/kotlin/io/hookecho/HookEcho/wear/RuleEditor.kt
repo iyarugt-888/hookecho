@@ -67,6 +67,17 @@ internal fun ruleRows(index: Int, rule: WeatherRule, sample: FaceReading?, unit:
         pick("Clear slot", "Remove rule…") { page("Clear") }
     }
 
+internal fun ruleTimelineRows(slots: List<FaceSlot>, select: (Long) -> Unit) = buildList<Row> {
+    slots.firstOrNull()?.let { info("Now · ${it.reading.short}") }
+    for ((prior, next) in slots.zipWithNext()) {
+        val start = requireNotNull(prior.until)
+        val label = WatchTime.day(start)
+        if (next.reading.state == ReadingState.Stale) info("$label · Expires")
+        else pick(next.reading.short, label) { select(start.epochSecond) }
+    }
+    if (slots.size < 2) info("No upcoming entries")
+}
+
 @Composable
 private fun Rules(c: RuleEditor) {
     var index by rememberSaveable { mutableIntStateOf(0) }
@@ -90,7 +101,9 @@ private fun Rules(c: RuleEditor) {
         if (page != "Slots") value = withContext(Dispatchers.IO) { RuleData.read(c, rule.metric.source) }
     }
     val unit = data?.line(rule)?.unit ?: rule.metric.unit
-    val sample = remember(rule, data, clock) { data?.evaluate(rule, clock)?.first()?.reading }
+    val slots = remember(rule, data, clock) { data?.evaluate(rule, clock).orEmpty() }
+    val sample = slots.firstOrNull()?.reading
+    var selectedStart by rememberSaveable { mutableLongStateOf(0L) }
     fun go(next: String) {
         CrownBus.quiet()
         page = next
@@ -104,6 +117,8 @@ private fun Rules(c: RuleEditor) {
         when (page) {
             "Slots" -> c.finish()
             "Edit" -> go("Slots")
+            "Timeline" -> go("Preview")
+            "At time" -> go("Timeline")
             "Field" -> go("Source")
             "Reading 2" -> go("Join")
             "Compare 2" -> go("Reading 2")
@@ -177,7 +192,7 @@ private fun Rules(c: RuleEditor) {
                 else for (m in ruleMetrics.values.filter { it.source == source }) pick(m.label, pin ?: m.unit.ifEmpty { "HRRR tile" }) {
                     if (m == rule.metric && pin == null) go("Edit")
                     else change(WeatherRule(m.id, pin?.take(7) ?: m.label.take(7).trim(),
-                        digits = if (m.id in listOf("trend", "stage")) 1 else 0, gauge = pin.orEmpty()))
+                        digits = if (m.id in listOf("trend", "stage") || m.id.startsWith("spread") || m.id.startsWith("delta3")) 1 else 0, gauge = pin.orEmpty()))
                 }
                 if (source == RuleSource.Model) info("Enable products under Watch tiles. Only downloaded HRRR lines can be evaluated.")
             }
@@ -258,7 +273,7 @@ private fun Rules(c: RuleEditor) {
                 pick("Value + unit", "{v}{u}") { set("{v}{u}") }
                 pick("Number", "{v}") { set("{v}") }
                 pick("Local time", "{t}") { set("{t}") }
-                if (rule.field == "storm" || rule.field == "dir") pick("Direction", "{d}") { set("{d}") }
+                if (rule.field in listOf("storm", "dir", "windDir")) pick("Direction", "{d}") { set("{d}") }
                 for (label in listOf("High", "Low", "Wet", "Dry", "Cold", "Hot", "Windy", "Bring ☂")) pick(label, "Fixed text") { set(label) }
                 info("Use {v} for value, {u} for unit or {t} for time. Short slots fit 7 characters.")
             }
@@ -267,9 +282,31 @@ private fun Rules(c: RuleEditor) {
             "Presets" -> for ((name, preset) in rulePresets) pick(name, preset.metric.label) { change(preset) }
             "Preview" -> {
                 info("${rule.title} · ${sample?.short ?: "…"}")
+                if (slots.size > 1) {
+                    val expiry = requireNotNull(slots[slots.lastIndex - 1].until)
+                    pick("Timeline", "Expires ${WatchTime.day(expiry)}") { go("Timeline") }
+                }
                 sample?.let { info(it.long); info(it.description) }
+                if (rule.field.startsWith("chill") || rule.field.startsWith("stationChill"))
+                    info("Wind chill needs air at or below 50°F (10°C) and wind above 3 mph.")
                 info("Tap → ${ruleTaps.getValue(rule.tap)}")
                 pick("Save rule", RuleStore.name(index)) { navigate("Save") }
+            }
+            "Timeline" -> {
+                addAll(ruleTimelineRows(slots) { start ->
+                    selectedStart = start
+                    go("At time")
+                })
+            }
+            "At time" -> {
+                val entry = slots.zipWithNext().firstOrNull { it.first.until?.epochSecond == selectedStart }?.second
+                if (entry == null) info("Timeline updated. Select a time again.")
+                else {
+                    info(WatchTime.day(Instant.ofEpochSecond(selectedStart)))
+                    info("${rule.title} · ${entry.reading.short}")
+                    info(entry.reading.long)
+                    info(entry.reading.description)
+                }
             }
             "Clear" -> {
                 pick("Keep rule", "Cancel", ::back)

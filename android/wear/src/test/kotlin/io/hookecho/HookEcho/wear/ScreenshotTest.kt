@@ -57,6 +57,12 @@ class ScreenshotTest {
         round { WatchList(todayRows(testPoint,exampleToday(),WatchSettings(),testHour,null,WatchAlerts()){}.take(3),static=true) }
     }
     @Test fun smallToday(){smallRound();today()}
+    @Test fun customTimeline() {
+        val slots = RuleData(today = exampleToday()).evaluate(rulePresets.getValue("Rain or temp"), testHour)
+        val rows = ruleTimelineRows(slots) {}
+        round { WatchList(rows.take(3), static = true) }
+    }
+    @Test fun customTimelineSmall() { smallRound(); customTimeline() }
     @Test fun ruleEditor() = rulePreview(false)
     @Test fun ruleEditorSmall() { smallRound(); rulePreview(true) }
     private fun rulePreview(small: Boolean) {

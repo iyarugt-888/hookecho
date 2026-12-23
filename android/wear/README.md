@@ -187,3 +187,34 @@ and join. For example, the Cold rain preset adds
 Join accepts And or Or. A second test cannot be Always. Read with
 WeatherRule.parse() before saving. Do not downgrade a v2 rule by
 discarding its second comparison. Older builds cannot read advanced slots.
+
+#### Reading the rule timeline
+
+Open the top preview row in a custom slot and choose **Timeline**. Turn
+the crown through upcoming short values and open one to see the long
+value, weather source, sample time and which condition selected it.
+The time on a row is when the face can start displaying that entry.
+The weather it describes can be for a later hour. The last line shows
+when the cache expires. A refresh may replace these entries sooner.
+A missing cache has no schedule. Wear OS and the face determine whether
+future entries actually display.
+
+Additional readings use the existing Today snapshot. No extra location,
+network or background work is requested.
+
+| Reading | Calculation and limits |
+| --- | --- |
+| Hourly wind from | Forecast bearing in degrees or a compass direction with the Wind from preset. Calm or absent bearings are unavailable. |
+| Hourly or station wind chill | [NWS wind chill index](https://www.weather.gov/safety/cold-wind-chill-chart) with temperature at or below 50°F and wind above 3 mph. Missing inputs and out-of-range conditions give no reading. |
+| Station dew point spread | Temperature minus dew point from the same report. A small spread alone does not establish fog. |
+| Station temperature change | Latest temperature minus the nearest measurement to three hours earlier, within 30 minutes of the target. |
+| Station gust minus wind | Gust minus sustained speed from one report. Missing gusts and negative differences give no reading. |
+
+Station temperature differences use °C or °F increments. Gust differences
+support mph, kt and m/s. The existing JSON structure is unchanged. Read
+metric IDs from the watch registry and preserve unknown fields when
+editing with older clients.
+
+On a watch, compare Preview and Timeline with a saved slot across an
+hour boundary. Check a first-match rule near midnight, turn the crown
+back from an upcoming entry, then verify the expiry while disconnected.

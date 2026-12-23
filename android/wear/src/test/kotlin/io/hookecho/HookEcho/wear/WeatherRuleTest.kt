@@ -124,4 +124,54 @@ class WeatherRuleTest {
         assertFalse(r.copy(second = second.copy(limit = Double.NaN)).valid())
         assertEquals(ReadingState.Missing, data.evaluate(r.copy(field = "bad"), now).single().reading.state)
     }
+
+    @Test fun windChillOnlyWithinNwsDomain() {
+        assertEquals(-19.4, windChillF(0.0, 15.0)!!, 0.1)
+        assertNotNull(windChillF(50.0, 3.01))
+        assertNull(windChillF(50.01, 15.0))
+        assertNull(windChillF(20.0, 3.0))
+        assertNull(windChillF(20.0, null))
+        assertNull(windChillF(Double.NaN, 12.0))
+        val hour = d.hours.first().copy(f = 32.0, mph = 10.0)
+        val station = d.obs.last().copy(c = 0.0, kmh = 16.09344)
+        val snapshot = RuleData(today = d.copy(hours = listOf(hour), obs = listOf(station)))
+        for (field in listOf("chill°C", "stationChill°C")) {
+            assertEquals("-4.6°C", snapshot.evaluate(WeatherRule(field, digits = 1), now).first().reading.short)
+        }
+        val conditional = WeatherRule("chill°F", test = RuleTest.Below, limit = 32.0, no = "Warm")
+        assertEquals(ReadingState.Missing, snapshot.copy(today = d.copy(hours = listOf(hour.copy(mph = 0.0))))
+            .evaluate(conditional, now).first().reading.state)
+    }
+
+    @Test fun stationDifferencesUseDeltasAndRequirePairs() {
+        val obs = d.obs.last().copy(c = 6.0, dew = 4.0, kmh = 18.52, gust = 37.04)
+        val previous = d.obs.first().copy(c = 9.0)
+        fun read(field: String, old: StationReading = previous, current: StationReading = obs) =
+            RuleData(today = d.copy(obs = listOf(old, current)))
+                .evaluate(WeatherRule(field, digits = 1), now).first().reading.short
+        assertEquals("3.6°F", read("spread°F"))
+        assertEquals("2.0°C", read("spread°C"))
+        assertEquals("-5.4°F", read("delta3°F"))
+        assertEquals("10.0kt", read("excesskt"))
+        assertEquals("No data", read("delta3°C", previous.copy(at = previous.at + 1801)))
+        assertEquals("No data", read("spread°C", current = obs.copy(dew = null)))
+        assertEquals("No data", read("excesskt", current = obs.copy(gust = 1.0)))
+    }
+
+    @Test fun forecastBearingNeverUsesWindSpeedOrInventsCalmDirection() {
+        val rule = rulePresets.getValue("Wind from")
+        val hours = listOf(d.hours[0].copy(dir = 270.0), d.hours[1].copy(dir = 0.0, mph = 0.0), d.hours[2])
+        assertEquals(listOf("W", "No data", "No data", "Stale"),
+            RuleData(today = d.copy(hours = hours)).evaluate(rule, now).map { it.reading.short })
+    }
+
+    @Test fun explanationKeepsConditionWhenShowingAnotherReading() {
+        val rule = rulePresets.getValue("Rain or temp").copy(
+            second = SecondCondition("windmph", RuleTest.Above, 15.0, RuleJoin.Or))
+        val slots = data.evaluate(rule, now)
+        assertTrue(slots.first().reading.description.contains("Otherwise · Rain chance 10%"))
+        assertTrue(slots.first().reading.description.contains("or Wind 10mph"))
+        assertTrue(slots[2].reading.description.contains("Then · Rain chance 40%"))
+        assertEquals(now + 10800, slots[2].until!!.epochSecond)
+    }
 }
