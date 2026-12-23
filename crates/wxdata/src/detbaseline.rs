@@ -695,10 +695,7 @@ pub struct WindowExport {
 }
 
 /// An event's truths by id, with each one's distance from the radar.
-pub fn truth_records(
-    run: &EventRun,
-    radar: Option<(f64, f64)>,
-) -> BTreeMap<String, TruthRecord> {
+pub fn truth_records(run: &EventRun, radar: Option<(f64, f64)>) -> BTreeMap<String, TruthRecord> {
     let record = |kind, lon, lat, minute| TruthRecord {
         kind,
         lon,
