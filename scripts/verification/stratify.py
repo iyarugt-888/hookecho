@@ -29,8 +29,8 @@ label from storm_types.csv, `unlabelled` without one.
 Uncertainty: 95% percentile bootstrap over convective days (12Z-12Z, all radars together), since
 detections, truths and neighbouring radars within a day are not independent. Where every day agrees
 (0 or 100%) a bootstrap has no width, so a Wilson interval (ratios) or exact Poisson bound (zero
-false alarms) stands in, and says so; both ignore clustering, so are too narrow. Under MIN_DAYS days
-no interval is given.
+false alarms) stands in, and says so; both ignore clustering, so are too narrow. No bootstrap interval
+is given where under MIN_DAYS days hold any of what the statistic is a share or median of.
 
 Development and held-out: provenance.json records which manifests each shipped rule was chosen on.
 A window is held out for a detector only if none of its rules consulted its manifest, and no
@@ -64,6 +64,7 @@ MIN_DAYS = 5
 SHIPPED = {"hrrr": True, "sails": True, "early_lift": False, "debris_cut": False}
 POSSIBLE = "Tornado possible"
 TORNADO_KINDS = {"tornado_report", "tornado_survey"}
+TRACKED = {"tornado_marker", "tornado_fusion"}  # the detectors whose rows carry a storm track
 
 # Operating points: what the app shows or alerts on by default, and the original pipeline beside it.
 POINTS = [
@@ -72,7 +73,10 @@ POINTS = [
     ("fusion score >= 0.3", "tornado_fusion", lambda r: float(r["final_score"]) >= 0.3),
     ("fusion score >= 0.6", "tornado_fusion", lambda r: float(r["final_score"]) >= 0.6),
     ("original ID, any tier", "tornado_id", lambda r: True),
+    # The tier the app draws: a debris signature raises it at scores under 0.6 ...
     ("original ID, Likely+", "tornado_id", lambda r: r["tier"] != POSSIBLE),
+    # ... which scripts/fusion/markers.py, and so detectionplan.md, leave out.
+    ("original ID >= 0.6", "tornado_id", lambda r: float(r["final_score"]) >= 0.6),
     ("rotation >= 0.5", "rotation", lambda r: float(r["final_score"]) >= 0.5),
     ("debris >= 0.6", "debris", lambda r: float(r["final_score"]) >= 0.6),
     ("hail POSH >= 0.5", "hail", lambda r: float(r["final_score"]) >= 0.5),
@@ -280,9 +284,9 @@ def ratio(a, b):
     return a / b if b else None
 
 
-def stats(days, draws):
+def stats(days, draws, tracked=True):
     """The statistics of one stratum. `days` is one dict a convective day (counts, hours, leads),
-    in order; `draws` the resamples of those days."""
+    in order; `draws` the resamples of those days; `tracked` whether the detector has tracks."""
     names = ("truths", "found", "detections", "false", "episodes", "false_episodes", "hours")
     total = {n: sum(d[n] for d in days) for n in names}
     leads = sorted((x, i) for i, d in enumerate(days) for x, _ in d["leads"])
@@ -296,8 +300,15 @@ def stats(days, draws):
     }
     sparse = {n: [(i, d[n]) for i, d in enumerate(days) if d[n]] for n in names}
     boot = {m: [] for m in (*formulas, "median_lead_min", "median_lead_full_min")}
-    enough = len(days) >= MIN_DAYS
-    for c in draws if enough else []:
+    # The days a statistic rests on: resampling one day with tornadoes among fifty without says
+    # nothing of how much its POD varies.
+    support = {
+        "pod": sum(d["truths"] > 0 for d in days), "far": sum(d["detections"] > 0 for d in days),
+        "csi": sum(d["truths"] + d["false"] > 0 for d in days),
+        "false_per_hour": len(days), "false_episodes_per_hour": len(days),
+        "median_lead_min": len({i for _, i in leads}), "median_lead_full_min": len({i for _, i in full}),
+    }
+    for c in draws if len(days) >= MIN_DAYS else []:
         t = {n: sum(v * c[i] for i, v in sparse[n]) for n in names}
         for m, f in formulas.items():
             boot[m].append(f(t))
@@ -314,8 +325,9 @@ def stats(days, draws):
             out[name] = {"value": None, "ci95": None, "ci_method": "undefined"}
             return
         if ci is None:
+            enough = support[name] >= MIN_DAYS
             ci = interval(boot[name]) if enough else None
-            method = method if ci else ("too_few_days" if not enough else "unstable")
+            method = method if ci else ("unstable" if enough else "too_few_days")
         out[name] = {"value": value, "ci95": ci, "ci_method": method}
 
     for m, f in formulas.items():
@@ -331,11 +343,8 @@ def stats(days, draws):
     ones = [1] * len(days)
     put("median_lead_min", weighted_median(leads, ones))
     put("median_lead_full_min", weighted_median(full, ones))
-    if not total["episodes"]:
-        # No track ids, or nothing drawn: false episodes cannot be told from none.
-        out["false_episodes_per_hour"] = (
-            {"value": None, "ci95": None, "ci_method": "no_tracks"}
-            if total["detections"] else out["false_episodes_per_hour"])
+    if not tracked or (total["detections"] and not total["episodes"]):
+        out["false_episodes_per_hour"] = {"value": None, "ci95": None, "ci_method": "no_tracks"}
     return out
 
 
@@ -458,7 +467,7 @@ def build(exports, manifests, provenance, storm_types, replicates=REPLICATES):
                         results.append({"point": point, "detector": kind, "role": r, "design": design,
                                         "by": by, "stratum": name,
                                         "windows_unusable": len(chosen) - len(windows),
-                                        **stats(days, cache[n])})
+                                        **stats(days, cache[n], kind in TRACKED)})
     return {
         "schema": 1,
         "config": config,
@@ -514,7 +523,8 @@ def to_markdown(report):
            "# Stratified detector verification: tables", "",
            "95% intervals: bootstrap over convective days. † Wilson or exact Poisson, where every day "
            "agrees (too narrow: it ignores clustering). — undefined: no truths, detections, leads or "
-           "tracks. (no CI): too few days.", "",
+           "tracks. (no CI): under five days hold "
+           "any of what is measured. CSI is 0 wherever there are false alarms and no truths.", "",
            f"Run settings: `{json.dumps(report['config'], sort_keys=True)}`"
            + ("" if report["shipped_config"] else " **(not the shipped settings)**"), "",
            "## Coverage and missing truth", "",

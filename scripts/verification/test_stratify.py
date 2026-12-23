@@ -146,6 +146,37 @@ class Uncertainty(unittest.TestCase):
         self.assertAlmostEqual(lo, 0)
         self.assertAlmostEqual(hi, 0.2775, places=4)
 
+    def test_a_statistic_resting_on_few_days_has_no_interval_however_many_days_ran(self):
+        # Truths on four of twenty days: POD has no interval, false alarms per hour do.
+        ws = many(4) + [window(f"KAAA 2020-06-{i + 1:02d} 20:00", [row(5, 80)]) for i in range(16)]
+        r = pick(report({"new": ws}))
+        self.assertEqual(r["days"], 20)
+        for m in ("pod", "median_lead_min", "median_lead_full_min"):
+            self.assertEqual((r[m]["ci95"], r[m]["ci_method"]), (None, "too_few_days"), m)
+        for m in ("far", "csi", "false_per_hour"):
+            self.assertEqual(r[m]["ci_method"], "bootstrap", m)
+
+    def test_false_episodes_are_undefined_not_zero_for_a_detector_without_tracks(self):
+        provenance = {**PROVENANCE, "detectors": {**PROVENANCE["detectors"], "tornado_id": [], "debris": []}}
+        ws = [window(f"KAAA 2020-05-{i + 1:02d} 20:00") for i in range(6)]
+        loaded = {"new": (CONFIG, ws, [], [])}
+        manifests = {m: [w["requested"] for w in ws] if m == "new" else [] for m in PROVENANCE["manifests"]}
+        rep = stratify.build(loaded, manifests, provenance, {}, replicates=50)
+        r = pick(rep, point="debris >= 0.6")
+        self.assertEqual((r["false_per_hour"]["value"], r["false_episodes_per_hour"]["ci_method"]),
+                         (0, "no_tracks"))
+        self.assertEqual(pick(rep)["false_episodes_per_hour"]["value"], 0)
+
+    def test_the_originals_drawn_tier_and_its_score_bar_are_separate_points(self):
+        provenance = {**PROVENANCE, "detectors": {**PROVENANCE["detectors"], "tornado_id": []}}
+        rows = [row(5, 20, "", "", "Tornado debris", 0.5, "tornado_id"),
+                row(5, 40, "", "", "Tornado likely", 0.7, "tornado_id")]
+        w = window("KAAA 2020-05-01 20:00", rows)
+        manifests = {m: [w["requested"]] if m == "new" else [] for m in PROVENANCE["manifests"]}
+        rep = stratify.build({"new": (CONFIG, [w], [], [])}, manifests, provenance, {}, replicates=50)
+        self.assertEqual([pick(rep, point=p)["detections"] for p in
+                          ("original ID, any tier", "original ID, Likely+", "original ID >= 0.6")], [2, 2, 1])
+
     def test_weighted_median_matches_the_repeated_list(self):
         import statistics
         rng = random.Random(1)
