@@ -30,6 +30,11 @@ class WatchRequests : WearableListenerService() {
     /** Each watch's self-update report (WatchUpdater.kt there); the item's host is the watch. */
     override fun onDataChanged(events: DataEventBuffer) {
         for (e in events) {
+            e.dataItem.uri.host?.let { RuleSync.heard(this, it) }
+            if (e.type == DataEvent.TYPE_CHANGED && e.dataItem.uri.path == RuleLink.STATE) {
+                RuleSync.note(this, e.dataItem.uri.host ?: continue, DataMapItem.fromDataItem(e.dataItem).dataMap.getString("json"))
+                continue
+            }
             if(e.type==DataEvent.TYPE_CHANGED && e.dataItem.uri.path==DailyConfig.CONFIG){
                 val node=e.dataItem.uri.host ?: continue
                 val config=DailyConfig.parse(DataMapItem.fromDataItem(e.dataItem).dataMap.getString("config")) ?: continue
@@ -44,6 +49,7 @@ class WatchRequests : WearableListenerService() {
     }
 
     override fun onMessageReceived(event: MessageEvent) {
+        RuleSync.heard(this, event.sourceNodeId)
         if (event.path == PointLink.REQUEST || event.path == PointLink.CANCEL) return PointWorker.receive(this, event)
         if (event.data.size > 4096) return
         if (event.path == PATH_FORECAST) return forecast(String(event.data, Charsets.UTF_8))

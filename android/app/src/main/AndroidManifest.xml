@@ -98,6 +98,10 @@
 
         <activity android:name=".FacePicker" android:label="@string/watch_faces"
             android:theme="@android:style/Theme.Material.NoActionBar" android:exported="true" />
+        <!-- The watch's Custom A to D, edited from here. Opened from Connected watch only. -->
+        <activity android:name=".ComplicationStudio" android:label="@string/complication_studio"
+            android:theme="@style/Theme.HookEcho.Studio" android:windowSoftInputMode="adjustResize"
+            android:parentActivityName=".FacePicker" android:exported="false" />
         <!-- Reader for NWS text products: one WebView, one inert local document, no network of
              its own. Not exported; only the app's own explicit intent starts it. -->
         <!-- Requests from HookEcho on a paired watch ("open this view on the phone"). -->

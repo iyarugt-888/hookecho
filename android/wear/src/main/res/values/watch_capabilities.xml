@@ -1,0 +1,6 @@
+<resources>
+    <!-- What the phone may ask of this build. Read by Play services, by name. -->
+    <string-array name="android_wear_capabilities">
+        <item>hookecho_rules_v1</item>
+    </string-array>
+</resources>

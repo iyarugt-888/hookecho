@@ -91,6 +91,7 @@
         </service>
 
         <activity android:name=".RuleEditor" android:exported="false" android:theme="@style/WatchTheme.Map" />
+        <activity android:name=".RuleConflict" android:exported="false" android:theme="@style/WatchTheme.Map" />
         <activity
             android:name=".TilePanelActivity"
             android:exported="true"
