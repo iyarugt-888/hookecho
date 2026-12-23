@@ -36,7 +36,24 @@ impl std::hash::Hash for ScanIdentity {
     }
 }
 
-/// Fetch and decode one volume, using whatever cache this target has.
+/// A volume's bytes, wherever they came from, not decoded yet. Getting this far can be given up
+/// at any await; decoding it cannot be interrupted, so whoever loads ahead can decide in between
+/// whether it is still worth doing.
+pub enum Raw {
+    /// From a file the user opened, which is read and decoded in one.
+    Decoded(Box<Scan>),
+    #[cfg(not(target_arch = "wasm32"))]
+    File(level2::VolumeFile),
+    #[cfg(target_arch = "wasm32")]
+    Bytes {
+        name: String,
+        bytes: Vec<u8>,
+        /// Fresh from the network, to keep once it has decoded.
+        keep: bool,
+    },
+}
+
+/// Read or download one volume, using whatever cache this target has.
 ///
 /// `archived` is true for a volume this timeline already names — a published, immutable S3
 /// object safe to keep — and false at the live head, where the newest object may still be
@@ -44,42 +61,71 @@ impl std::hash::Hash for ScanIdentity {
 /// this alongside `archived` for the same reason `download_scan` always has (a `None` cache_dir on
 /// a filesystem-less test build should still behave, archived or not). The browser build has no
 /// `cache_dir` at all, so `archived` is its own, and only, signal to try IndexedDB.
-pub async fn fetch(
+pub async fn read(
     id: Identifier,
     archived: bool,
     cache: Option<std::path::PathBuf>,
-) -> anyhow::Result<Scan> {
+) -> anyhow::Result<Raw> {
     // A volume from a file the user opened is decoded from that file, never fetched.
     if let Some(local) = crate::open_volume::load(id.name()).await {
-        return local;
+        return Ok(Raw::Decoded(Box::new(local?)));
     }
     #[cfg(target_arch = "wasm32")]
     {
         let _ = &cache;
         let name = id.name().to_string();
-        if let Some(bytes) = crate::webcache::volume(&name).await {
+        let (bytes, keep) = if let Some(bytes) = crate::webcache::volume(&name).await {
             log::debug!("volume {name} came from an offline pack");
-            return level2::scan_from_volume_bytes(&name, bytes).await;
-        }
-        if archived {
-            if let Some(bytes) = crate::webcache::auto_cached_volume(&name).await {
-                log::debug!("volume {name} came from the browser's automatic archive cache");
-                return level2::scan_from_volume_bytes(&name, bytes).await;
-            }
-            let bytes = level2::volume_bytes(id).await?;
-            // Decode before caching, not after: `archived` means "this timeline already names
-            // it," not "the radar has finished uploading it" — the trailing edge of the loop
-            // window can still be mid-write, and a half-written object downloads as bytes that
-            // fail to decode. Caching first would pin that broken download to IndexedDB forever,
-            // since a cache hit is never re-checked against the network once it exists.
-            let scan = level2::scan_from_volume_bytes(&name, bytes.clone()).await?;
-            crate::webcache::spawn_auto_cache_put(name, bytes);
-            return Ok(scan);
-        }
+            (bytes, false)
+        } else if !archived {
+            (level2::volume_bytes(id).await?, false)
+        } else if let Some(bytes) = crate::webcache::auto_cached_volume(&name).await {
+            log::debug!("volume {name} came from the browser's automatic archive cache");
+            (bytes, false)
+        } else {
+            (level2::volume_bytes(id).await?, true)
+        };
+        Ok(Raw::Bytes { name, bytes, keep })
     }
     #[cfg(not(target_arch = "wasm32"))]
-    let _ = archived;
-    level2::download_scan(id, cache).await
+    {
+        let _ = archived;
+        Ok(Raw::File(level2::read_volume(id, cache).await?))
+    }
+}
+
+impl Raw {
+    pub async fn decode(self) -> anyhow::Result<Scan> {
+        match self {
+            Raw::Decoded(scan) => Ok(*scan),
+            #[cfg(not(target_arch = "wasm32"))]
+            Raw::File(file) => file.decode().await,
+            #[cfg(target_arch = "wasm32")]
+            Raw::Bytes { name, bytes, keep } => {
+                // Decode before caching, not after: `archived` means "this timeline already names
+                // it," not "the radar has finished uploading it" — the trailing edge of the loop
+                // window can still be mid-write, and a half-written object downloads as bytes that
+                // fail to decode. Caching first would pin that broken download to IndexedDB
+                // forever, since a cache hit is never re-checked against the network once it
+                // exists.
+                let kept = keep.then(|| bytes.clone());
+                let scan = level2::scan_from_volume_bytes(&name, bytes).await?;
+                if let Some(bytes) = kept {
+                    crate::webcache::spawn_auto_cache_put(name, bytes);
+                }
+                Ok(scan)
+            }
+        }
+    }
+}
+
+/// [`read`] and decode one volume.
+pub async fn fetch(
+    id: Identifier,
+    archived: bool,
+    cache: Option<std::path::PathBuf>,
+) -> anyhow::Result<Scan> {
+    read(id, archived, cache).await?.decode().await
 }
 
 /// A source of Level II data for one radar site: a live subscription plus a fallback poll for

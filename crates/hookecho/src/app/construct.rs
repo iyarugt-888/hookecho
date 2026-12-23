@@ -349,7 +349,7 @@ impl HookEchoApp {
             // On Android the cap used to be 6 against a 10-frame loop window, so every wrap of the
             // loop missed on every frame and re-downloaded the whole thing, forever. It has to
             // hold the window plus the head and the frame being fetched.
-            prefetching: Arc::new(Mutex::new(PrefetchBook::new())),
+            archive_loads: Default::default(),
             autoplay_pending: cfg!(target_arch = "wasm32"),
             boot_at: Instant::now(),
             scan_cache: LruCache::new(NonZeroUsize::new(scan_cache_cap).unwrap()),

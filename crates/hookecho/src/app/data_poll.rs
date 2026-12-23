@@ -28,6 +28,18 @@ impl HookEchoApp {
                 self.live_ended(view, gen, lost, error);
                 continue;
             }
+            // So must a loaded archive volume, to give its slot back.
+            if let DataMsg::Loaded {
+                view,
+                site,
+                name,
+                token,
+                scan,
+            } = msg
+            {
+                self.archive_volume_loaded(view, &site, name, token, scan);
+                continue;
+            }
             if idx >= self.views.len() || self.views[idx].site.as_deref() != Some(msg.site()) {
                 continue; // view gone or its site changed since the fetch spawned
             }
@@ -261,17 +273,13 @@ impl HookEchoApp {
                     self.scan_chime(view, time);
                 }
                 DataMsg::UpToDate { view, .. } => self.views[view].loading = false,
-                DataMsg::Prefetched {
-                    view, name, scan, ..
-                } => {
-                    if view < self.views.len() {
-                        self.remember_light(view, &name, &scan);
-                    }
-                    self.scan_cache.put(name, Arc::new(scan));
-                }
                 DataMsg::Error { view, err, .. } => {
                     let v = &mut self.views[view];
                     v.loading = false;
+                    if !v.timeline.following {
+                        // A poll from before the pane left live: not about the volume it shows.
+                        continue;
+                    }
                     // The newest archive volume is published while the radar is still writing it,
                     // so the head can briefly lack its VCP message. That is a "not finished yet",
                     // not a failure: the next poll gets a complete file a minute later. Showing a
@@ -285,7 +293,9 @@ impl HookEchoApp {
                 DataMsg::LiveProgress { view, progress, .. } => {
                     self.views[view].observe_live_progress(progress, Utc::now(), Instant::now());
                 }
-                DataMsg::LiveEnded { .. } => unreachable!("handled above"),
+                DataMsg::LiveEnded { .. } | DataMsg::Loaded { .. } => {
+                    unreachable!("handled above")
+                }
             }
         }
     }

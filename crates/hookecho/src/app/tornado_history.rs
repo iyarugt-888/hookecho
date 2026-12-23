@@ -191,7 +191,9 @@ impl HookEchoApp {
             th.ui.selected = None;
             th.site = site.clone();
         }
-        let Some(site) = site else { return };
+        if site.is_none() {
+            return;
+        }
 
         // Finished readings.
         {
@@ -212,12 +214,12 @@ impl HookEchoApp {
         // Now at most this many of its scans wait, decoded or downloading, for their reading.
         let ahead = {
             let th = &self.tornado_history;
-            let book = book(&self.prefetching);
+            let book = book(&self.archive_loads);
             wanted
                 .iter()
                 .map(|id| id.name())
                 .filter(|n| !th.evidence.contains_key(*n) && !th.reading.contains(*n))
-                .filter(|n| self.scan_cache.contains(*n) || book.contains_key(*n))
+                .filter(|n| self.scan_cache.contains(*n) || book.contains_key(n))
                 .count()
         };
         let mut room = (MAX_READING + 1).saturating_sub(ahead);
@@ -254,7 +256,7 @@ impl HookEchoApp {
                 Some((_, tries)) if *tries >= MAX_ATTEMPTS => {
                     self.tornado_history.failed.insert(name);
                 }
-                _ if room > 0 && !book(&self.prefetching).contains_key(&name) => {
+                _ if room > 0 && !book(&self.archive_loads).contains_key(&name) => {
                     room -= 1;
                     fetch.push(id.clone());
                 }
@@ -262,7 +264,7 @@ impl HookEchoApp {
             }
         }
         for id in fetch {
-            if book(&self.prefetching).len() >= MAX_PREFETCH_INFLIGHT {
+            if book(&self.archive_loads).is_full() {
                 break;
             }
             let name = id.name().to_string();
@@ -270,7 +272,7 @@ impl HookEchoApp {
             self.tornado_history
                 .requested
                 .insert(name, (wxdata::clock::Instant::now(), tries + 1));
-            self.spawn_prefetch(idx, id, &site, ctx);
+            self.spawn_prefetch(idx, id, ctx);
         }
 
         // Rebuild when the read scans in the span changed.

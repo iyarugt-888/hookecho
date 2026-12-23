@@ -1,0 +1,437 @@
+//! Which archive volumes are being loaded, for whom, and what gives way to what.
+//!
+//! Every historical volume goes through this one book, keyed by volume name, so a volume is never
+//! downloaded twice at once however many panes or tools want it. The rules:
+//!
+//! - **The volume a pane has selected comes first.** It never waits for a slot behind prefetch:
+//!   what is in its way and still downloading is dropped. While it downloads for a paused pane, it
+//!   has the link to itself: no prefetch starts.
+//! - **Then its neighbours**, in the direction the playhead last moved ([`neighbours`]), at most
+//!   [`NEIGHBOURS`] of them and [`MAX_PREFETCH_INFLIGHT`] at once. They are neighbours in the
+//!   listing: a gap in the day is a gap, and the scan on its far side is the next one.
+//! - **What no pane wants any more is dropped**, while it is still downloading. Decoding cannot be
+//!   interrupted, so a volume that got that far keeps its slot until it is done; that is what
+//!   bounds the work a fast scrub can pile up.
+//! - **A volume that loaded goes into the scan cache and nowhere else.** `sync_timeline` shows the
+//!   selected one from there, so a late response has no way to paint over a newer selection,
+//!   another radar, or live.
+//! - **A failure belongs to its volume.** It is reported only to a pane that still has that volume
+//!   selected, which keeps its slot in the timeline and is tried again after a growing wait.
+//!
+//! The book does no I/O and takes the time as an argument.
+
+use super::MAX_PREFETCH_INFLIGHT;
+use chrono::{DateTime, Utc};
+use futures_util::future::{AbortHandle, AbortRegistration};
+use std::collections::HashMap;
+use std::time::Duration;
+use wxdata::clock::Instant;
+use wxdata::level2::Identifier;
+
+/// Neighbours of the selected volume kept loaded. With it that is five volumes, which fits the
+/// smallest scan cache (eight, on a phone or in a browser).
+pub(super) const NEIGHBOURS: usize = 4;
+
+/// Times prefetch tries a volume before leaving it until someone selects it.
+const PREFETCH_TRIES: u32 = 3;
+
+/// Which way through time the playhead last moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Travel {
+    Earlier,
+    Later,
+}
+
+/// The frames to load around `playhead` in a listing of `len`, most wanted first: two ahead in the
+/// direction of travel, then one behind, since scrubbing reverses, then further out. At an end of
+/// the listing the other side makes up the number.
+pub(super) fn neighbours(playhead: usize, len: usize, travel: Option<Travel>) -> Vec<usize> {
+    let near: [isize; 8] = match travel {
+        Some(_) => [1, 2, -1, 3, -2, 4, -3, -4],
+        None => [1, -1, 2, -2, 3, -3, 4, -4],
+    };
+    let sign = if travel == Some(Travel::Earlier) {
+        -1
+    } else {
+        1
+    };
+    near.iter()
+        .filter_map(|d| playhead.checked_add_signed(d * sign))
+        .filter(|i| *i < len)
+        .take(NEIGHBOURS)
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    /// Reading or downloading: can be dropped.
+    Receiving,
+    /// On the CPU: runs to its end.
+    Decoding,
+    /// Sent to the app thread, which has not taken it yet.
+    Landed,
+}
+
+struct Job {
+    token: u64,
+    stage: Stage,
+    started: Instant,
+    /// When it entered its stage, for [`ArchiveLoads::reap`].
+    since: Instant,
+    /// Asked for by a tool that is owed it whatever the playhead does (the trail, the tornado
+    /// history), and does not ask twice.
+    background: bool,
+    abort: AbortHandle,
+}
+
+#[derive(Default)]
+struct Pane {
+    site: String,
+    /// The selected volume.
+    at: String,
+    time: Option<DateTime<Utc>>,
+    travel: Option<Travel>,
+    /// The selected volume, while the pane cannot show it yet.
+    want: Option<String>,
+    /// It has been asked for since it was selected, so a failure waits before the next try.
+    asked: bool,
+    /// The failed tries already reported to the pane.
+    told: u32,
+    near: Vec<String>,
+    playing: bool,
+}
+
+struct Failure {
+    tries: u32,
+    at: Instant,
+    error: String,
+}
+
+impl Failure {
+    /// Two seconds, doubling to a minute.
+    fn wait(&self) -> Duration {
+        Duration::from_secs((1u64 << self.tries.min(6)).min(60))
+    }
+
+    fn left(&self, now: Instant) -> Duration {
+        self.wait()
+            .saturating_sub(now.saturating_duration_since(self.at))
+    }
+}
+
+/// What to do about a pane's selected volume.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Ask {
+    /// It is on screen or in the cache.
+    Nothing,
+    /// Start loading it.
+    Start,
+    /// It is loading, or waiting for a decode to finish.
+    Wait,
+    /// It failed. `error` is there the first time this is asked about each failure.
+    Failed {
+        error: Option<String>,
+        retry_in: Duration,
+    },
+}
+
+#[derive(Default)]
+pub(super) struct ArchiveLoads {
+    jobs: HashMap<String, Job>,
+    panes: HashMap<usize, Pane>,
+    failures: HashMap<String, Failure>,
+    last_token: u64,
+}
+
+impl ArchiveLoads {
+    /// Pane `view` has `id` of `site` selected. Returns whether that is a different volume than
+    /// the last time; the direction of travel is taken from the two volumes' own times.
+    pub(super) fn select(&mut self, view: usize, site: &str, id: &Identifier) -> bool {
+        let pane = self.panes.entry(view).or_default();
+        if pane.site == site && pane.at == id.name() {
+            return false;
+        }
+        let time = id.date_time();
+        let travel = match (pane.time, time) {
+            (Some(from), Some(to)) if pane.site == site && to < from => Some(Travel::Earlier),
+            (Some(from), Some(to)) if pane.site == site && to > from => Some(Travel::Later),
+            _ => None,
+        };
+        *pane = Pane {
+            site: site.into(),
+            at: id.name().into(),
+            time,
+            travel,
+            // Kept so that `want` can see what a playing pane had started.
+            near: std::mem::take(&mut pane.near),
+            ..Pane::default()
+        };
+        true
+    }
+
+    pub(super) fn travel(&self, view: usize) -> Option<Travel> {
+        self.panes.get(&view)?.travel
+    }
+
+    /// What pane `view` needs now: its selected volume when it is `missing`, and the volumes
+    /// `near` it. What this leaves nobody wanting is dropped.
+    pub(super) fn want(&mut self, view: usize, missing: bool, near: Vec<String>, playing: bool) {
+        let Some(pane) = self.panes.get_mut(&view) else {
+            return;
+        };
+        let before = std::mem::replace(&mut pane.near, near);
+        pane.playing = playing;
+        pane.want = missing.then(|| pane.at.clone());
+        if playing {
+            // A loop comes round again, so a frame it had to pass over is still worth having. On
+            // a slow link dropping it would start it from nothing on every lap.
+            let started = before.into_iter().filter(|n| self.jobs.contains_key(n));
+            let mut started: Vec<String> = started.filter(|n| !pane.near.contains(n)).collect();
+            pane.near.append(&mut started);
+            if !pane.near.contains(&pane.at) {
+                pane.near.push(pane.at.clone());
+            }
+        }
+        self.drop_unwanted();
+    }
+
+    /// Pane `view` is no longer looking at the archive.
+    pub(super) fn release(&mut self, view: usize) {
+        if self.panes.remove(&view).is_some() {
+            self.drop_unwanted();
+        }
+    }
+
+    /// Panes from `count` up have been closed.
+    pub(super) fn keep_panes(&mut self, count: usize) {
+        let before = self.panes.len();
+        self.panes.retain(|view, _| *view < count);
+        if self.panes.len() < before {
+            self.drop_unwanted();
+        }
+    }
+
+    /// The volume pane `view` is waiting for.
+    pub(super) fn wanted(&self, view: usize) -> Option<&str> {
+        self.panes.get(&view)?.want.as_deref()
+    }
+
+    fn selected_somewhere(&self, name: &str) -> bool {
+        self.panes.values().any(|p| p.want.as_deref() == Some(name))
+    }
+
+    fn drop_unwanted(&mut self) {
+        let panes = &self.panes;
+        self.jobs.retain(|name, job| {
+            let keep = job.background
+                || job.stage != Stage::Receiving
+                || panes
+                    .values()
+                    .any(|p| p.want.as_deref() == Some(name) || p.near.contains(name));
+            if !keep {
+                job.abort.abort();
+            }
+            keep
+        });
+    }
+
+    /// Volumes loading that no pane has selected.
+    fn others(&self) -> usize {
+        self.jobs
+            .iter()
+            .filter(|(name, job)| job.stage != Stage::Landed && !self.selected_somewhere(name))
+            .count()
+    }
+
+    /// What to do about the volume pane `view` has selected. After [`Ask::Start`] the caller
+    /// [`begin`](Self::begin)s it.
+    pub(super) fn ask(&mut self, view: usize, now: Instant) -> Ask {
+        let Some(name) = self.wanted(view).map(str::to_string) else {
+            return Ask::Nothing;
+        };
+        let pane = self.panes.get_mut(&view).expect("it wants something");
+        if self.jobs.contains_key(&name) {
+            pane.asked = true;
+            return Ask::Wait;
+        }
+        // Newly selected, it is tried at once, whatever prefetch made of it.
+        if let Some(failure) = self.failures.get(&name).filter(|_| pane.asked) {
+            let retry_in = failure.left(now);
+            if !retry_in.is_zero() {
+                let new = pane.told != failure.tries;
+                pane.told = failure.tries;
+                return Ask::Failed {
+                    error: new.then(|| failure.error.clone()),
+                    retry_in,
+                };
+            }
+        }
+        while self.others() > MAX_PREFETCH_INFLIGHT {
+            if !self.give_way() {
+                return Ask::Wait; // all of them decoding, which is soon over
+            }
+        }
+        self.panes.get_mut(&view).expect("as above").asked = true;
+        Ask::Start
+    }
+
+    /// Drop the least wanted neighbour still downloading. False when there is none.
+    fn give_way(&mut self) -> bool {
+        let far = |name: &String| {
+            let ranks = self.panes.values().filter_map(|p| {
+                let at = p.near.iter().position(|n| n == name)?;
+                Some(at)
+            });
+            ranks.min().unwrap_or(usize::MAX)
+        };
+        let last = self
+            .jobs
+            .iter()
+            .filter(|(_, job)| job.stage == Stage::Receiving && !job.background)
+            .filter(|(name, _)| !self.selected_somewhere(name))
+            .max_by_key(|(name, _)| (far(name), *name))
+            .map(|(name, _)| name.clone());
+        let Some(job) = last.and_then(|name| self.jobs.remove(&name)) else {
+            return false;
+        };
+        job.abort.abort();
+        true
+    }
+
+    /// Whether prefetch has to wait: every slot is taken, or a paused pane's own volume is still
+    /// downloading. Not while that one decodes, or a scrub over files already on disk, which has
+    /// nothing to download, would never get ahead of itself.
+    pub(super) fn is_full(&self) -> bool {
+        self.others() >= MAX_PREFETCH_INFLIGHT
+            || self.panes.values().filter(|p| !p.playing).any(|p| {
+                let job = p.want.as_ref().and_then(|name| self.jobs.get(name));
+                job.is_some_and(|job| job.stage == Stage::Receiving)
+            })
+    }
+
+    /// The neighbour of pane `view` to load next, when there is a slot for it. `held` says what
+    /// is in the scan cache.
+    pub(super) fn next_neighbour(
+        &self,
+        view: usize,
+        now: Instant,
+        held: impl Fn(&str) -> bool,
+    ) -> Option<String> {
+        if self.is_full() {
+            return None;
+        }
+        let pane = self.panes.get(&view)?;
+        pane.near
+            .iter()
+            .filter(|name| **name != pane.at && !self.jobs.contains_key(*name) && !held(name))
+            .find(|name| {
+                self.failures
+                    .get(*name)
+                    .is_none_or(|f| f.tries < PREFETCH_TRIES && f.left(now).is_zero())
+            })
+            .cloned()
+    }
+
+    /// Book a load that is starting. The caller has checked it is not [`contains_key`](Self::contains_key).
+    pub(super) fn begin(
+        &mut self,
+        name: &str,
+        background: bool,
+        now: Instant,
+    ) -> (u64, AbortRegistration) {
+        self.last_token += 1;
+        let (abort, registration) = AbortHandle::new_pair();
+        let job = Job {
+            token: self.last_token,
+            stage: Stage::Receiving,
+            started: now,
+            since: now,
+            background,
+            abort,
+        };
+        let old = self.jobs.insert(name.into(), job);
+        debug_assert!(old.is_none(), "{name} was already loading");
+        (self.last_token, registration)
+    }
+
+    /// The load `token` of `name`, unless it was dropped (and perhaps begun again) meanwhile.
+    fn job(&mut self, name: &str, token: u64) -> Option<&mut Job> {
+        self.jobs.get_mut(name).filter(|job| job.token == token)
+    }
+
+    /// The bytes are here. Returns whether they are still wanted enough to decode.
+    pub(super) fn decoding(&mut self, name: &str, token: u64, now: Instant) -> bool {
+        let Some(job) = self.job(name, token) else {
+            return false;
+        };
+        (job.stage, job.since) = (Stage::Decoding, now);
+        true
+    }
+
+    /// Decoded, and on its way to the app thread. It stays booked until [`Self::received`], or it
+    /// would be neither loading nor cached for a moment, and be started again.
+    pub(super) fn landed(&mut self, name: &str, token: u64, now: Instant) {
+        if let Some(job) = self.job(name, token) {
+            (job.stage, job.since) = (Stage::Landed, now);
+        }
+        self.failures.remove(name);
+    }
+
+    pub(super) fn received(&mut self, name: &str, token: u64) {
+        if self.job(name, token).is_some() {
+            self.jobs.remove(name);
+        }
+    }
+
+    pub(super) fn failed(&mut self, name: &str, token: u64, error: String, now: Instant) {
+        if self.job(name, token).is_none() {
+            return; // dropped: nobody is waiting for the answer
+        }
+        self.jobs.remove(name);
+        let old = |f: &Failure| now.saturating_duration_since(f.at) > Duration::from_secs(600);
+        self.failures.retain(|_, f| !old(f));
+        let tries = self.failures.get(name).map_or(0, |f| f.tries) + 1;
+        let failure = Failure {
+            tries,
+            at: now,
+            error,
+        };
+        self.failures.insert(name.into(), failure);
+    }
+
+    /// Forget the failures, so everything is tried again at once.
+    pub(super) fn forgive(&mut self) {
+        self.failures.clear();
+    }
+
+    /// Drop loads whose task is gone without a word: in one stage for longer than `limit`.
+    pub(super) fn reap(&mut self, now: Instant, limit: Duration) {
+        self.jobs.retain(|_, job| {
+            let keep = now.saturating_duration_since(job.since) < limit;
+            if !keep {
+                job.abort.abort();
+            }
+            keep
+        });
+    }
+
+    /// Mark `name` as owed to a tool, if it is loading. Returns whether it is.
+    pub(super) fn adopt(&mut self, name: &str) -> bool {
+        let job = self.jobs.get_mut(name);
+        job.map(|job| job.background = true).is_some()
+    }
+
+    pub(super) fn contains_key(&self, name: &str) -> bool {
+        self.jobs.contains_key(name)
+    }
+
+    /// Whether `name` is loading and has been for less than `limit`.
+    pub(super) fn loading_within(&self, name: &str, now: Instant, limit: Duration) -> bool {
+        let job = self.jobs.get(name);
+        job.is_some_and(|job| now.saturating_duration_since(job.started) < limit)
+    }
+}
+
+#[cfg(test)]
+#[path = "archive_loads_tests.rs"]
+mod tests;
