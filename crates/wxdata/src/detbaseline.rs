@@ -701,7 +701,7 @@ pub fn truth_records(run: &EventRun, radar: Option<(f64, f64)>) -> BTreeMap<Stri
         lon,
         lat,
         minute,
-        range_km: radar.map(|r| crate::tds::ground_km(r, (lon, lat))),
+        range_km: radar.map(|r| crate::detverify::km_between(r, (lon, lat))),
     };
     let points = |prefix: &'static str, kind: &'static str, truths: &[Truth]| {
         truths
