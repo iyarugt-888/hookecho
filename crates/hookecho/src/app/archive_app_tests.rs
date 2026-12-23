@@ -15,6 +15,40 @@
 //!
 //! `HOOKECHO_LINK_KBPS` (kilobytes a second, shared by every connection; 0 or unset is no limit)
 //! goes through a relay in this process, which is also what counts the bytes on the wire.
+//!
+//! Measured 2026-12-23, `838a07d` against this module's first version. KTLX, 20 May 2013 from
+//! 19:00Z, volumes of about 9 MB. Release build without LTO, Linux, 4 cores, in a data centre
+//! close to the bucket. Median milliseconds to show the last frame, then median MB received;
+//! 5 runs each on the open link, 3 on the slow one, where both versions ran at once, each behind
+//! its own relay.
+//!
+//! ```text
+//!                                     open link                  2500 kB/s
+//!                                before        after        before         after
+//! not cached
+//!   one jump                    256   33      327   34     13475   33     3506   34
+//!   12 forward, 80 ms each      229  134      364  110     27811   71     6792   42
+//!   8 forward, 5 back             7   94        7   59     11737   51     5419   32
+//!   then 5 steps back *           8   68        8   82      8175   88     9676   62
+//!   then 5 steps forward *        9   78        9   93     11429  110    13457   76
+//! on disk, not decoded
+//!   one jump                    152           148            165           167
+//!   12 forward, 80 ms each        4             0              0             0
+//! decoded, one step               0             0              0             0
+//! asks for a missing volume,
+//!   in 5 s                      307             2            309             2
+//! ```
+//!
+//! `*` The sum of the five waits, 1.5 s after each. It leaves out the jump they start from, which
+//! is where the older version spent the time it saves here: jump and steps together, by adding the
+//! medians, are 21.7 s before and 13.2 s after going back, 24.9 s and 17.0 s going forward.
+//!
+//! What it costs: on a link fast enough to carry five volumes at once, holding prefetch until the
+//! selected volume is in makes a fast scrub over volumes never seen end about 0.1 s later. The
+//! open-link single jump is within the spread of the runs (240-339 and 281-411).
+//!
+//! Not measured: a phone, a browser, a real cellular link (the relay limits the rate, and adds
+//! neither delay nor loss), the paint, or any other program.
 
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
