@@ -7,8 +7,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.wear.compose.material.ListHeader
-import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
@@ -26,8 +24,8 @@ class TilePanelActivity : CrownActivity() {
             return
         }
         setContent {
-            MaterialTheme {
-                val settings = remember { WatchSettings.load(this) }
+            val settings = remember { WatchSettings.load(this) }
+            HookTheme(settings.look()) {
                 var plot by rememberSaveable { mutableStateOf<String?>(id) }
                 var now by remember { mutableStateOf(Instant.now()) }
                 var data by remember { mutableStateOf<TodayData?>(null) }
@@ -53,7 +51,7 @@ class TilePanelActivity : CrownActivity() {
                     androidx.compose.foundation.layout.Box(
                         androidx.compose.ui.Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center
                     ) { Text("Reading tile…") }
-                    return@MaterialTheme
+                    return@HookTheme
                 }
                 val f = forecast
                 val d = data

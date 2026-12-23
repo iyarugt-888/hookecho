@@ -8,7 +8,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.Text
 import io.hookecho.HookEcho.PointLink
 import java.io.File
@@ -91,7 +90,7 @@ internal fun bandColor(z: Double) =
 private fun MutableList<Row>.reading(label: String, value: String, tint: Color = Color.White) {
     add {
         Column(Modifier.fillMaxWidth(.85f).padding(vertical = 3.dp)) {
-            Text(label, fontSize = 11.sp, color = Color(0xffa9d7e9))
+            Text(label, fontSize = 11.sp, color = Ink.quiet)
             Text(value, fontSize = 14.sp, color = tint)
         }
     }

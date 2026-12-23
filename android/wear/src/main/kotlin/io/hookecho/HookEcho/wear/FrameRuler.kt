@@ -2,7 +2,6 @@ package io.hookecho.HookEcho.wear
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
-import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.Text
 import java.util.Locale
 import kotlin.math.*

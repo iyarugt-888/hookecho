@@ -175,6 +175,10 @@ class ForecastWorker(context: Context, params: WorkerParameters) : Worker(contex
             WorkManager.getInstance(context).enqueueUniqueWork(NAME_NOW, ExistingWorkPolicy.REPLACE, work)
         }
 
+        /** When the forecast on file was read (epoch seconds), for the watch screen; null with none. */
+        fun lastRead(context: Context): Long? =
+            File(context.filesDir, LAST).lastModified().takeIf { it > 0 }?.let { it / 1000 }
+
         /** The phone's last known position, when location is allowed; null otherwise. */
         @SuppressLint("MissingPermission")
         fun phonePosition(context: Context): DoubleArray? {

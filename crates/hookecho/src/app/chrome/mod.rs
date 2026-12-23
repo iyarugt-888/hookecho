@@ -6,7 +6,7 @@ mod broadcast;
 mod chips;
 mod dock;
 mod model_timeline;
-pub(crate) use dock::{DockState, DockWin, Resolved, Sheet};
+pub(crate) use dock::{DockState, DockWin, Resolved, Sheet, PHONE_PILL_CLEAR};
 mod overlay;
 mod permalink;
 mod phone_rail;

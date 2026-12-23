@@ -28,6 +28,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -164,31 +170,29 @@ class MapActivity : CrownActivity() {
         }
         route(intent)
         setContent {
-            MaterialTheme {
-                WatchApp(
-                    sites = sites,
-                    radar = radar,
-                    load = { WatchSettings.load(this) },
-                    save = { s ->
-                        WatchSettings.save(this, s)
-                        RefreshWorker.schedule(this, s.refreshMin)
-                    },
-                    position = { autoPosition(this) },
-                    fresh = { freshFix(this) },
-                    askLocation = {
-                        askLocation.launch(
-                            arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION),
-                        )
-                    },
-                    refreshNow = { RefreshWorker.runNow(this) },
-                    locationAnswered = locationAnswered.intValue,
-                    openForecast = openForecast.intValue,
-                    openAlerts = openAlerts.intValue,
-                    openTemperature = openTemperature.intValue,
-                    mapLaunch = mapLaunch.value,
-                    openToday = openToday.intValue,
-                )
-            }
+            WatchApp(
+                sites = sites,
+                radar = radar,
+                load = { WatchSettings.load(this) },
+                save = { s ->
+                    WatchSettings.save(this, s)
+                    RefreshWorker.schedule(this, s.refreshMin)
+                },
+                position = { autoPosition(this) },
+                fresh = { freshFix(this) },
+                askLocation = {
+                    askLocation.launch(
+                        arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION),
+                    )
+                },
+                refreshNow = { RefreshWorker.runNow(this) },
+                locationAnswered = locationAnswered.intValue,
+                openForecast = openForecast.intValue,
+                openAlerts = openAlerts.intValue,
+                openTemperature = openTemperature.intValue,
+                mapLaunch = mapLaunch.value,
+                openToday = openToday.intValue,
+            )
         }
     }
 
@@ -219,6 +223,7 @@ private fun WatchApp(
 ) {
     val context = LocalContext.current
     var settings by remember { mutableStateOf(load()) }
+    HookTheme(settings.look()) {
     val tileScope = rememberCoroutineScope()
     val update: (WatchSettings) -> Unit = { s ->
         val dailyChanged = settings.rainThreshold != s.rainThreshold || settings.fahrenheit != s.fahrenheit || settings.speedUnit != s.speedUnit
@@ -551,8 +556,22 @@ private fun WatchApp(
             MapAction.Zoom, MapAction.Frames, MapAction.Tilt, MapAction.Loop -> Unit
         }
     }
+    // What the watch already holds for the Today place: the dashboard shows it and asks for nothing.
+    val todayStored by TodayStore.changes.collectAsState()
+    val dashboardToday by androidx.compose.runtime.produceState<TodayData?>(null, todayStored, screen == Screen.Dashboard) {
+        if (screen == Screen.Dashboard) value = withContext(Dispatchers.IO) { TodayStore.selected(context)?.let { TodayStore.read(context, it) } }
+    }
+    // The Today tile drawn again for the editor on each choice, from the cached forecast.
+    val tilePreview by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(
+        null, todayStored, screen == Screen.Tiles, settings.tileMetric, settings.tileHours, settings.accent,
+    ) {
+        if (screen == Screen.Tiles) value = withContext(Dispatchers.Default) {
+            TodayTile.render(TodayStore.selected(context)?.let { TodayStore.read(context, it) }, settings, Instant.now().epochSecond)
+        }
+    }
     val saved = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-    saved.SaveableStateProvider(screen.name) {
+    // The radar is never faded or scaled: what it draws is a scan, not a transition.
+    Arrive(screen, moves = screen != Screen.Map) { saved.SaveableStateProvider(screen.name) {
         when (screen) {
             Screen.Places -> androidx.wear.compose.material.SwipeToDismissBox(onDismissed = dismiss) { behind ->
                 if (!behind) WatchList(savedRows(places, candidate, sites,
@@ -587,6 +606,13 @@ private fun WatchApp(
             }
             Screen.Dashboard -> Dashboard(
                 site, alerts, phoneCells, background, clock,
+                settings = settings,
+                update = update,
+                today = dashboardToday,
+                storms = storms?.takeIf { it.time?.let { t -> clock.epochSecond - t.epochSecond in 0..900 } == true },
+                here = here,
+                phone = phoneLinkText(relayed, clock),
+                precip = { today(precip = true) },
                 go = { action ->
                     if(action==MapAction.Today) today() else if (action == MapAction.Forecast) {
                         forecastPin = null
@@ -680,7 +706,7 @@ private fun WatchApp(
             Screen.Tiles -> WeatherMenu("tiles", tileRows(settings, update, tileActions, { id ->
                 context.startActivity(android.content.Intent(context, TilePanelActivity::class.java)
                     .putExtra(MapActivity.EXTRA_SCREEN, "plot/$id"))
-            }, refreshNow), dismiss)
+            }, refreshNow, tilePreview), dismiss)
             Screen.Pinch -> PinchLab(settings, update, dismiss)
             Screen.Settings -> SettingsScreen(
                 onPinch = { open(Screen.Pinch) },
@@ -918,6 +944,7 @@ private fun WatchApp(
                 )
             }
         }
+    } }
     }
 }
 
@@ -1336,13 +1363,16 @@ internal fun androidx.compose.foundation.layout.BoxScope.CrownOverlay(mode: MapA
         else -> mode.label
     }
     val pan = mode == MapAction.PanX || mode == MapAction.PanY
-    Column(Modifier.align(Alignment.TopCenter).padding(top = 28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Caption("$badge · ${mapSpan(view, width)}", true)
+    // What the crown is doing, in the selection colour, then what that has led to.
+    Plate(Modifier.align(Alignment.TopCenter).padding(top = 27.dp)) {
+        Row {
+            Text(badge, fontSize = 11.sp, color = Ink.select, fontWeight = FontWeight.Medium)
+            Text(" · ${mapSpan(view, width)}", fontSize = 11.sp, color = Ink.text)
+        }
         if (pan) {
             Caption("%.4f, %.4f".format(java.util.Locale.US, view.lat, view.lon))
             if (gate != null) Caption(gate, true)
-        } else if (mode == MapAction.Zoom) Caption("Z${decimal(view.zoom)} · ↻ ↺ ↻ menu")
+        } else if (mode == MapAction.Zoom) Text("Z${decimal(view.zoom)} · ↻ ↺ ↻ menu", fontSize = 10.sp, color = Ink.quiet)
     }
 }
 
@@ -1389,6 +1419,7 @@ fun MapFace(
 ) {
     Box(Modifier.fillMaxSize()) {
             MapBackdrop(view, settings.basemap, tile, cachedTile, tilesVersion)
+            val loaded = accentColor
             Canvas(Modifier.fillMaxSize()) {
                 val w = size.width.toInt()
                 val h = size.height.toInt()
@@ -1513,98 +1544,84 @@ fun MapFace(
                 reading?.let { (p, _) ->
                     drawCircle(Color.White, 7.dp.toPx(), p, style = Stroke(2f))
                 }
-                drawBezel(loop?.frames?.size ?: 0, frame, crownFrames, fetching)
+                drawBezel(loop?.frames?.size ?: 0, frame, crownFrames, fetching, loaded)
             }
+            if (settings.legend && legend.isNotEmpty() && loop != null) Legend(settings.product, legend)
             TimeText(timeSource = object : androidx.wear.compose.material.TimeSource {
                 override val currentTime: String
                     @Composable get() = clockText ?: WatchTime.time(now ?: Instant.now())
             })
             hint?.let {
-                Text(
-                    it,
-                    Modifier
-                        .align(Alignment.Center)
-                        .background(Color(0xCC000000), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    fontSize = 14.sp,
-                    color = Color.White,
-                )
+                Plate(Modifier.align(Alignment.Center)) { Text(it, fontSize = 13.sp, color = Ink.text) }
             }
             reading?.let { (_, text) ->
-                Text(
-                    text,
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 34.dp)
-                        .background(Color(0xCC000000), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    fontSize = 13.sp,
-                    textAlign = TextAlign.Center,
-                    color = Color.White,
-                )
+                // The value first and large, then where it is.
+                Plate(Modifier.align(Alignment.TopCenter).padding(top = 28.dp).widthIn(max = 160.dp)) {
+                    val lines = text.split('\n')
+                    Text(
+                        lines.first(), fontSize = if (lines.first().length <= 12) 19.sp else 13.sp, fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center, color = Ink.text,
+                    )
+                    for (line in lines.drop(1)) Text(line, fontSize = 12.sp, textAlign = TextAlign.Center, color = Ink.quiet)
+                }
             }
             Column(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).fillMaxWidth(),
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(
-                    status.ifEmpty {
-                        caption(
-                            site, settings.product, loop?.times?.getOrNull(frame), now ?: Instant.now(), settings.shownTilt,
-                            loop?.elevations?.getOrNull(frame), archive = settings.archive != null,
-                        ).let { line ->
-                            val count = loop?.frames?.size ?: 0
-                            val index = if (!settings.loop && count > 1) " · ${frame + 1}/$count" else ""
-                            val suffix = if (crownFrames) " ⌚" else ""
-                            val split = line.indexOf(" · ", line.indexOf(" · ") + 3)
-                            if (split > 0 && line.length + index.length + suffix.length > 30)
-                                line.substring(0, split) + index + suffix + "\n" + line.substring(split + 3)
-                            else line + index + suffix
-                        }
-                    },
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(.84f)
-                        .background(Color(0x99000000), RoundedCornerShape(8.dp))
-                        .clickable(onClick = onCaption)
-                        .padding(horizontal = 3.dp, vertical = 2.dp),
-                )
-                if (settings.legend && legend.isNotEmpty() && loop != null) {
-                    Spacer(Modifier.height(3.dp))
-                    Legend(settings.product, legend)
+                val shown = loop?.times?.getOrNull(frame)
+                val at = now ?: Instant.now()
+                val line = status.ifEmpty {
+                    caption(site, settings.product, shown, at, settings.shownTilt, loop?.elevations?.getOrNull(frame), archive = settings.archive != null)
                 }
-                Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.Center) {
-                    Button(
-                        onClick = onToggleLoop,
-                        modifier = Modifier.size(ButtonDefaults.ExtraSmallButtonSize),
-                        colors = ButtonDefaults.secondaryButtonColors(),
-                    ) { Text(if (settings.loop) "❚❚" else "⟳", fontSize = 12.sp) }
-                    if (alerts.all.isNotEmpty()) {
-                        val top = alerts.all.first()
-                        Spacer(Modifier.width(8.dp))
-                        Button(
-                            onClick = onAlerts,
-                            modifier = Modifier.size(ButtonDefaults.ExtraSmallButtonSize),
-                            colors = ButtonDefaults.buttonColors(
-                                backgroundColor = if (alerts.here.isNotEmpty()) Color(NwsAlerts.color(top.event)) else Color(0xFF424242),
-                                contentColor = if (alerts.here.isNotEmpty()) Color.Black else Color.White,
-                            ),
-                        ) { Text("⚠${alerts.all.size}", fontSize = 10.sp) }
+                val (what, whenText) = splitCaption(line)
+                val count = loop?.frames?.size ?: 0
+                val place = if (status.isEmpty() && !settings.loop && count > 1) "${frame + 1}/$count" else null
+                // Late data says so in words (from the status) and in colour; a frame picked out of the loop is not late.
+                val late = settings.archive == null && (status.isNotEmpty() && whenText != null ||
+                    shown != null && frame == count - 1 && Duration.between(shown, at).toMinutes() > 15)
+                Plate(
+                    Modifier.widthIn(max = 176.dp).clip(RoundedCornerShape(12.dp))
+                        .clickable(onClickLabel = "Switch the crown between zoom and scans", onClick = onCaption),
+                ) {
+                    Text(what, fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, color = Ink.text, textAlign = TextAlign.Center)
+                    listOfNotNull(whenText, place).joinToString(" · ").takeIf { it.isNotEmpty() }?.let {
+                        Text(it, fontSize = 11.sp, lineHeight = 13.sp, color = if (late) Ink.caution else Ink.quiet, textAlign = TextAlign.Center)
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Button(
-                        onClick = onSettings,
-                        modifier = Modifier.size(ButtonDefaults.ExtraSmallButtonSize),
-                        colors = ButtonDefaults.secondaryButtonColors(),
-                    ) { Text("⚙", fontSize = 14.sp) }
+                }
+                Spacer(Modifier.height(2.dp))
+                Row(horizontalArrangement = Arrangement.Center) {
+                    GlyphButton(
+                        if (settings.loop) Glyphs.Pause else Glyphs.Play,
+                        if (settings.loop) "Pause the loop and step scans" else "Play the loop", onToggleLoop,
+                    )
+                    if (alerts.all.isNotEmpty()) {
+                        val here = alerts.here.isNotEmpty()
+                        GlyphButton(
+                            Glyphs.Warning,
+                            "${alerts.all.size} NWS alerts" + if (here) ", ${alerts.here.size} at your location" else "",
+                            onAlerts,
+                            fill = if (here) Color(NwsAlerts.color(alerts.all.first().event)) else Ink.plate,
+                            tint = if (here) Color.Black else Ink.text,
+                            count = "${alerts.all.size}",
+                        )
+                    }
+                    GlyphButton(Glyphs.Sliders, "Settings and layers", onSettings)
                 }
             }
     }
 }
 
+/**
+ * A caption's two lines: what is shown ("KTLX · REF 0.5°"), then when ("4:04 pm · 3 min"). A
+ * status that brings its own line break keeps it; one with nothing to split is one line.
+ */
+internal fun splitCaption(line: String): Pair<String, String?> {
+    val broken = line.indexOf('\n')
+    if (broken > 0) return line.substring(0, broken) to line.substring(broken + 1)
+    val second = line.indexOf(" · ").takeIf { it > 0 }?.let { line.indexOf(" · ", it + 3) } ?: -1
+    return if (second > 0) line.substring(0, second) to line.substring(second + 3) else line to null
+}
 
 /**
  * The loop on the bezel, along the right edge where the crown is: one segment a scan, the shown
@@ -1616,6 +1633,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBezel(
     frame: Int,
     crownFrames: Boolean,
     fetching: Pair<Int, Int>?,
+    loaded: Color,
 ) {
     val inset = 4.dp.toPx()
     val stroke = (if (crownFrames) 5 else 3).dp.toPx()
@@ -1633,13 +1651,14 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBezel(
     }
     if (fetching != null) {
         val (have, want) = fetching
-        segments(want) { if (it < have) Color(0xFF4FC3F7) else Color(0x40FFFFFF) }
+        segments(want) { if (it < have) loaded else Color(0x40FFFFFF) }
         return
     }
     if (frames < 2) return
     segments(frames) { i ->
         when {
-            i == frame -> Color.White
+            // Amber while the crown is on it, as every other place the crown can be.
+            i == frame -> if (crownFrames) Ink.select else Color.White
             i < frame -> Color(0x99FFFFFF)
             else -> Color(0x40FFFFFF)
         }
@@ -1664,8 +1683,9 @@ private const val ZOOM_TICK_PX = 90f
 private val RING_KM = listOf(50, 100, 150, 200, 250, 300, 350, 400, 450)
 
 /**
- * The colour scale under the caption: a bar across the product's range with its ends named, or,
- * for precipitation type, one swatch a class with the classes that matter most named.
+ * The colour scale on the left bezel, across from the loop: low at the bottom, high at the top,
+ * its ends named. On the edge it takes no map, and it cannot be taken for the caption's text.
+ * Precipitation type has one step a class, snow to hail.
  */
 @Composable
 private fun Legend(product: Product, colours: IntArray) {
@@ -1686,20 +1706,38 @@ private fun Legend(product: Product, colours: IntArray) {
     } else {
         colours
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(lo, fontSize = 9.sp, color = Color.White)
-        Spacer(Modifier.width(3.dp))
-        Canvas(Modifier.width(78.dp).height(6.dp)) {
-            if (shown.isEmpty()) return@Canvas
-            val step = size.width / shown.size
-            shown.forEachIndexed { i, c ->
-                drawRect(Color(c).copy(alpha = 1f), Offset(i * step, 0f), androidx.compose.ui.geometry.Size(step + 0.5f, size.height))
-            }
+    val measure = rememberTextMeasurer()
+    Canvas(Modifier.fillMaxSize()) {
+        if (shown.isEmpty()) return@Canvas
+        val stroke = 5.dp.toPx()
+        val inset = 4.dp.toPx() + stroke / 2
+        val radius = size.minDimension / 2 - inset
+        val box = androidx.compose.ui.geometry.Size(radius * 2, radius * 2)
+        fun arc(color: Color, start: Float, sweep: Float, width: Float) =
+            drawArc(color, start, sweep, false, Offset(inset, inset), box, style = Stroke(width))
+        arc(Color.Black, LEGEND_START - .8f, LEGEND_SWEEP + 1.6f, stroke + 2.dp.toPx())
+        val each = LEGEND_SWEEP / shown.size
+        shown.forEachIndexed { i, c -> arc(Color(c).copy(alpha = 1f), LEGEND_START + i * each, each + .3f, stroke) }
+        fun name(text: String, degrees: Float, below: Boolean) {
+            val a = Math.toRadians(degrees.toDouble())
+            val laid = measure.measure(text, TextStyle(color = Ink.text, fontSize = 10.sp, fontWeight = FontWeight.Medium))
+            val pad = 3.dp.toPx()
+            val x = center.x + (radius * Math.cos(a)).toFloat() + stroke / 2 + 4.dp.toPx()
+            val y = center.y + (radius * Math.sin(a)).toFloat() - if (below) 0f else laid.size.height.toFloat()
+            drawRoundRect(
+                Ink.plate, Offset(x - pad, y), androidx.compose.ui.geometry.Size(laid.size.width + pad * 2, laid.size.height.toFloat()),
+                androidx.compose.ui.geometry.CornerRadius(pad * 1.5f),
+            )
+            drawText(laid, topLeft = Offset(x, y))
         }
-        Spacer(Modifier.width(3.dp))
-        Text(hi, fontSize = 9.sp, color = Color.White)
+        name(lo, LEGEND_START, below = false)
+        name(hi, LEGEND_START + LEGEND_SWEEP, below = true)
     }
 }
+
+/** The colour scale's place on the bezel: from the 9 o'clock point up to where the top plate begins. */
+private const val LEGEND_START = 166f
+private const val LEGEND_SWEEP = 42f
 
 /** Precipitation-type classes in legend order: ice and snow, rain, then hail. */
 private val HC_LEGEND_ORDER = listOf(30, 40, 50, 90, 60, 80, 70, 100, 110, 120)

@@ -8,7 +8,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material.ChipDefaults
-import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.Text
 import io.hookecho.HookEcho.PointLink
 import java.io.File
@@ -103,9 +102,9 @@ internal fun MutableList<Row>.savedRow(title: String, date: String, point: Strin
             onClick = open,
             label = { Text(title, fontSize = 12.sp) },
             secondaryLabel = {
-                Text("$date\n$point", fontSize = 11.sp, color = Color(0xffa9d7e9))
+                Text("$date\n$point", fontSize = 11.sp, color = Ink.quiet)
             },
-            colors = ChipDefaults.secondaryChipColors(),
+            colors = rowColors(),
             modifier = Modifier.fillMaxWidth(),
         )
     }

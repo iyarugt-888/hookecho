@@ -5,7 +5,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
-import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.SwipeToDismissBox
 import androidx.wear.compose.material.Text
 
@@ -54,7 +53,7 @@ fun ProductsScreen(current: Product, onPick: (Product) -> Unit, onDismiss: () ->
                         onClick = { onPick(p) },
                         label = { Text("${p.label} · ${p.short}") },
                         secondaryLabel = { Text(productBlurb(p), maxLines = 2) },
-                        colors = if (p == current) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+                        colors = if (p == current) actionColors() else rowColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

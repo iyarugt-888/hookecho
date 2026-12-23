@@ -11,16 +11,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -104,45 +106,42 @@ fun MapMenu(menu: MapMenuState, onPick: (MapAction) -> Unit, onClose: () -> Unit
             if (n != 0) move(n)
         }
     }) {
-        val r = with(LocalDensity.current) { 6.dp.toPx() }
+        val r = with(LocalDensity.current) { 5.dp.toPx() }
         Canvas(Modifier.fillMaxSize()) {
+            // The map steps back so the wheel can be read, and the pressed point stays marked on it.
+            drawRect(Color(0xF0000000))
             drawCircle(Color.Black, r + 2f, menu.at)
-            drawCircle(Color(0xFFFFC94D), r, menu.at)
+            drawCircle(Ink.text, r, menu.at)
             drawCircle(Color.Black, r / 3, menu.at)
         }
-        Column(
-            Modifier
-                .align(Alignment.Center)
-                .widthIn(max = 152.dp)
-                .background(Color(0xFA101214), RoundedCornerShape(16.dp))
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text("%.2f, %.2f".format(menu.lat, menu.lon), fontSize = 9.sp, color = Color(0xFFBFC4C8), modifier = Modifier.padding(bottom = 2.dp))
+        val rowHeight = if (LocalConfiguration.current.screenHeightDp < 210) 25.dp else 29.dp
+        Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("%.2f, %.2f".format(menu.lat, menu.lon), fontSize = 11.sp, color = Ink.quiet, modifier = Modifier.padding(bottom = 3.dp))
             for (i in (menu.index - WHEEL)..(menu.index + WHEEL)) {
                 val a = menu.options.getOrNull(i)
                 if (a == null) {
-                    Text(" ", fontSize = 12.sp)
+                    Box(Modifier.height(rowHeight))
                     continue
                 }
                 val chosen = i == menu.index
                 val d = Math.abs(i - menu.index)
-                Text(
-                    a.label,
-                    fontSize = if (chosen) 13.sp else 12.sp,
-                    fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal,
-                    color = if (chosen) Color.Black else Color.White,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .alpha(if (d == 0) 1f else if (d == 1) 0.75f else 0.58f)
-                        .background(if (chosen) Color(0xFFFFC94D) else Color.Transparent, RoundedCornerShape(8.dp))
-                        .clickable { onPick(a) }
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
+                Box(
+                    Modifier.width(if (chosen) 156.dp else 140.dp).height(rowHeight).clip(RoundedCornerShape(15.dp))
+                        .background(if (chosen) Ink.select else Color.Transparent)
+                        .clickable(role = Role.Button) { onPick(a) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        a.label,
+                        fontSize = if (chosen) 15.sp else if (d == 1) 14.sp else 12.sp,
+                        fontWeight = if (chosen) FontWeight.Medium else FontWeight.Normal,
+                        color = if (chosen) Ink.onSelect else if (d == 1) Ink.text else Ink.quiet,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                    )
+                }
             }
-            Text("${menu.index + 1}/${menu.options.size} · ↻ ↺ ↻ select", fontSize = 9.sp, color = Color(0xFFBFC4C8), modifier = Modifier.padding(top = 2.dp))
+            Text("${menu.index + 1} of ${menu.options.size} · ↻ ↺ ↻ select", fontSize = 11.sp, color = Ink.quiet, modifier = Modifier.padding(top = 3.dp))
         }
-        Box(Modifier.size(0.dp))
     }
 }

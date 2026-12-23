@@ -43,9 +43,9 @@ internal object TodayTile {
     fun render(d: TodayData?, s: WatchSettings, now: Long): Bitmap {
         val bitmap = Bitmap.createBitmap(384, 384, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        canvas.drawColor(0xff081622.toInt())
+        canvas.drawColor(android.graphics.Color.BLACK)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
-        fun label(text: String, y: Int, size: Int, color: Long = 0xffd9f3ff, width: Int = 310) {
+        fun label(text: String, y: Int, size: Int, color: Long = Ink.TEXT, width: Int = 310) {
             paint.textSize = size.toFloat()
             paint.color = color.toInt()
             val shown =
@@ -54,29 +54,30 @@ internal object TodayTile {
                 else text
             canvas.drawText(shown, 192f, y.toFloat(), paint)
         }
-        label("TODAY", 53, 23, 0xff65ead1)
+        label("Today", 51, 23, s.accent.argb)
         if (d == null) {
             label("Open Today", 180, 36)
-            label("Get weather from phone", 222, 23)
+            label("Get weather from phone", 222, 23, Ink.QUIET)
             return bitmap
         }
         val obs = d.current(now)?.takeIf { it.c != null }
         val hours = d.window(now, s.tileHours)
         val h = hours.firstOrNull()?.takeIf { it.at <= now }
-        label(formatPoint(d.point.lat, d.point.lon), 85, 23, width = 248)
-        label(s.degrees(obs?.c?.let { it * 1.8 + 32 } ?: h?.f), 149, 64)
+        label(formatPoint(d.point.lat, d.point.lon), 81, 21, Ink.QUIET, 248)
+        label(s.degrees(obs?.c?.let { it * 1.8 + 32 } ?: h?.f), 146, 70)
         label(
             if (obs != null) d.station + " · " + WatchTime.time(Instant.ofEpochSecond(obs.at))
             else "Forecast · " + stamp(d.hourlyIssued),
-            181,
+            180,
             21,
+            Ink.QUIET,
         )
         label(
             if (!d.fresh(now)) "Forecast stale"
             else h?.text?.ifBlank { "Hourly precip" } ?: "Hourly precip",
             215,
             25,
-            0xff95deff,
+            if (d.fresh(now)) Ink.TEXT else Ink.CAUTION,
         )
         val spacing = 276f / s.tileHours
         if (s.tileMetric != TileMetric.Rain) {
@@ -100,15 +101,15 @@ internal object TodayTile {
             val range = if (values.isEmpty()) "Unavailable" else
                 ChartMath.format(low, chart.unit, 0) + " – " + ChartMath.format(high, chart.unit, 0)
             label("${s.tileHours} h ${chart.title}", 308, 21, s.tileMetric.tint, 250)
-            label(if (values.size in 1 until s.tileHours) "Partial · $range" else range, 338, 19, width = 210)
+            label(if (values.size in 1 until s.tileHours) "Partial · $range" else range, 338, 20, Ink.QUIET, 210)
             return bitmap
         }
         for (v in hours) {
             val i = (v.at / 3600 - now / 3600).toInt()
             val x = 54f + (i + .15f) * spacing
             paint.color =
-                if (v.pop == null) 0xff697682.toInt()
-                else if (v.pop >= s.rainThreshold) 0xff55dbc4.toInt() else 0xff5795cf.toInt()
+                if (v.pop == null) Ink.LINE.toInt()
+                else if (v.pop >= s.rainThreshold) s.accent.argb.toInt() else Ink.MUTED.toInt()
             canvas.drawRoundRect(x, 276f - (v.pop ?: 0) * .46f, x + spacing * .7f, 281f, 4f, 4f, paint)
         }
         val peak = hours.filter { it.pop != null }.maxByOrNull { it.pop!! }
@@ -126,7 +127,7 @@ internal object TodayTile {
             peak != null -> "Peak · " + peak.clock
             else -> "Open Today for details"
         }
-        label(timing, 341, 19, width = 213)
+        label(timing, 341, 20, Ink.QUIET, 213)
         return bitmap
     }
 }

@@ -48,8 +48,8 @@ internal fun Caption(value: String, accent: Boolean = false) {
         value,
         fontSize = 11.sp,
         textAlign = TextAlign.Center,
-        color = if (accent) Color(0xff79edff) else Color.White,
-        modifier = Modifier.background(Color(0xdc040b12)).padding(horizontal = 3.dp),
+        lineHeight = 13.sp,
+        color = if (accent) accentColor else Ink.text,
     )
 }
 
@@ -625,10 +625,7 @@ internal fun WeatherFace(
                 }
             }
         }
-        Column(
-            Modifier.align(Alignment.TopCenter).padding(top = 14.dp).fillMaxWidth(.73f),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+        Plate(Modifier.align(Alignment.TopCenter).padding(top = 12.dp).widthIn(max = 150.dp)) {
             val flag = when {
                 frame == null -> ""
                 rulerOrigin == null && offlinePosition == null && loopSize == null &&
@@ -655,10 +652,7 @@ internal fun WeatherFace(
                 if (observed != null) Caption("Obs REF · " + WatchTime.time(observed), true)
             }
         }
-        Column(
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp).fillMaxWidth(.74f),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+        Plate(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).widthIn(max = 156.dp)) {
             if (frame != null && b != null && mode in listOf(EW, NS)) {
                 Caption(frame.key.sampleLabel(frame.indices, key.view, b), true)
             }
@@ -674,7 +668,7 @@ internal fun WeatherFace(
                 }
                 Caption(measure(rulerOrigin, key.view).label(rulerUnit), true)
             } else if (frame != null && b != null && status == null) {
-                Canvas(Modifier.fillMaxWidth(.8f).height(4.dp)) {
+                Canvas(Modifier.width(112.dp).height(5.dp)) {
                     val dx = size.width / 254f
                     for (i in 2..255) drawRect(
                         Color(frame.palette[i]),

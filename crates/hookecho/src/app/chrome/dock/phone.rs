@@ -29,6 +29,8 @@ const HANDLE_H: f32 = 18.0;
 const RAIL_BTN: f32 = 46.0;
 /// The floating pill's height.
 const PILL_H: f32 = 48.0;
+/// How far down the map the pill reaches, with its margins: what is drawn on the map stays below.
+pub(crate) const PHONE_PILL_CLEAR: f32 = 10.0 + PILL_H + 8.0;
 /// Room kept clear above the map's bottom edge for the basemap attribution line.
 const ATTRIBUTION_H: f32 = 26.0;
 /// Room kept clear at the map's right edge for the colour scale.
@@ -37,6 +39,28 @@ const LEGEND_W: f32 = 56.0;
 const MAP_MIN_H: f32 = 96.0;
 /// The least body a sheet needs above its tabs to draw its window rather than fold.
 const UNFOLD_MIN: f32 = 80.0;
+
+/// The side sheet's width on a phone turned on its side, and the strip of tabs it folds to.
+const SIDE_W: f32 = 340.0;
+const SIDE_STRIP_W: f32 = 56.0;
+
+/// Whether the phone is on its side: too short for a sheet under the map (the timeline and the
+/// tabs alone took half the height, and an opened sheet had none left), and wide enough beside it.
+pub(super) fn sideways(ctx: &egui::Context) -> bool {
+    let r = ctx.content_rect();
+    r.width() > r.height() * 1.2 && r.height() < 520.0
+}
+
+/// One step of the sheet's way from `now` to `target`, `dt` seconds later: quick, slowing as it
+/// arrives, and free to be sent somewhere else at any point.
+fn glide(now: f32, target: f32, dt: f32) -> f32 {
+    let next = target + (now - target) * (-dt.max(0.0) / 0.05).exp();
+    if (next - target).abs() < 0.75 {
+        target
+    } else {
+        next
+    }
+}
 
 /// What a map tool button does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,8 +205,8 @@ fn view_chip(
     p.text(
         r.left_top() + egui::vec2(8.0, 3.0),
         egui::Align2::LEFT_TOP,
-        top,
-        FontId::proportional(11.5),
+        fit_text(&p, top, &FontId::proportional(12.0), r.width() - 26.0),
+        FontId::proportional(12.0),
         t.text_dim,
     );
     let font = FontId::proportional(15.5);
@@ -354,7 +378,11 @@ impl HookEchoApp {
         }
         // The timeline first, so it is the lowest of the bottom panels, under the sheet.
         self.dock_timeline(root, true);
-        self.phone_sheet(root, ctx);
+        if sideways(ctx) {
+            self.phone_side(root, ctx);
+        } else {
+            self.phone_sheet(root, ctx);
+        }
     }
 
     /// Over the map: the pill at the top left and the expandable tools at the bottom left.
@@ -685,8 +713,19 @@ impl HookEchoApp {
         let tilt_text = elevations
             .get(tilt)
             .map_or_else(|| "\u{2014}".to_string(), |a| format!("{a:.1}\u{b0}"));
+        // The scan's own time is here too, so it still shows when the timeline is hidden or a
+        // window covers it.
+        let scan = self.views[self.active]
+            .displayed_radar_time()
+            .map(|d| {
+                format!(
+                    " \u{b7} {}",
+                    super::timeline::phone_clock(d, self.active_tz())
+                )
+            })
+            .unwrap_or_default();
         let top = format!(
-            "{site_text} \u{b7} {tilt_text}{}",
+            "{site_text} \u{b7} {tilt_text}{}{scan}",
             if map_3d { " \u{b7} 3D" } else { "" }
         );
         let product = compact_product(crate::products::name(moment, srv));
@@ -863,9 +902,23 @@ impl HookEchoApp {
         let room = root.available_rect_before_wrap().height();
         let peek = HANDLE_H + ws::header_h(ctx) + 2.0;
         let heights = sheet_heights(room, peek);
-        let base = heights[self.dock.sheet as usize];
         let drag_id = egui::Id::new("phone_sheet_drag");
+        let at_id = egui::Id::new("phone_sheet_at");
         let drag: f32 = ctx.data(|d| d.get_temp(drag_id)).unwrap_or(0.0);
+        // The sheet goes to a new height rather than appearing at it, from wherever the finger
+        // left it. A drag holds its own start and stays under the finger.
+        let target = heights[self.dock.sheet as usize];
+        let was: f32 = ctx.data(|d| d.get_temp(at_id)).unwrap_or(target);
+        let base = if drag != 0.0 {
+            was
+        } else if crate::ui::motion::reduced() || ctx.text_edit_focused() {
+            target
+        } else {
+            glide(was, target, ctx.input(|i| i.stable_dt).min(0.05))
+        };
+        if base != target && drag == 0.0 {
+            ctx.request_repaint();
+        }
         let (h, folded) = sheet_fit(
             (base + drag).clamp(peek, heights[2]),
             peek,
@@ -875,22 +928,7 @@ impl HookEchoApp {
         let Some(front) = self.dock.phone_front.or(stack.first().copied()) else {
             return;
         };
-        let mut tabs = ws::HeaderTabs {
-            tabs: stack.iter().map(|w| w.tab()).collect(),
-            front: stack.iter().position(|w| *w == front).unwrap_or(0),
-        };
-        for (w, tab) in stack.iter().zip(&mut tabs.tabs) {
-            tab.dot = match w {
-                DockWin::Alerts if self.alert_badge().0 > 0 => Some(t.warn),
-                DockWin::Sources if self.sources_attention() > 0 => Some(t.danger),
-                DockWin::Gauges if self.gauges_in_flood() > 0 => Some(t.warn),
-                DockWin::TornadoHistory if self.tornado_history.attention() => Some(t.danger),
-                DockWin::TornadoLog if self.tornado_log_attention(chrono::Utc::now()) => {
-                    Some(t.danger)
-                }
-                _ => None,
-            };
-        }
+        let tabs = self.phone_tabs(&t, &stack, front);
         let mut snap = None;
         let mut new_drag = drag;
         // Too short for a window's body (folded, or being pulled up from folded): the tabs alone.
@@ -971,17 +1009,130 @@ impl HookEchoApp {
         if folded {
             self.dock.apply_header(front, header);
         }
-        ctx.data_mut(|d| d.insert_temp(drag_id, new_drag));
+        // Letting go starts the glide from the height the finger left.
+        let at = if drag != 0.0 && new_drag == 0.0 {
+            h
+        } else {
+            base
+        };
+        ctx.data_mut(|d| {
+            d.insert_temp(drag_id, new_drag);
+            d.insert_temp(at_id, at);
+        });
         if let Some(s) = snap {
             self.dock.sheet = s;
         }
-        // The standing tabs do not close: their close button folds the sheet instead.
+        self.phone_keep_core();
+    }
+
+    /// The windows beside the map, for a phone on its side: folded, a strip of their glyphs; open,
+    /// the front one with the rest as tabs. The same windows and tabs as [`Self::phone_sheet`].
+    fn phone_side(&mut self, root: &mut egui::Ui, ctx: &egui::Context) {
+        let t = self.ws_tokens();
+        let stack = self.dock.phone_stack();
+        let Some(front) = self.dock.phone_front.or(stack.first().copied()) else {
+            return;
+        };
+        let tabs = self.phone_tabs(&t, &stack, front);
+        let folded = self.dock.sheet == Sheet::Peek && !ctx.text_edit_focused();
+        let frame = egui::Frame::NONE
+            .fill(t.panel)
+            .stroke(Stroke::new(1.0, t.line));
+        if folded {
+            let mut pick = None;
+            egui::Panel::right("phone_side_strip")
+                .exact_size(SIDE_STRIP_W)
+                .resizable(false)
+                .frame(frame)
+                .show(root, |ui| {
+                    ws::style_scope(ui, &t);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        for (w, tab) in stack.iter().zip(&tabs.tabs) {
+                            let (r, resp) = ui.allocate_exact_size(
+                                egui::vec2(SIDE_STRIP_W, 50.0),
+                                Sense::click(),
+                            );
+                            if resp.hovered() || resp.is_pointer_button_down_on() {
+                                ui.painter().rect_filled(r.shrink(4.0), 10.0, t.field_hi);
+                            }
+                            ui.painter().text(
+                                r.center(),
+                                egui::Align2::CENTER_CENTER,
+                                tab.glyph,
+                                FontId::proportional(22.0),
+                                if *w == front { t.accent } else { t.text },
+                            );
+                            if let Some(c) = tab.dot {
+                                ui.painter().circle_filled(
+                                    r.center() + egui::vec2(12.0, -11.0),
+                                    4.0,
+                                    c,
+                                );
+                            }
+                            if resp.named(&format!("Open {}", tab.title)).clicked() {
+                                pick = Some(*w);
+                            }
+                        }
+                    });
+                });
+            if let Some(w) = pick {
+                self.dock.bring_forward(w);
+                self.dock.sheet = Sheet::Half;
+            }
+            return;
+        }
+        let w = SIDE_W.min(root.available_width() * 0.45);
+        egui::Panel::right("phone_side")
+            .exact_size(w)
+            .resizable(false)
+            .frame(frame)
+            .show(root, |ui| {
+                ws::style_scope(ui, &t);
+                ws::set_header_tabs(ctx, Some(tabs));
+                let body = ui.available_rect_before_wrap();
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(body)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                child.set_clip_rect(body.intersect(ui.clip_rect()));
+                self.dock_window(front, Host::Docked(&mut child), ctx);
+                ui.allocate_rect(body, Sense::hover());
+                ws::set_header_tabs(ctx, None);
+            });
+        self.phone_keep_core();
+    }
+
+    /// The standing tabs do not close: their close button folds the sheet instead.
+    fn phone_keep_core(&mut self) {
         for w in PHONE_CORE {
             if !self.dock.chrome(w).open {
                 self.dock.chrome_mut(w).open = true;
                 self.dock.sheet = Sheet::Peek;
             }
         }
+    }
+
+    /// The open windows as header tabs, each with a dot when it has something to say.
+    fn phone_tabs(&mut self, t: &ws::Tokens, stack: &[DockWin], front: DockWin) -> ws::HeaderTabs {
+        let mut tabs = ws::HeaderTabs {
+            tabs: stack.iter().map(|w| w.tab()).collect(),
+            front: stack.iter().position(|w| *w == front).unwrap_or(0),
+        };
+        for (w, tab) in stack.iter().zip(&mut tabs.tabs) {
+            tab.dot = match w {
+                DockWin::Alerts if self.alert_badge().0 > 0 => Some(t.warn),
+                DockWin::Sources if self.sources_attention() > 0 => Some(t.danger),
+                DockWin::Gauges if self.gauges_in_flood() > 0 => Some(t.warn),
+                DockWin::TornadoHistory if self.tornado_history.attention() => Some(t.danger),
+                DockWin::TornadoLog if self.tornado_log_attention(chrono::Utc::now()) => {
+                    Some(t.danger)
+                }
+                _ => None,
+            };
+        }
+        tabs
     }
 }
 
@@ -1005,6 +1156,69 @@ impl HookEchoApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Station phone at a phone's, a phone on its side's and a small tablet's size, over the
+    /// live radar: `target/ui-review/phone-*.png`. Needs the network; a scan that never comes
+    /// still leaves the images, saying so.
+    #[test]
+    #[ignore = "GPU + network + isolated app storage: run in its own process with HOOKECHO_PHONE=1"]
+    fn gpu_phone_station_at_every_shape() {
+        if !crate::platform::phone_layout() {
+            eprintln!("skipped: HOOKECHO_PHONE is not set, so there is no phone chrome to draw");
+            return;
+        }
+        let (mut app, state, out) = super::super::page::tests::gpu_app();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut shoot = |name: &str, size, open: bool, app: &mut HookEchoApp| {
+            crate::headless::ui::save_with_state(
+                &state,
+                &out.join(format!("phone-{name}.png")),
+                size,
+                30,
+                |ui| {
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(egui::Id::new("phone_tools_open"), open));
+                    eframe::App::ui(app, ui, &mut frame)
+                },
+            )
+            .unwrap();
+        };
+        app.dock.sheet = Sheet::Peek;
+        for _ in 0..40 {
+            shoot("portrait", (412, 900), false, &mut app);
+            if app.views[app.active].volume.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        shoot("portrait", (412, 900), false, &mut app);
+        shoot("tools", (412, 900), true, &mut app);
+        shoot("landscape", (900, 412), false, &mut app);
+        app.dock.sheet = Sheet::Half;
+        shoot("sheet", (412, 900), false, &mut app);
+        shoot("landscape-sheet", (900, 412), false, &mut app);
+        shoot("foldable", (840, 900), false, &mut app);
+        // The model's own timeline, which is taller: every row of it must fit too.
+        let layer = app.views[app.active].models.model_sel.layer();
+        let active = app.active;
+        app.views[active].fields_on.insert(layer);
+        shoot("model-on-map", (412, 900), false, &mut app);
+        app.activate_model_timeline();
+        shoot("model-timeline", (412, 900), false, &mut app);
+        shoot("model-landscape", (900, 412), false, &mut app);
+    }
+
+    #[test]
+    fn the_sheet_glides_to_its_height_quickly_and_lands_on_it() {
+        let mut h = 60.0;
+        for _ in 0..18 {
+            let next = glide(h, 300.0, 1.0 / 60.0);
+            assert!(next >= h && next <= 300.0, "never past it");
+            h = next;
+        }
+        assert_eq!(h, 300.0, "there within 300 ms");
+        assert_eq!(glide(300.0, 300.0, 0.016), 300.0, "and then still");
+    }
 
     #[test]
     fn the_sheet_snaps_to_the_nearest_height_and_always_leaves_some_map() {

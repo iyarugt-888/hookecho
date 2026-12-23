@@ -3,6 +3,8 @@ package io.hookecho.HookEcho.wear
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,7 +82,7 @@ class ScreenshotTest {
     }
 
     @Test fun tileEditor() {
-        val rows = tileRows(WatchSettings(), {}, TileActions(), {}, {})
+        val rows = tileRows(WatchSettings(), {}, TileActions(), {}, {}, TodayTile.render(exampleToday(), WatchSettings(), testHour))
         round { WatchList(rows.take(3), static = true) }
     }
     @Test fun tileEditorSmall() {
@@ -147,11 +149,11 @@ class ScreenshotTest {
      * Render on the round screen, [settleMs] into the composition: a scrolling list positions its
      * items in an effect after the first frame, so a single frame at time zero shows none.
      */
-    private fun round(settleMs: Long = 0, content: @androidx.compose.runtime.Composable () -> Unit) {
+    private fun round(settleMs: Long = 0, look: Look = Look(), content: @androidx.compose.runtime.Composable () -> Unit) {
         val view = ComposeView(paparazzi.context).apply {
             setContent {
-                MaterialTheme {
-                    Box(Modifier.fillMaxSize().clip(CircleShape)) { content() }
+                HookTheme(look) {
+                    Box(Modifier.fillMaxSize().clip(CircleShape).background(Color.Black)) { content() }
                 }
             }
         }
@@ -483,6 +485,56 @@ class ScreenshotTest {
             Dashboard(katx, WatchAlerts(area = alerts), null, null, Instant.parse("2026-12-10T18:00:00Z"), {}, {}, {}, static = true)
         }
     }
+
+    // The dashboard as the watch draws it, over the same Today fixture the tile tests use. The
+    // storm cells are layout-only positions around that point.
+    private fun glance(settings: WatchSettings = WatchSettings(), today: TodayData? = exampleToday(), warned: Boolean = true) {
+        val now = Instant.ofEpochSecond(testHour)
+        val cells = StormCells(now, listOf(StormCell("T3", testPoint.lat - .24, testPoint.lon - .32, 55f, 38f, emptyList())))
+        val inForce = alerts.filter { it.event == "Flood Warning" }.take(1)
+        round(500, settings.look()) {
+            Dashboard(Site("KTLX", "Oklahoma City", "OK", 35.333, -97.278), if (warned) WatchAlerts(here = inForce, area = inForce) else WatchAlerts(),
+                null, null, now, {}, {}, {}, settings = settings, today = today, storms = cells,
+                here = doubleArrayOf(testPoint.lat, testPoint.lon), phone = "KTLX · 2 min ago", static = true)
+        }
+    }
+    @Test fun dashboardGlance() = glance()
+    @Test fun smallDashboardGlance() { smallRound(); glance() }
+    /** With the dew point and wind a fuller METAR brings (fixture values, as the rest of it). */
+    @Test fun dashboardFullReport() = glance(today = testSnapshot().let { snap ->
+        snap.getJSONObject("station").getJSONArray("rows").getJSONObject(0).put("dew", 5).put("kmh", 24).put("dir", 170).put("gust", 41)
+        TodayData.parse(testPoint, snap, testHour)
+    })
+    @Test fun dashboardGlanceEmpty() = glance(today = null, warned = false)
+    @Test fun dashboardWarningFirst() = glance(WatchSettings(cards = listOf(DashCard.Alerts, DashCard.Now, DashCard.Storms), accent = Accent.Mint, compact = true))
+    @Test fun dashboardCards() = round { WatchList(dashCardRows(WatchSettings(cards = listOf(DashCard.Now, DashCard.Rain)), {}).take(4), static = true) }
+    @Test fun settingsIndexList() {
+        val groups = settingsGroups(WatchSettings(), katx, {}, {}, LocationActions(), {}, alertCount = 13, here = doubleArrayOf(47.61, -122.33))
+        round { WatchList(settingsIndex(groups) {}.drop(7), static = true) }
+    }
+    @Test fun lookSettings() {
+        val groups = settingsGroups(WatchSettings(accent = Accent.Periwinkle), katx, {}, {}, LocationActions(), {})
+        round(500, Look(Accent.Periwinkle)) { WatchList(groups.first { it.title == "App" }.rows.drop(3), static = true) }
+    }
+    @Test fun leavingByTheCrown() = round(500) { Box(Modifier.fillMaxSize()) { WatchList(alertRows(WatchAlerts(area = alerts), Instant.parse("2026-12-10T18:00:00Z")) {}, static = true); ExitArc(.6f) } }
+    // Six frames of the one real KATX scan: the loop's place on the bezel, not six scans.
+    private fun scanStep() {
+        val frame = res("/katx_n0b_20261209_172721.png")!!
+        val end = Instant.parse("2026-12-09T17:27:21Z")
+        val loop = Loop(katx, Product.Reflectivity, view, 456, 456, List(6) { frame }, List(6) { end.minusSeconds((5L - it) * 300) })
+        val table = IntArray(24) { android.graphics.Color.HSVToColor(floatArrayOf(240f - it * 10, .9f, .9f)) }
+        round {
+            Box(Modifier.fillMaxSize()) {
+                MapFace(settings = WatchSettings(loop = false), site = katx, here = doubleArrayOf(47.61, -122.33), view = view, loop = loop, frame = 3,
+                    tile = { _, z, x, y -> res("/tiles/${z}_${x}_$y.jpg") }, tilesVersion = 0, reading = null, status = "",
+                    onSettings = {}, onToggleLoop = {}, now = end.plusSeconds(660), clockText = "5:38 pm", crownFrames = true,
+                    alerts = WatchAlerts(area = alerts), legend = table)
+                CrownOverlay(MapAction.Frames, view, 456, null)
+            }
+        }
+    }
+    @Test fun scanStepping() = scanStep()
+    @Test fun smallScanStepping() { smallRound(); scanStep() }
 
     @Test
     fun smallDashboard() {

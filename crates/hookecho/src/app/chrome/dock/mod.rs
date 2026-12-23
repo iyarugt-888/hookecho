@@ -27,6 +27,7 @@ mod log;
 mod menus;
 mod order;
 mod phone;
+pub(crate) use phone::PHONE_PILL_CLEAR;
 mod prefs;
 mod rail;
 mod region;
@@ -1447,7 +1448,12 @@ pub(crate) fn category_color(category: &str) -> egui::Color32 {
 impl HookEchoApp {
     /// The workstation tokens for this frame: the fixed palette around the theme's accent.
     pub(crate) fn ws_tokens(&self) -> ws::Tokens {
-        ws::Tokens::new(crate::theme::accent(self.settings.theme))
+        let t = ws::Tokens::new(crate::theme::accent(self.settings.theme));
+        if self.dock.phone {
+            t.outdoors()
+        } else {
+            t
+        }
     }
 
     /// Draw the workstation's docked parts. Called once per frame before the map's own rect is

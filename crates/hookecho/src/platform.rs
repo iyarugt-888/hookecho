@@ -1975,7 +1975,8 @@ mod jni_name_tests {
             .iter()
             .flat_map(|(_, src)| src.lines())
             .filter_map(|l| l.split("extern \"system\" fn ").nth(1))
-            .map(|rest| rest.split('(').next().unwrap().trim().to_owned())
+            // The name ends at its lifetimes (`nativeForecast<'l>(`) or its arguments.
+            .map(|rest| rest.split(['(', '<']).next().unwrap().trim().to_owned())
             .filter(|n| n.starts_with("Java_"))
             .collect();
         for e in &expected {
