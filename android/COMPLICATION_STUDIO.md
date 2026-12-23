@@ -77,3 +77,25 @@ Play services, Bluetooth delivery and the system face editor. On a real phone an
 - [ ] Rotate and use split screen while typing a threshold, and with a save waiting
 - [ ] TalkBack through a whole edit, 200 % text, and light and dark
 - [ ] Watch battery with a slot left open for ten minutes
+
+### Integration with the watch timeline
+
+The watch and the phone use the same direction and decimal defaults from
+the metric registry. For example, choose Hourly → Wind from → Direction,
+or Station → Dew point spread. The preview's valid time comes from the
+same evaluated sample as the displayed value, including alternate fields
+and first-match windows. The next timeline change is a separate time.
+
+Watch drafts keep their starting revision in the editor's saved state.
+Opening another editor or refreshing a provider cannot change that base.
+Unknown rules are read-only on both devices. A phone save confirmation
+must name the expected watch installation, request, slot and applied
+revision. If that revision is still current, its operation ID must match.
+The phone keeps the draft queued when confirmation is incomplete.
+
+- [ ] Open the same letter in two editors, save a change on the phone,
+  then try to clear from the old watch draft. Confirm it asks first.
+- [ ] Use the Wind from preset on the phone. Compare the compass label
+  and preview time with the watch using the same forecast.
+- [ ] Set the phone and watch to different time zones. Verify the preview
+  uses the watch's local time for both the valid hour and the next change.

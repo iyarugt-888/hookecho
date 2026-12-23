@@ -15,6 +15,23 @@ class RuleDeskTest {
     private fun desk(vararg slots: RuleSlot) = RuleDesk("a", "Watch").apply { hear(*slots) }
     private fun RuleDesk.send(op: String = RuleLink.id()): RuleAsk { assertTrue(queue(0, op, 1000)); return asks(1001).single() }
 
+    @Test fun incompleteOrMismatchedSavesKeepThePendingDraft() {
+        val d = desk(RuleSlot(1, "one"))
+        d.edit(0, "two")
+        val ask = d.send()
+        val done = RuleSlot(2, "two", op = ask.op)
+        val ok = RuleReply(ask.id, "saved", home, slot = 0, state = done, applied = 2)
+        for (bad in listOf(ok.copy(slot = 1), ok.copy(state = null), ok.copy(store = RuleLink.id()),
+                ok.copy(applied = 3), ok.copy(state = done.copy(op = RuleLink.id())))) {
+            assertFalse(d.take(ask, bad, ++seq, 1000))
+            assertEquals(RuleDesk.Status.Waiting, d.status(0))
+            assertEquals("two", d.current(0))
+        }
+        assertTrue(d.take(ask, ok, ++seq, 1000))
+        assertNull(d.slots[0].draft)
+        assertEquals(done, d.slots[0].seen)
+    }
+
     @Test fun onlyTheWatchsAnswerConfirms() {
         val d = desk(RuleSlot(1, "one"))
         d.edit(0, "two")

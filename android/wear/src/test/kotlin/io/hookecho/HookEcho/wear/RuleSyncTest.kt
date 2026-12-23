@@ -138,6 +138,7 @@ class RuleSyncTest {
         val zone = ZoneId.of("America/Chicago")
         val rain = rulePreview(rulePresets.getValue("Rain or temp"), w.data, now, zone)
         assertTrue(rain.source, rain.source.contains("35.47"))
+        assertEquals("12 pm", rain.valid)
         assertTrue(rain.valid, rain.valid.matches(Regex("\\d{1,2}(:\\d\\d)? ?[ap]m")))
         assertTrue(rain.expires, rain.expires.endsWith("1:00 pm"))
         // The hour shown is the hour picked, not this one.
@@ -299,5 +300,30 @@ class RuleSyncTest {
         assertTrue(File("src/main/res/values/watch_capabilities.xml").readText().contains(">${RuleLink.CAPABILITY}<"))
         assertTrue(File("src/main/res/raw/keep.xml").readText().contains("@array/android_wear_capabilities"))
         assertTrue(File("src/main/AndroidManifest.xml").readText().contains("wearable.REQUEST_RECEIVED"))
+    }
+
+    @Test fun phoneAndWatchOfferTheSameWindAndDeltaFormats() {
+        val p = Phone(Watch())
+        val c = p.c
+        assertTrue(c.metrics.getValue("windDir").direction)
+        assertFalse(c.metrics.getValue("windmph").direction)
+        assertEquals(1, c.metrics.getValue("spread°C").digits)
+        assertEquals(1, c.metrics.getValue("delta3°F").digits)
+        val d = exampleToday()
+        p.watch.data = RuleData(today = d.copy(hours = listOf(d.hours.first().copy(dir = 270.0))))
+        val form = RuleForm.of(c.start, c)!!.reading(c.metrics.getValue("windDir"), c).copy(yes = "{d}")
+        assertEquals("W", p.preview(form.json(c)).preview!!.short)
+    }
+
+    @Test fun openingAnotherEditorCannotAdvanceAnOlderDraft() {
+        val w = Watch()
+        val first = w.book.slot(0)
+        assertEquals("saved", Phone(w).save(0, v2)!!.status)
+        w.restart()
+        val other = w.book.slot(0)
+        assertEquals(1L, other.rev)
+        assertEquals(RuleBook.Result.Conflict, w.book.save(0, null, first.rev, "watch"))
+        assertEquals(other, w.book.slot(0))
+        assertEquals(3, conflictRows(0, other.copy(known = false), WeatherRule(), {}, {}).size)
     }
 }

@@ -33,6 +33,9 @@ object RuleLink {
         is Long -> n
         else -> error("$key is not a whole number")
     }
+    internal fun JSONObject.slotIndex() = whole("slot").also {
+        require(it >= 0 && it < SLOTS)
+    }.toInt()
     internal fun JSONObject.token(key: String) = text(key).also { require(it.matches(ids)) }
     internal fun <T> JSONArray.each(read: (Any) -> T) = List(length()) { read(get(it)) }
 
@@ -85,7 +88,7 @@ data class RuleAsk(
                     require(o.keys().asSequence().all { it in keys })
                     val act = RuleAct.valueOf(o.text("do"))
                     val ask = if (act == RuleAct.catalog) RuleAsk(id, act) else {
-                        val slot = o.whole("slot").toInt().also { require(it in 0 until SLOTS) }
+                        val slot = o.slotIndex()
                         val rule = if (o.has("rule")) o.text("rule", MAX_RULE) else null
                         if (act == RuleAct.preview) RuleAsk(id, act, slot, requireNotNull(rule))
                         else RuleAsk(id, act, slot, rule, o.token("store"),
@@ -194,7 +197,7 @@ data class RuleReply(
                 RuleReply(id, status, if (o.has("store")) o.token("store") else "",
                     if (o.has("slots")) o.getJSONArray("slots").each { RuleSlot.of(it as JSONObject) }
                         .also { require(it.size == SLOTS) } else null,
-                    if (o.has("state")) o.whole("slot").toInt().also { require(it in 0 until SLOTS) } else -1,
+                    if (o.has("state")) o.slotIndex() else -1,
                     if (o.has("state")) RuleSlot.of(o.getJSONObject("state")) else null,
                     if (o.has("applied")) o.whole("applied") else 0,
                     o.optJSONObject("catalog"), o.optJSONObject("preview")?.let(RulePreview::of))

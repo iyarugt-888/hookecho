@@ -10,7 +10,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.wear.compose.material.ListHeader
-import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
 import io.hookecho.HookEcho.RuleSlot
 import java.time.Instant
@@ -24,7 +23,7 @@ class RuleConflict : CrownActivity() {
         // A rule that no longer reads is not a request to clear the slot.
         if (index !in RuleStore.providers.indices || draft == null && intent.hasExtra(RULE)) return finish()
         setContent {
-            MaterialTheme {
+            HookTheme(WatchSettings.load(this).look()) {
                 var held by remember { mutableStateOf(RuleStore.slot(this, index)) }
                 WeatherMenu("conflict-${held.rev}", conflictRows(index, held, draft, ::done) {
                     if (RuleStore.replace(this, index, draft, held.rev)) done() else held = RuleStore.slot(this, index)
@@ -59,6 +58,6 @@ internal fun conflictRows(index: Int, held: RuleSlot, draft: WeatherRule?, keep:
         else -> "Now ${rule.title} · ${rule.metric.label}, from the $from$at."
     })
     pick("Keep it", "Drop my edit", keep)
-    pick(if (draft == null) "Clear anyway" else "Replace it",
+    if (held.known) pick(if (draft == null) "Clear anyway" else "Replace it",
         draft?.let { "With ${it.title} · ${it.metric.label}" } ?: "Remove the rule", replace)
 }

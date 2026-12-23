@@ -118,6 +118,14 @@ class RuleDesk(val node: String, var name: String) {
 
     /** Take in an answer to [ask], which was the [seq]th sent. False when it was too old to use. */
     fun take(ask: RuleAsk, reply: RuleReply, seq: Long, now: Long): Boolean {
+        // A delayed retry can report a newer current state than the revision it applied.
+        // Never discard a draft on an incomplete confirmation or one for another operation.
+        if (reply.status == "saved") {
+            val state = reply.state ?: return false
+            if (ask.act != RuleAct.save || reply.id != ask.id || reply.store != ask.store ||
+                reply.slot != ask.slot || reply.applied != ask.base + 1 || state.rev < reply.applied ||
+                (state.rev == reply.applied && state.op != ask.op)) return false
+        }
         val fresh = when {
             reply.store.isEmpty() -> true
             reply.store == store -> true

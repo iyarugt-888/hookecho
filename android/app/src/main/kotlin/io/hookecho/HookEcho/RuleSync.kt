@@ -63,10 +63,12 @@ internal object RuleSync {
     fun unwatch(f: (String) -> Unit) { watching -= f }
     fun changed(node: String) = main.post { watching.forEach { it(node) } }
 
-    private fun take(c: Context, node: String, ask: RuleAsk, reply: RuleReply?, seq: Long) {
-        if (reply == null || ask.act == RuleAct.preview) return
-        files(c).edit(node) { it.take(ask, reply, seq, System.currentTimeMillis() / 1000) }
-        changed(node)
+    private fun take(c: Context, node: String, ask: RuleAsk, reply: RuleReply?, seq: Long): RuleReply? {
+        if (reply == null || ask.act == RuleAct.preview) return reply
+        var accepted = false
+        files(c).edit(node) { accepted = it.take(ask, reply, seq, System.currentTimeMillis() / 1000) }
+        if (accepted) changed(node)
+        return reply.takeIf { accepted }
     }
 
     /**
@@ -79,8 +81,7 @@ internal object RuleSync {
         runCatching {
             Wearable.getMessageClient(app).sendRequest(node, RuleLink.REQUEST, ask.bytes()).addOnCompleteListener { t ->
                 val reply = if (t.isSuccessful) RuleReply.read(t.result, ask.id) else null
-                take(app, node, ask, reply, seq)
-                done(reply)
+                done(take(app, node, ask, reply, seq))
             }
         }.onFailure { done(null) }
     }

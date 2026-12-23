@@ -26,6 +26,7 @@ internal data class FaceReading(
     val longTitle: String,
     /** The whole reading with its place, source and time, for TalkBack. */
     val description: String,
+    val sampleAt: Long? = null,
 )
 
 /** A reading and the moment it stops being true; null when only new data can change it. */

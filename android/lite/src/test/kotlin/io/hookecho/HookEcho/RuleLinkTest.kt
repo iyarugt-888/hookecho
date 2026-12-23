@@ -23,7 +23,7 @@ class RuleLinkTest {
         assertEquals("oversized", status(ByteArray(RuleLink.MAX_REQUEST + 1) { ' '.code.toByte() }))
         assertEquals("version", status(change(save, "v", 2)))
         assertEquals("version", status(change(save, "v", null)))
-        for ((k, v) in listOf("slot" to 4, "slot" to -1, "slot" to "2", "slot" to 1.5, "base" to -1, "base" to "4", "base" to null,
+        for ((k, v) in listOf("slot" to 4294967296L, "slot" to 4, "slot" to -1, "slot" to "2", "slot" to 1.5, "base" to -1, "base" to "4", "base" to null,
             "store" to "x", "store" to null, "op" to "", "op" to null, "do" to "wipe", "id" to "1", "rule" to JSONObject(),
             "rule" to "x".repeat(RuleLink.MAX_RULE + 1), "extra" to 1))
             assertEquals("$k=$v", "malformed", status(change(save, k, v)))
@@ -43,6 +43,7 @@ class RuleLinkTest {
         assertNull(RuleReply.read(ByteArray(RuleLink.MAX_REPLY + 1), save.id))
         assertEquals("unsupported", RuleReply.read("unsupported".toByteArray(), save.id)!!.status)
         assertEquals("version", RuleReply.read(change2(r, "v", 9), save.id)!!.status)
+        assertNull(RuleReply.read(change2(r, "slot", 4294967298L), save.id))
         assertNull(RuleReply.read(change2(r, "slot", 7), save.id))
         // Only a refusal may come back without the id: a confirmation must say what it confirms.
         assertEquals("malformed", RuleReply.read(RuleReply("", "malformed").bytes(), save.id)!!.status)

@@ -50,13 +50,10 @@ internal class RuleHost(
 }
 
 internal fun rulePreview(rule: WeatherRule, data: RuleData, now: Long, zone: ZoneId = ZoneId.systemDefault()): RulePreview {
-    val slot = data.evaluate(rule, now).first()
+    val slot = data.evaluate(rule, now, zone).first()
     val r = slot.reading
     val real = r.state == ReadingState.Reading || r.state == ReadingState.Clear
-    // The evaluator picks the sample. Asking it for the same rule showing only the time gives the
-    // hour it picked, without a second evaluator here.
-    val valid = if (!real) "" else data.evaluate(rule.copy(yes = "{t}", no = "{t}"), now).first().reading
-        .takeIf { it.state == ReadingState.Reading }?.short.orEmpty()
+    val valid = r.sampleAt?.let { hourText(it, zone) }.orEmpty()
     return RulePreview(r.state.name, r.short, r.title, r.long, r.longTitle, r.description,
         if (real) r.longTitle.removePrefix(rule.title + " · ") else "", valid,
         slot.until?.let { WatchTime.day(it, zone) }.orEmpty(), slot.until?.epochSecond ?: 0)
@@ -88,9 +85,9 @@ internal fun ruleCatalog(model: RuleData, pin: String?): JSONObject {
             JSONObject().put("id", m.id).put("label", m.label).put("unit", unit).put("source", m.source.name)
                 .put("hourly", m.hourly).put("second", joined.any { it.field == m.id })
                 .put("alternate", probe(m).copy(yes = "@field:${m.id}").valid())
-                .put("direction", m.id == "storm" || m.id == "dir")
+                .put("direction", m.supportsDirection)
                 .put("title", (if (river) pin else null)?.take(7) ?: m.label.take(7).trim())
-                .put("digits", if (m.id == "trend" || m.id == "stage") 1 else 0).apply {
+                .put("digits", m.defaultDigits).apply {
                     if (river) put("gauge", pin.orEmpty())
                     if (!probe(m).copy(modelUnit = "").valid()) put("namesUnit", true)
                     if (river && pin == null) put("missing", "Pin a gauge on the watch first, under Rivers.")

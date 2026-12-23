@@ -25,22 +25,13 @@ internal object RuleStore {
 
     fun slot(c: Context, index: Int): RuleSlot = book(c).slot(index)
 
-    fun read(c: Context, index: Int): WeatherRule? {
-        val held = slot(c, index)
-        // The editor saves over what it last showed. Kept on disk: it outlives the editor's process.
-        if (c is RuleEditor && prefs(c).getString(name(index) + SEEN, null) != held.rev.toString())
-            prefs(c).edit().putString(name(index) + SEEN, held.rev.toString()).apply()
-        return held.rule?.let { WeatherRule.parse(it) }
-    }
+    fun read(c: Context, index: Int): WeatherRule? =
+        slot(c, index).rule?.let { WeatherRule.parse(it) }
 
-    /** False when the slot had changed since the editor showed it. The person then chooses. */
-    fun write(c: Context, index: Int, rule: WeatherRule?): Boolean {
+    // The caller owns the revision of its draft. Other readers must never advance that revision.
+    fun write(c: RuleEditor, index: Int, rule: WeatherRule?, base: Long) {
         require(index in providers.indices && (rule == null || rule.valid()))
-        val held = slot(c, index)
-        val base = if (c is RuleEditor) prefs(c).getString(name(index) + SEEN, null)?.toLongOrNull() ?: -1 else held.rev
-        if (held.known && replace(c, index, rule, base)) return true
-        if (c is RuleEditor) RuleConflict.open(c, index, rule)
-        return false
+        if (!slot(c, index).known || !replace(c, index, rule, base)) RuleConflict.open(c, index, rule)
     }
 
     /** Saves over revision [base] and nothing else. */
@@ -77,7 +68,6 @@ internal object RuleStore {
         }
     }
 
-    private const val SEEN = "/seen"
 }
 
 private class PrefsDisk(private val prefs: SharedPreferences) : RuleDisk {
