@@ -571,73 +571,7 @@ impl HookEchoApp {
             let site = self.views[self.active].site.clone().unwrap_or_default();
             self.goto_view(&site, lon, lat, 8.5, time);
         }
-        // Point forecast: drain the fetch, cache the win, then draw.
-        if let Some((key, rx)) = &self.forecast_rx {
-            if let Ok(res) = rx.try_recv() {
-                let key = *key;
-                self.forecast_rx = None;
-                self.forecast_state = match res {
-                    Ok(f) => {
-                        self.forecast_cache.insert(key, (Instant::now(), f.clone()));
-                        ui::forecast_window::State::Ready(Box::new(f))
-                    }
-                    Err(e) => ui::forecast_window::State::Failed(e),
-                };
-            }
-        }
-        if let Some((key, rx)) = &self.forecast_obs_rx {
-            if let Ok((station, ob)) = rx.try_recv() {
-                let key = *key;
-                self.forecast_obs_rx = None;
-                self.forecast_obs_cache
-                    .insert(key, (Instant::now(), station, ob));
-            }
-        }
-        // Ensemble plume: drain the fetch, cache it under (point, field, period).
-        if let Some((key, rx)) = &self.plume_rx {
-            if let Ok(res) = rx.try_recv() {
-                let key = *key;
-                self.plume_rx = None;
-                self.plume_state = match res {
-                    Ok(points) => {
-                        self.plume_cache
-                            .insert(key, (Instant::now(), points.clone()));
-                        ui::forecast_window::PlumeState::Ready(points)
-                    }
-                    Err(e) => ui::forecast_window::PlumeState::Failed(e),
-                };
-            }
-        }
-        if self.forecast_open {
-            self.sync_point_models(ctx);
-            let at = self.forecast_at.unwrap_or((0.0, 0.0));
-            let tz = self.active_tz();
-            let minute = self.minute_profile(at).map(|m| m.to_vec());
-            let key = ((at.1 * 20.0).round() as i32, (at.0 * 20.0).round() as i32);
-            let now = self
-                .forecast_obs_cache
-                .get(&key)
-                .map(|(_, station, ob)| (station.as_str(), ob));
-            let (point_models, temp_unit) = (&mut self.point_models, self.settings.temp_unit);
-            let result = ui::forecast_window::show(
-                ctx,
-                &self.forecast_state,
-                at,
-                tz,
-                minute.as_deref(),
-                now,
-                &mut self.drawer,
-                &mut |ui: &mut egui::Ui| point_models.section(ui, at, tz, temp_unit),
-                &mut self.plume_ui,
-                &self.plume_state,
-            );
-            if result.plume_changed {
-                self.fetch_plume(at.0, at.1);
-            }
-            if !result.open {
-                self.forecast_open = false;
-            }
-        }
+        self.point_forecast_window(ctx);
         // Tornado climatology: receive the loaded database, then run any queued query.
         if let Some(rx) = &self.climo_rx {
             if let Ok(res) = rx.try_recv() {

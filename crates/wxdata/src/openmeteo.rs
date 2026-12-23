@@ -22,6 +22,18 @@ pub fn parse_forecast(body: &str) -> anyhow::Result<PointForecast> {
         anyhow::bail!("open-meteo: {reason}");
     }
 
+    let time_zone: Option<crate::tz::Tz> = v
+        .get("timezone")
+        .and_then(|z| z.as_str())
+        .and_then(|z| z.parse().ok());
+    // Open-Meteo returns daily timestamps at local midnight. An offset still
+    // identifies the calendar day when this build omits the provider's IANA zone.
+    // Never extrapolate it across the hourly forecast or a DST transition.
+    let offset = v
+        .get("utc_offset_seconds")
+        .and_then(|v| v.as_i64())
+        .filter(|s| (-50400..=50400).contains(s))
+        .unwrap_or(0);
     let daily = v
         .get("daily")
         .ok_or_else(|| anyhow::anyhow!("no daily forecast in response"))?;
@@ -41,7 +53,16 @@ pub fn parse_forecast(body: &str) -> anyhow::Result<PointForecast> {
             start,
             // Open-Meteo's daily rows are calendar days, so the weekday is the name; the NWS's
             // "This Afternoon" / "Tuesday Night" split doesn't exist here.
-            name: start.format("%A").to_string(),
+            name: time_zone.map_or_else(
+                || {
+                    start
+                        .checked_add_signed(chrono::Duration::seconds(offset))
+                        .unwrap_or(start)
+                        .format("%A")
+                        .to_string()
+                },
+                |zone| start.with_timezone(&zone).format("%A").to_string(),
+            ),
             temp_f: temps.get(i).copied().unwrap_or(f64::NAN) as f32,
             precip_pct: precip
                 .get(i)
@@ -49,13 +70,13 @@ pub fn parse_forecast(body: &str) -> anyhow::Result<PointForecast> {
                 .filter(|p| (0.0..=100.0).contains(p))
                 .map(|p| p as u8),
             short: wmo_label(codes.get(i).copied().unwrap_or(-1.0)).to_string(),
-            wind: match (wind.get(i), wind_dir.get(i)) {
-                (Some(s), Some(d)) => format!("{} {s:.0} mph", compass(*d)),
+            wind: match (speed(&wind, i), direction(&wind_dir, i)) {
+                (Some(s), Some(d)) => format!("{} {s:.0} mph", compass(f64::from(d))),
                 (Some(s), None) => format!("{s:.0} mph"),
                 _ => String::new(),
             },
-            wind_mph: wind.get(i).map(|s| *s as f32),
-            wind_deg: wind_dir.get(i).map(|d| *d as f32),
+            wind_mph: speed(&wind, i),
+            wind_deg: direction(&wind_dir, i),
             // A daily row covers a whole day; the window colors it as a day period.
             is_day: true,
         });
@@ -63,8 +84,13 @@ pub fn parse_forecast(body: &str) -> anyhow::Result<PointForecast> {
 
     let hourly = v.get("hourly").map(parse_hourly).unwrap_or_default();
 
+    anyhow::ensure!(
+        !hourly.is_empty() || !out.is_empty(),
+        "No usable forecast periods"
+    );
     Ok(PointForecast {
         office: "Open-Meteo".to_string(),
+        time_zone,
         daily_issued: None,
         hourly_issued: None,
         daily: out,
@@ -101,17 +127,31 @@ fn parse_hourly(hourly: &serde_json::Value) -> Vec<Period> {
                     .filter(|c| c.is_finite())
                     .map(|c| wmo_label(*c).to_string())
                     .unwrap_or_default(),
-                wind: match (wind.get(i), wind_dir.get(i)) {
-                    (Some(s), Some(d)) => format!("{} {s:.0} mph", compass(*d)),
+                wind: match (speed(&wind, i), direction(&wind_dir, i)) {
+                    (Some(s), Some(d)) => format!("{} {s:.0} mph", compass(f64::from(d))),
                     (Some(s), None) => format!("{s:.0} mph"),
                     _ => String::new(),
                 },
-                wind_mph: wind.get(i).map(|s| *s as f32),
-                wind_deg: wind_dir.get(i).map(|d| *d as f32),
+                wind_mph: speed(&wind, i),
+                wind_deg: direction(&wind_dir, i),
                 is_day: true,
             })
         })
         .collect()
+}
+
+fn speed(values: &[f64], i: usize) -> Option<f32> {
+    values
+        .get(i)
+        .map(|v| *v as f32)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+}
+
+fn direction(values: &[f64], i: usize) -> Option<f32> {
+    values
+        .get(i)
+        .map(|v| *v as f32)
+        .filter(|v| (0.0..=360.0).contains(v))
 }
 
 fn arr_f64(v: &serde_json::Value, key: &str) -> Vec<f64> {
@@ -124,7 +164,7 @@ fn arr_f64(v: &serde_json::Value, key: &str) -> Vec<f64> {
 fn arr_i64(v: &serde_json::Value, key: &str) -> Vec<i64> {
     v.get(key)
         .and_then(|a| a.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_i64()).collect())
+        .map(|a| a.iter().map(|x| x.as_i64().unwrap_or(i64::MIN)).collect())
         .unwrap_or_default()
 }
 
@@ -141,6 +181,9 @@ fn compass(deg: f64) -> &'static str {
 /// doesn't emit are simply absent, so anything unmatched reads as an empty short forecast rather
 /// than as a guess.
 fn wmo_label(code: f64) -> &'static str {
+    if !code.is_finite() {
+        return "";
+    }
     match code as i32 {
         0 => "Clear",
         1 => "Mainly Clear",
@@ -176,7 +219,7 @@ pub async fn fetch(http: &reqwest::Client, lat: f64, lon: f64) -> anyhow::Result
     // parsing is a timestamp rather than a local-time string with an implied zone.
     let url = format!(
         "{BASE}?latitude={lat:.4}&longitude={lon:.4}\
-         &temperature_unit=fahrenheit&wind_speed_unit=mph&timeformat=unixtime&timezone=UTC\
+         &temperature_unit=fahrenheit&wind_speed_unit=mph&timeformat=unixtime&timezone=auto\
          &hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m,wind_direction_10m\
          &daily=temperature_2m_max,precipitation_probability_max,weather_code,\
 wind_speed_10m_max,wind_direction_10m_dominant&forecast_days=7"
@@ -216,12 +259,39 @@ mod tests {
     }"#;
 
     #[test]
+    fn invalid_time_keeps_parallel_arrays_aligned_and_null_wind_is_unknown() {
+        let rows = parse_hourly(&serde_json::json!({
+            "time":[null,4102448400i64], "temperature_2m":[30,71],
+            "wind_speed_10m":[10,null], "wind_direction_10m":[90,null]
+        }));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].temp_f, 71.0);
+        assert!(rows[0].wind.is_empty());
+        assert_eq!(rows[0].wind_mph, None);
+        assert_eq!(rows[0].wind_deg, None);
+        assert_eq!(wmo_label(f64::NAN), "");
+    }
+
+    #[test]
     fn hourly_missing_values_are_not_dry_or_clear() {
         let data = SAMPLE.replace("[10, 35]", r#"[null, 101], "weather_code": [null, 61]"#);
         let f = parse_forecast(&data).unwrap();
         assert!(f.hourly.iter().all(|p| p.precip_pct.is_none()));
         assert!(f.hourly[0].short.is_empty());
         assert_eq!(f.hourly[1].short, "Light Rain");
+    }
+
+    #[test]
+    fn provider_day_survives_an_uncompiled_zone_and_london_resolves() {
+        let f = parse_forecast(
+            r#"{"timezone":"Test/Uncompiled","utc_offset_seconds":36000,
+            "daily":{"time":[4102408800]}}"#,
+        )
+        .unwrap();
+        assert_eq!(f.daily[0].name, "Friday");
+        assert!(f.time_zone.is_none());
+        let london = parse_forecast(&SAMPLE.replace("GMT", "Europe/London")).unwrap();
+        assert_eq!(london.time_zone.unwrap().to_string(), "Europe/London");
     }
 
     #[test]

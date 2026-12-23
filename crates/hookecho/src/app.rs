@@ -29,6 +29,7 @@ mod field_state;
 mod goes_context;
 mod goes_panes;
 mod goes_timeline;
+mod point_forecast;
 mod point_models;
 mod tornado_surveys;
 pub(crate) use goes_context::GoesRequest;
@@ -2081,7 +2082,7 @@ pub struct HookEchoApp {
     #[allow(clippy::type_complexity)]
     forecast_rx: Option<(
         (i32, i32),
-        std::sync::mpsc::Receiver<Result<wxdata::forecast::PointForecast, String>>,
+        point_forecast::Pending<Result<wxdata::forecast::PointForecast, String>>,
     )>,
     forecast_cache:
         std::collections::HashMap<(i32, i32), (Instant, wxdata::forecast::PointForecast)>,
@@ -2091,7 +2092,7 @@ pub struct HookEchoApp {
     #[allow(clippy::type_complexity)]
     forecast_obs_rx: Option<(
         (i32, i32),
-        std::sync::mpsc::Receiver<(String, wxdata::obs::Observation)>,
+        point_forecast::Pending<(String, wxdata::obs::Observation)>,
     )>,
     forecast_obs_cache:
         std::collections::HashMap<(i32, i32), (Instant, String, wxdata::obs::Observation)>,
@@ -2103,7 +2104,7 @@ pub struct HookEchoApp {
     #[allow(clippy::type_complexity)]
     plume_rx: Option<(
         (i32, i32, ui::forecast_window::PlumeUi),
-        std::sync::mpsc::Receiver<Result<Vec<wxdata::ensemble::PlumePoint>, String>>,
+        point_forecast::Pending<Result<Vec<wxdata::ensemble::PlumePoint>, String>>,
     )>,
     #[allow(clippy::type_complexity)]
     plume_cache: std::collections::HashMap<
@@ -3221,87 +3222,6 @@ impl HookEchoApp {
     /// How often our own fix goes out on both transports. Fast enough to follow a chase vehicle,
     /// slow enough to be free on a metered connection.
     const SHARE_SECS: u64 = 10;
-
-    /// Pull an HRRR point sounding at `(lon, lat)`, shown in the Skew-T window when it arrives.
-    /// Fetch the NWS point forecast for a tapped spot. Results are cached per ~0.05° cell for
-    /// 15 minutes — the grid only updates hourly, and re-tapping the same neighborhood shouldn't
-    /// re-hit the API.
-    fn fetch_point_forecast(&mut self, lon: f64, lat: f64) {
-        let key = ((lat * 20.0).round() as i32, (lon * 20.0).round() as i32);
-        self.forecast_at = Some((lon, lat));
-        self.forecast_open = true;
-        self.fetch_point_obs(key, lon, lat);
-        self.fetch_plume(lon, lat);
-        if let Some((when, f)) = self.forecast_cache.get(&key) {
-            if when.elapsed().as_secs() < 900 {
-                self.forecast_state = ui::forecast_window::State::Ready(Box::new(f.clone()));
-                return;
-            }
-        }
-        self.forecast_state = ui::forecast_window::State::Loading;
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.forecast_rx = Some((key, rx));
-        let http = self.http.clone();
-        self.spawner.spawn(async move {
-            let res = wxdata::forecast::fetch(&http, lat, lon)
-                .await
-                .map_err(|e| e.to_string());
-            let _ = tx.send(res);
-        });
-    }
-
-    /// The GEFS mean and spread at the tapped point, keyed and cached like the meteogram beside it
-    /// (same 0.05 degree cell, 15-minute TTL) plus the picker, so switching field or period is a
-    /// fresh fetch rather than a stale hit.
-    fn fetch_plume(&mut self, lon: f64, lat: f64) {
-        let key = (
-            (lat * 20.0).round() as i32,
-            (lon * 20.0).round() as i32,
-            self.plume_ui,
-        );
-        if let Some((when, points)) = self.plume_cache.get(&key) {
-            if when.elapsed().as_secs() < 900 {
-                self.plume_state = ui::forecast_window::PlumeState::Ready(points.clone());
-                return;
-            }
-        }
-        self.plume_state = ui::forecast_window::PlumeState::Loading;
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.plume_rx = Some((key, rx));
-        let http = self.http.clone();
-        let picker = self.plume_ui;
-        let hours = picker.period.plume_hours();
-        self.spawner.spawn(async move {
-            let res = wxdata::ensemble::fetch_gefs_plume(&http, picker.field, lon, lat, &hours)
-                .await
-                .map_err(|e| e.to_string());
-            let _ = tx.send(res);
-        });
-    }
-
-    /// Current conditions for the forecast point, on the same cache cell and TTL as the forecast.
-    /// A failure (offshore, no station, API down) simply sends nothing — the window drops the
-    /// "Now" line rather than showing an error for a decoration.
-    fn fetch_point_obs(&mut self, key: (i32, i32), lon: f64, lat: f64) {
-        if let Some((when, ..)) = self.forecast_obs_cache.get(&key) {
-            if when.elapsed().as_secs() < 900 {
-                return;
-            }
-        }
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.forecast_obs_rx = Some((key, rx));
-        let http = self.http.clone();
-        self.spawner.spawn(async move {
-            match wxdata::obs::fetch_nearest(&http, lat, lon).await {
-                Ok(s) => {
-                    if let Some(o) = s.obs.first() {
-                        let _ = tx.send((s.station_id, o.clone()));
-                    }
-                }
-                Err(e) => log::debug!("point obs unavailable: {e}"),
-            }
-        });
-    }
 
     /// Open the verification lab, prefilled from what's on screen: the office whose warnings are
     /// in view, and the archive day the timeline is parked on. Typing either again is a fallback,

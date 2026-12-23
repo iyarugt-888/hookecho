@@ -1,0 +1,39 @@
+{
+  "adapter": "llvmpipe (LLVM 19.1.7, 256 bits)",
+  "adapter_type": "Cpu",
+  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "driver": "Mesa 25.0.7-2+deb13u1 (LLVM 19.1.7)",
+  "profile": "debug",
+  "runs": [
+    {
+      "grid_scans_painted": 7,
+      "label": "strict with smooth map volume",
+      "map_scan_changes": 7,
+      "pass_ms": {
+        "max": 457.87271499999997,
+        "median": 151.914163,
+        "p95": 353.89787099999995
+      },
+      "passes": 119,
+      "passes_3d_blank": 0,
+      "passes_mixed_scans": 0,
+      "passes_section_behind_map": 0,
+      "rss_mib": {
+        "after": 846.16015625,
+        "before": 808.3984375,
+        "peak": 860.109375
+      },
+      "seconds": 20.147763418,
+      "ui_ms": {
+        "max": 259.201221,
+        "median": 31.605085999999996,
+        "p95": 240.34428799999998
+      }
+    }
+  ],
+  "threads": 2,
+  "window": [
+    1280,
+    800
+  ]
+}

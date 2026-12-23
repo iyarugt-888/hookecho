@@ -3,6 +3,7 @@
 //! The hourly strip is hand-painted rather than pulled in as a plotting dependency — it's one
 //! polyline and a row of bars, and the app already draws its own hodographs and cross-sections.
 
+use crate::settings::TempUnit;
 use chrono::{DateTime, Utc};
 use egui::{Align2, Color32, FontId, RichText, Sense, Stroke, Vec2};
 use wxdata::forecast::PointForecast;
@@ -87,6 +88,7 @@ pub enum PlumeState {
 pub struct ForecastResult {
     pub open: bool,
     pub plume_changed: bool,
+    pub refresh: bool,
 }
 
 /// Show the window. `minute` is the per-minute radar-advection profile over the point (dBZ per
@@ -99,6 +101,7 @@ pub fn show(
     state: &State,
     at: (f64, f64),
     tz: Option<wxdata::tz::Tz>,
+    unit: TempUnit,
     minute: Option<&[Option<f32>]>,
     now: Option<(&str, &wxdata::obs::Observation)>,
     drawer: &mut crate::ui::drawer::Drawer,
@@ -108,6 +111,7 @@ pub fn show(
 ) -> ForecastResult {
     let mut open = true;
     let mut plume_changed = false;
+    let mut refresh = false;
     if let Some(window) = drawer.page_sized(
         ctx,
         "Forecast",
@@ -124,6 +128,16 @@ pub fn show(
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(format!("{:.3}, {:.3}", at.1, at.0));
+                    ui.weak(tz.map_or_else(|| "UTC".to_owned(), |z| z.to_string()));
+                    if !matches!(state, State::Loading) {
+                        refresh = ui
+                            .button(if matches!(state, State::Failed(_)) {
+                                "Retry"
+                            } else {
+                                "Refresh forecast"
+                            })
+                            .clicked();
+                    }
                     if let State::Ready(f) = state {
                         if !f.office.is_empty() {
                             ui.weak(format!("· {}", f.office));
@@ -131,7 +145,7 @@ pub fn show(
                     }
                 });
                 if let Some((station, o)) = now {
-                    ui.label(conditions_line(o, station));
+                    ui.label(conditions_line(o, station, unit));
                     if let Some(observed) = o.time {
                         ui.weak(format!(
                             "Observed {}",
@@ -154,25 +168,94 @@ pub fn show(
                     }
                     State::Failed(e) => {
                         ui.colored_label(Color32::from_rgb(230, 120, 120), e);
-                        ui.small("Forecast services go down; tap the map again to retry.");
+                        ui.small("Retry to check this point again.");
                     }
-                    State::Ready(f) => body(ui, f, tz),
+                    State::Ready(f) => body(ui, f, tz, unit),
                 }
                 ui.separator();
                 ui.strong("Numerical model guidance");
                 models(ui);
                 ui.separator();
-                plume_changed = plume_section(ui, plume_ui, plume_state, tz);
+                plume_changed = if matches!(plume_state, PlumeState::Idle) {
+                    ui.button("Load GEFS ensemble guidance").clicked()
+                } else {
+                    plume_section(ui, plume_ui, plume_state, unit, tz)
+                };
             });
         });
     }
     ForecastResult {
         open,
         plume_changed,
+        refresh,
     }
 }
 
-fn body(ui: &mut egui::Ui, f: &PointForecast, tz: Option<wxdata::tz::Tz>) {
+fn temperature(f: f32, unit: TempUnit) -> f32 {
+    if unit == TempUnit::Celsius {
+        (f - 32.0) / 1.8
+    } else {
+        f
+    }
+}
+
+fn temp_label(f: f32, unit: TempUnit) -> String {
+    if f.is_finite() {
+        format!("{:.0}{}", temperature(f, unit), unit.label())
+    } else {
+        "—".into()
+    }
+}
+
+fn card_time(t: DateTime<Utc>, tz: Option<wxdata::tz::Tz>) -> String {
+    tz.map_or_else(
+        || clock(t, None),
+        |z| t.with_timezone(&z).format("%-I:%M %p %Z").to_string(),
+    )
+}
+
+fn precip_summary(
+    hours: &[wxdata::forecast::Period],
+    now: DateTime<Utc>,
+    tz: Option<wxdata::tz::Tz>,
+) -> String {
+    let mut incomplete = hours.first().is_none_or(|p| p.start > now);
+    let mut end = None;
+    for p in hours {
+        incomplete |= end.is_some_and(|t| p.start != t);
+        end = Some(p.start + chrono::Duration::hours(1));
+        let Some(chance) = p.precip_pct else {
+            incomplete = true;
+            continue;
+        };
+        if chance >= 30 {
+            let when = if p.start <= now {
+                "This hour".to_owned()
+            } else {
+                format!(
+                    "{} {}",
+                    p.start
+                        .with_timezone(&tz.unwrap_or(wxdata::tz::Tz::UTC))
+                        .format("%a"),
+                    card_time(p.start, tz)
+                )
+            };
+            let caveat = if incomplete {
+                " · earlier coverage incomplete"
+            } else {
+                ""
+            };
+            return format!("{when} · {chance}% precipitation chance{caveat}");
+        }
+    }
+    if incomplete {
+        "Precipitation chances incomplete".to_owned()
+    } else {
+        "Precipitation chance below 30% in available hours".to_owned()
+    }
+}
+
+fn body(ui: &mut egui::Ui, f: &PointForecast, tz: Option<wxdata::tz::Tz>, unit: TempUnit) {
     let now = Utc::now();
     let start = f
         .hourly
@@ -191,18 +274,19 @@ fn body(ui: &mut egui::Ui, f: &PointForecast, tz: Option<wxdata::tz::Tz>) {
     if hours.is_empty() {
         ui.weak("Hourly forecast unavailable");
     } else {
-        if let Some((p, chance)) = hours
-            .iter()
-            .find_map(|p| p.precip_pct.filter(|pc| *pc >= 30).map(|pc| (p, pc)))
-        {
-            ui.strong(format!(
-                "Next ≥30% precipitation chance · {} · {chance}%",
-                crate::timefmt::fmt_date_clock(p.start, tz)
+        ui.strong(precip_summary(hours, now, tz));
+        let first = &hours[..hours.len().min(24)];
+        let values = first.iter().map(|p| p.temp_f).filter(|v| v.is_finite());
+        if let (Some(low), Some(high)) = (
+            values.clone().min_by(f32::total_cmp),
+            values.max_by(f32::total_cmp),
+        ) {
+            ui.label(format!(
+                "{} available hours · low {} · high {}",
+                first.len(),
+                temp_label(low, unit),
+                temp_label(high, unit)
             ));
-        } else if hours.iter().any(|p| p.precip_pct.is_none()) {
-            ui.weak("Precipitation chances incomplete");
-        } else {
-            ui.weak("Precipitation chance below 30% in available hours");
         }
         for (i, day) in hours.chunks(24).enumerate() {
             let title = format!(
@@ -219,7 +303,7 @@ fn body(ui: &mut egui::Ui, f: &PointForecast, tz: Option<wxdata::tz::Tz>) {
                         .all(|p| p[1].start - p[0].start == chrono::Duration::hours(1))
                     {
                         if day.iter().all(|p| p.temp_f.is_finite()) {
-                            hourly_strip(ui, day, tz);
+                            hourly_strip(ui, day, tz, unit);
                         }
                         wind_strip(ui, day);
                     } else {
@@ -232,12 +316,8 @@ fn body(ui: &mut egui::Ui, f: &PointForecast, tz: Option<wxdata::tz::Tz>) {
                                 for p in day {
                                     ui.group(|ui| {
                                         ui.set_width(112.0);
-                                        ui.strong(clock(p.start, tz));
-                                        let temp = if p.temp_f.is_finite() {
-                                            format!("{:.0}°F", p.temp_f)
-                                        } else {
-                                            "—".to_owned()
-                                        };
+                                        ui.strong(card_time(p.start, tz));
+                                        let temp = temp_label(p.temp_f, unit);
                                         let pop = p
                                             .precip_pct
                                             .map_or_else(|| "—".to_owned(), |x| format!("{x}%"));
@@ -276,7 +356,7 @@ fn body(ui: &mut egui::Ui, f: &PointForecast, tz: Option<wxdata::tz::Tz>) {
                         egui::Label::new(RichText::new(&p.name).strong()).selectable(false),
                     );
                     let temp =
-                        RichText::new(format!("{:.0}°", p.temp_f))
+                        RichText::new(temp_label(p.temp_f, unit))
                             .strong()
                             .color(if p.is_day {
                                 Color32::from_rgb(245, 190, 90)
@@ -314,6 +394,7 @@ fn plume_section(
     ui: &mut egui::Ui,
     plume_ui: &mut PlumeUi,
     state: &PlumeState,
+    unit: TempUnit,
     tz: Option<wxdata::tz::Tz>,
 ) -> bool {
     let mut changed = false;
@@ -333,6 +414,9 @@ fn plume_section(
         }
     });
     ui.add_space(4.0);
+    if changed {
+        return true;
+    }
     match state {
         PlumeState::Idle => {}
         PlumeState::Loading => {
@@ -342,10 +426,11 @@ fn plume_section(
             });
         }
         PlumeState::Failed(e) => {
+            changed |= ui.button("Retry GEFS").clicked();
             ui.colored_label(Color32::from_rgb(230, 120, 120), e);
         }
         PlumeState::Ready(points) => {
-            plume_chart(ui, points, plume_ui.field, tz);
+            plume_chart(ui, points, plume_ui.field, unit, tz);
             ui.weak(
                 "Line: ensemble mean. Shading: one standard deviation either side — a range of \
                  plausible outcomes across the 31 members, not a limit on what can happen.",
@@ -355,28 +440,34 @@ fn plume_section(
     changed
 }
 
-/// A native value in the units this window shows (°F for temperature, like the deterministic
+/// A native value in the units this window shows (the temperature preference, like the deterministic
 /// meteogram; the field's usual unit otherwise).
-fn plume_value(field: wxdata::ensemble::EnsembleField, native: f32) -> f32 {
+fn plume_value(unit: TempUnit, field: wxdata::ensemble::EnsembleField, native: f32) -> f32 {
     use wxdata::ensemble::EnsembleField as EF;
     match field {
-        EF::Temp2m => crate::ui::station_card::c_to_f(native - 273.15),
+        EF::Temp2m => unit.from_c(native - 273.15),
         _ => field.to_display(native),
     }
 }
 
 /// A spread is a difference: convert its size, not its zero point.
-fn plume_spread(field: wxdata::ensemble::EnsembleField, native: f32) -> f32 {
+fn plume_spread(unit: TempUnit, field: wxdata::ensemble::EnsembleField, native: f32) -> f32 {
     use wxdata::ensemble::EnsembleField as EF;
     match field {
-        EF::Temp2m => native * 1.8,
+        EF::Temp2m => {
+            if unit == TempUnit::Celsius {
+                native
+            } else {
+                native * 1.8
+            }
+        }
         _ => field.spread_to_display(native),
     }
 }
 
-fn plume_unit(field: wxdata::ensemble::EnsembleField) -> &'static str {
+fn plume_unit(unit: TempUnit, field: wxdata::ensemble::EnsembleField) -> &'static str {
     match field {
-        wxdata::ensemble::EnsembleField::Temp2m => "°F",
+        wxdata::ensemble::EnsembleField::Temp2m => unit.label(),
         _ => field.display().0,
     }
 }
@@ -387,6 +478,7 @@ fn plume_chart(
     ui: &mut egui::Ui,
     points: &[wxdata::ensemble::PlumePoint],
     field: wxdata::ensemble::EnsembleField,
+    unit: TempUnit,
     tz: Option<wxdata::tz::Tz>,
 ) {
     if points.len() < 2 {
@@ -396,7 +488,12 @@ fn plume_chart(
     // (mean, spread) per lead in display units.
     let vals: Vec<Option<(f32, f32)>> = points
         .iter()
-        .map(|p| Some((plume_value(field, p.mean?), plume_spread(field, p.spread?))))
+        .map(|p| {
+            Some((
+                plume_value(unit, field, p.mean?),
+                plume_spread(unit, field, p.spread?),
+            ))
+        })
         .collect();
     let extent: Vec<f32> = vals
         .iter()
@@ -463,7 +560,7 @@ fn plume_chart(
     }
     // Label the range at both ends of the vertical axis, and the time along the bottom.
     let font = FontId::proportional(9.0);
-    let unit = plume_unit(field);
+    let unit = plume_unit(unit, field);
     p.text(
         body.left_top() + Vec2::new(2.0, 0.0),
         Align2::LEFT_TOP,
@@ -851,7 +948,12 @@ fn minute_strip(ui: &mut egui::Ui, minute: &[Option<f32>]) {
 }
 
 /// Temperature curve over precipitation-probability bars, 24 hours wide.
-fn hourly_strip(ui: &mut egui::Ui, hours: &[wxdata::forecast::Period], tz: Option<wxdata::tz::Tz>) {
+fn hourly_strip(
+    ui: &mut egui::Ui,
+    hours: &[wxdata::forecast::Period],
+    tz: Option<wxdata::tz::Tz>,
+    unit: TempUnit,
+) {
     let hours: Vec<_> = hours.iter().take(24).collect();
     if hours.len() < 2 {
         return;
@@ -869,7 +971,7 @@ fn hourly_strip(ui: &mut egui::Ui, hours: &[wxdata::forecast::Period], tz: Optio
         egui::pos2(plot.right(), plot.bottom() - axis_h),
     );
 
-    let temps: Vec<f32> = hours.iter().map(|x| x.temp_f).collect();
+    let temps: Vec<f32> = hours.iter().map(|x| temperature(x.temp_f, unit)).collect();
     let (lo, hi) = temps
         .iter()
         .fold((f32::MAX, f32::MIN), |(a, b), &t| (a.min(t), b.max(t)));
@@ -964,20 +1066,23 @@ fn wind_strip(ui: &mut egui::Ui, hours: &[wxdata::forecast::Period]) {
     let peak = hours
         .iter()
         .filter_map(|x| x.wind_mph)
-        .fold(0.0f32, f32::max)
-        .max(10.0); // a calm day still gets a sensible scale rather than a magnified wobble
+        .fold(0.0f32, f32::max);
+    let scale = peak.max(10.0); // a calm day still gets a sensible scale rather than a magnified wobble
     let x_of = |i: usize| body.left() + (i as f32 + 0.5) / hours.len() as f32 * body.width();
-    let y_of = |v: f32| body.bottom() - (v / peak) * body.height() * 0.62;
+    let y_of = |v: f32| body.bottom() - (v / scale) * body.height() * 0.62;
 
-    let pts: Vec<egui::Pos2> = hours
-        .iter()
-        .enumerate()
-        .filter_map(|(i, x)| Some(egui::pos2(x_of(i), y_of(x.wind_mph?))))
-        .collect();
-    p.add(egui::Shape::line(
-        pts,
-        Stroke::new(1.6, Color32::from_rgb(120, 210, 190)),
-    ));
+    // Missing observations interrupt the line.
+    for (i, pair) in hours.windows(2).enumerate() {
+        if let (Some(a), Some(b)) = (pair[0].wind_mph, pair[1].wind_mph) {
+            p.line_segment(
+                [
+                    egui::pos2(x_of(i), y_of(a)),
+                    egui::pos2(x_of(i + 1), y_of(b)),
+                ],
+                Stroke::new(1.6, Color32::from_rgb(120, 210, 190)),
+            );
+        }
+    }
 
     // Direction arrows: every third hour, pointing the way the wind is going (the compass
     // reading is where it comes *from*, so the arrow is the reverse).
@@ -1013,14 +1118,13 @@ fn wind_strip(ui: &mut egui::Ui, hours: &[wxdata::forecast::Period]) {
 
 /// One-line current conditions, skipping whatever the station didn't report:
 /// `74°F · dew 62°F · 62% rh · SW 12 kt G18 · 29.92 inHg · KOKC`.
-fn conditions_line(o: &wxdata::obs::Observation, station: &str) -> String {
-    use crate::ui::station_card::c_to_f;
+fn conditions_line(o: &wxdata::obs::Observation, station: &str, unit: TempUnit) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(t) = o.temp_c {
-        parts.push(format!("{:.0}°F", c_to_f(t)));
+        parts.push(format!("{:.0}{}", unit.from_c(t), unit.label()));
     }
     if let Some(d) = o.dewpoint_c {
-        parts.push(format!("dew {:.0}°F", c_to_f(d)));
+        parts.push(format!("dew {:.0}{}", unit.from_c(d), unit.label()));
     }
     if let Some(rh) = o.rh {
         parts.push(format!("{rh:.0}% rh"));
@@ -1090,6 +1194,48 @@ mod tests {
     use super::*;
     use wxdata::obs::Observation;
 
+    #[test]
+    fn repeated_local_hours_have_distinct_offsets() {
+        let t = DateTime::parse_from_rfc3339("2026-11-01T06:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let tz = wxdata::tz::site_tz("KTLX");
+        assert_ne!(
+            card_time(t, tz),
+            card_time(t + chrono::Duration::hours(1), tz)
+        );
+    }
+    #[test]
+    fn precipitation_gaps_are_not_a_dry_interval() {
+        let now = Utc::now();
+        let mut period = wxdata::forecast::Period {
+            start: now,
+            name: String::new(),
+            temp_f: 50.0,
+            precip_pct: Some(30),
+            short: String::new(),
+            wind: String::new(),
+            wind_mph: None,
+            wind_deg: None,
+            is_day: true,
+        };
+        assert!(precip_summary(&[period.clone()], now, None).contains("This hour"));
+        period.start += chrono::Duration::hours(2);
+        assert!(precip_summary(&[period.clone()], now, None).contains("incomplete"));
+        period.precip_pct = None;
+        assert!(!precip_summary(&[period], now, None).contains("below"));
+    }
+    #[test]
+    fn temperature_units_and_missing_values_are_consistent() {
+        use wxdata::ensemble::EnsembleField as EF;
+        let c = TempUnit::Celsius;
+        assert_eq!(temp_label(32.0, c), "0°C");
+        assert_eq!(temp_label(f32::NAN, c), "—");
+        assert_eq!(plume_value(c, EF::Temp2m, 273.15), 0.0);
+        assert_eq!(plume_spread(c, EF::Temp2m, 5.0), 5.0);
+        assert_eq!(plume_unit(c, EF::Temp2m), "°C");
+    }
+
     fn blank() -> Observation {
         Observation {
             time: None,
@@ -1117,7 +1263,7 @@ mod tests {
             ..blank()
         };
         assert_eq!(
-            conditions_line(&o, "KOKC"),
+            conditions_line(&o, "KOKC", TempUnit::Fahrenheit),
             "74°F · dew 62°F · 66% rh · SW 12 kt G18 · 29.92 inHg · KOKC"
         );
     }
@@ -1128,8 +1274,11 @@ mod tests {
             temp_c: Some(10.0),
             ..blank()
         };
-        assert_eq!(conditions_line(&o, "KXYZ"), "50°F · KXYZ");
-        assert_eq!(conditions_line(&blank(), ""), "");
+        assert_eq!(
+            conditions_line(&o, "KXYZ", TempUnit::Fahrenheit),
+            "50°F · KXYZ"
+        );
+        assert_eq!(conditions_line(&blank(), "", TempUnit::Fahrenheit), "");
     }
 
     #[test]
@@ -1138,13 +1287,13 @@ mod tests {
             wind_kmh: Some(18.5),
             ..blank()
         };
-        assert_eq!(conditions_line(&o, ""), "10 kt");
+        assert_eq!(conditions_line(&o, "", TempUnit::Fahrenheit), "10 kt");
         let calm = Observation {
             wind_kmh: Some(0.0),
             wind_dir_deg: Some(0.0),
             ..blank()
         };
-        assert_eq!(conditions_line(&calm, ""), "calm");
+        assert_eq!(conditions_line(&calm, "", TempUnit::Fahrenheit), "calm");
     }
 
     #[test]
@@ -1153,7 +1302,7 @@ mod tests {
             pressure_pa: Some(96_000.0),
             ..blank()
         };
-        assert_eq!(conditions_line(&o, ""), "28.35 inHg");
+        assert_eq!(conditions_line(&o, "", TempUnit::Fahrenheit), "28.35 inHg");
     }
 
     #[test]
@@ -1179,17 +1328,17 @@ mod plume_tests {
     #[test]
     fn a_plume_reads_in_the_windows_own_units_and_a_spread_ignores_the_zero_point() {
         // 273.15 K is freezing: 32 °F, not the -459 a spread-style conversion would give.
-        assert!((plume_value(EF::Temp2m, 273.15) - 32.0).abs() < 1e-3);
+        assert!((plume_value(TempUnit::Fahrenheit, EF::Temp2m, 273.15) - 32.0).abs() < 1e-3);
         // A 5 K spread is 9 °F wide.
-        assert!((plume_spread(EF::Temp2m, 5.0) - 9.0).abs() < 1e-4);
-        assert_eq!(plume_unit(EF::Temp2m), "°F");
+        assert!((plume_spread(TempUnit::Fahrenheit, EF::Temp2m, 5.0) - 9.0).abs() < 1e-4);
+        assert_eq!(plume_unit(TempUnit::Fahrenheit, EF::Temp2m), "°F");
         // Pressure: Pa to hPa for both a value and a spread.
-        assert!((plume_value(EF::Mslp, 101_325.0) - 1013.25).abs() < 1e-2);
-        assert!((plume_spread(EF::Mslp, 500.0) - 5.0).abs() < 1e-4);
-        assert_eq!(plume_unit(EF::Mslp), "hPa");
+        assert!((plume_value(TempUnit::Fahrenheit, EF::Mslp, 101_325.0) - 1013.25).abs() < 1e-2);
+        assert!((plume_spread(TempUnit::Fahrenheit, EF::Mslp, 500.0) - 5.0).abs() < 1e-4);
+        assert_eq!(plume_unit(TempUnit::Fahrenheit, EF::Mslp), "hPa");
         // CAPE is already in its display unit.
-        assert_eq!(plume_value(EF::Cape, 1500.0), 1500.0);
-        assert_eq!(plume_unit(EF::Cape), "J/kg");
+        assert_eq!(plume_value(TempUnit::Fahrenheit, EF::Cape, 1500.0), 1500.0);
+        assert_eq!(plume_unit(TempUnit::Fahrenheit, EF::Cape), "J/kg");
     }
 
     #[test]

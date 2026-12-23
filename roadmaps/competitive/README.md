@@ -42,3 +42,5 @@ Run `python scripts/certification/scorecard.py` for status or add `--require-pas
 Default weights in that order are 25/25/20/20/10. Radar science and storm analysis use 15/40/10/10/25 and require independent validation. Platform, accessibility, battery and alert records require physical verification. These are proposed review weights. The script checks completeness and arithmetic. Human reviewers must inspect evidence and justify each score. Compare unrounded category scores against 9.2, with stretch targets of 9.5 for archive and 10 for value. No averaging across categories.
 
 See [measured Moore playback results and reproduction steps](../../docs/certification/station-integration/README.md).
+
+See [forecast behavior and validation](../../docs/certification/station-integration/forecast.md) for provider fallback, point selection, model loading and remaining phone checks.

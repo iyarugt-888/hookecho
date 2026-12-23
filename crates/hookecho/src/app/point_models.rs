@@ -588,7 +588,7 @@ impl Line {
     }
 }
 
-/// What a set of lines is for: the point's ~0.05° cell, the product and the span.
+/// What a set of lines is for: the point key, the product and the span.
 type LinesKey = ((i32, i32), Product, Span);
 
 /// The "Any field" picker: one model's whole inventory, searchable.
@@ -602,6 +602,8 @@ pub(crate) struct FieldPicker {
 }
 
 pub(crate) struct PointModels {
+    pub(super) enabled: bool,
+    started: Instant,
     pub product: Product,
     pub span: Span,
     /// Ticked models, in [`ALL`]'s order.
@@ -617,6 +619,8 @@ pub(crate) struct PointModels {
 impl Default for PointModels {
     fn default() -> Self {
         PointModels {
+            enabled: false,
+            started: Instant::now(),
             product: Product::default(),
             span: Span::default(),
             models: DEFAULT_MODELS.to_vec(),
@@ -630,6 +634,23 @@ impl Default for PointModels {
 }
 
 impl PointModels {
+    pub(super) fn stop(&mut self) {
+        self.picker.open = false;
+        self.store_completed();
+    }
+
+    fn store_completed(&mut self) {
+        if let Some(old) = self.key.take() {
+            for (m, line) in self.lines.drain() {
+                if line.status == LineStatus::Done {
+                    self.cache.insert((old.clone(), m), (self.started, line));
+                }
+            }
+        }
+        self.cache
+            .retain(|_, (when, _)| when.elapsed().as_secs() < CACHE_SECS);
+    }
+
     /// The saved choice of models and common product, where one was saved.
     pub(crate) fn restore(&mut self, models: &[String], product: &str) {
         let mut picked: Vec<PointModel> = models
@@ -661,8 +682,9 @@ pub(super) async fn fetch_line(
     ctx: egui::Context,
 ) {
     let send = |m: LineMsg| {
-        let _ = tx.send(m);
-        ctx.request_repaint();
+        if tx.send(m).is_ok() {
+            ctx.request_repaint();
+        }
     };
     // The GDPS: the common products it publishes, one file each.
     if let PointModel::Global(GlobalModel::Gdps) = model {
@@ -681,7 +703,10 @@ pub(super) async fn fetch_line(
         };
         let run = first.run;
         let leads = model.leads(run, from, to, step);
-        send(LineMsg::Run(run, leads.len()));
+        if tx.send(LineMsg::Run(run, leads.len())).is_err() {
+            return;
+        }
+        ctx.request_repaint();
         for group in leads.chunks(at_once(model)) {
             let jobs = group.iter().map(|&lead| {
                 let http = http.clone();
@@ -695,7 +720,13 @@ pub(super) async fn fetch_line(
                     (valid, value)
                 }
             });
-            send(LineMsg::Points(futures_util::future::join_all(jobs).await));
+            if tx
+                .send(LineMsg::Points(futures_util::future::join_all(jobs).await))
+                .is_err()
+            {
+                return;
+            }
+            ctx.request_repaint();
         }
         return send(LineMsg::Done);
     }
@@ -728,7 +759,10 @@ pub(super) async fn fetch_line(
         return send(LineMsg::NotOffered("not in this model's file".into()));
     };
     let leads = model.leads(run, from, to, step);
-    send(LineMsg::Run(run, leads.len()));
+    if tx.send(LineMsg::Run(run, leads.len())).is_err() {
+        return;
+    }
+    ctx.request_repaint();
     for group in leads.chunks(at_once(model)) {
         let jobs = group.iter().map(|&lead| {
             let (http, r) = (http.clone(), &r);
@@ -740,7 +774,13 @@ pub(super) async fn fetch_line(
                 )
             }
         });
-        send(LineMsg::Points(futures_util::future::join_all(jobs).await));
+        if tx
+            .send(LineMsg::Points(futures_util::future::join_all(jobs).await))
+            .is_err()
+        {
+            return;
+        }
+        ctx.request_repaint();
     }
     send(LineMsg::Done);
 }
@@ -857,18 +897,11 @@ impl HookEchoApp {
         for line in pm.lines.values_mut() {
             line.drain();
         }
-        let cell = ((lat * 20.0).round() as i32, (lon * 20.0).round() as i32);
+        let cell = super::point_forecast::point_key(lon, lat);
         let key = (cell, pm.product.clone(), pm.span);
-        if pm.key.as_ref() != Some(&key) {
-            if let Some(old) = pm.key.take() {
-                for (m, line) in pm.lines.drain() {
-                    if line.status != LineStatus::Loading {
-                        pm.cache.insert((old.clone(), m), (Instant::now(), line));
-                    }
-                }
-            }
-            pm.cache
-                .retain(|_, (when, _)| when.elapsed().as_secs() < CACHE_SECS);
+        if pm.key.as_ref() != Some(&key) || pm.started.elapsed().as_secs() >= CACHE_SECS {
+            pm.store_completed();
+            pm.started = Instant::now();
             pm.key = Some(key.clone());
         }
         pm.lines.retain(|m, _| pm.models.contains(m));
@@ -893,6 +926,7 @@ impl HookEchoApp {
             }
             if let Some((when, line)) = pm.cache.get(&(key.clone(), m)) {
                 if when.elapsed().as_secs() < CACHE_SECS {
+                    pm.started = pm.started.min(*when);
                     pm.lines.insert(m, line.copy());
                     continue;
                 }
@@ -1342,6 +1376,24 @@ mod tests {
         assert_eq!(longer_run(Regional::Nam, t(18)), None);
     }
 
+    #[test]
+    fn closing_drops_pending_and_failed_lines_and_preserves_original_age() {
+        let mut pm = PointModels::default();
+        let key = ((1, 2), pm.product.clone(), pm.span);
+        pm.key = Some(key.clone());
+        pm.lines
+            .insert(DEFAULT_MODELS[0], Line::settled(LineStatus::Done));
+        pm.lines
+            .insert(DEFAULT_MODELS[1], Line::settled(LineStatus::Loading));
+        pm.lines.insert(
+            DEFAULT_MODELS[2],
+            Line::settled(LineStatus::Failed("offline".into())),
+        );
+        pm.stop();
+        assert_eq!(pm.cache.len(), 1);
+        assert_eq!(pm.cache[&(key, DEFAULT_MODELS[0])].0, pm.started);
+        assert!(pm.key.is_none() && pm.lines.is_empty());
+    }
     #[test]
     fn a_saved_choice_comes_back() {
         let mut pm = PointModels::default();

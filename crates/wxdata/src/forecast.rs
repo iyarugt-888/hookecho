@@ -68,6 +68,7 @@ fn parse_wind_deg(s: &str) -> Option<f32> {
 pub struct PointForecast {
     /// Which office and grid cell answered — worth showing, it's the provenance.
     pub office: String,
+    pub time_zone: Option<crate::tz::Tz>,
     pub daily_issued: Option<DateTime<Utc>>,
     pub hourly_issued: Option<DateTime<Utc>>,
     pub daily: Vec<Period>,
@@ -80,7 +81,7 @@ fn parse_periods(body: &str) -> anyhow::Result<Vec<Period>> {
         .pointer("/properties/periods")
         .and_then(|p| p.as_array())
         .ok_or_else(|| anyhow::anyhow!("forecast has no periods"))?;
-    Ok(arr
+    let mut periods: Vec<_> = arr
         .iter()
         .filter_map(|p| {
             let start = p
@@ -129,7 +130,32 @@ fn parse_periods(body: &str) -> anyhow::Result<Vec<Period>> {
                 is_day: p.get("isDaytime").and_then(|b| b.as_bool()).unwrap_or(true),
             })
         })
-        .collect())
+        .collect();
+    periods.sort_by_key(|p| p.start);
+    periods.dedup_by_key(|p| p.start);
+    Ok(periods)
+}
+
+fn grid_periods(body: Option<&str>) -> (Option<DateTime<Utc>>, Vec<Period>) {
+    let Some(body) = body else {
+        return (None, Vec::new());
+    };
+    let rows = parse_periods(body).unwrap_or_default();
+    if rows.is_empty() {
+        return (None, rows);
+    }
+    let issued = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| {
+            ["/properties/updateTime", "/properties/generatedAt"]
+                .iter()
+                .find_map(|path| {
+                    DateTime::parse_from_rfc3339(v.pointer(path)?.as_str()?)
+                        .ok()
+                        .map(|t| t.with_timezone(&Utc))
+                })
+        });
+    (issued, rows)
 }
 
 /// Fetch the forecast for `(lat, lon)`: `/points` resolves the grid cell, then the two forecast
@@ -160,10 +186,8 @@ pub async fn fetch(http: &reqwest::Client, lat: f64, lon: f64) -> anyhow::Result
     };
     let pv: serde_json::Value = serde_json::from_str(&points)?;
     let str_at = |ptr: &str| pv.pointer(ptr).and_then(|v| v.as_str()).map(str::to_string);
-    let Some(daily_url) = str_at("/properties/forecast") else {
-        log::info!("NWS point {lat:.3},{lon:.3} carries no forecast grid; using Open-Meteo");
-        return crate::openmeteo::fetch(http, lat, lon).await;
-    };
+    let daily_url = str_at("/properties/forecast");
+    let time_zone = str_at("/properties/timeZone").and_then(|name| name.parse().ok());
     let hourly_url = str_at("/properties/forecastHourly");
     // Provenance the window prints verbatim, so it has to name the provider, not just the office.
     let office = match str_at("/properties/cwa") {
@@ -171,33 +195,28 @@ pub async fn fetch(http: &reqwest::Client, lat: f64, lon: f64) -> anyhow::Result
         _ => "NWS".to_string(),
     };
 
-    let issued = |body: &str| {
-        let value: serde_json::Value = serde_json::from_str(body).ok()?;
-        let at = value.pointer("/properties/generatedAt")?.as_str()?;
-        Some(DateTime::parse_from_rfc3339(at).ok()?.with_timezone(&Utc))
+    // Independent products share the point lookup. Neither requires the other to succeed.
+    let product = |url: Option<String>| async {
+        match url {
+            Some(url) => match get(url).await {
+                Ok(body) => grid_periods(Some(&body)),
+                Err(e) => {
+                    log::warn!("NWS forecast product unavailable: {e}");
+                    grid_periods(None)
+                }
+            },
+            None => grid_periods(None),
+        }
     };
-    let body = get(daily_url).await?;
-    let daily_issued = issued(&body);
-    let daily = parse_periods(&body)?;
-    let mut hourly_issued = None;
-    // The hourly grid 500s more often than the daily one; a missing strip shouldn't sink the
-    // whole window.
-    let hourly = match hourly_url {
-        Some(u) => match get(u).await {
-            Ok(body) => {
-                hourly_issued = issued(&body);
-                parse_periods(&body).unwrap_or_default()
-            }
-            Err(e) => {
-                log::warn!("hourly forecast unavailable: {e}");
-                Vec::new()
-            }
-        },
-        None => Vec::new(),
-    };
+    let ((daily_issued, daily), (hourly_issued, hourly)) =
+        futures_util::join!(product(daily_url), product(hourly_url));
+    if daily.is_empty() && hourly.is_empty() {
+        return crate::openmeteo::fetch(http, lat, lon).await;
+    }
 
     Ok(PointForecast {
         office,
+        time_zone,
         daily_issued,
         hourly_issued,
         daily,
@@ -208,6 +227,22 @@ pub async fn fetch(http: &reqwest::Client, lat: f64, lon: f64) -> anyhow::Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grid_products_keep_source_update_time_and_deduplicate_instants() {
+        let (issued, rows) = grid_periods(Some(
+            r#"{"properties":{
+            "updateTime":"2026-10-31T20:00:00Z","generatedAt":"2026-10-31T21:00:00Z",
+            "periods":[{"startTime":"2026-11-01T01:00:00-06:00"},
+                       {"startTime":"2026-11-01T01:00:00-05:00"},
+                       {"startTime":"2026-11-01T06:00:00Z"}]}}"#,
+        ));
+        assert_eq!(issued.unwrap().to_rfc3339(), "2026-10-31T20:00:00+00:00");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].start - rows[0].start, chrono::Duration::hours(1));
+        assert!(grid_periods(Some("broken")).1.is_empty());
+        assert!(grid_periods(None).1.is_empty());
+    }
 
     const SAMPLE: &str = r#"{
       "properties": {

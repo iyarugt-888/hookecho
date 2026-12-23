@@ -1,6 +1,6 @@
 # HookEcho implementation prompts for Opus 5.6
 
-Use the common instructions and one numbered assignment per session. Start 5, 6, 7 and 8 independently. Start 9 after 5, 10 after 6, 11 after 7 and 12 after 8. Coordinate changes to shared files before merging.
+Use the common instructions and one numbered assignment per session. Start 5, 6, 7 and 8 independently. Start 9 after 5, 10 after 6, 11 after 7 and 12 after 8. Assignments 13–15 can run independently on the forecast integration. Start 16 after 10. Coordinate changes to shared files before merging.
 
 ## Common instructions
 
@@ -37,3 +37,19 @@ Own the program output, scene readiness and export modules. Exercise independent
 ## 12. Detector holdout and evidence quality
 
 Inspect docs/verification/detector-evidence.md and the current detector configuration. Build a new event-disjoint evaluation protocol for the shipped tornado marker. Freeze the configuration, record provenance, exclude all previously consulted events and label independent storm types. Include quiet, weak, distant, non-tornadic and QLCS cases. Report denominators, missing truth, duplicate reports, false alarms per radar-hour, confidence intervals and lead-time censoring. Keep evaluation data out of tuning and leave thresholds unchanged. When no independent observations are available, implement the protocol and report the exact coverage gap.
+
+## 13. Forecast mobile interaction and provider fault testing
+
+Start after the point forecast changes on integration/station-watch. Own forecast_window.rs, app/point_forecast.rs, app/point_models.rs and their fixtures. Capture portrait, narrow split screen and landscape forecasts with deterministic data. Simulate tapping A, B and cached A with late B delivery, a slow hourly grid, an expired observation, severe provider outages, midnight, DST transitions, and locations outside the compiled time zone list. Verify refresh, back navigation, units and TalkBack. Measure requests on an ordinary forecast open, then with model comparison and ensemble guidance selected. Ensure opening the ordinary forecast starts zero model downloads on Station phones. Fix clipping, stale information or unnecessary requests found. Document any device-only gaps.
+
+## 14. Model run and product workflow
+
+Own the Station model selector and run comparison UI in ui/model_panel.rs and app/chrome/dock/layers.rs. Add a compact comparison of two published runs at one valid time. Make an unavailable comparison explicit, with a way back to the selected run. Preserve short/long HRRR cycles, sub-hour cadence, user pins and the original product. Do not show a difference if field, height, units, accumulation interval or valid time disagree. Use local fixtures with missing files, delayed responses and simultaneous panes. Report the taps from resting radar to each task and verify no additional bottom row at rest. Coordinate any required shared model context changes before editing.
+
+## 15. Weather radar accessibility
+
+Own accessibility labels and interaction semantics for Station phone playback, warnings, location and map controls. Preserve the resting 48-point row and distinct map-tools and windows controls. Audit TalkBack focus order, switch input, large fonts, reduced motion, color independence, keyboard navigation and getting out of modal surfaces. Provide accessible alternatives to dragging and long presses. Exercise 320–480 point screens, rotation and inset changes in the existing harness. Preserve alert priority and avoid announcing repeated stale data every frame. Keep Models panel internals and forecast drawer unchanged.
+
+## 16. Experimental volume throughput
+
+Begin after assignment 10. Profile a release build of linked radar, section and smooth-volume playback. Use scripts/certification/playback.py and the Moore test rig. Compare repeated forward, reverse and scrub paths with cold and warm caches. Identify the slowest measured stage and optimize that stage. Keep strict atomic presentation and cancellation. Include bytes retained, peak memory, p95, scan changes per second, missing scans and every blank or mixed pass. Compare identical hardware and inputs. Do not reduce resolution, disable scientific fields or count unchanged passes as new scans. Re-run smooth mode and the gaps/changes test separately.
