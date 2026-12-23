@@ -122,7 +122,7 @@ pub fn show(
             // scroll area means a tall render never clips instead of the window having to grow
             // to fit whatever the longest possible content is.
             egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.strong(format!("{:.3}, {:.3}", at.1, at.0));
                     if let State::Ready(f) = state {
                         if !f.office.is_empty() {
@@ -132,6 +132,12 @@ pub fn show(
                 });
                 if let Some((station, o)) = now {
                     ui.label(conditions_line(o, station));
+                    if let Some(observed) = o.time {
+                        ui.weak(format!(
+                            "Observed {}",
+                            crate::timefmt::fmt_date_clock(observed, tz)
+                        ));
+                    }
                 }
                 ui.weak(almanac_line(at, tz, Utc::now()));
                 ui.separator();
@@ -153,6 +159,7 @@ pub fn show(
                     State::Ready(f) => body(ui, f, tz),
                 }
                 ui.separator();
+                ui.strong("Numerical model guidance");
                 models(ui);
                 ui.separator();
                 plume_changed = plume_section(ui, plume_ui, plume_state, tz);
@@ -166,13 +173,96 @@ pub fn show(
 }
 
 fn body(ui: &mut egui::Ui, f: &PointForecast, tz: Option<wxdata::tz::Tz>) {
-    if !f.hourly.is_empty() {
-        ui.label(RichText::new("Next 24 hours").strong());
-        hourly_strip(ui, &f.hourly, tz);
-        wind_strip(ui, &f.hourly);
-        ui.add_space(6.0);
+    let now = Utc::now();
+    let start = f
+        .hourly
+        .partition_point(|p| p.start + chrono::Duration::hours(1) <= now);
+    let hours = &f.hourly[start..];
+    let n = hours
+        .partition_point(|p| p.start < now + chrono::Duration::hours(48))
+        .min(48);
+    let hours = &hours[..n];
+    if let Some(issued) = f.hourly_issued {
+        ui.weak(format!(
+            "Hourly forecast issued {}",
+            crate::timefmt::fmt_date_clock(issued, tz)
+        ));
     }
-    ui.label(RichText::new("This week").strong());
+    if hours.is_empty() {
+        ui.weak("Hourly forecast unavailable");
+    } else {
+        if let Some((p, chance)) = hours
+            .iter()
+            .find_map(|p| p.precip_pct.filter(|pc| *pc >= 30).map(|pc| (p, pc)))
+        {
+            ui.strong(format!(
+                "Next ≥30% precipitation chance · {} · {chance}%",
+                crate::timefmt::fmt_date_clock(p.start, tz)
+            ));
+        } else if hours.iter().any(|p| p.precip_pct.is_none()) {
+            ui.weak("Precipitation chances incomplete");
+        } else {
+            ui.weak("Precipitation chance below 30% in available hours");
+        }
+        for (i, day) in hours.chunks(24).enumerate() {
+            let title = format!(
+                "{} – {}",
+                crate::timefmt::fmt_date_clock(day[0].start, tz),
+                crate::timefmt::fmt_date_clock(day[day.len() - 1].start, tz)
+            );
+            egui::CollapsingHeader::new(title)
+                .id_salt(("forecast_day", i))
+                .default_open(i == 0)
+                .show(ui, |ui| {
+                    if day
+                        .windows(2)
+                        .all(|p| p[1].start - p[0].start == chrono::Duration::hours(1))
+                    {
+                        if day.iter().all(|p| p.temp_f.is_finite()) {
+                            hourly_strip(ui, day, tz);
+                        }
+                        wind_strip(ui, day);
+                    } else {
+                        ui.weak("Incomplete hourly coverage · see times below");
+                    }
+                    egui::ScrollArea::horizontal()
+                        .id_salt("hour_cards")
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                for p in day {
+                                    ui.group(|ui| {
+                                        ui.set_width(112.0);
+                                        ui.strong(clock(p.start, tz));
+                                        let temp = if p.temp_f.is_finite() {
+                                            format!("{:.0}°F", p.temp_f)
+                                        } else {
+                                            "—".to_owned()
+                                        };
+                                        let pop = p
+                                            .precip_pct
+                                            .map_or_else(|| "—".to_owned(), |x| format!("{x}%"));
+                                        ui.label(format!("{temp} · {pop} precip"));
+                                        if !p.wind.is_empty() {
+                                            ui.small(format!("Wind {}", p.wind));
+                                        }
+                                        ui.label(&p.short);
+                                    });
+                                }
+                            });
+                        });
+                });
+        }
+    }
+    ui.strong("This week");
+    if let Some(issued) = f.daily_issued {
+        ui.weak(format!(
+            "Issued {}",
+            crate::timefmt::fmt_date_clock(issued, tz)
+        ));
+    }
+    if f.daily.is_empty() {
+        ui.weak("Daily forecast unavailable");
+    }
     ui.add_space(2.0);
     // Capped, not left to fill whatever room the window has: an uncapped scroll area here ate
     // the entire rest of the window, leaving nothing for the model-forecast section below it.

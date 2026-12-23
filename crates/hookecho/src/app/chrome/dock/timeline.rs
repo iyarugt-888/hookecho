@@ -11,7 +11,9 @@ use egui_phosphor::regular as ph;
 /// The panel's height: the three rows and their margins.
 const TIMELINE_H: f32 = 148.0;
 /// The phone's timeline: transport and state, the time and speed, then the track.
-pub(super) const PHONE_TIMELINE_H: f32 = 148.0;
+pub(super) const PHONE_TIMELINE_H: f32 = 142.0;
+/// A phone on its side has a third of the height: the time and transport share one row.
+pub(super) const PHONE_WIDE_TIMELINE_H: f32 = 96.0;
 /// Labels on the track closer than this would run into each other; the later one is dropped.
 const HOUR_LABEL_GAP: f32 = 52.0;
 
@@ -78,7 +80,17 @@ impl HookEchoApp {
         let t = self.ws_tokens();
         if self.model_timeline_active() {
             egui::Panel::bottom("dock_timeline")
-                .exact_size(if phone { 204.0 } else { TIMELINE_H + 26.0 })
+                .exact_size(if phone {
+                    // Its rows, and the pane-link row when there are panes to link.
+                    let link = if self.views.len() > 1 { 34.0 } else { 0.0 };
+                    link + if super::phone::sideways(root.ctx()) {
+                        116.0
+                    } else {
+                        160.0
+                    }
+                } else {
+                    TIMELINE_H + 26.0
+                })
                 .resizable(false)
                 .frame(ws::panel_frame(&t).inner_margin(egui::Margin::symmetric(12, 6)))
                 .show(root, |ui| {
@@ -87,10 +99,12 @@ impl HookEchoApp {
                 });
             return;
         }
+        let wide = phone && super::phone::sideways(root.ctx());
         let model_available = self.views[self.active]
             .fields_on
             .contains(&self.views[self.active].models.model_sel.layer());
         let mut use_model = false;
+        let fresh_secs = self.radar_fresh_secs();
         let tz = self.active_tz();
         let site = self.views[self.active]
             .site
@@ -140,7 +154,16 @@ impl HookEchoApp {
         #[cfg(target_arch = "wasm32")]
         let (mut save_pack, mut load_pack) = (false, None::<crate::webcache::Pack>);
         egui::Panel::bottom("dock_timeline")
-            .exact_size(if phone { PHONE_TIMELINE_H } else { TIMELINE_H })
+            .exact_size(if wide {
+                PHONE_WIDE_TIMELINE_H
+            } else if phone {
+                PHONE_TIMELINE_H
+            } else if crate::platform::form_factor::touch_tablet() {
+                // The row that picks radar or a model is on top of the three this was sized for.
+                TIMELINE_H + 26.0
+            } else {
+                TIMELINE_H
+            })
             .resizable(false)
             .frame(
                 ws::panel_frame(&t).inner_margin(egui::Margin {
@@ -152,18 +175,22 @@ impl HookEchoApp {
             )
             .show(root, |ui| {
                 ws::style_scope(ui, &t);
-                ui.horizontal(|ui| {
+                if !phone { ui.horizontal(|ui| {
                     ui.selectable_label(true, "Radar").named("Using radar timeline");
                     if ui.add_enabled(model_available, egui::Button::new(self.views[self.active].models.model_sel.model.label()))
                         .named("Use model forecast timeline").clicked() {
                         use_model = true;
                     }
-                });
+                }); }
+                let model = model_available.then(|| self.views[self.active].models.model_sel.model.label());
                 let tl = &mut self.views[self.active].timeline;
                 let slots = tl.slot_count();
                 let observed = tl.frames.len();
                 if phone {
-                    phone_rows(ui, &t, tl, &site, tz, valid, &mut go_head);
+                    phone_rows(
+                        ui, &t, tl, &site, PhoneClock { tz, valid, now: Utc::now(), fresh_secs },
+                        wide, model, &mut go_head, &mut use_model,
+                    );
                 }
                 // Row 1: transport, state, time, speed | archive, jump.
                 if !phone { ui.horizontal(|ui| {
@@ -412,6 +439,7 @@ impl HookEchoApp {
                         tl.frames.iter().map(|id| id.date_time()).collect();
                     let mut last_x = f32::NEG_INFINITY;
                     for (i, label) in hour_marks(&times, tz) {
+                        let label = if phone && tz.is_some() { label.to_lowercase() } else { label };
                         let x = slot_x(i, slots, left, right);
                         if x - last_x < HOUR_LABEL_GAP {
                             continue;
@@ -420,7 +448,7 @@ impl HookEchoApp {
                         // Centred on its tick, but kept inside the track: the first hour sits on
                         // the left end, where a centred label lost half its width off the panel.
                         let galley =
-                            p.layout_no_wrap(label, FontId::proportional(10.5), t.text_faint);
+                            p.layout_no_wrap(label, FontId::proportional(if phone { 12.0 } else { 10.5 }), t.text_faint);
                         let half = galley.size().x / 2.0;
                         let cx = x.clamp(
                             rect.left() + half,
@@ -606,140 +634,264 @@ fn touch_button(ui: &mut egui::Ui, t: &ws::Tokens, glyph: &str, filled: bool) ->
     resp
 }
 
-/// The phone's first two timeline rows: transport, Live and the archive day; then the time and
-/// the loop speed.
+/// What the phone's timeline needs to say when a scan is from.
+struct PhoneClock {
+    tz: Option<wxdata::tz::Tz>,
+    valid: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+    fresh_secs: i64,
+}
+
+/// "4:30 pm" in the pane's zone, or "22:30Z" when the app shows UTC.
+pub(super) fn phone_clock(d: DateTime<Utc>, tz: Option<wxdata::tz::Tz>) -> String {
+    match tz {
+        Some(tz) => d
+            .with_timezone(&tz)
+            .format("%-I:%M %p")
+            .to_string()
+            .to_lowercase(),
+        None => d.format("%H:%MZ").to_string(),
+    }
+}
+
+/// How long ago a scan was: "now", "7 min ago", "3 h 05 min ago", or nothing past a day, when the
+/// date beside it says more.
+pub(super) fn scan_age(secs: i64) -> Option<String> {
+    match secs {
+        ..60 => Some("now".to_string()),
+        60..3600 => Some(format!("{} min ago", secs / 60)),
+        3600..86400 => Some(format!("{} h {:02} min ago", secs / 3600, secs % 3600 / 60)),
+        _ => None,
+    }
+}
+
+/// The phone's first two timeline rows: what the map shows and when it is from, with Live and the
+/// archive day; then the transport, the model forecast and the loop speed. `wide` puts both on
+/// one row for a phone on its side.
+#[allow(clippy::too_many_arguments)]
 fn phone_rows(
     ui: &mut egui::Ui,
     t: &ws::Tokens,
     tl: &mut crate::timeline::Timeline,
     site: &str,
-    tz: Option<wxdata::tz::Tz>,
-    valid: Option<DateTime<Utc>>,
+    clock: PhoneClock,
+    wide: bool,
+    model: Option<&str>,
     go_head: &mut bool,
+    use_model: &mut bool,
 ) {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        if touch_button(ui, t, ph::REWIND, false)
-            .named("Previous frame")
-            .clicked()
-        {
-            tl.step(-1);
-        }
-        let playing = tl.playing;
-        if touch_button(ui, t, if playing { ph::PAUSE } else { ph::PLAY }, true)
-            .named_toggle(if playing { "Pause" } else { "Play" }, playing)
-            .clicked()
-        {
-            tl.toggle_play();
-        }
-        if touch_button(ui, t, ph::FAST_FORWARD, false)
-            .named("Next frame")
-            .clicked()
-        {
-            tl.step(1);
-        }
-        if touch_button(ui, t, ph::SKIP_FORWARD, false)
-            .named("Jump to newest")
-            .clicked()
-        {
-            *go_head = true;
+        ui.spacing_mut().item_spacing.x = 6.0;
+        phone_time(ui, t, tl, &clock);
+        if wide {
+            ui.add_space(10.0);
+            phone_transport(ui, t, tl, go_head);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let cal = touch_button(ui, t, ph::CALENDAR_BLANK, false).named("Archive: pick a day");
-            egui::Popup::menu(&cal)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .show(|ui| {
-                    ws::menu_scope(ui, t);
-                    ui.set_min_width(240.0);
-                    ui.label(ws::text(
-                        format!("Showing {}", tl.date.format("%b %-d, %Y")),
-                        12.0,
-                        t.text_dim,
-                    ));
-                    ui.horizontal(|ui| {
-                        if ui.button(ph::CARET_LEFT).named("Previous day").clicked() {
-                            if let Some(d) = tl.date.pred_opt() {
-                                crate::app::chrome::scrubber::seek_to_day(tl, site, d);
-                            }
-                        }
-                        if let Some(d) = archive_day_input(ui, tl.date) {
-                            crate::app::chrome::scrubber::seek_to_day(tl, site, d);
-                        }
-                        let is_today = tl.date >= Utc::now().date_naive();
-                        if ui
-                            .add_enabled(!is_today, egui::Button::new(ph::CARET_RIGHT))
-                            .named("Next day")
-                            .clicked()
-                        {
-                            if let Some(d) = tl.date.succ_opt() {
-                                crate::app::chrome::scrubber::seek_to_day(tl, site, d);
-                            }
-                        }
-                    });
-                    if let Some(d) = archive_day_calendar(ui, tl.date) {
-                        crate::app::chrome::scrubber::seek_to_day(tl, site, d);
-                    }
-                });
-            let live = tl.following && tl.forecast_hour().is_none();
-            let (word, color) = if live {
-                ("Live", t.live)
-            } else {
-                ("Archive", t.warn)
-            };
-            // A pill a finger can hit: the state, and a tap goes live.
-            let galley =
-                ui.painter()
-                    .layout_no_wrap(word.to_string(), FontId::proportional(15.0), color);
-            let (r, resp) =
-                ui.allocate_exact_size(egui::vec2(galley.size().x + 40.0, 38.0), Sense::click());
-            ui.painter().rect(
-                r,
-                8.0,
-                t.field,
-                Stroke::new(1.0, t.line),
-                egui::StrokeKind::Inside,
-            );
-            ui.painter()
-                .circle_filled(egui::pos2(r.left() + 16.0, r.center().y), 5.0, color);
-            ui.painter().galley(
-                egui::pos2(r.left() + 28.0, r.center().y - galley.size().y / 2.0),
-                galley,
-                color,
-            );
-            if resp
-                .named(if live {
-                    "Following the newest scan"
-                } else {
-                    "Go live"
-                })
-                .clicked()
-            {
-                *go_head = true;
+            phone_archive(ui, t, tl, site);
+            phone_live(ui, t, tl, go_head);
+            if wide {
+                phone_loop(ui, t, tl, model, use_model);
             }
         });
     });
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        let label = match tl.forecast_hour() {
-            Some(h) => format!("Forecast +{h} h"),
-            None => valid
-                .map(|d| crate::timefmt::fmt_date_clock(d, tz))
-                .unwrap_or_else(|| "\u{2014}".to_string()),
-        };
-        ui.label(ws::mono(label, 14.0, egui::Color32::WHITE));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            egui::ComboBox::from_id_salt("phone_speed")
-                .width(70.0)
-                .selected_text(format!("{:.0} fps", tl.speed))
-                .show_ui(ui, |ui| {
-                    ws::menu_scope(ui, t);
-                    for s in [2.0f32, 4.0, 6.0, 8.0, 12.0, 16.0] {
-                        ui.selectable_value(&mut tl.speed, s, format!("{s:.0} fps"));
-                    }
-                });
-            ws::caption(ui, t, "Speed");
+    if !wide {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            phone_transport(ui, t, tl, go_head);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                phone_loop(ui, t, tl, model, use_model);
+            });
         });
+    }
+}
+
+/// The valid time, large, over what kind of data it is, its day and its age. A live scan past its
+/// expected interval turns the warning colour and says late, so colour is not the only sign.
+fn phone_time(ui: &mut egui::Ui, t: &ws::Tokens, tl: &crate::timeline::Timeline, c: &PhoneClock) {
+    let (big, small, late) = match (tl.forecast_hour(), c.valid) {
+        (Some(h), _) => (format!("+{h} h"), "Forecast".to_string(), false),
+        (None, None) => (
+            "\u{2014}".to_string(),
+            if tl.listing {
+                "Listing scans"
+            } else {
+                "No scan"
+            }
+            .to_string(),
+            false,
+        ),
+        (None, Some(d)) => {
+            let secs = (c.now - d).num_seconds();
+            let late = tl.following && secs >= c.fresh_secs;
+            let day = match c.tz {
+                Some(tz) => d.with_timezone(&tz).format("%b %-d").to_string(),
+                None => d.format("%b %-d").to_string(),
+            };
+            let age = scan_age(secs)
+                .map(|a| format!(" \u{b7} {a}{}", if late { ", late" } else { "" }))
+                .unwrap_or_else(|| d.format(" %Y").to_string());
+            (phone_clock(d, c.tz), format!("{day}{age}"), late)
+        }
+    };
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        ui.label(ws::text(big, 18.0, egui::Color32::WHITE).strong());
+        ui.label(ws::text(
+            small,
+            12.5,
+            if late { t.warn } else { t.text_dim },
+        ));
     });
+}
+
+fn phone_transport(
+    ui: &mut egui::Ui,
+    t: &ws::Tokens,
+    tl: &mut crate::timeline::Timeline,
+    go_head: &mut bool,
+) {
+    if touch_button(ui, t, ph::REWIND, false)
+        .named("Previous frame")
+        .clicked()
+    {
+        tl.step(-1);
+    }
+    let playing = tl.playing;
+    if touch_button(ui, t, if playing { ph::PAUSE } else { ph::PLAY }, true)
+        .named_toggle(if playing { "Pause" } else { "Play" }, playing)
+        .clicked()
+    {
+        tl.toggle_play();
+    }
+    if touch_button(ui, t, ph::FAST_FORWARD, false)
+        .named("Next frame")
+        .clicked()
+    {
+        tl.step(1);
+    }
+    if touch_button(ui, t, ph::SKIP_FORWARD, false)
+        .named("Jump to newest")
+        .clicked()
+    {
+        *go_head = true;
+    }
+}
+
+/// The loop's speed, and the model whose forecast the timeline can run instead (when one is on
+/// the map).
+fn phone_loop(
+    ui: &mut egui::Ui,
+    t: &ws::Tokens,
+    tl: &mut crate::timeline::Timeline,
+    model: Option<&str>,
+    use_model: &mut bool,
+) {
+    egui::ComboBox::from_id_salt("phone_speed")
+        .width(62.0)
+        .selected_text(format!("{:.0} fps", tl.speed))
+        .show_ui(ui, |ui| {
+            ws::menu_scope(ui, t);
+            for s in [2.0f32, 4.0, 6.0, 8.0, 12.0, 16.0] {
+                ui.selectable_value(&mut tl.speed, s, format!("{s:.0} fps"));
+            }
+        })
+        .response
+        .named("Loop speed");
+    if let Some(m) = model {
+        if ui.button(m).named("Use model forecast timeline").clicked() {
+            *use_model = true;
+        }
+    }
+}
+
+fn phone_archive(
+    ui: &mut egui::Ui,
+    t: &ws::Tokens,
+    tl: &mut crate::timeline::Timeline,
+    site: &str,
+) {
+    let cal = touch_button(ui, t, ph::CALENDAR_BLANK, false).named("Archive: pick a day");
+    egui::Popup::menu(&cal)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ws::menu_scope(ui, t);
+            ui.set_min_width(240.0);
+            ui.label(ws::text(
+                format!("Showing {}", tl.date.format("%b %-d, %Y")),
+                12.0,
+                t.text_dim,
+            ));
+            ui.horizontal(|ui| {
+                if ui.button(ph::CARET_LEFT).named("Previous day").clicked() {
+                    if let Some(d) = tl.date.pred_opt() {
+                        crate::app::chrome::scrubber::seek_to_day(tl, site, d);
+                    }
+                }
+                if let Some(d) = archive_day_input(ui, tl.date) {
+                    crate::app::chrome::scrubber::seek_to_day(tl, site, d);
+                }
+                let is_today = tl.date >= Utc::now().date_naive();
+                if ui
+                    .add_enabled(!is_today, egui::Button::new(ph::CARET_RIGHT))
+                    .named("Next day")
+                    .clicked()
+                {
+                    if let Some(d) = tl.date.succ_opt() {
+                        crate::app::chrome::scrubber::seek_to_day(tl, site, d);
+                    }
+                }
+            });
+            if let Some(d) = archive_day_calendar(ui, tl.date) {
+                crate::app::chrome::scrubber::seek_to_day(tl, site, d);
+            }
+        });
+}
+
+/// A pill a finger can hit: the state, and a tap goes live.
+fn phone_live(
+    ui: &mut egui::Ui,
+    t: &ws::Tokens,
+    tl: &crate::timeline::Timeline,
+    go_head: &mut bool,
+) {
+    let live = tl.following && tl.forecast_hour().is_none();
+    let (word, color) = if live {
+        ("Live", t.live)
+    } else {
+        ("Archive", t.warn)
+    };
+    // A pill a finger can hit: the state, and a tap goes live.
+    let galley = ui
+        .painter()
+        .layout_no_wrap(word.to_string(), FontId::proportional(15.0), color);
+    let (r, resp) =
+        ui.allocate_exact_size(egui::vec2(galley.size().x + 40.0, 38.0), Sense::click());
+    ui.painter().rect(
+        r,
+        8.0,
+        t.field,
+        Stroke::new(1.0, t.line),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter()
+        .circle_filled(egui::pos2(r.left() + 16.0, r.center().y), 5.0, color);
+    ui.painter().galley(
+        egui::pos2(r.left() + 28.0, r.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+    if resp
+        .named(if live {
+            "Following the newest scan"
+        } else {
+            "Go live"
+        })
+        .clicked()
+    {
+        *go_head = true;
+    }
 }
 
 #[cfg(test)]
@@ -749,6 +901,17 @@ mod tests {
 
     fn at(h: u32, m: u32) -> Option<DateTime<Utc>> {
         Some(Utc.with_ymd_and_hms(2013, 5, 20, h, m, 0).unwrap())
+    }
+
+    #[test]
+    fn a_phones_scan_time_reads_as_a_clock_and_an_age() {
+        let chicago = Some("America/Chicago".parse().unwrap());
+        assert_eq!(phone_clock(at(21, 30).unwrap(), chicago), "4:30 pm");
+        assert_eq!(phone_clock(at(21, 30).unwrap(), None), "21:30Z");
+        assert_eq!(scan_age(20).as_deref(), Some("now"));
+        assert_eq!(scan_age(7 * 60 + 5).as_deref(), Some("7 min ago"));
+        assert_eq!(scan_age(3 * 3600 + 300).as_deref(), Some("3 h 05 min ago"));
+        assert_eq!(scan_age(90_000), None, "the date says more");
     }
 
     #[test]

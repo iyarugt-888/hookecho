@@ -6,7 +6,6 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.*
-import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.Text
 import java.time.Instant
 import kotlin.math.pow

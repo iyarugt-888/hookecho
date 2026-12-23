@@ -1043,6 +1043,11 @@ pub struct Settings {
     /// Empty means the default. An unknown value from a newer build falls back to the default.
     #[serde(default)]
     pub model_pick: String,
+    /// Ordered model/product slugs. Preserve future products across downgrades.
+    #[serde(default)]
+    pub model_favorites: Vec<String>,
+    #[serde(default)]
+    pub model_recent: Vec<String>,
     /// NOAA Weather Radio relays to listen to. Empty by default on purpose: NOAA runs no streams of
     /// its own, so every URL here is a third-party relay someone runs for their own county, and
     /// shipping a guessed list would mostly ship dead links. Add the one for your area.
@@ -2265,6 +2270,8 @@ impl Default for Settings {
             seeded_workspaces: false,
             offered_starters: Vec::new(),
             model_pick: String::new(),
+            model_favorites: Vec::new(),
+            model_recent: Vec::new(),
             last_view: None,
             nwr_streams: Vec::new(),
             mute_alerts: false,
@@ -3556,6 +3563,8 @@ mod tests {
             seeded_workspaces: false,
             offered_starters: Vec::new(),
             model_pick: String::new(),
+            model_favorites: Vec::new(),
+            model_recent: Vec::new(),
             smooth_radar: false,
             live_scan_indicator: false,
             live_sweep_mode: LiveSweepMode::StrictCurrentSweep,

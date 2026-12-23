@@ -81,6 +81,63 @@ fn submit_search(
 }
 
 impl HookEchoApp {
+    fn model_shortcuts(
+        &mut self,
+        ui: &mut egui::Ui,
+        input: &crate::ui::model_panel::Input,
+    ) -> Option<crate::model_browser::Selection> {
+        use crate::model_browser::Selection;
+        let slug = input.sel.slug();
+        let pinned = self.settings.model_favorites.contains(&slug);
+        let mut choice = None;
+        egui::ScrollArea::horizontal()
+            .id_salt("quick_models")
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().interact_size.y = ws::touch_size(26.0, 48.0);
+                    if ui
+                        .button(if pinned { "Unpin" } else { "Pin" })
+                        .named("Pin or unpin this model and product")
+                        .clicked()
+                    {
+                        if pinned {
+                            self.settings.model_favorites.retain(|x| x != &slug);
+                        } else {
+                            self.settings.model_favorites.push(slug.clone());
+                        }
+                        self.settings.save();
+                    }
+                    let mut seen = std::collections::HashSet::new();
+                    let hrrr = Selection::default().slug();
+                    for key in self
+                        .settings
+                        .model_favorites
+                        .iter()
+                        .chain(std::iter::once(&hrrr))
+                        .chain(&self.settings.model_recent)
+                    {
+                        if !seen.insert(key) {
+                            continue;
+                        }
+                        let Some(sel) = Selection::from_slug(key) else {
+                            continue;
+                        };
+                        let label = format!("{} · {}", sel.model.label(), sel.product.label());
+                        if ui
+                            .add_enabled(
+                                sel.model.unreadable_here().is_none(),
+                                egui::Button::selectable(input.sel == sel, label),
+                            )
+                            .clicked()
+                        {
+                            choice = Some(sel);
+                        }
+                    }
+                });
+            });
+        choice
+    }
+
     pub(super) fn dock_layers(&mut self, host: Host<'_>, ctx: &egui::Context) {
         if !self.dock.layers.open {
             return;
@@ -95,6 +152,7 @@ impl HookEchoApp {
         let mut fly_to = None;
         let mut footer = None;
         let model_input = self.model_panel_input();
+        let mut shortcut = None;
         let model_on = self.views[self.active].fields_on.clone();
         let model_tz = self.active_tz();
         let mut ui_actions = crate::ui::layer_options::UiActions::default();
@@ -216,6 +274,7 @@ impl HookEchoApp {
                                 .inner_margin(egui::Margin::symmetric(10, 6))
                                 .show(ui, |ui| {
                                     ui.spacing_mut().item_spacing.y = 4.0;
+                                    shortcut = self.model_shortcuts(ui, &model_input);
                                     self.model_group_ui(ui);
                                     let models = &mut self.views[self.active].models;
                                     crate::ui::model_panel::show(
@@ -374,6 +433,12 @@ impl HookEchoApp {
                 }
             },
         );
+        if let Some(choice) = shortcut {
+            self.commit_model_selection(choice, true);
+            if self.dock.phone {
+                self.dock.sheet = Sheet::Peek;
+            }
+        }
         // The model controls and the layer options both report through one actions struct.
         let from_panels = ui_actions.palette.take();
         self.apply_ui_actions(ui_actions, ctx);

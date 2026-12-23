@@ -355,9 +355,7 @@ object WatchUpdater {
 
     /** "Tornado Warning" when a warning is in force at "me" per the last refresh, else null. */
     private fun severeWarning(context: Context): String? {
-        val m = Snapshot.meta(context) ?: return null
-        val fresh = System.currentTimeMillis() - (Snapshot.png(context)?.lastModified() ?: 0) < 2 * 3_600_000L
-        return m.alert?.takeIf { fresh && it.endsWith("Warning") }
+        return WarningComplication.current(context)?.event
     }
 
     private fun charging(context: Context): Boolean =

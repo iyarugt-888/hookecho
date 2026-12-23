@@ -81,7 +81,7 @@ class FaceGallery : CrownActivity() {
         val first = intent.getStringExtra("face") ?: FaceInstall.state.value?.face?.key
         val faces = FaceCatalog.values().sortedByDescending { it.key == first }
         setContent {
-            MaterialTheme {
+            HookTheme(remember { WatchSettings.load(this).look() }) {
                 val state by FaceInstall.state.collectAsState()
                 val versions by produceState<Map<FaceCatalog, FaceVersions?>?>(null, refresh, state?.busy) {
                     if (Build.VERSION.SDK_INT >= 34 && (value == null || state?.busy != true)) {

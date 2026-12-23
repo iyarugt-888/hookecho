@@ -29,7 +29,8 @@ impl HookEchoApp {
                     }
                     if let Some(request) = model_request {
                         if lane != RequestLane::Model(request)
-                            || !self.wanted_model_requests().contains(&request)
+                            || (!self.wanted_model_requests().contains(&request)
+                                && !self.model_prefetch().contains(&request))
                             || self
                                 .model_fields
                                 .get(&request)

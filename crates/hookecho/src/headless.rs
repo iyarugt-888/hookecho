@@ -6425,6 +6425,8 @@ struct BacktestEvent {
     /// (the WSR-88D dual-pol rollout ran 2011-2013) have none at all, in which case `tds` is
     /// correctly empty every time — not a detector failure, just a moment the radar never sent.
     dual_pol_volumes: usize,
+    /// The window as it ran, for `windows.json`; its truths are filled in at export time.
+    window: wxdata::detbaseline::WindowRecord,
 }
 
 /// Matching radius and window for the backtest: a report within 10 km of a detection and within 15
@@ -6529,6 +6531,7 @@ fn backtest_event(
         freezing,
         scanned,
         candidates,
+        hrrr_hours,
     ) = rt.block_on(async {
         let mut ids: Vec<_> = level2::list_volumes(site, day)
             .await?
@@ -7189,6 +7192,10 @@ fn backtest_event(
             freezing,
             scanned,
             candidates,
+            use_env.then(|| {
+                let had = env_hours.values().filter(|h| h.is_some()).count();
+                (had, env_hours.len())
+            }),
         ))
     })?;
 
@@ -7240,6 +7247,13 @@ fn backtest_event(
         .filter(local)
         .filter_map(to_truth)
         .collect();
+    let tornado_reports_unscanned = reports
+        .iter()
+        .filter(|r| r.kind == wxdata::spc::ReportKind::Tornado)
+        .filter(local)
+        .filter_map(|r| wxdata::confirm::report_minute(&r.time, minute_of(first)))
+        .filter(|&minute| !near_a_scan(minute))
+        .count();
     // Hail reports carry their size as "1.75 INCH". Sub-severe hail is not what POSH predicts,
     // so it is not a miss; a report with no size is still a report of hail and stays in.
     let hail_truths: Vec<Truth> = reports
@@ -7269,6 +7283,9 @@ fn backtest_event(
     // per-vertex time is not published, only one survey timestamp for the whole track) — a rough
     // placement for a long path, but the 15-minute match window already has to absorb the same
     // approximation LSR reports make about exactly when a tornado was where.
+    let mut survey_error = radar_pos
+        .is_none()
+        .then(|| "not queried: no radar position".to_string());
     let (dat_truths, dat_paths): (Vec<Truth>, Vec<wxdata::detverify::PathTruth>) =
         if let Some((rlon, rlat)) = radar_pos {
             // Degrees, not km: DAT's bbox query wants a box, and 2.5 deg comfortably covers
@@ -7297,6 +7314,7 @@ fn backtest_event(
                 .map(|(_points, tracks)| tracks)
                 .unwrap_or_else(|e| {
                     eprintln!("  {site}: DAT survey fetch failed, {e}");
+                    survey_error = Some(format!("{e:#}"));
                     Vec::new()
                 });
             tracks
@@ -7344,7 +7362,22 @@ fn backtest_event(
         (Some(a), Some(b)) => ((b - a) as f64 + gap_min) / 60.0,
         _ => 0.0,
     };
+    let window = wxdata::detbaseline::WindowRecord {
+        requested: format!("{site} {}", start.format("%Y-%m-%d %H:%M")),
+        label: Some(label.clone()),
+        left_out: None,
+        radar: radar_pos,
+        volumes_listed: volumes,
+        scanned,
+        dual_pol_volumes,
+        sounding: freezing.as_ref().map(|(from, _, _)| from.clone()),
+        hrrr_hours,
+        survey_error,
+        tornado_reports_unscanned,
+        truths: Default::default(),
+    };
     Ok(BacktestEvent {
+        window,
         label,
         candidates,
         radar_hours,
@@ -7712,7 +7745,8 @@ pub fn run_detector_backtest(
     print_event_line(&event);
     print_backtest_tables(std::slice::from_ref(&event));
     if let Some(dir) = export {
-        export_baseline(&[event], dir)?;
+        let window = event.window.clone();
+        export_baseline(&[event], vec![window], count, dir)?;
     }
     Ok(())
 }
@@ -7756,6 +7790,8 @@ pub fn run_detector_backtest_file(
         .enable_all()
         .build()?;
     let mut done = Vec::new();
+    // Every line of the manifest, the ones left out included.
+    let mut windows = Vec::new();
     for line in text
         .lines()
         // Text after a `#` is a comment, whole line or trailing.
@@ -7772,9 +7808,17 @@ pub fn run_detector_backtest_file(
         match result {
             Ok(e) => {
                 print_event_line(&e);
+                windows.push(e.window.clone());
                 done.push(e);
             }
-            Err(e) => eprintln!("{site} {date} {hhmm}: left out, {e}"),
+            Err(e) => {
+                eprintln!("{site} {date} {hhmm}: left out, {e}");
+                windows.push(wxdata::detbaseline::WindowRecord {
+                    requested: format!("{site} {date} {hhmm}"),
+                    left_out: Some(format!("{e:#}")),
+                    ..Default::default()
+                });
+            }
         }
     }
     anyhow::ensure!(!done.is_empty(), "no event could be scored");
@@ -7784,7 +7828,7 @@ pub fn run_detector_backtest_file(
     }
     print_backtest_tables(&done);
     if let Some(dir) = export {
-        export_baseline(&done, dir)?;
+        export_baseline(&done, windows, count, dir)?;
     }
     Ok(())
 }
@@ -7804,8 +7848,16 @@ fn backtest_cache_dir() -> Option<std::path::PathBuf> {
 /// `candidates.csv`, one row per candidate with its measurements and whether it verified, and
 /// `summary.json`, the aggregate statistics. Both are ordered, so the same corpus gives the same
 /// files.
-fn export_baseline(events: &[BacktestEvent], dir: &str) -> anyhow::Result<()> {
-    use wxdata::detbaseline::{mark_matches, sort_candidates, summarize, to_csv, EventRun};
+fn export_baseline(
+    events: &[BacktestEvent],
+    mut windows: Vec<wxdata::detbaseline::WindowRecord>,
+    volumes: usize,
+    dir: &str,
+) -> anyhow::Result<()> {
+    use wxdata::detbaseline::{
+        mark_matches, sort_candidates, summarize, to_csv, truth_records, EventRun, RunConfig,
+        WindowExport,
+    };
     let mut runs: Vec<EventRun> = events
         .iter()
         .map(|e| EventRun {
@@ -7831,6 +7883,33 @@ fn export_baseline(events: &[BacktestEvent], dir: &str) -> anyhow::Result<()> {
     std::fs::write(
         dir.join("summary.json"),
         serde_json::to_string_pretty(&summary)? + "\n",
+    )?;
+    // `events` is the scored windows in manifest order.
+    for (w, run) in windows
+        .iter_mut()
+        .filter(|w| w.left_out.is_none())
+        .zip(&runs)
+    {
+        w.truths = truth_records(run, w.radar);
+    }
+    let on = |name: &str| std::env::var(name).is_ok_and(|v| v == "1");
+    let export = WindowExport {
+        schema: 1,
+        config: RunConfig {
+            volumes,
+            hrrr: on("HOOKECHO_BACKTEST_HRRR"),
+            sails: on("HOOKECHO_BACKTEST_SAILS"),
+            early_lift: on("HOOKECHO_BACKTEST_EARLY_LIFT"),
+            debris_cut: on("HOOKECHO_BACKTEST_DEBRIS_CUT"),
+            llsd_azimuthal_km: backtest_llsd_params().azimuthal_km,
+        },
+        radius_km: BACKTEST_RADIUS_KM,
+        window_min: BACKTEST_WINDOW_MIN,
+        windows,
+    };
+    std::fs::write(
+        dir.join("windows.json"),
+        serde_json::to_string_pretty(&export)? + "\n",
     )?;
     println!(
         "\nbaseline: {} candidate(s) written to {}",

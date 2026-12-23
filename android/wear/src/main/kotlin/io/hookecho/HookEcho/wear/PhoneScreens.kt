@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
-import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.SwipeToDismissBox
 import androidx.wear.compose.material.Text
 import java.time.Duration
@@ -63,12 +62,12 @@ fun GraphRow(title: String, detail: String, series: List<ChartSeries>, titleColo
     Column(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF202124))
+            .background(Ink.surface)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         Text(title, fontSize = 13.sp, color = titleColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(detail, fontSize = 10.sp, color = Color(0xFFB0B0B0), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(detail, fontSize = 10.sp, color = Ink.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
         LineChart(series, "", 0, cursor = null, now = null, labels = false, modifier = Modifier.fillMaxWidth().height(24.dp).padding(top = 3.dp))
     }
 }
@@ -180,14 +179,14 @@ fun phoneCellRows(
             CrownChip(
                 onClick = { onShow(cell.lat, cell.lon) },
                 label = { Text("Show on map") },
-                colors = ChipDefaults.primaryChipColors(),
+                colors = actionColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
         val attrs: List<Row> = cellAttributes(cell, unit).map { (label, value) ->
             val row: Row = {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 1.dp)) {
-                    Text(label, fontSize = 10.sp, color = Color(0xFF9E9E9E))
+                    Text(label, fontSize = 10.sp, color = Ink.quiet)
                     Text(value, fontSize = 14.sp)
                 }
             }
@@ -345,7 +344,7 @@ private fun Setting(label: String, value: String, onClick: () -> Unit) {
         onClick = onClick,
         label = { Text(label) },
         secondaryLabel = { Text(value) },
-        colors = ChipDefaults.secondaryChipColors(),
+        colors = rowColors(),
         modifier = Modifier.fillMaxWidth(),
     )
 }

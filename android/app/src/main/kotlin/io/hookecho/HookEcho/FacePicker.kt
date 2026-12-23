@@ -29,7 +29,7 @@ class FacePicker : Activity() {
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(24), dp(36), dp(24), dp(24))
+            setPadding(dp(16), dp(28), dp(16), dp(24))
         }
         fun label(value: String, size: Float) = TextView(this).apply {
             text = value
@@ -38,7 +38,12 @@ class FacePicker : Activity() {
             setPadding(0, dp(6), 0, dp(6))
             body.addView(this)
         }
-        label("Connected watch", 24f).setTypeface(null, Typeface.BOLD)
+        label("Connected watch", 28f).apply {
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.START
+            setTextColor(WatchInk.text)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { leftMargin = dp(2); bottomMargin = dp(8) }
+        }
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -71,7 +76,7 @@ class FacePicker : Activity() {
             setOnClickListener { finish() }
         })
         scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.rgb(15, 21, 30))
+            setBackgroundColor(WatchInk.base)
             addView(body)
             if (android.os.Build.VERSION.SDK_INT >= 30) setOnApplyWindowInsetsListener { view, insets ->
                 val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())

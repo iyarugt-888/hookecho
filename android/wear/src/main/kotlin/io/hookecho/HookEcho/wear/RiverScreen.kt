@@ -9,7 +9,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.Text
 import java.io.File
 import java.time.Instant
@@ -87,7 +86,7 @@ internal fun gaugeRows(list: List<Gauge>, origin: View, now: Long, choose: (Gaug
                         )
                     }
                 },
-                colors = androidx.wear.compose.material.ChipDefaults.secondaryChipColors(),
+                colors = rowColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
         }

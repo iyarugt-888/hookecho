@@ -1215,6 +1215,23 @@ pub fn archive_receipt(cache_dir: &std::path::Path, name: &str) -> Option<Archiv
 }
 
 pub async fn download_scan(id: Identifier, cache_dir: Option<PathBuf>) -> anyhow::Result<Scan> {
+    read_volume(id, cache_dir).await?.decode().await
+}
+
+/// A volume read from the disk cache or downloaded, not decoded yet: the half of
+/// [`download_scan`] that can be given up partway.
+pub struct VolumeFile {
+    name: String,
+    file: nexrad_data::volume::File,
+    cache_file: Option<PathBuf>,
+    receipt_file: Option<PathBuf>,
+    /// `Some` only for a fresh download that still needs writing to disk once it proves
+    /// decodable; a cache hit needs no rewrite of the bytes it just read.
+    fresh: Option<(Vec<u8>, chrono::DateTime<chrono::Utc>)>,
+}
+
+/// The first half of [`download_scan`]: the volume's bytes, from the disk cache or the bucket.
+pub async fn read_volume(id: Identifier, cache_dir: Option<PathBuf>) -> anyhow::Result<VolumeFile> {
     use nexrad_data::aws::archive;
     let name = id.name().to_string();
     let receipt_file = cache_dir.as_deref().map(|d| receipt_path(d, &name));
@@ -1223,9 +1240,7 @@ pub async fn download_scan(id: Identifier, cache_dir: Option<PathBuf>) -> anyhow
         .as_ref()
         .and_then(|p| std::fs::read(p).ok())
         .map(nexrad_data::volume::File::new);
-    // `Some` only for a fresh download that still needs writing to disk once it proves decodable;
-    // a cache hit needs no rewrite of the bytes it just read.
-    let (file, fresh_bytes) = match cached {
+    let (file, fresh) = match cached {
         Some(f) => (f, None),
         None => {
             let f = archive::download_file(id)
@@ -1236,44 +1251,63 @@ pub async fn download_scan(id: Identifier, cache_dir: Option<PathBuf>) -> anyhow
             (f, Some((bytes, chrono::Utc::now())))
         }
     };
-    // bzip2 decompression plus the message decode is tens of MB of pure CPU. On the async worker
-    // it blocks every other fetch sharing that thread for as long as it runs; the `parallel`
-    // feature of nexrad-data then spreads the decode itself across rayon.
-    #[cfg(not(target_arch = "wasm32"))]
-    let scan = crate::task::blocking(move || decode_file(file)).await??;
-    // In the browser that "async worker" is the thread drawing the map, so try the Web Worker
-    // first. ponytail: no worker (old browser, `file://`, a worker that already trapped) means
-    // inline decode, jank and all — a frozen map still beats no radar.
-    #[cfg(target_arch = "wasm32")]
-    let scan = match crate::wasm_worker::decode_volume(file.data().to_vec()).await {
-        Ok(wire) => scan_from_wire(&wire)?,
-        Err(crate::wasm_worker::Error::Unavailable) => decode_file(file)?,
-        Err(e) => anyhow::bail!("{e}"),
-    };
-    // Only a whole volume is kept: a truncated download is shown for what it has, and fetched
-    // again next time rather than cached as if it were the real thing.
-    if let (Some(p), Some((bytes, received)), true) =
-        (&cache_file, fresh_bytes, scan_complete(&scan))
-    {
-        if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let receipt = ArchiveReceipt {
-            received_utc: received,
-            source: "AWS unidata-nexrad-level2 archive".into(),
-            bytes: bytes.len() as u64,
-        };
-        let _ = std::fs::write(p, bytes);
-        if let (Some(r), Ok(text)) = (&receipt_file, serde_json::to_string(&receipt)) {
-            let _ = std::fs::write(r, text);
-        }
-    }
-    // Legacy (pre-2008) volumes carry no volume data block, so the decoder can't name the radar.
-    // The volume's own filename can: "KTLX19910605_162126".
-    Ok(match scan.site() {
-        Some(_) => scan,
-        None => with_registry_site(scan, &name[..4.min(name.len())]),
+    Ok(VolumeFile {
+        name,
+        file,
+        cache_file,
+        receipt_file,
+        fresh,
     })
+}
+
+impl VolumeFile {
+    /// The second half of [`download_scan`]: decode, and keep a fresh download that is whole.
+    pub async fn decode(self) -> anyhow::Result<Scan> {
+        let VolumeFile {
+            name,
+            file,
+            cache_file,
+            receipt_file,
+            fresh,
+        } = self;
+        // bzip2 decompression plus the message decode is tens of MB of pure CPU. On the async worker
+        // it blocks every other fetch sharing that thread for as long as it runs; the `parallel`
+        // feature of nexrad-data then spreads the decode itself across rayon.
+        #[cfg(not(target_arch = "wasm32"))]
+        let scan = crate::task::blocking(move || decode_file(file)).await??;
+        // In the browser that "async worker" is the thread drawing the map, so try the Web Worker
+        // first. ponytail: no worker (old browser, `file://`, a worker that already trapped) means
+        // inline decode, jank and all — a frozen map still beats no radar.
+        #[cfg(target_arch = "wasm32")]
+        let scan = match crate::wasm_worker::decode_volume(file.data().to_vec()).await {
+            Ok(wire) => scan_from_wire(&wire)?,
+            Err(crate::wasm_worker::Error::Unavailable) => decode_file(file)?,
+            Err(e) => anyhow::bail!("{e}"),
+        };
+        // Only a whole volume is kept: a truncated download is shown for what it has, and fetched
+        // again next time rather than cached as if it were the real thing.
+        if let (Some(p), Some((bytes, received)), true) = (&cache_file, fresh, scan_complete(&scan))
+        {
+            if let Some(dir) = p.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let receipt = ArchiveReceipt {
+                received_utc: received,
+                source: "AWS unidata-nexrad-level2 archive".into(),
+                bytes: bytes.len() as u64,
+            };
+            let _ = std::fs::write(p, bytes);
+            if let (Some(r), Ok(text)) = (&receipt_file, serde_json::to_string(&receipt)) {
+                let _ = std::fs::write(r, text);
+            }
+        }
+        // Legacy (pre-2008) volumes carry no volume data block, so the decoder can't name the radar.
+        // The volume's own filename can: "KTLX19910605_162126".
+        Ok(match scan.site() {
+            Some(_) => scan,
+            None => with_registry_site(scan, &name[..4.min(name.len())]),
+        })
+    }
 }
 
 /// Whether the scan reached the radar's own end-of-volume marker (a radial flagged `ScanEnd`).

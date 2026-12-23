@@ -124,17 +124,16 @@ impl HookEchoApp {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    /// The whole app with a tool page open (Warning verification, then Location markers over
-    /// it), drawn as it is on a desktop or, with `HOOKECHO_PHONE=1`, a phone: the page is a
-    /// window of the workstation, not a sheet over the map and its bars. Renders to
-    /// `target/ui-review/tool-page-{desktop,phone}*.png`.
-    #[test]
-    #[ignore = "GPU + isolated app storage: run in its own process, with and without HOOKECHO_PHONE"]
-    fn gpu_tool_pages_open_in_the_workstation() {
-        let phone = crate::platform::phone_layout();
+    /// The whole app on a real device with its own storage, the render state to capture it
+    /// through, and the folder review images go in.
+    pub(in crate::app::chrome::dock) fn gpu_app() -> (
+        HookEchoApp,
+        eframe::egui_wgpu::RenderState,
+        std::path::PathBuf,
+    ) {
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
             .canonicalize()
@@ -180,7 +179,18 @@ mod tests {
         };
         let mut cc = eframe::CreationContext::_new_kittest(egui::Context::default());
         cc.wgpu_render_state = Some(state.clone());
-        let mut app = HookEchoApp::new(&cc);
+        (HookEchoApp::new(&cc), state, out)
+    }
+
+    /// The whole app with a tool page open (Warning verification, then Location markers over
+    /// it), drawn as it is on a desktop or, with `HOOKECHO_PHONE=1`, a phone: the page is a
+    /// window of the workstation, not a sheet over the map and its bars. Renders to
+    /// `target/ui-review/tool-page-{desktop,phone}*.png`.
+    #[test]
+    #[ignore = "GPU + isolated app storage: run in its own process, with and without HOOKECHO_PHONE"]
+    fn gpu_tool_pages_open_in_the_workstation() {
+        let phone = crate::platform::phone_layout();
+        let (mut app, state, out) = gpu_app();
         let mut frame = eframe::Frame::_new_kittest();
         let (size, name) = if phone {
             ((412, 900), "tool-page-phone")

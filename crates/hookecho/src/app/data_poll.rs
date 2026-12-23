@@ -28,6 +28,18 @@ impl HookEchoApp {
                 self.live_ended(view, gen, lost, error);
                 continue;
             }
+            // So must a loaded archive volume, to give its slot back.
+            if let DataMsg::Loaded {
+                view,
+                site,
+                name,
+                token,
+                scan,
+            } = msg
+            {
+                self.archive_volume_loaded(view, &site, name, token, scan);
+                continue;
+            }
             if idx >= self.views.len() || self.views[idx].site.as_deref() != Some(msg.site()) {
                 continue; // view gone or its site changed since the fetch spawned
             }
@@ -49,6 +61,8 @@ impl HookEchoApp {
                 } => {
                     let scan = Arc::new(scan);
                     self.scan_cache.put(name.clone(), Arc::clone(&scan));
+                    // Strict linked playback shows it from the cache, with its linked views.
+                    let strict = self.strict_owns(view);
                     let v = &mut self.views[view];
                     // A completed fetch may belong to a cursor the user has since left. Keep
                     // the scan in cache for a later revisit, but never paint it over the frame
@@ -117,8 +131,10 @@ impl HookEchoApp {
                     // it over an older loop frame either (it did, every poll, so a live loop kept
                     // snapping to its newest scan between frames). Every other case updates the
                     // displayed volume.
-                    if !looping
-                        || (!new_head && v.timeline.current().is_some_and(|id| id.name() == name))
+                    if !strict
+                        && (!looping
+                            || (!new_head
+                                && v.timeline.current().is_some_and(|id| id.name() == name)))
                     {
                         v.show_volume(scan, name, time);
                     }
@@ -261,17 +277,13 @@ impl HookEchoApp {
                     self.scan_chime(view, time);
                 }
                 DataMsg::UpToDate { view, .. } => self.views[view].loading = false,
-                DataMsg::Prefetched {
-                    view, name, scan, ..
-                } => {
-                    if view < self.views.len() {
-                        self.remember_light(view, &name, &scan);
-                    }
-                    self.scan_cache.put(name, Arc::new(scan));
-                }
                 DataMsg::Error { view, err, .. } => {
                     let v = &mut self.views[view];
                     v.loading = false;
+                    if !v.timeline.following {
+                        // A poll from before the pane left live: not about the volume it shows.
+                        continue;
+                    }
                     // The newest archive volume is published while the radar is still writing it,
                     // so the head can briefly lack its VCP message. That is a "not finished yet",
                     // not a failure: the next poll gets a complete file a minute later. Showing a
@@ -285,7 +297,9 @@ impl HookEchoApp {
                 DataMsg::LiveProgress { view, progress, .. } => {
                     self.views[view].observe_live_progress(progress, Utc::now(), Instant::now());
                 }
-                DataMsg::LiveEnded { .. } => unreachable!("handled above"),
+                DataMsg::LiveEnded { .. } | DataMsg::Loaded { .. } => {
+                    unreachable!("handled above")
+                }
             }
         }
     }

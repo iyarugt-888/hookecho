@@ -18,7 +18,7 @@ fn an_id_shorter_than_the_buffer_does_not_carry_trailing_junk() {
 /// `app/`; when an extraction lands, lower the ceiling to the new length so it stays down.
 #[test]
 fn app_rs_only_gets_smaller() {
-    const CEILING: usize = 8941;
+    const CEILING: usize = 8751;
     let lines = include_str!("../app.rs").lines().count();
     assert!(
         lines <= CEILING,
@@ -133,23 +133,6 @@ fn only_licences_that_ask_for_a_credit_get_one() {
         Some("Radar data © Deutscher Wetterdienst (DL-DE/BY-2.0)")
     );
     assert_eq!(super::open_volume::data_attribution("KTLX"), None);
-}
-
-/// Scrubbing reverses constantly, so the paused set has to reach backwards as well; playback
-/// only ever goes forward. Nearest frames come first either way, because the in-flight budget
-/// usually runs out before the list does.
-#[test]
-fn prefetch_reaches_backwards_only_when_paused() {
-    let playing = super::prefetch_offsets(true);
-    assert!(playing.iter().all(|d| *d > 0), "playback never looks back");
-    let paused = super::prefetch_offsets(false);
-    assert!(paused.contains(&-1), "scrubbing back a frame must be warm");
-    assert_eq!(paused[0], 1, "nearest frame first");
-    for set in [playing, paused] {
-        let mut sorted = set.to_vec();
-        sorted.sort_by_key(|d| d.abs());
-        assert_eq!(set, sorted.as_slice(), "nearest-first order");
-    }
 }
 
 #[test]

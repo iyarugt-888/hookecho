@@ -152,6 +152,9 @@ impl LinkedTimeState {
 /// One linked clock per analysis-time group.
 #[derive(Default)]
 pub(super) struct LinkedTimes {
+    /// Panes that strict playback moves: each keeps its last scan until its whole set is ready,
+    /// instead of going blank while its own is loaded.
+    held: Vec<usize>,
     groups: std::collections::BTreeMap<u8, LinkedTimeState>,
 }
 
@@ -213,6 +216,7 @@ pub(super) fn sync_time_groups(
     let active = active.min(views.len() - 1);
     let groups: std::collections::BTreeSet<u8> = views.iter().map(|v| v.time_group).collect();
     linked.groups.retain(|g, _| groups.contains(g));
+    let held = std::mem::take(&mut linked.held);
     let mut retarget = false;
     for group in groups {
         let members: Vec<usize> = (0..views.len())
@@ -233,6 +237,7 @@ pub(super) fn sync_time_groups(
             source,
             &members,
             lock_source_time,
+            &held,
         );
         retarget |= moved && source == active;
     }
@@ -246,6 +251,7 @@ fn sync_time_group(
     active: usize,
     members: &[usize],
     lock_source_time: bool,
+    held: &[usize],
 ) -> bool {
     let source = &views[active];
     let observed = pane_selected_time(source);
@@ -290,7 +296,7 @@ fn sync_time_group(
             let stale_axis = view.timeline.seek_to_valid_time(site, target);
             let selected = view.timeline.current().map(|id| id.name());
             let shown = view.volume.as_ref().map(|volume| volume.name.as_str());
-            if clear_stale_volume(stale_axis, selected, shown) {
+            if !held.contains(&idx) && clear_stale_volume(stale_axis, selected, shown) {
                 view.volume = None;
                 view.loading = false;
             }
@@ -314,6 +320,7 @@ impl HookEchoApp {
             self.linked_analysis = LinkedTimes::default();
             return false;
         }
+        self.linked_analysis.held = self.strict_panes();
         sync_time_groups(
             &mut self.views,
             &mut self.linked_analysis,
@@ -520,6 +527,31 @@ mod tests {
             linked.group(2).is_none(),
             "an empty group's clock is dropped"
         );
+    }
+
+    /// Moving the analysis time blanks a linked pane until its scan is loaded, except one that
+    /// strict playback moves: that one keeps its scan until its whole set is ready.
+    #[test]
+    fn a_held_pane_keeps_its_scan_while_the_next_is_loaded() {
+        let scan = std::sync::Arc::new(
+            wxdata::level2::decode_volume(
+                include_bytes!("../../../wxdata/tests/data/corpus/mayfield-2021-first-records.ar2")
+                    .to_vec(),
+            )
+            .unwrap(),
+        );
+        for held in [false, true] {
+            let mut views = vec![pane("KTLX", 1), pane("KINX", 1)];
+            views[1].show_volume(std::sync::Arc::clone(&scan), "old".into(), t(990));
+            let mut linked = LinkedTimes::default();
+            linked
+                .group_mut(1)
+                .select_explicit(0, Some("KTLX"), Some(t(1000)));
+            linked.held = if held { vec![0, 1] } else { Vec::new() };
+            sync_time_groups(&mut views, &mut linked, 0, false);
+            assert_eq!(views[1].timeline.seek_target, Some(t(1000)));
+            assert_eq!(views[1].volume.is_some(), held);
+        }
     }
 
     /// Every pane in one group is the old global link: one clock for all.

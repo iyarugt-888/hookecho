@@ -13,13 +13,13 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 
 /** Positive reports only. Absence of data cannot establish safety. */
-internal data class PointWarning(val event: String, val until: Instant) {
+internal data class PointWarning(val event: String, val until: Instant, val alertId: String? = null) {
     companion object {
         fun top(alerts: List<Alert>, checked: Instant): PointWarning? {
             val warning = NwsAlerts.rank(alerts).firstOrNull {
                 it.event.endsWith("Warning") && (it.expires ?: Instant.MAX) > checked
             } ?: return null
-            return PointWarning(warning.event, minOf(warning.expires ?: Instant.MAX, checked.plusSeconds(900)))
+            return PointWarning(warning.event, minOf(warning.expires ?: Instant.MAX, checked.plusSeconds(900)), warning.id)
         }
     }
 }
@@ -28,7 +28,26 @@ class WarningComplication : SuspendingComplicationDataSourceService() {
     companion object {
         private const val CACHE = "nws_point_warning"
 
+        internal fun current(context: Context): PointWarning? {
+            val app = context.applicationContext
+            val settings = WatchSettings.load(app)
+            val fix = if (settings.locationMode == LocationMode.Auto) currentFix(app) else null
+            val home = settings.home(fix?.let { doubleArrayOf(it.lat, it.lon) }) ?: return null
+            val prefs = app.getSharedPreferences(CACHE, Context.MODE_PRIVATE)
+            val point = NwsAlerts.pointUrl(home[0], home[1])
+            val data = prefs.all
+            if (point != data["point"]) return null
+            val event = data["event"] as? String ?: return null
+            val expires = Instant.ofEpochSecond(data["until"] as? Long ?: 0)
+            val until = fix?.let { minOf(expires, Instant.ofEpochMilli(it.measured + 900_000)) } ?: expires
+            val now = Instant.now()
+            val requested = data["requested"] as? Long ?: return null
+            if (now.toEpochMilli() < requested || now.toEpochMilli() - requested >= 900_000L) return null
+            return if (until <= now) null else PointWarning(event, until, data["alertId"] as? String)
+        }
+
         fun refresh(context: Context) {
+            runCatching { androidx.wear.tiles.TileService.getUpdater(context).requestUpdate(RadarTileService::class.java) }
             runCatching {
                 ComplicationDataSourceUpdateRequester.create(context, ComponentName(context, WarningComplication::class.java))
                     .requestUpdateAll()
@@ -42,7 +61,7 @@ class WarningComplication : SuspendingComplicationDataSourceService() {
             val prefs = context.getSharedPreferences(CACHE, Context.MODE_PRIVATE)
             if (requested.toEpochMilli() < prefs.getLong("requested", 0L)) return
             val warning = PointWarning.top(alerts, requested)
-            prefs.edit().putLong("requested", requested.toEpochMilli()).putString("point", pointUrl)
+            prefs.edit().putString("alertId", warning?.alertId).putLong("requested", requested.toEpochMilli()).putString("point", pointUrl)
                 .putString("event", warning?.event).putLong("until", warning?.until?.epochSecond ?: 0).apply()
             refresh(context)
         }
@@ -50,15 +69,7 @@ class WarningComplication : SuspendingComplicationDataSourceService() {
 
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
         val warning = withContext(Dispatchers.IO) {
-            val app = applicationContext
-            val home = WatchSettings.load(app).home(autoPosition(app)) ?: return@withContext null
-            val prefs = getSharedPreferences(CACHE, Context.MODE_PRIVATE)
-            val point = NwsAlerts.pointUrl(home[0], home[1])
-            val data = prefs.all
-            if (point != data["point"]) return@withContext null
-            val event = data["event"] as? String ?: return@withContext null
-            val until = Instant.ofEpochSecond(data["until"] as? Long ?: 0)
-            if (until <= Instant.now()) null else PointWarning(event, until)
+            current(applicationContext)
         } ?: return NoDataComplicationData()
         return render(request.complicationType, warning)
     }

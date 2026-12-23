@@ -1,6 +1,7 @@
 package io.hookecho.HookEcho.wear
 
 import androidx.concurrent.futures.CallbackToFutureAdapter
+import androidx.compose.ui.graphics.toArgb
 import androidx.wear.protolayout.ColorBuilders.argb
 import androidx.wear.protolayout.DimensionBuilders.dp
 import androidx.wear.protolayout.DimensionBuilders.expand
@@ -23,16 +24,66 @@ import java.time.Instant
  */
 class RadarTileService : TileService() {
     override fun onTileRequest(requestParams: RequestBuilders.TileRequest): ListenableFuture<TileBuilders.Tile> {
-        val meta = Snapshot.meta(this)
-        val png = Snapshot.png(this)
-        if (meta == null || png == null) RefreshWorker.runNow(this)
+        val now = Instant.now()
         val settings = WatchSettings.load(this)
-        val version = png?.lastModified()?.toString() ?: "none"
+        val meta = Snapshot.meta(this)?.takeIf {
+            radarAge(it.scan, now) != RadarAge.Expired && Snapshot.png(this, it.generation) != null
+        }
+        if (meta == null || radarAge(meta.scan, now) == RadarAge.Stale) RefreshWorker.requestStale(this)
+        val version = meta?.generation ?: "none"
+        val warning = WarningComplication.current(this)
+        val fix = if (meta?.origin == "Auto") currentFix(this) else null
+        val zones = if (settings.radarPanel) listOf(
+            TileZone("radar", "Open radar", 62f), TileZone("plot/radar", "Scan details", 38f)
+        ) else listOf(TileZone("radar", "Open radar", 100f))
+
+        // Host-rendered boundaries still expire data if WorkManager is deferred or offline.
+        val timeline = TimelineBuilders.Timeline.Builder()
+        val end = maxOf(meta?.scan?.plusSeconds(1800) ?: now, warning?.until ?: now)
+        val changes = sortedSetOf(now, end)
+        warning?.let { changes.add(it.until) }
+        fix?.let {
+            changes.add(Instant.ofEpochMilli(it.measured + 300_000))
+            changes.add(Instant.ofEpochMilli(it.measured + 900_000))
+        }
+        meta?.let {
+            for (minute in 1L..30L) changes.add(it.scan.plusSeconds(minute * 60))
+            changes.add(Instant.ofEpochSecond(it.stormUntil))
+            changes.add(Instant.ofEpochSecond(it.arrival))
+        }
+        fun entry(at: Instant, until: Instant?) {
+            val frame = meta?.takeIf {
+                validRadarScan(it.scan, at) && (it.origin != "Auto" || fix?.valid(at.toEpochMilli()) == true)
+            }
+            val alert = warning?.takeIf { at < it.until }?.event
+            val layout = LayoutElementBuilders.Layout.Builder()
+                .setRoot(content(frame, at, settings, alert, fix, zones)).build()
+            val item = TimelineBuilders.TimelineEntry.Builder().setLayout(layout)
+            if (until != null) item.setValidity(TimelineBuilders.TimeInterval.Builder()
+                .setStartMillis(at.toEpochMilli()).setEndMillis(until.toEpochMilli()).build())
+            timeline.addTimelineEntry(item.build())
+        }
+        changes.filter { it >= now && it <= end }.distinctBy { it.toEpochMilli() }
+            .zipWithNext { a, b -> entry(a, b) }
+        entry(end, null)
+        return done(TileBuilders.Tile.Builder()
+            .setResourcesVersion(version)
+            .setFreshnessIntervalMillis(settings.refreshMin * 60_000L)
+            .setTileTimeline(timeline.build()).build())
+    }
+
+    private fun content(meta: Snapshot.Meta?, now: Instant, settings: WatchSettings,
+                        alert: String?, fix: WatchFix?, zones: List<TileZone>): LayoutElementBuilders.Box {
         val root = LayoutElementBuilders.Box.Builder()
             .setWidth(expand())
             .setHeight(expand())
 
-        if (meta != null && png != null) {
+        if (meta != null) {
+            val location = when (meta.origin) {
+                "Site" -> "at radar"
+                "Manual" -> "at pin"
+                else -> if (fix?.uncertain(now.toEpochMilli()) == false) "near you" else "last fix"
+            }
             root.addContent(
                 LayoutElementBuilders.Image.Builder()
                     .setResourceId(IMAGE)
@@ -46,50 +97,53 @@ class RadarTileService : TileService() {
                     .setWidth(expand())
                     .setHeight(expand())
                     .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_BOTTOM)
+                    .setModifiers(
+                        ModifiersBuilders.Modifiers.Builder()
+                            .setPadding(ModifiersBuilders.Padding.Builder().setBottom(dp(16f)).build()).build(),
+                    )
                     .addContent(
                         LayoutElementBuilders.Column.Builder()
                             .setModifiers(
+                                // The same dark plate the map puts behind its text.
                                 ModifiersBuilders.Modifiers.Builder()
-                                    .setPadding(ModifiersBuilders.Padding.Builder().setBottom(dp(18f)).build())
+                                    .setBackground(
+                                        ModifiersBuilders.Background.Builder()
+                                            .setColor(androidx.wear.protolayout.ColorBuilders.argb(Ink.plate.toArgb()))
+                                            .setCorner(ModifiersBuilders.Corner.Builder().setRadius(dp(12f)).build())
+                                            .build(),
+                                    )
+                                    .setPadding(ModifiersBuilders.Padding.Builder().setStart(dp(10f)).setEnd(dp(10f)).setTop(dp(3f)).setBottom(dp(4f)).build())
                                     .build(),
                             )
                             .apply {
-                                meta.alert?.let { addContent(text("⚠ $it", 13f, NwsAlerts.color(it))) }
-                                meta.storm?.let { addContent(text(it, 13f, 0xFFFF4FD8.toInt())) }
+                                alert?.let { addContent(text("⚠ $it", 13f, NwsAlerts.color(it))) }
+                                meta.stormAt(now)?.let { addContent(text(it, 13f, 0xFFFF4FD8.toInt())) }
                             }
                             .addContent(
                                 text(
-                                    "${strongestText(meta, settings.speedUnit)} ${strongestUnit(meta, settings.speedUnit)} near you",
+                                    "${strongestText(meta, settings.speedUnit)} ${strongestUnit(meta, settings.speedUnit)} $location",
                                     15f,
-                                    0xFFFFFFFF.toInt(),
+                                    Ink.TEXT.toInt(),
                                 ),
                             )
-                            .addContent(text(tileCaption(meta, Instant.now()), 12f, 0xFFB0BEC5.toInt()))
+                            .addContent(text(tileCaption(meta, now), 12f,
+                                if (radarAge(meta.scan, now) == RadarAge.Stale) 0xFFFFBE46.toInt() else Ink.QUIET.toInt()))
                             .build(),
                     )
                     .build(),
             )
         } else {
             root.setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
-            root.addContent(text("HookEcho radar\nLoading the first scan…", 14f, 0xFFFFFFFF.toInt()))
+            root.addContent(text(alert?.let { "⚠ $it" } ?: "No current radar\nTap to check", 14f, Ink.TEXT.toInt()))
         }
-        val zones = if (settings.radarPanel) listOf(
-            TileZone("radar", "Open radar", 62f), TileZone("plot/radar", "Scan details", 38f)
-        ) else listOf(TileZone("radar", "Open radar", 100f))
-        root.addContent(tileTargets(packageName, zones))
-        val tile = TileBuilders.Tile.Builder()
-            .setResourcesVersion(version)
-            .setFreshnessIntervalMillis(settings.refreshMin * 60_000L)
-            .setTileTimeline(TimelineBuilders.Timeline.fromLayoutElement(root.build()))
-            .build()
-        return done(tile)
+        return root.addContent(tileTargets(packageName, zones)).build()
     }
 
     override fun onTileResourcesRequest(
         requestParams: RequestBuilders.ResourcesRequest,
     ): ListenableFuture<ResourceBuilders.Resources> {
-        val png = Snapshot.png(this)
-        val res = ResourceBuilders.Resources.Builder().setVersion(png?.lastModified()?.toString() ?: "none")
+        val png = Snapshot.png(this, requestParams.version)
+        val res = ResourceBuilders.Resources.Builder().setVersion(requestParams.version)
         if (png != null) {
             res.addIdToImageMapping(
                 IMAGE,
@@ -128,5 +182,11 @@ class RadarTileService : TileService() {
 /** "KTLX · REF · 4 min ago" under the tile's number. */
 fun tileCaption(meta: Snapshot.Meta, now: Instant): String {
     val age = Duration.between(meta.scan, now).toMinutes().coerceAtLeast(0)
-    return "${meta.site} · ${meta.product.short} · $age min ago"
+    val prefix = when (radarAge(meta.scan, now)) {
+        RadarAge.Current -> ""
+        RadarAge.Delayed -> "Delayed · "
+        RadarAge.Stale -> "STALE · "
+        RadarAge.Expired -> return "${meta.site} · Expired"
+    }
+    return "$prefix${meta.site} · ${meta.product.short} · $age min ago"
 }

@@ -145,6 +145,20 @@ impl HookEchoApp {
         let valid = v.displayed_radar_time();
         let age = valid.map(|d| humanize((chrono::Utc::now() - d).num_seconds().max(0)));
         let live = v.timeline.following && v.timeline.forecast_hour().is_none();
+        let badge = if self.model_timeline_active() {
+            "Model"
+        } else if v.timeline.forecast_hour().is_some() {
+            "Forecast"
+        } else {
+            match valid {
+                None => "No scan",
+                Some(_) if v.timeline.live_looping() => "Loop",
+                Some(_) if !live => "Archive",
+                Some(scan) => {
+                    super::phone_transport::scan_status((chrono::Utc::now() - scan).num_seconds())
+                }
+            }
+        };
         let view_3d = v
             .map_3d
             .enabled
@@ -293,11 +307,7 @@ impl HookEchoApp {
             ui.horizontal(|ui| {
                 ui.label(ws::text(product, 14.5, t.accent).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if live {
-                        ws::badge(ui, &t, "Live", t.live);
-                    } else {
-                        ws::badge(ui, &t, "Archive", t.warn);
-                    }
+                    ws::badge(ui, &t, badge, if badge == "Live" { t.live } else { t.warn });
                 });
             });
             ui.add_space(6.0);

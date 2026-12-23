@@ -26,7 +26,7 @@ import java.time.Instant
 class RadarComplicationService : SuspendingComplicationDataSourceService() {
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
         val meta = Snapshot.meta(this) ?: return NoDataComplicationData()
-        if (!validRadarScan(meta.scan, Instant.now())) return NoDataComplicationData()
+        if (meta.origin == "Site" || !validRadarScan(meta.scan, Instant.now())) return NoDataComplicationData()
         return build(request.complicationType, meta, WatchSettings.load(this).speedUnit)
     }
 
@@ -44,7 +44,9 @@ class RadarComplicationService : SuspendingComplicationDataSourceService() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val validity = TimeRange.before(meta.scan.plusSeconds(RADAR_LIFETIME))
+        val fix = if (meta.origin == "Auto") currentFix(this) ?: return NoDataComplicationData() else null
+        val end = meta.scan.plusSeconds(RADAR_LIFETIME)
+        val validity = TimeRange.before(fix?.let { minOf(end, Instant.ofEpochMilli(it.measured + 900_000L)) } ?: end)
         val number = strongestText(meta, unit)
         val units = strongestUnit(meta, unit)
         val line = "${meta.site}: $number $units within ${Snapshot.NEAR_KM.toInt()} km · " +
@@ -62,7 +64,7 @@ class RadarComplicationService : SuspendingComplicationDataSourceService() {
                 .setTapAction(tap)
                 .build()
             ComplicationType.SMALL_IMAGE -> {
-                val png = Snapshot.png(this) ?: return NoDataComplicationData()
+                val png = Snapshot.png(this, meta.generation) ?: return NoDataComplicationData()
                 val bmp = BitmapFactory.decodeFile(png.absolutePath) ?: return NoDataComplicationData()
                 SmallImageComplicationData.Builder(
                     SmallImage.Builder(Icon.createWithBitmap(bmp), SmallImageType.PHOTO).build(),
@@ -80,4 +82,4 @@ class RadarComplicationService : SuspendingComplicationDataSourceService() {
 private const val RADAR_LIFETIME = 30 * 60L
 
 internal fun validRadarScan(scan: Instant, now: Instant) =
-    scan <= now && scan > now.minusSeconds(RADAR_LIFETIME)
+    radarAge(scan, now) != RadarAge.Expired

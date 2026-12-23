@@ -27,6 +27,8 @@ mod log;
 mod menus;
 mod order;
 mod phone;
+mod phone_transport;
+pub(crate) use phone::PHONE_PILL_CLEAR;
 mod prefs;
 mod rail;
 mod region;
@@ -523,6 +525,10 @@ pub(crate) struct DockState {
     pub phone_front: Option<DockWin>,
     /// How far the phone's sheet is pulled up.
     pub sheet: Sheet,
+    /// Station-only interaction state, deliberately excluded from desktop workspace persistence.
+    pub phone_transport_until: Option<f64>,
+    pub phone_transport_pinned: bool,
+    pub phone_transport_full: bool,
 }
 
 impl Default for DockState {
@@ -588,7 +594,10 @@ impl Default for DockState {
             cell_last_sel: None,
             phone: false,
             phone_front: None,
-            sheet: Sheet::Half,
+            sheet: Sheet::Peek,
+            phone_transport_until: None,
+            phone_transport_pinned: false,
+            phone_transport_full: false,
         };
         s.arrange(&DockState::preset(crate::settings::Layout::Dock));
         s
@@ -1447,7 +1456,12 @@ pub(crate) fn category_color(category: &str) -> egui::Color32 {
 impl HookEchoApp {
     /// The workstation tokens for this frame: the fixed palette around the theme's accent.
     pub(crate) fn ws_tokens(&self) -> ws::Tokens {
-        ws::Tokens::new(crate::theme::accent(self.settings.theme))
+        let t = ws::Tokens::new(crate::theme::accent(self.settings.theme));
+        if self.dock.phone {
+            t.outdoors()
+        } else {
+            t
+        }
     }
 
     /// Draw the workstation's docked parts. Called once per frame before the map's own rect is
@@ -2278,9 +2292,12 @@ mod tests {
             s.chrome_mut(w).open = true;
         }
         s.update_fronts();
-        // Arriving together, the sheet opens on the first of its tabs, wherever they were docked.
+        // Launch folded, with the first tab ready when the operator opens Tools.
         assert_eq!(s.phone_front, Some(DockWin::Inspector));
         assert_eq!(s.phone_stack()[..4], PHONE_CORE);
+        assert_eq!(s.sheet, Sheet::Peek);
+        assert!(!s.shown(DockWin::Inspector));
+        s.sheet = Sheet::Half;
         assert!(s.shown(DockWin::Inspector) && !s.shown(DockWin::Layers));
         // A tab click brings its window forward; a folded sheet comes back up for it.
         s.sheet = Sheet::Peek;

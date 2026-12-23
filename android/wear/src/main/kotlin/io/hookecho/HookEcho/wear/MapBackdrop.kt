@@ -304,6 +304,6 @@ internal fun MapBackdrop(
             }
         }
         if (failed.isNotEmpty())
-            Box(Modifier.align(Alignment.CenterStart).padding(start = 6.dp)) { Caption("Map gaps") }
+            Box(Modifier.align(Alignment.CenterStart).padding(start = 6.dp)) { Plate { Caption("Map gaps") } }
     }
 }

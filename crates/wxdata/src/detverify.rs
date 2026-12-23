@@ -75,7 +75,7 @@ impl Score {
 }
 
 /// Great-circle distance in km between two lon/lat points.
-fn km_between(a: (f64, f64), b: (f64, f64)) -> f64 {
+pub(crate) fn km_between(a: (f64, f64), b: (f64, f64)) -> f64 {
     let (la1, la2) = (a.1.to_radians(), b.1.to_radians());
     let dlat = la2 - la1;
     let dlon = (b.0 - a.0).to_radians();

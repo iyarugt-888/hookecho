@@ -10,7 +10,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
-import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.SwipeToDismissBox
 import androidx.wear.compose.material.Text
 
@@ -105,7 +104,7 @@ fun StormsScreen(
                             )
                         },
                         secondaryLabel = { Text("${whereText(doubleArrayOf(m.lat, m.lon), here, site)} · ${m.detail}", maxLines = 2) },
-                        colors = ChipDefaults.secondaryChipColors(),
+                        colors = rowColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -119,7 +118,7 @@ fun StormsScreen(
                     onClick = onPhoneCells,
                     label = { Text("Cell trends") },
                     secondaryLabel = { Text("$n cells from your phone · graphs") },
-                    colors = ChipDefaults.primaryChipColors(),
+                    colors = actionColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
             })
@@ -154,7 +153,7 @@ fun StormsScreen(
                             )
                         },
                         secondaryLabel = { Text(e.detail, maxLines = 2) },
-                        colors = ChipDefaults.secondaryChipColors(),
+                        colors = rowColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

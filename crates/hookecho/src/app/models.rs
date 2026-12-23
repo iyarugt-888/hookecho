@@ -213,6 +213,9 @@ impl HookEchoApp {
         self.activate_model_timeline();
         let slug = next.slug();
         if self.settings.model_pick != slug {
+            self.settings.model_recent.retain(|x| x != &slug);
+            self.settings.model_recent.insert(0, slug.clone());
+            self.settings.model_recent.truncate(8);
             self.settings.model_pick = slug;
             self.settings.save();
         }

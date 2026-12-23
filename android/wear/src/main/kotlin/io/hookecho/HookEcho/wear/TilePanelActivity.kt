@@ -7,8 +7,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.wear.compose.material.ListHeader
-import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
@@ -26,8 +24,8 @@ class TilePanelActivity : CrownActivity() {
             return
         }
         setContent {
-            MaterialTheme {
-                val settings = remember { WatchSettings.load(this) }
+            val settings = remember { WatchSettings.load(this) }
+            HookTheme(settings.look()) {
                 var plot by rememberSaveable { mutableStateOf<String?>(id) }
                 var now by remember { mutableStateOf(Instant.now()) }
                 var data by remember { mutableStateOf<TodayData?>(null) }
@@ -46,6 +44,7 @@ class TilePanelActivity : CrownActivity() {
                     loaded = true
                     while (true) {
                         delay(60000 - System.currentTimeMillis() % 60000)
+                        if (id == "radar") meta = withContext(Dispatchers.IO) { Snapshot.meta(this@TilePanelActivity) }
                         now = Instant.now()
                     }
                 }
@@ -53,11 +52,11 @@ class TilePanelActivity : CrownActivity() {
                     androidx.compose.foundation.layout.Box(
                         androidx.compose.ui.Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center
                     ) { Text("Reading tile…") }
-                    return@MaterialTheme
+                    return@HookTheme
                 }
                 val f = forecast
                 val d = data
-                val scan = meta
+                val scan = meta?.takeIf { validRadarScan(it.scan, now) }
                 val title = if (daily) "Today" else if (id == "radar") "Radar" else "HRRR"
                 val plots = remember(d, f, now) {
                     when {
@@ -101,8 +100,8 @@ class TilePanelActivity : CrownActivity() {
                         if (id == "radar" && scan != null) {
                             info(formatPoint(scan.homeLat, scan.homeLon))
                             info(strongestText(scan, settings.speedUnit) + " " + strongestUnit(scan, settings.speedUnit) + " within 15 km")
-                            scan.alert?.let { info("NWS at scan · $it") }
-                            scan.storm?.let { info(it) }
+                            WarningComplication.current(this@TilePanelActivity)?.let { info("NWS · ${it.event}") }
+                            scan.stormAt(now)?.let { info(it) }
                         } else if (plot != null && id != "radar") info("Graph unavailable")
                         for (item in plots) add {
                             GraphRow(item.title, "Explore · ${item.unit}", listOf(item.series)) { plot = item.id }

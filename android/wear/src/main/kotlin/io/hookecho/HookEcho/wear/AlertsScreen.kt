@@ -10,7 +10,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
-import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.SwipeToDismissBox
 import androidx.wear.compose.material.Text
 import java.time.Instant
@@ -63,7 +62,7 @@ fun alertRows(alerts: WatchAlerts, now: Instant, onOpen: (Alert) -> Unit): List<
             horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
         ) {
             Text("NWS alerts", fontSize = 13.sp)
-            Text(alerts.notice, color = Color(0xFFFFC94D), fontSize = 10.sp, textAlign = TextAlign.Center)
+            Text(alerts.notice, color = Ink.caution, fontSize = 10.sp, textAlign = TextAlign.Center)
         }
     }
     val all = alerts.all
@@ -87,7 +86,7 @@ fun alertRows(alerts: WatchAlerts, now: Instant, onOpen: (Alert) -> Unit): List<
                         maxLines = 2,
                     )
                 },
-                colors = ChipDefaults.secondaryChipColors(),
+                colors = rowColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -136,7 +135,7 @@ fun AlertScreen(alert: Alert, onShow: (() -> Unit)?, onDismiss: () -> Unit) {
                     CrownChip(
                         onClick = onShow,
                         label = { Text("Show on map") },
-                        colors = ChipDefaults.primaryChipColors(),
+                        colors = actionColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 },

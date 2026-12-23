@@ -378,6 +378,16 @@ impl HookEchoApp {
     pub(crate) fn error_chip(&mut self, ctx: &egui::Context) {
         const HOLD_SECS: f64 = 6.0;
         let now = ctx.input(|i| i.time);
+        let phone = crate::platform::phone_layout();
+        // On a short map the two lanes meet. Let transient notices finish first.
+        if phone
+            && self
+                .toasts
+                .iter()
+                .any(|t| t.at.elapsed().as_secs_f32() < 4.0)
+        {
+            return;
+        }
         if let Some(e) = self.views[self.active].error.clone() {
             if self.error_chip.as_ref().is_none_or(|(prev, _)| *prev != e) {
                 self.error_chip = Some((e, now));
@@ -387,7 +397,10 @@ impl HookEchoApp {
             return;
         };
         if now - since > HOLD_SECS {
-            self.error_chip = None;
+            // Remember the expired message while its source still reports it.
+            if self.views[self.active].error.as_ref() != Some(&msg) {
+                self.error_chip = None;
+            }
             return;
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(500));
@@ -408,9 +421,17 @@ impl HookEchoApp {
                         egui::Color32::from_rgb(230, 100, 100).gamma_multiply(0.8),
                     ))
                     .show(ui, |ui| {
+                        if phone {
+                            ui.set_max_width((self.chrome_rect.width() - 100.0).max(100.0));
+                        }
+                        let label = if phone && msg.starts_with("list_files(") {
+                            "Radar list unavailable · tap to copy details"
+                        } else {
+                            msg.as_str()
+                        };
                         ui.add(
                             egui::Label::new(
-                                egui::RichText::new(&msg)
+                                egui::RichText::new(label)
                                     .size(crate::ui::style::FONT_BASE)
                                     .color(egui::Color32::from_rgb(240, 150, 150)),
                             )
@@ -425,9 +446,9 @@ impl HookEchoApp {
             self.error_chip = Some((msg.clone(), now));
         }
         if resp.clicked() {
-            ctx.copy_text(msg);
+            ctx.copy_text(msg.clone());
             self.toast(ToastKind::Success, "Error copied");
-            self.error_chip = None;
+            self.error_chip = Some((msg, now - HOLD_SECS - 1.0));
         }
     }
 }

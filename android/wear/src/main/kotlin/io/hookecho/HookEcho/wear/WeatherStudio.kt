@@ -1,6 +1,11 @@
 package io.hookecho.HookEcho.wear
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.graphics.Color
@@ -46,7 +51,12 @@ internal fun MutableList<Row>.pick(name: String, info: String, action: () -> Uni
 }
 
 internal fun MutableList<Row>.info(line: String) {
-    add { Text(line, color = Color(0xffa9d7e9)) }
+    add {
+        Text(
+            line, color = Ink.quiet, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp),
+        )
+    }
 }
 
 internal fun analysisRows(site: String, shortcut: MapShortcut? = null, go: (String) -> Unit) =

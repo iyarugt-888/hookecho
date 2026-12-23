@@ -31,7 +31,7 @@ import java.time.Instant
 class RuleEditor : CrownActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { Rules(this) } }
+        setContent { HookTheme(WatchSettings.load(this).look()) { Rules(this) } }
     }
 }
 
@@ -330,7 +330,7 @@ private fun RuleInput(label: String, initial: String, cancel: () -> Unit, save: 
         Text(label)
         BasicTextField(text, { if (it.length <= if (label == "Title") 7 else 36) text = it },
             modifier = Modifier.fillMaxWidth(.76f).focusRequester(focus)
-                .background(Color(0xff203040), RoundedCornerShape(16.dp)).padding(10.dp),
+                .background(Ink.raised, RoundedCornerShape(16.dp)).padding(10.dp),
             textStyle = TextStyle(color = Color.White, textAlign = TextAlign.Center, fontSize = 15.sp),
             cursorBrush = SolidColor(Color.Cyan), singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),

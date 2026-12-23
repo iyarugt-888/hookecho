@@ -2,7 +2,6 @@ package io.hookecho.HookEcho.wear
 
 import android.content.Context
 import androidx.compose.runtime.*
-import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.SwipeToDismissBox
 import androidx.wear.compose.material.Text
 import org.json.JSONArray

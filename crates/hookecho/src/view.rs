@@ -1405,6 +1405,25 @@ impl MapView {
         }
     }
 
+    /// The whole decoded scan of `name`, when this pane still holds it from an earlier frame.
+    pub(crate) fn held_scan(&self, name: &str) -> Option<Arc<Scan>> {
+        self.recent
+            .peek(name)
+            .filter(|v| !v.light)
+            .map(|v| Arc::clone(&v.scan))
+    }
+
+    /// [`Self::show_volume`] for a scan other views were already built from: exactly this
+    /// decoded scan at revision 0, never an earlier copy of the same name.
+    pub(crate) fn show_prepared(&mut self, scan: Arc<Scan>, name: String, time: DateTime<Utc>) {
+        if self.recent.peek(&name).is_some_and(|v| {
+            !Arc::ptr_eq(&v.scan, &scan) || v.revision != 0 || v.acquisition.is_some()
+        }) {
+            self.recent.pop(&name);
+        }
+        self.show_volume(scan, name, time);
+    }
+
     /// Show a light loop frame (`level2::trim_scan`); a full copy already held is used instead.
     pub fn show_light_volume(&mut self, scan: Arc<Scan>, name: String, time: DateTime<Utc>) {
         let vol = self.recent.pop(&name).unwrap_or_else(|| {

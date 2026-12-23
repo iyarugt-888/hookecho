@@ -45,10 +45,21 @@ class RefreshWorker(context: Context, params: WorkerParameters) : Worker(context
             )
         }
 
-        fun runNow(context: Context) {
+        @Synchronized
+        fun requestStale(context: Context) {
+            val p = context.getSharedPreferences("radar_retry", Context.MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            if (now - p.getLong("last", 0) in 0L..299999L) return
+            p.edit().putLong("last", now).apply()
+            enqueue(context, ExistingWorkPolicy.KEEP)
+        }
+
+        fun runNow(context: Context) = enqueue(context, ExistingWorkPolicy.REPLACE)
+
+        private fun enqueue(context: Context, policy: ExistingWorkPolicy) {
             WorkManager.getInstance(context).enqueueUniqueWork(
                 NOW,
-                ExistingWorkPolicy.REPLACE,
+                policy,
                 OneTimeWorkRequestBuilder<RefreshWorker>().setConstraints(online).build(),
             )
         }

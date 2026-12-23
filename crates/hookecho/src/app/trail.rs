@@ -316,7 +316,7 @@ impl HookEchoApp {
             .fetched
             .iter()
             .filter(|n| !self.scan_cache.contains(n.as_str()))
-            .filter(|n| book(&self.prefetching).contains_key(n.as_str()))
+            .filter(|n| book(&self.archive_loads).contains_key(n.as_str()))
             .count();
         if fetching > 0 {
             status.push_str(&format!(
@@ -378,9 +378,9 @@ impl HookEchoApp {
         if state.fetched.len() >= MAX_PREFETCH || state.key.data != idx {
             return;
         }
-        let Some(site) = self.views[idx].site.clone() else {
+        if self.views[idx].site.is_none() {
             return;
-        };
+        }
         let window_s = i64::from(state.key.window_min) * 60;
         let room = MAX_PREFETCH - state.fetched.len();
         let todo: Vec<Identifier> = self
@@ -390,11 +390,11 @@ impl HookEchoApp {
             .take(room)
             .collect();
         for id in todo {
-            if book(&self.prefetching).len() >= MAX_PREFETCH_INFLIGHT {
+            if book(&self.archive_loads).is_full() {
                 break;
             }
             let name = id.name().to_string();
-            self.spawn_prefetch(idx, id, &site, ctx);
+            self.spawn_prefetch(idx, id, ctx);
             if let Some(state) = self.trail.as_mut() {
                 state.fetched.insert(name);
             }

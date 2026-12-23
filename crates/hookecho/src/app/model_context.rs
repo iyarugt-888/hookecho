@@ -550,17 +550,69 @@ impl HookEchoApp {
             })
             .collect()
     }
+    // Speculation never appears in the active source list. Only the active forecast
+    // may prefetch, and visible pane requests get the first network slots.
+    pub(super) fn model_prefetch(&self) -> Vec<ModelRequest> {
+        if self.settings.battery_saver
+            || !crate::platform::activity::is_active()
+            || self.views.get(self.active).is_none()
+            || !self.model_timeline_active()
+        {
+            return Vec::new();
+        }
+        let v = &self.views[self.active];
+        if !v.models.model_sel.model.has_lead() || v.model_restore_raw.is_some() {
+            return Vec::new();
+        }
+        let now = Utc::now();
+        let range = super::models::scrub_range(v, now);
+        let layer = v.models.model_sel.layer();
+        let target = self.model_target_time(self.active);
+        let mut controls = v.models.clone();
+        prefetch_leads(range, controls.lead_min())
+            .into_iter()
+            .filter_map(|lead| {
+                controls.set_lead(lead, now);
+                request_for(&controls, layer, target, now)
+            })
+            .collect()
+    }
+
     pub(super) fn schedule_model_fields(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
         let cap = self.field_texture_cap();
-        let wanted = self.wanted_model_requests();
+        let visible = self.wanted_model_requests();
+        let mut wanted = visible.clone();
+        let mut upcoming = Vec::new();
+        if !visible.is_empty()
+            && visible.iter().all(|r| {
+                self.model_fields
+                    .get(r)
+                    .is_some_and(|slot| slot.state.model_ready(*r))
+            })
+        {
+            for request in self.model_prefetch() {
+                if wanted.insert(request) {
+                    upcoming.push(request);
+                    // Only one speculative cache miss at a time. A successful delivery
+                    // or a change in selection schedules another pass.
+                    if self
+                        .model_fields
+                        .get(&request)
+                        .is_none_or(|x| !x.state.model_ready(request))
+                    {
+                        break;
+                    }
+                }
+            }
+        }
         for request in self.acquisition.cancel_unwanted_models(&wanted) {
             if let Some(slot) = self.model_fields.get_mut(&request) {
                 slot.state.last_fetch = None;
             }
         }
         self.model_fields.reconcile(&wanted, now);
-        for request in wanted {
+        for request in visible.into_iter().chain(upcoming) {
             let state = &mut self.model_fields.ensure(request).state;
             if state.model_due(
                 request,
@@ -576,6 +628,23 @@ impl HookEchoApp {
             self.model_drop_textures.push(texture);
         }
     }
+}
+
+fn prefetch_leads(range: crate::model_browser::LeadRange, lead: u16) -> Vec<u16> {
+    let lead = range.clamp(lead);
+    let mut forward = lead;
+    let mut back = lead;
+    let mut out = Vec::with_capacity(4);
+    for _ in 0..2 {
+        for (cursor, later) in [(&mut forward, true), (&mut back, false)] {
+            let next = range.neighbour(*cursor, later);
+            if next != *cursor {
+                out.push(next);
+                *cursor = next;
+            }
+        }
+    }
+    out
 }
 
 /// Preserve a deferred archive seek while its radar listing loads. A missing listing must not
@@ -601,6 +670,19 @@ pub(super) mod tests {
     use crate::render::{FieldLayer as L, MrmsUpload};
     use wxdata::global::{GlobalField as F, GlobalModel as G};
     use wxdata::hrrr::Model as M;
+
+    #[test]
+    fn prefetch_uses_distinct_published_leads_even_at_a_cadence_change() {
+        let range = crate::model_browser::LeadRange {
+            min: 0,
+            max: 540,
+            step: 60,
+            coarse: Some((180, 180)),
+        };
+        assert_eq!(prefetch_leads(range, 180), [360, 120, 540, 60]);
+        assert_eq!(prefetch_leads(range, 0), [60, 120]);
+        assert_eq!(prefetch_leads(range, 540), [360, 180]);
+    }
 
     /// The requests a browser could not read are only refused there: on the desktop every
     /// model, and a difference against one, is still asked for.

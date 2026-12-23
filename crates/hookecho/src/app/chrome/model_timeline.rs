@@ -15,7 +15,10 @@ struct Intent {
 
 impl HookEchoApp {
     pub(crate) fn model_timeline_ui(&mut self, ui: &mut egui::Ui, phone: bool) {
-        self.model_group_ui(ui);
+        // Linking panes means nothing on a phone showing one, and there every row counts.
+        if !phone || self.views.len() > 1 || self.views[self.active].model_restore_raw.is_some() {
+            self.model_group_ui(ui);
+        }
         let input = self.model_panel_input();
         let t = self.ws_tokens();
         let tz = self.active_tz();
@@ -66,7 +69,7 @@ fn forecast_rows(
     phone: bool,
 ) -> Intent {
     let mut intent = Intent::default();
-    ui.horizontal(|ui| {
+    let model_row = |ui: &mut egui::Ui, intent: &mut Intent| {
         if ui
             .selectable_label(false, "Radar")
             .named("Use radar timeline")
@@ -97,8 +100,9 @@ fn forecast_rows(
         if !phone {
             ui.label(ws::text(input.sel.product.label(), 12.0, t.text_dim));
         }
-    });
-    ui.horizontal(|ui| {
+    };
+    let wide = phone && ui.available_width() > 560.0;
+    let run_row = |ui: &mut egui::Ui, intent: &mut Intent| {
         ws::caption(
             ui,
             t,
@@ -111,7 +115,7 @@ fn forecast_rows(
         egui::ComboBox::from_id_salt("timeline_run")
             .width(
                 ui.available_width()
-                    .clamp(100.0, if phone { 220.0 } else { 300.0 }),
+                    .clamp(100.0, if phone { 170.0 } else { 300.0 }),
             )
             .selected_text(input.run.map_or_else(
                 || "Latest available".to_string(),
@@ -135,10 +139,10 @@ fn forecast_rows(
             })
             .response
             .named("Forecast run or analysis hour");
-    });
+    };
     let positions = input.range.positions();
     let lead = input.range.clamp(input.lead_min);
-    ui.horizontal(|ui| {
+    let mut transport_row = |ui: &mut egui::Ui, intent: &mut Intent| {
         ui.spacing_mut().item_spacing.x = if phone { 6.0 } else { 2.0 };
         let button = |ui: &mut egui::Ui, glyph: &str, name: &str| {
             let response = if phone {
@@ -208,7 +212,25 @@ fn forecast_rows(
                     }
                 });
         }
-    });
+    };
+    // A phone puts the model and its run on one row, and the transport there too on its side.
+    if phone {
+        ui.horizontal(|ui| {
+            model_row(ui, &mut intent);
+            run_row(ui, &mut intent);
+            if wide {
+                ui.add_space(10.0);
+                transport_row(ui, &mut intent);
+            }
+        });
+        if !wide {
+            ui.horizontal(|ui| transport_row(ui, &mut intent));
+        }
+    } else {
+        ui.horizontal(|ui| model_row(ui, &mut intent));
+        ui.horizontal(|ui| run_row(ui, &mut intent));
+        ui.horizontal(|ui| transport_row(ui, &mut intent));
+    }
     if input.sel.model.has_lead() {
         ui.horizontal(|ui| {
             let mut entered = lead;

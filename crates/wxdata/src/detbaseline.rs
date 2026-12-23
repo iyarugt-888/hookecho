@@ -626,6 +626,103 @@ pub fn summarize(runs: &[EventRun], radius_km: f64, window_min: i64) -> Summary 
     }
 }
 
+/// One truth as the window export writes it: where and when it was, and how far from the radar, so
+/// POD can be broken down by the *truth's* distance (a missed tornado has no detection to take a
+/// range from).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TruthRecord {
+    /// "tornado_report", "tornado_survey" or "hail_report".
+    pub kind: &'static str,
+    /// A report's place; a surveyed path's start.
+    pub lon: f64,
+    pub lat: f64,
+    pub minute: i64,
+    /// `None` when no volume decoded, so the radar's position was never read.
+    pub range_km: Option<f64>,
+}
+
+/// One window of a backtest manifest as it actually ran, including the ones that did not: what was
+/// asked for, what was scanned, what truth there was, and what was missing. A list rather than
+/// maps keyed by [`EventRun::label`], because two manifest lines a few minutes apart can start at
+/// the same volume and so share a label.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct WindowRecord {
+    /// The manifest line, "KTLX 2013-05-20 19:50".
+    pub requested: String,
+    /// The export's event label ("KTLX 2013-05-20 19:52"); `None` when it was left out.
+    pub label: Option<String>,
+    /// Why the window could not be scored at all.
+    pub left_out: Option<String>,
+    pub radar: Option<(f64, f64)>,
+    /// Volumes the archive listed for the window, of [`RunConfig::volumes`] asked for.
+    pub volumes_listed: usize,
+    /// The minute of every volume that decoded.
+    pub scanned: Vec<i64>,
+    /// Volumes with a correlation-coefficient tilt; debris cannot be seen in the others.
+    pub dual_pol_volumes: usize,
+    pub sounding: Option<String>,
+    /// HRRR hours had, of hours wanted; `None` when the run did not ask for any.
+    pub hrrr_hours: Option<(usize, usize)>,
+    /// Why the damage-survey query failed. `None` with no survey truths means the query was
+    /// answered and holds no rated track here, which is not evidence of no tornado.
+    pub survey_error: Option<String>,
+    /// Tornado reports inside the window and in range but with no volume scanned near them in
+    /// time (an archive gap): left out of the truths, so counted here.
+    pub tornado_reports_unscanned: usize,
+    /// Every truth, by the ids [`Candidate::matched_truths`] uses.
+    pub truths: BTreeMap<String, TruthRecord>,
+}
+
+/// The switches a backtest ran with, all of which change what is drawn or measured.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RunConfig {
+    pub volumes: usize,
+    pub hrrr: bool,
+    pub sails: bool,
+    pub early_lift: bool,
+    pub debris_cut: bool,
+    pub llsd_azimuthal_km: f32,
+}
+
+/// `windows.json`: every window of the manifest, in its order.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WindowExport {
+    pub schema: u32,
+    pub config: RunConfig,
+    pub radius_km: f64,
+    pub window_min: i64,
+    pub windows: Vec<WindowRecord>,
+}
+
+/// An event's truths by id, with each one's distance from the radar.
+pub fn truth_records(run: &EventRun, radar: Option<(f64, f64)>) -> BTreeMap<String, TruthRecord> {
+    let record = |kind, lon, lat, minute| TruthRecord {
+        kind,
+        lon,
+        lat,
+        minute,
+        range_km: radar.map(|r| crate::detverify::km_between(r, (lon, lat))),
+    };
+    let points = |prefix: &'static str, kind: &'static str, truths: &[Truth]| {
+        truths
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (format!("{prefix}{i}"), record(kind, t.lon, t.lat, t.minute)))
+            .collect::<Vec<_>>()
+    };
+    let mut out = BTreeMap::new();
+    out.extend(points("r", "tornado_report", &run.tornado_reports));
+    out.extend(points("h", "hail_report", &run.hail_reports));
+    out.extend(run.tornado_surveys.iter().enumerate().filter_map(|(i, p)| {
+        let &(lon, lat) = p.path.first()?;
+        Some((
+            format!("s{i}"),
+            record("tornado_survey", lon, lat, p.start_minute),
+        ))
+    }));
+    out
+}
+
 /// The candidates as CSV, header first. Fields are quoted only where they need it.
 pub fn to_csv(candidates: &[Candidate]) -> String {
     const HEADER: &str = "event,site,volume,minute,detector,lon,lat,range_km,beam_base_km,\
@@ -769,6 +866,28 @@ mod tests {
             radar_hours: 0.5,
             sounding: Some("Norman, OK 20 12Z".into()),
         }
+    }
+
+    #[test]
+    fn truth_records_use_the_matching_ids_and_the_truths_own_range() {
+        let mut r = run();
+        r.hail_reports = vec![Truth {
+            lon: -97.0,
+            lat: 35.0,
+            minute: 90,
+        }];
+        r.tornado_surveys = vec![PathTruth {
+            path: vec![(-97.0, 36.0), (-96.0, 36.0)],
+            start_minute: 95,
+        }];
+        let t = truth_records(&r, Some((-97.0, 35.0)));
+        assert_eq!(t.keys().collect::<Vec<_>>(), ["h0", "r0", "s0"]);
+        assert_eq!(t["h0"].range_km, Some(0.0));
+        // A path is placed at its start: a degree of latitude north, about 111 km.
+        assert!((t["s0"].range_km.unwrap() - 111.2).abs() < 0.5);
+        assert_eq!((t["s0"].kind, t["s0"].minute), ("tornado_survey", 95));
+        // No radar position is unknown, not zero.
+        assert_eq!(truth_records(&r, None)["r0"].range_km, None);
     }
 
     #[test]

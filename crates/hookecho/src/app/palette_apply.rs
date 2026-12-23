@@ -126,10 +126,18 @@ impl HookEchoApp {
                 self.set_model_lead_min(lead);
             }
             PaletteAction::SetModelRun(run) => {
-                self.views[self.active].models.model_run =
-                    run.and_then(|secs| DateTime::from_timestamp(secs, 0));
-                // A shorter run may not reach the lead that was showing; snap it back.
-                self.set_model_lead_min(self.model_lead_min());
+                let next = run.and_then(|secs| DateTime::from_timestamp(secs, 0));
+                let input = self.model_panel_input();
+                // Keep the verification time when comparing two explicit runs. A
+                // floating latest run cannot be inferred from the client clock.
+                let lead = aligned_lead(
+                    input.run,
+                    input.stamp.map(|x| x.valid_time),
+                    input.lead_min,
+                    next,
+                );
+                self.views[self.active].models.model_run = next;
+                self.set_model_lead_min(lead);
             }
             PaletteAction::ToggleField(layer) => {
                 // The active pane's choice, not the app's: that is what makes two panes able to
@@ -827,5 +835,36 @@ impl HookEchoApp {
                 v.srv = true;
             }
         }
+    }
+}
+
+fn aligned_lead(
+    run: Option<DateTime<Utc>>,
+    loaded: Option<DateTime<Utc>>,
+    lead: u16,
+    next: Option<DateTime<Utc>>,
+) -> u16 {
+    let valid = run
+        .map(|r| r + chrono::Duration::minutes(i64::from(lead)))
+        .or(loaded);
+    match (valid, next) {
+        (Some(valid), Some(next)) => {
+            (valid - next).num_minutes().clamp(0, i64::from(u16::MAX)) as u16
+        }
+        _ => lead,
+    }
+}
+
+#[cfg(test)]
+mod alignment_tests {
+    use super::*;
+    #[test]
+    fn changing_runs_keeps_the_forecast_valid_time() {
+        let t = DateTime::UNIX_EPOCH;
+        let later = t + chrono::Duration::hours(3);
+        assert_eq!(aligned_lead(Some(later), None, 60, Some(t)), 240);
+        assert_eq!(aligned_lead(None, Some(later), 60, Some(t)), 180);
+        assert_eq!(aligned_lead(Some(t), None, 60, Some(later)), 0);
+        assert_eq!(aligned_lead(Some(t), None, 60, None), 60);
     }
 }

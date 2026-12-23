@@ -6,6 +6,8 @@ dirty working tree**. See [audit](audit.md), [item inventory](archive/inventory.
 and [preserved sources](archive/README.md). Historical checkboxes are not release
 certification. No blanket competitor parity is claimed.
 
+See the [competitive implementation and evidence checklist](competitive/README.md) and [next Opus assignments](competitive/opus.md).
+
 ## Priorities and ready work
 
 | Order | Workstream | Current status | Next reviewable action | Dependencies |

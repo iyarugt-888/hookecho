@@ -164,7 +164,9 @@ impl super::HookEchoApp {
             || self.basemap_open
             || self.panel_open
             || self.mobile_chrome_hidden
-            || (self.phone_station() && self.dock.sheet != crate::app::chrome::Sheet::Peek)
+            || (self.phone_station()
+                && (self.dock.phone_transport_until.is_some()
+                    || self.dock.sheet != crate::app::chrome::Sheet::Peek))
     }
 
     /// What Android's back gesture dismisses, innermost first. Returns without doing anything when
@@ -225,6 +227,11 @@ impl super::HookEchoApp {
             self.panel_open,
             self.mobile_chrome_hidden,
         );
+        if self.phone_station() && self.dock.phone_transport_until.take().is_some() {
+            self.dock.phone_transport_pinned = false;
+            self.dock.phone_transport_full = false;
+            return;
+        }
         // Station's bottom sheet folds down before Back leaves the app.
         if self.phone_station() && self.dock.sheet != crate::app::chrome::Sheet::Peek {
             self.dock.sheet = crate::app::chrome::Sheet::Peek;
@@ -246,11 +253,18 @@ impl super::HookEchoApp {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack))
             || crate::platform::take_back_pressed()
         {
-            self.mobile_back();
+            if self.phone_station() && egui::Popup::is_any_open(ctx) {
+                egui::Popup::close_all(ctx);
+            } else {
+                self.mobile_back();
+            }
         }
         // Tell Android whether we would consume the next gesture. With nothing open the callback
         // is disabled and the OS gets to draw its live home-screen preview as the user drags.
-        crate::platform::set_back_consumed(self.mobile_has_dismissable());
+        crate::platform::set_back_consumed(
+            self.mobile_has_dismissable()
+                || (self.phone_station() && egui::Popup::is_any_open(ctx)),
+        );
     }
 
     pub(crate) fn mobile_chrome(&mut self, ctx: &egui::Context) -> bool {

@@ -34,7 +34,7 @@ internal data class RuleData(
                 PhoneData.load(c)
                 val phone = PhoneData.cells.value?.let { StormTable.of(it, loadSites(c)) }
                 RuleData(home = WatchSettings.load(c).home(autoPosition(c)),
-                    storms = listOfNotNull(StormCache.load(c), phone), radar = Snapshot.meta(c))
+                    storms = listOfNotNull(StormCache.load(c), phone), radar = Snapshot.meta(c)?.takeUnless { it.origin == "Site" })
             }
         }
     }

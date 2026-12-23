@@ -20,6 +20,7 @@ mod xsection_edit;
 #[cfg(test)]
 use trail::trail_status_line;
 use trail::TrailState;
+use xsection_edit::{sample_section, SectionSample};
 // For the headless verifier and its GPU check, which are native-only.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use column_product::column_upload;
@@ -57,6 +58,8 @@ pub(crate) use overlay_fetch::{OverlayDelivery, OverlayMsg, OverlaySource};
 mod account_sync;
 mod alert_latency;
 mod alerts_watch;
+mod archive_fetch;
+mod archive_loads;
 mod beam_tools;
 pub(crate) mod camera_flight;
 mod capture_upload;
@@ -153,6 +156,7 @@ mod scenes;
 mod settings_bundle;
 mod sharing;
 mod standalone_volume;
+mod strict_playback;
 mod surface_feeds;
 mod terrain_cache;
 mod time_layers;
@@ -173,6 +177,7 @@ pub(crate) use request_book::{
 mod terrain3d;
 mod yall_mode;
 use acquisition::OverlayAcquisition;
+use archive_loads::ArchiveLoads;
 mod model_cache;
 mod model_context;
 mod mrms_cache;
@@ -237,14 +242,11 @@ const GAUGE_MAX_SPAN_DEG: f64 = 12.0;
 /// happens before we stop listening for it.
 const VOLUME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(100);
 
-/// Loop frames in flight, keyed by volume name, with when each was kicked off.
-type PrefetchBook = std::collections::HashMap<String, Instant>;
-
-/// Take the prefetch book, recovering from poisoning.
+/// Take the book of archive loads, recovering from poisoning.
 ///
 /// A panic elsewhere while this is held must not take the loop down with it: the book is a list
 /// of names in flight, not an invariant. Losing track of one of them costs a duplicate download.
-fn book(b: &Mutex<PrefetchBook>) -> std::sync::MutexGuard<'_, PrefetchBook> {
+fn book(b: &Mutex<ArchiveLoads>) -> std::sync::MutexGuard<'_, ArchiveLoads> {
     b.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -864,22 +866,6 @@ const MAX_PREFETCH_INFLIGHT: usize = if cfg!(target_os = "android") || cfg!(targ
     4
 };
 
-/// How far along a playing loop's own order prefetch looks for frames it has not kept yet.
-const LONG_LOOP_LOOKAHEAD: usize = 16;
-
-/// Which frames to pull in around the playhead, nearest first.
-///
-/// Playing only ever moves forward, so it looks ahead. Scrubbing can go either way and usually
-/// reverses, so it takes one behind as well — that one is what makes dragging the timeline back a
-/// frame feel instant instead of costing a fresh download.
-fn prefetch_offsets(playing: bool) -> &'static [isize] {
-    if playing {
-        &[1, 2, 3]
-    } else {
-        &[1, -1, 2, -2]
-    }
-}
-
 /// Loop frames the browser build keeps decoded at once — "the last fifteen minutes", which at a
 /// severe-weather VCP is four volumes. A wasm heap is 32-bit and a decoded volume is tens of MB,
 /// so this is a memory budget as much as a time window.
@@ -892,8 +878,8 @@ enum DataMsg {
         name: String,
         time: DateTime<Utc>,
         scan: Scan,
-        /// True only from the live-head poll (`spawn_fetch`'s `latest_identifiers` result), never
-        /// from an archive/loop-frame fetch of an already-known `Identifier` (`spawn_frame_fetch`).
+        /// True only from the live-head poll (`spawn_fetch`'s `latest_identifiers` result), which
+        /// is the only sender left: a volume the timeline already names arrives as `Loaded`.
         /// `t.frames` can independently learn a name from the bucket listing (`DataMsg::Frames`)
         /// before the matching volume fetch completes, so "is this name new to `t.frames`" is not
         /// a reliable way to tell live arrivals from archive ones — this flag is set at the only
@@ -949,14 +935,19 @@ enum DataMsg {
         view: usize,
         site: String,
     },
-    /// A loop frame fetched ahead of the playhead. Goes into the scan cache and nowhere else —
-    /// showing it would jump the display forward.
-    Prefetched {
+    /// A volume the timeline names, selected or near it. Goes into the scan cache and nowhere
+    /// else: `sync_timeline` shows the selected volume from there, so however late this is it
+    /// cannot replace what is on screen.
+    Loaded {
         view: usize,
         site: String,
         name: String,
+        /// Which load of `name` this ends, in the book (`archive_loads`).
+        token: u64,
         scan: Scan,
     },
+    /// The live-head poll failed. An archive load that fails is recorded against its own volume
+    /// in the book instead.
     Error {
         view: usize,
         site: String,
@@ -973,7 +964,7 @@ impl DataMsg {
             | DataMsg::LiveProgress { view, .. }
             | DataMsg::Frames { view, .. }
             | DataMsg::UpToDate { view, .. }
-            | DataMsg::Prefetched { view, .. }
+            | DataMsg::Loaded { view, .. }
             | DataMsg::Error { view, .. } => *view,
         }
     }
@@ -985,7 +976,7 @@ impl DataMsg {
             | DataMsg::LiveProgress { site, .. }
             | DataMsg::Frames { site, .. }
             | DataMsg::UpToDate { site, .. }
-            | DataMsg::Prefetched { site, .. }
+            | DataMsg::Loaded { site, .. }
             | DataMsg::Error { site, .. } => site,
         }
     }
@@ -1345,14 +1336,11 @@ pub struct HookEchoApp {
     scan_cache: LruCache<String, Arc<Scan>>,
     /// Loop frames trimmed to the tilt on screen, so a loop can run past the scan cache.
     light_frames: long_loop::LightFrames,
-    /// Loop frames being fetched ahead of the playhead, with when they were kicked off.
+    /// Archive volumes being loaded: the ones selected and the ones near them.
     ///
-    /// Shared with the fetch tasks so each one gives its slot back when it ends, however it ends.
-    /// The book used to be main-thread-only and expire on a timer, which meant a download slower
-    /// than the timer lost its entry while still running — and the next tick started it again,
-    /// and the one after that, without bound. The age-out survives as a backstop for a task that
-    /// is genuinely gone.
-    prefetching: Arc<Mutex<PrefetchBook>>,
+    /// Shared with the load tasks so each one gives its slot back when it ends, however it ends.
+    /// An age-out is the backstop for a task that is genuinely gone.
+    archive_loads: Arc<Mutex<ArchiveLoads>>,
     /// Browser only: the opening loop has not started yet. Cleared the moment it does, or when a
     /// deep link says the visitor asked for one specific moment rather than "show me now".
     autoplay_pending: bool,
@@ -2276,6 +2264,8 @@ pub struct HookEchoApp {
     vol3d: ui::volume3d_window::Volume3dState,
     /// One bounded worker, its attempted context and the context of the accepted 3D grid.
     vol3d_build: standalone_volume::VolumeBuildState,
+    /// Sets being prepared for strict linked playback (`Volume3dState::strict` turns it on).
+    strict: strict_playback::StrictPlayback,
     /// The built volume's dBZ span, which the window's threshold slider works in.
     vol3d_range: (f32, f32),
     vol3d_pending: Option<crate::render3d::Volume3dUpload>,
@@ -3012,53 +3002,6 @@ impl HookEchoApp {
             }
             self.marker_icon_tex.insert(name.clone(), tex);
         }
-    }
-
-    fn build_xsection(&mut self, idx: usize, ctx: &egui::Context) {
-        let [a, b] = match self.xsection_pts.as_slice() {
-            [a, b] => [*a, *b],
-            _ => return,
-        };
-        let Some(vol) = self.views[idx].volume.as_mut() else {
-            return;
-        };
-        let moment = self.xsection_moment;
-        let vol_time = vol.time;
-        let sweeps = vol.moment_tilts(moment); // owned → the &mut vol borrow ends here
-        if sweeps.is_empty() {
-            return;
-        }
-        // The span the contributing tilts were scanned over, from their own radial clocks.
-        let span = vol
-            .elevations
-            .iter()
-            .filter_map(|&e| level2::sweep_time_range(&vol.scan, e, moment))
-            .fold(
-                None,
-                |acc: Option<(DateTime<Utc>, DateTime<Utc>)>, (s, e)| {
-                    Some(acc.map_or((s, e), |(a, b)| (a.min(s), b.max(e))))
-                },
-            );
-        let source = XsectionSource {
-            pane: idx,
-            volume: vol.name.clone(),
-            revision: vol.revision(),
-            moment,
-            tilts: sweeps.len(),
-            span,
-        };
-        let Some(xs) = wxdata::xsection::build(&sweeps, (a[0], a[1]), (b[0], b[1]), 300, 120, 18.0)
-        else {
-            return;
-        };
-        self.xsection_source = Some(source);
-        let hc_table =
-            crate::colormap::effective_table(&self.palettes, moment, self.settings.theme);
-        let img = ui::xsection_window::to_image(&xs, &hc_table);
-        self.xsection_tex = Some(ctx.load_texture("xsection", img, egui::TextureOptions::LINEAR));
-        self.xsection = Some(xs);
-        // With nearby radars on, the fused panel replaces this one when it is ready.
-        self.start_xs_fusion(idx, a, b, sweeps, vol_time, ctx);
     }
 
     /// Detail card for a tapped Spotter Network dot. Their report text sometimes carries a
@@ -5090,6 +5033,7 @@ impl HookEchoApp {
     fn trigger_reload(&mut self, ctx: &egui::Context) {
         let idx = self.active;
         self.views[idx].timeline.frames_key = None; // force a fresh listing
+        book(&self.archive_loads).forgive(); // and another try at whatever would not load
         let site = self.views[idx].site.clone();
         if self.views[idx].timeline.following {
             if let Some(s) = site {
@@ -5128,146 +5072,6 @@ impl HookEchoApp {
                         .background_color(egui::Color32::from_black_alpha(160)),
                 );
             });
-    }
-
-    /// Fetch the two frames after the playhead into the scan cache, so playback isn't a serial
-    /// download-per-frame. At most two are in flight; each task gives its slot back when it ends,
-    /// and anything still booked well past the fetch deadline is aged out.
-    fn prefetch_frames(&mut self, idx: usize, ctx: &egui::Context) {
-        // Longer than a volume fetch is allowed to take, so this only ever reaps entries whose
-        // task is genuinely gone. At 15 s it reaped entries whose download was still running,
-        // and every tick after that started the same download again.
-        book(&self.prefetching)
-            .retain(|_, at| at.elapsed() < VOLUME_TIMEOUT + std::time::Duration::from_secs(15));
-        if book(&self.prefetching).len() >= MAX_PREFETCH_INFLIGHT {
-            return;
-        }
-        let Some(site) = self.views[idx].site.clone() else {
-            return;
-        };
-        let tl = &self.views[idx].timeline;
-        let light_ok = self.light_ok(idx);
-        let wanted: Vec<Identifier> = if light_ok {
-            // A long loop: the frames playback reaches next, in its own order and well ahead,
-            // skipping those already kept light, so the first pass fills while it plays.
-            crate::loop3d::upcoming(tl, LONG_LOOP_LOOKAHEAD)
-                .into_iter()
-                .filter_map(|i| tl.frames.get(i))
-                .filter(|id| self.light_frame(idx, id.name()).is_none())
-                .cloned()
-                .collect()
-        } else {
-            prefetch_offsets(tl.playing)
-                .iter()
-                .filter_map(|d| tl.frames.get(tl.playhead.checked_add_signed(*d)?))
-                .cloned()
-                .collect()
-        };
-        for id in wanted {
-            if book(&self.prefetching).len() >= MAX_PREFETCH_INFLIGHT {
-                break;
-            }
-            self.spawn_prefetch(idx, id, &site, ctx);
-        }
-    }
-
-    /// Start one frame download into the scan cache, unless it is already cached or in flight.
-    fn spawn_prefetch(&mut self, idx: usize, id: Identifier, site: &str, ctx: &egui::Context) {
-        let name = id.name().to_string();
-        if self.scan_cache.contains(&name) || book(&self.prefetching).contains_key(&name) {
-            return;
-        }
-        book(&self.prefetching).insert(name, Instant::now());
-        let tx = self.msg_tx.clone();
-        let (site, ctx) = (site.to_string(), ctx.clone());
-        let view = idx;
-        let slot = self.prefetching.clone();
-        self.spawner.spawn(async move {
-            let name = id.name().to_string();
-            let fetched = wxdata::task::timeout(
-                VOLUME_TIMEOUT,
-                crate::volume::fetch(id, true, crate::paths::cache_dir()),
-            )
-            .await
-            .unwrap_or_else(Err);
-            match fetched {
-                Ok(scan) => {
-                    let _ = tx.send(DataMsg::Prefetched {
-                        view,
-                        site,
-                        name: name.clone(),
-                        scan,
-                    });
-                }
-                Err(e) => log::debug!("prefetch failed: {e}"),
-            }
-            // Whatever happened, this slot is free: the message above may be dropped as stale
-            // (the site changed under it) and the book must not depend on it arriving.
-            book(&slot).remove(&name);
-            ctx.request_repaint();
-        });
-    }
-
-    /// Fill the loop window *backwards* from the head, for the browser's opening auto-play.
-    ///
-    /// Ordinary prefetch only looks ahead of the playhead, which is the right thing once a loop is
-    /// running and useless before one starts: at the live head there is nothing ahead. This walks
-    /// back from the newest frame instead, under the same in-flight budget, so the visitor's first
-    /// volume is the current one and the recent past fills in behind it.
-    fn backfill_loop_frames(&mut self, idx: usize, ctx: &egui::Context) {
-        book(&self.prefetching)
-            .retain(|_, at| at.elapsed() < VOLUME_TIMEOUT + std::time::Duration::from_secs(15));
-        if book(&self.prefetching).len() >= MAX_PREFETCH_INFLIGHT {
-            return;
-        }
-        let Some(site) = self.views[idx].site.clone() else {
-            return;
-        };
-        let tl = &self.views[idx].timeline;
-        let window = tl.live_window.max(1);
-        let start = tl.frames.len().saturating_sub(window);
-        let tail: Vec<Identifier> = tl.frames[start..].iter().rev().cloned().collect();
-        for id in tail {
-            if book(&self.prefetching).len() >= MAX_PREFETCH_INFLIGHT {
-                break;
-            }
-            self.spawn_prefetch(idx, id, &site, ctx);
-        }
-    }
-
-    /// Download a specific archive volume (a scrubbed timeline frame), routed to `view_idx`.
-    fn spawn_frame_fetch(&self, view_idx: usize, site: String, id: Identifier, ctx: egui::Context) {
-        let tx = self.msg_tx.clone();
-        self.spawner.spawn(async move {
-            let name = id.name().to_string();
-            let time = id.date_time().unwrap_or_else(Utc::now);
-            // The `Err` arm is what matters here: it clears the pane's `loading` flag. Without a
-            // deadline a swallowed request never took either arm, and a pane stuck on `loading`
-            // stops polling for the rest of the session.
-            let fetched = wxdata::task::timeout(
-                VOLUME_TIMEOUT,
-                crate::volume::fetch(id, true, crate::paths::cache_dir()),
-            )
-            .await
-            .unwrap_or_else(Err);
-            let msg = match fetched {
-                Ok(scan) => DataMsg::Volume {
-                    view: view_idx,
-                    site,
-                    name,
-                    time,
-                    scan,
-                    live_poll: false,
-                },
-                Err(e) => DataMsg::Error {
-                    view: view_idx,
-                    site,
-                    err: e.to_string(),
-                },
-            };
-            let _ = tx.send(msg);
-            ctx.request_repaint();
-        });
     }
 
     /// List the archive volumes for `site` on `date` (timeline frames).
@@ -8352,6 +8156,7 @@ impl HookEchoApp {
         self.sync_forecast_scrub();
         self.drive_model_timeline(ctx);
         self.poll_messages();
+        self.drive_strict_playback(ctx);
         self.poll_overlays();
         // Time-machine warnings + storm reports: swap in archived sets while scrubbed.
         self.sync_archive_warnings(ctx);
@@ -8672,6 +8477,8 @@ fn quiet_summary(held: &[(String, String)]) -> (String, String) {
     (title, body)
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod archive_app_tests;
 #[cfg(test)]
 mod quiet_summary_tests;
 
@@ -8894,6 +8701,9 @@ mod probe_grid_tests;
 
 #[cfg(test)]
 mod comparison_display_tests;
+
+#[cfg(all(test, target_os = "linux"))]
+mod linked_playback_tests;
 
 /// The one-line trail readout for Layer options: progress while folding, the restart reason when
 /// the sequence changed beam, and what is being kept once it is complete.

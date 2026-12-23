@@ -16,7 +16,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
-import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.Text
 import java.time.Duration
 import java.time.Instant
@@ -72,7 +71,7 @@ fun updateRows(u: UpdateUi): List<Row> {
                 onClick = u.confirm,
                 label = { Text("Confirm install") },
                 secondaryLabel = { Text("Android asked to confirm") },
-                colors = ChipDefaults.primaryChipColors(),
+                colors = actionColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
         }

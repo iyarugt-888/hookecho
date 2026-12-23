@@ -24,7 +24,7 @@ internal fun rainfallRows(
     outlook: () -> Unit,
 ) =
     buildList<Row> {
-        add { Text("Rain maps", color = Color(0xff65ead1), fontSize = 14.sp) }
+        add { ListHeader { Text("Rain maps") } }
         weatherReading("Rain rate", "MRMS · mm/hr") {
             load(WeatherKey(start, site, "mrms", "preciprate"))
         }
@@ -41,7 +41,7 @@ internal fun rainfallRows(
 
 internal fun wpcRows(start: View, site: String, load: (WeatherKey) -> Unit) =
     buildList<Row> {
-        add { Text("WPC", color = Color(0xff65ead1), fontSize = 14.sp) }
+        add { ListHeader { Text("WPC") } }
         for (d in 1..5) weatherReading("Day $d", "Excess rain · 500 km") {
             load(WeatherKey(start, site, "wpc", "ero", "wpc", day = d))
         }

@@ -20,7 +20,7 @@ import java.time.Instant
  * at the wrist costs no network and no decode.
  */
 object Snapshot {
-    const val PNG = "wear_snapshot.png"
+    private const val PREFIX = "radar-frame-"
     const val META = "wear_snapshot.json"
     const val SIZE = 256
     const val NEAR_KM = 15.0
@@ -39,8 +39,21 @@ object Snapshot {
         val alert: String? = null,
         /** A storm cell whose forecast track reaches home ("Storm G9 in 30 min"), if any. */
         val storm: String? = null,
+        val generation: String = "",
+        val origin: String = "",
+        val requested: Long = 0,
+        val stormUntil: Long = 0,
+        val arrival: Long = 0,
+        val stormId: String = "",
     ) {
+        fun stormAt(now: Instant): String? {
+            if (now.epochSecond >= stormUntil || radarAge(scan, now) == RadarAge.Expired) return null
+            return if (arrival > 0) stormEstimate(stormId, Instant.ofEpochSecond(arrival), now) else storm
+        }
+
         fun toJson(): String = JSONObject()
+            .put("generation", generation).put("origin", origin).put("requested", requested)
+            .put("stormUntil", stormUntil).put("arrival", arrival).put("stormId", stormId)
             .put("site", site).put("product", product.name).put("scan", scan.toString())
             .put("strongest", strongest?.toDouble() ?: JSONObject.NULL)
             .put("homeLat", homeLat).put("homeLon", homeLon)
@@ -60,28 +73,74 @@ object Snapshot {
                     o.getDouble("homeLon"),
                     if (o.isNull("alert")) null else o.optString("alert").ifEmpty { null },
                     if (o.isNull("storm")) null else o.optString("storm").ifEmpty { null },
+                    o.optString("generation", ""), o.optString("origin", ""), o.optLong("requested", 0),
+                    o.optLong("stormUntil", 0), o.optLong("arrival", 0), o.optString("stormId", ""),
                 )
             }.getOrNull()
         }
     }
 
-    fun meta(context: Context): Meta? =
-        File(context.filesDir, META).takeIf { it.exists() }?.readText()?.let(Meta::parse)
+    private fun manifest(context: Context) = android.util.AtomicFile(File(context.filesDir, META))
 
-    fun png(context: Context): File? = File(context.filesDir, PNG).takeIf { it.exists() }
+    @Synchronized
+    private fun read(context: Context): Meta? = runCatching {
+        Meta.parse(manifest(context).readFully().decodeToString())
+    }.getOrNull()?.takeIf { it.generation.isNotBlank() }
+
+    /** A cached frame must still describe this location. Old unversioned caches are untrusted. */
+    fun meta(context: Context): Meta? {
+        val m = read(context) ?: return null
+        val settings = WatchSettings.load(context)
+        val home = settings.home(autoPosition(context))
+        val origin = if (home == null) "Site" else settings.locationMode.name
+        if (m.origin != origin || (home != null &&
+            MapMath.km(m.homeLat, m.homeLon, home[0], home[1]) > 1.0)) return null
+        return m
+    }
+
+    fun png(context: Context, generation: String): File? {
+        if (!generation.matches(Regex("[0-9a-f-]{36}"))) return null
+        return File(context.filesDir, "$PREFIX$generation.png").takeIf { it.isFile }
+    }
+
+    /** Write immutable image first. The only commit point is replacement of the manifest. */
+    @Synchronized
+    private fun publish(context: Context, m: Meta, image: Bitmap): Boolean {
+        val previous = read(context)
+        if (previous != null && previous.requested >= m.requested) return false
+        val file = File(context.filesDir, "$PREFIX${m.generation}.png")
+        file.outputStream().use {
+            check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+            it.fd.sync()
+        }
+        val store = manifest(context)
+        val stream = store.startWrite()
+        try {
+            stream.write(m.toJson().encodeToByteArray())
+            store.finishWrite(stream)
+        } catch (e: Exception) {
+            store.failWrite(stream)
+            throw e
+        }
+        // Keep one previous generation for the tile host's separate resources request.
+        context.filesDir.listFiles()?.filter {
+            it.name.startsWith(PREFIX) && it.extension == "png" && it != file &&
+                it.name != "$PREFIX${previous?.generation}.png"
+        }?.forEach { it.delete() }
+        return true
+    }
 
     /** Fetch, render and write the snapshot. Blocking; call from a worker. False when offline. */
     fun make(context: Context): Boolean {
         val settings = WatchSettings.load(context)
+        val requested = Instant.now()
         val sites = loadSites(context)
         val site = pickSite(context, settings, sites)
         val position = settings.home(autoPosition(context))
         val home = position ?: doubleArrayOf(site.lat, site.lon)
         // Warning delivery must not depend on an available radar volume.
         val url = NwsAlerts.pointUrl(home[0], home[1])
-        val requested = Instant.now()
-        val atHome = NwsAlerts.fetch(url)?.filter { (it.expires ?: Instant.MAX) > Instant.now() }
-        val alert = atHome?.let { NwsAlerts.rank(it).firstOrNull()?.event }
+        val atHome = position?.let { NwsAlerts.fetch(url) }?.filter { (it.expires ?: Instant.MAX) > Instant.now() }
         if (atHome != null && position != null) {
             WarningComplication.publish(context, url, atHome, requested)
             runCatching { WarningNotifier.check(context, settings, atHome) }
@@ -97,15 +156,26 @@ object Snapshot {
             val scan = loop.times.lastOrNull() ?: return false
             val strongest = radar.strongestNear(home[0], home[1], NEAR_KM)
             // The phone's most serious detection near home outranks the radar's own storm line.
-            val relayLine = Relay.load(context)
+            val relay = Relay.load(context)
                 ?.takeIf { settings.relay && it.fresh(java.time.Instant.now()) }
-                ?.marks?.filter { RelayAlarm.rank(it) > 0 && MapMath.km(home[0], home[1], it.lat, it.lon) <= TVS_KM }
+            val relayLine = relay?.marks?.filter { RelayAlarm.rank(it) > 0 && MapMath.km(home[0], home[1], it.lat, it.lon) <= TVS_KM }
                 ?.maxByOrNull { RelayAlarm.rank(it) }
                 ?.let { relayLine(it, home[0], home[1]) }
+            var arrival = 0L
+            var stormId = ""
+            var stormUntil = relay?.volumeTime?.plusSeconds(600)?.epochSecond ?: 0L
             val storm = relayLine
                 ?: if (settings.storms) StormCells.fetch(site.id)?.let { sc ->
                     StormCache.save(context, site, sc)
-                    tileStormLine(sc, home[0], home[1])
+                    val line = tileStormLine(sc, home[0], home[1])
+                    sc.time?.takeIf { it <= Instant.now() }?.let { observed ->
+                        stormUntil = observed.plusSeconds(600).epochSecond
+                        if (line?.startsWith("Storm ") == true) sc.heading(home[0], home[1])?.let {
+                            arrival = observed.plusSeconds(it.minutes * 60L).epochSecond
+                            stormId = it.cell.id
+                        }
+                    } ?: run { stormUntil = 0 }
+                    line
                 } else null
             val out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
@@ -125,13 +195,12 @@ object Snapshot {
             dot.color = 0x88FFFFFF.toInt()
             dot.strokeWidth = 1.5f
             canvas.drawCircle(h[0].toFloat(), h[1].toFloat(), r, dot)
-            val tmp = File(context.filesDir, "$PNG.tmp")
-            tmp.outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            tmp.renameTo(File(context.filesDir, PNG))
-            File(context.filesDir, META).writeText(
-                Meta(site.id, product, scan, strongest, home[0], home[1], alert, storm).toJson(),
-            )
-            return true
+            if (settings != WatchSettings.load(context)) return false
+            val origin = if (position == null) "Site" else settings.locationMode.name
+            return publish(context, Meta(site.id, product, scan, strongest, home[0], home[1],
+                storm = storm.takeIf { position != null }, generation = java.util.UUID.randomUUID().toString(),
+                origin = origin, requested = requested.toEpochMilli(), stormUntil = stormUntil,
+                arrival = if (position != null) arrival else 0, stormId = stormId), out)
         }
     }
 

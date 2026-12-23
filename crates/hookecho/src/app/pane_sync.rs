@@ -9,6 +9,12 @@ impl HookEchoApp {
     pub(crate) fn sync_pane(&mut self, idx: usize, ctx: &egui::Context) {
         // Site change: clear the old volume, recenter, and (if a real site) refetch.
         let site_changed = self.views[idx].site != self.views[idx].loaded_site;
+        if site_changed && self.vol3d.strict && self.views[idx].volume.is_some() {
+            // The old radar's section and 3D are already in this pass: take all of it down
+            // together at the start of the next (`drive_strict_playback`).
+            ctx.request_repaint();
+            return;
+        }
         if site_changed {
             let v = &mut self.views[idx];
             v.loaded_site = v.site.clone();
@@ -113,25 +119,27 @@ impl HookEchoApp {
                 }
             }
         }
-        // Hold the playhead while the next frame is still downloading. Advancing on the wall clock
-        // regardless meant playback skipped frames it hadn't got yet and the loop read as juddery;
-        // waiting reads as buffering, which is what it is. Only while there's a fetch to wait for,
-        // so a permanently-failed frame can't stall the loop.
+        // Hold the playhead while the frame it is on, or the next one, is still loading. Advancing
+        // on the wall clock regardless meant playback skipped frames it hadn't got yet and the
+        // loop read as juddery; waiting reads as buffering, which is what it is. Only while
+        // there's a load to wait for, so a permanently-failed frame can't stall the loop.
         let next_pending = {
-            let tl = &self.views[idx].timeline;
+            // Bounded: a load that never answers must not park the loop.
+            const HOLD: std::time::Duration = std::time::Duration::from_secs(8);
+            let v = &self.views[idx];
+            let tl = &v.timeline;
+            let loading = |n: &str| {
+                book(&self.archive_loads).loading_within(n, Instant::now(), HOLD)
+                    && !(self.light_ok(idx) && self.light_frame(idx, n).is_some())
+            };
+            let shown = v.volume.as_ref().map(|vol| vol.name.as_str());
             tl.playing
-                && tl
-                    .frames
-                    .get(tl.playhead + 1)
-                    .map(|id| id.name().to_string())
-                    .is_some_and(|n| {
-                        !self.scan_cache.contains(&n)
-                            && !(self.light_ok(idx) && self.light_frame(idx, &n).is_some())
-                            && book(&self.prefetching).get(&n).is_some_and(|at| {
-                                // Bounded: a fetch that never answers must not park the loop.
-                                at.elapsed() < std::time::Duration::from_secs(8)
-                            })
-                    })
+                && (tl.current().map(|id| id.name()).is_some_and(|n| {
+                    // One that has just loaded is shown before it is passed.
+                    shown != Some(n) && (self.scan_cache.contains(n) || loading(n))
+                }) || crate::loop3d::upcoming(tl, 1)
+                    .first()
+                    .is_some_and(|i| loading(tl.frames[*i].name())))
         };
         // How many visits to the shown tilt the frame at the playhead has, so stepping and
         // playback walk a SAILS volume's low-level revisits in scan order (1010.md V6). Only for
@@ -152,13 +160,25 @@ impl HookEchoApp {
         self.views[idx].timeline.visits = visits;
         // Likewise while its 3D is still being built, so the 3D view plays frame for frame
         // rather than showing one scan's volume under the next scan's time (ROADMAP_NEW H8).
-        if !next_pending && !self.next_frame_3d_pending(idx) {
+        // Strict linked playback has its own rule: the next set is ready, or was given up.
+        let strict = self.strict_owns(idx);
+        let held = if strict {
+            !self.strict_may_tick(idx)
+        } else {
+            next_pending || self.next_frame_3d_pending(idx)
+        };
+        if !held {
             self.views[idx].timeline.tick();
         }
         // Playback paces itself rather than riding whatever the idle heartbeat happens to give
         // it: ask for a repaint exactly when the next frame is due.
         if let Some(dt) = self.views[idx].timeline.time_to_next_frame() {
-            ctx.request_repaint_after(dt);
+            // Held strict playback leaves the processor to the build it is waiting for.
+            ctx.request_repaint_after(if strict && held {
+                dt.max(strict_playback::HELD_REPAINT)
+            } else {
+                dt
+            });
         }
         self.sync_timeline(idx, ctx, site_changed);
 
@@ -199,60 +219,25 @@ impl HookEchoApp {
         }
 
         let looping = self.views[idx].timeline.live_looping();
+        {
+            let mut loads = book(&self.archive_loads);
+            // Longer than a load is allowed to take, so this only drops one whose task is gone.
+            loads.reap(
+                Instant::now(),
+                VOLUME_TIMEOUT + std::time::Duration::from_secs(15),
+            );
+            loads.keep_panes(self.views.len());
+        }
+        if following && !looping && !self.views[idx].timeline.playing {
+            self.leave_archive(idx);
+        }
         if following {
             self.poll_live_head(idx, looping, site_changed, ctx);
         }
         // A playing live loop owns its display at the head frame too: live chunks are not
         // merged while it plays, so without this the newest frame kept showing the one before it.
         if !following || looping || self.views[idx].timeline.playing {
-            // Archive / loop: display the volume at the playhead (cache hit is synchronous).
-            let target = self.views[idx].timeline.current().map(|id| {
-                (
-                    id.name().to_string(),
-                    id.date_time().unwrap_or_else(Utc::now),
-                    id.clone(),
-                )
-            });
-            if let Some((name, time, id)) = target {
-                let light_ok = self.light_ok(idx);
-                // A light loop frame on screen stands until the loop stops (or needs the whole
-                // volume for 3D, Max or Clean); then the full volume replaces it.
-                let need = match self.views[idx].volume.as_ref() {
-                    Some(v) if v.name == name => v.light && !light_ok,
-                    _ => true,
-                };
-                if need {
-                    if let Some(scan) = self.scan_cache.get(&name).map(Arc::clone) {
-                        wxdata::stats::bump(wxdata::stats::Counter::ScanCacheHits);
-                        self.remember_light(idx, &name, &scan);
-                        let v = &mut self.views[idx];
-                        v.show_volume(scan, name, time);
-                        v.loading = false;
-                        v.error = None;
-                        v.clamp_tilt();
-                        v.clamp_moment();
-                        self.pane_shown.remove(&idx);
-                    } else if let Some(light) = self.light_frame(idx, &name).filter(|_| light_ok) {
-                        let v = &mut self.views[idx];
-                        v.show_light_volume(light, name, time);
-                        v.loading = false;
-                        v.error = None;
-                        self.pane_shown.remove(&idx);
-                    } else if !self.views[idx].loading {
-                        wxdata::stats::bump(wxdata::stats::Counter::ScanCacheMisses);
-                        let s = self.views[idx].site.clone().unwrap_or_default();
-                        self.views[idx].loading = true;
-                        self.spawn_frame_fetch(idx, s, id, ctx.clone());
-                    }
-                }
-                // Pull neighbouring frames in behind the playhead, on their own in-flight book so
-                // they never compete with the frame being shown or with the head poll. Without
-                // this, playback is a serial download per frame with the loop stalled between —
-                // and scrubbing, which runs this same path paused, was a cold download per step.
-                self.prefetch_frames(idx, ctx);
-                // The trail's window can reach past what the loop keeps; fetch it, bounded.
-                self.prefetch_trail_window(idx, ctx);
-            }
+            self.sync_archive_frame(idx, ctx);
         }
     }
 
