@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="complication_studio">Custom complications</string>
+    <!-- Follows the phone's light or dark setting; its dialogs do too. -->
+    <style name="Theme.HookEcho.Studio" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>
