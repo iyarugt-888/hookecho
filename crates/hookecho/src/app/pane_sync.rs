@@ -9,6 +9,12 @@ impl HookEchoApp {
     pub(crate) fn sync_pane(&mut self, idx: usize, ctx: &egui::Context) {
         // Site change: clear the old volume, recenter, and (if a real site) refetch.
         let site_changed = self.views[idx].site != self.views[idx].loaded_site;
+        if site_changed && self.vol3d.strict && self.views[idx].volume.is_some() {
+            // The old radar's section and 3D are already in this pass: take all of it down
+            // together at the start of the next (`drive_strict_playback`).
+            ctx.request_repaint();
+            return;
+        }
         if site_changed {
             let v = &mut self.views[idx];
             v.loaded_site = v.site.clone();

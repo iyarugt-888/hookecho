@@ -383,6 +383,13 @@ impl HookEchoApp {
 
     /// Once a pass, after messages are read and before anything is drawn.
     pub(crate) fn drive_strict_playback(&mut self, ctx: &egui::Context) {
+        if self.vol3d.strict {
+            // A pane given another radar lets go of the old one here, before its section and 3D
+            // are drawn; `sync_pane` waits for this and then starts on the new one.
+            for v in self.views.iter_mut().filter(|v| v.site != v.loaded_site) {
+                v.volume = None;
+            }
+        }
         let groups = self.strict_groups();
         self.strict.blind.clear();
         self.strict
