@@ -66,6 +66,13 @@ class ScreenshotTest {
         round { WatchList(rows.take(if (small) 2 else 3), static = true) }
     }
 
+    @Test fun ruleConflict() = conflict()
+    @Test fun ruleConflictSmall() { smallRound(); conflict() }
+    private fun conflict() {
+        val held = io.hookecho.HookEcho.RuleSlot(2, rulePresets.getValue("Gusts").json(), by = "phone", at = testHour)
+        round { WatchList(conflictRows(0, held, rulePresets.getValue("Freezing"), {}, {}), static = true) }
+    }
+
     @Test fun tileEditor() {
         val rows = tileRows(WatchSettings(), {}, TileActions(), {}, {})
         round { WatchList(rows.take(3), static = true) }

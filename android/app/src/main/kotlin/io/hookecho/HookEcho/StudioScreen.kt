@@ -423,6 +423,8 @@ internal class StudioScreen(context: Context, private val go: StudioActions) {
         val draft = slot.draft
         val f = form
         val ready = state.chosen?.link == WatchLink.Ready
+        // An empty slot can take the rule it opens with as it is.
+        val same = draft == null && slot.seen?.rule != null
         foot.card("Save") {
             val (text, attention) = statusText(desk, i)
             line(text, color = if (attention) ink.caution else if (status == RuleDesk.Status.Saved) ink.good else ink.quiet, bold = true)
@@ -433,12 +435,12 @@ internal class StudioScreen(context: Context, private val go: StudioActions) {
                 line("Not confirmed. It is sent when the watch answers, for up to seven days, and only over the rule it was based on.")
                 action("Try now", main = true) { go.save() }
                 action("Stop sending") { go.hold() }
-            } else action(if (ready || draft == null) "Save to watch" else "Save when connected", main = true, no = when {
-                draft == null -> "Nothing to save"
+            } else action(if (ready || same) "Save to watch" else "Save when connected", main = true, no = when {
+                same -> "Nothing to save"
                 status == RuleDesk.Status.Conflict -> "Choose which rule to keep first"
                 state.chosen?.link == WatchLink.Outdated -> "Update HookEcho on the watch first. Your draft is kept."
                 state.unfinished -> "Finish what you are typing first"
-                draft.rule != null -> f?.problems(desk.catalog!!)?.firstOrNull().orEmpty()
+                draft == null || draft.rule != null -> f?.problems(desk.catalog!!)?.firstOrNull().orEmpty()
                 else -> ""
             }) { go.save() }
             if (draft != null) action(if (draft.rule == null) "Keep the rule" else "Discard draft") { go.discard() }

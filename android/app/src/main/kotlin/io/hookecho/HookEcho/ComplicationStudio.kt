@@ -299,7 +299,10 @@ class ComplicationStudio : ComponentActivity(), StudioActions {
         val to = node ?: return
         var ok = false
         // Trying again keeps the same save, so the watch applies it once.
-        edit { d -> ok = d.status(slot) == RuleDesk.Status.Waiting || d.queue(slot, RuleLink.id(), now()) }
+        edit { d ->
+            if (d.slots[slot].draft == null && d.slots[slot].seen?.rule == null) d.edit(slot, d.current(slot))
+            ok = d.status(slot) == RuleDesk.Status.Waiting || d.queue(slot, RuleLink.id(), now())
+        }
         if (!ok) return draw()
         RuleSyncWorker.start(this, to, 20)
         draw()
