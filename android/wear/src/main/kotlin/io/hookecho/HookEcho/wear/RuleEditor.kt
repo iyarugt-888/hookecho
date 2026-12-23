@@ -50,6 +50,11 @@ internal fun ruleRows(index: Int, rule: WeatherRule, sample: FaceReading?, unit:
             page("Condition")
         }
         if (rule.test != RuleTest.Always) pick("Threshold", "${rule.limit.pretty()} $unit") { page("Threshold") }
+        if (rule.test != RuleTest.Always && rule.supportsSecond) {
+            val second = rule.second
+            pick("Second condition", second?.let { "${it.join} · ${ruleMetrics.getValue(it.field).label}" } ?: "Add AND / OR") { page("Join") }
+            if (second != null) pick("Second threshold", "${second.test.label} ${second.limit.pretty()} ${ruleMetrics.getValue(second.field).unit}") { page("Limit 2") }
+        }
         pick(if (rule.test == RuleTest.Always) "Show" else "Then", rule.yes.outputLabel()) { page("Then") }
         if (rule.test != RuleTest.Always) pick("Otherwise", rule.no.outputLabel()) { page("Otherwise") }
         pick("Short title", rule.title) { page("Title") }
@@ -68,6 +73,8 @@ private fun Rules(c: RuleEditor) {
     var page by rememberSaveable { mutableStateOf("Slots") }
     var draft by rememberSaveable { mutableStateOf(WeatherRule().json()) }
     var source by rememberSaveable { mutableStateOf(RuleSource.Today) }
+    var join by rememberSaveable { mutableStateOf(RuleJoin.And) }
+    var field2 by rememberSaveable { mutableStateOf("chance") }
     var edit by rememberSaveable { mutableStateOf("") }
     val rule = remember(draft) { WeatherRule.parse(draft) ?: WeatherRule() }
     val settings = remember { WatchSettings.load(c) }
@@ -98,6 +105,8 @@ private fun Rules(c: RuleEditor) {
             "Slots" -> c.finish()
             "Edit" -> go("Slots")
             "Field" -> go("Source")
+            "Reading 2" -> go("Join")
+            "Compare 2" -> go("Reading 2")
             "Other reading" -> go(edit)
             "Input" -> go(if (edit == "Title") "Edit" else edit)
             else -> go("Edit")
@@ -124,6 +133,7 @@ private fun Rules(c: RuleEditor) {
         val start = when (edit) {
             "Title" -> rule.title
             "Threshold" -> rule.limit.pretty()
+            "Limit 2" -> rule.second!!.limit.pretty()
             "Then" -> rule.yes.outputLabel()
             else -> rule.no.outputLabel()
         }
@@ -131,6 +141,7 @@ private fun Rules(c: RuleEditor) {
             change(when (edit) {
                 "Title" -> rule.copy(title = value)
                 "Then" -> rule.copy(yes = value)
+                "Limit 2" -> rule.copy(second = rule.second!!.copy(limit = value.replace(',', '.').toDouble()))
                 "Threshold" -> rule.copy(limit = value.replace(',', '.').toDouble())
                 else -> rule.copy(no = value)
             })
@@ -170,7 +181,32 @@ private fun Rules(c: RuleEditor) {
                 }
                 if (source == RuleSource.Model) info("Enable products under Watch tiles. Only downloaded HRRR lines can be evaluated.")
             }
-            "When" -> for (w in RuleWindow.entries) pick(w.label, if (w.count > 1) "Includes this hour" else "Valid hour") { change(rule.copy(window = w)) }
+            "When" -> {
+                for (w in RuleWindow.entries) {
+                    if (w.firstMatch && rule.test == RuleTest.Always) continue
+                    pick(w.label, if (w.count > 1) "Includes this hour" else "Valid hour") { change(rule.copy(window = w)) }
+                }
+                if (rule.test == RuleTest.Always) info("Set an If threshold to unlock First match.")
+                else info("First match uses the earliest qualifying hour. Otherwise uses this hour if none match. Min and max test both conditions at the primary extreme.")
+            }
+            "Join" -> {
+                if (rule.second != null) pick("Remove second", "Keep first condition") { change(rule.copy(second = null)) }
+                for (j in RuleJoin.entries) pick(j.name, if (j == RuleJoin.And) "Both must match" else "Either can match") {
+                    join = j
+                    go("Reading 2")
+                }
+                info("Both readings must be available at the same time and place.")
+            }
+            "Reading 2" -> for (m in ruleMetrics.values.filter { it.source == rule.metric.source }) {
+                pick(m.label, m.unit) { field2 = m.id; go("Compare 2") }
+            }
+            "Compare 2" -> for (op in RuleTest.entries.filter { it != RuleTest.Always }) {
+                pick(op.label, ruleMetrics.getValue(field2).label) {
+                    val limit = rule.second?.takeIf { it.field == field2 }?.limit ?: 0.0
+                    change(rule.copy(second = SecondCondition(field2, op, limit, join)))
+                    go("Limit 2")
+                }
+            }
             "Condition" -> {
                 for (test in RuleTest.entries) {
                     if (test != RuleTest.Always && unit.isBlank()) continue
@@ -181,23 +217,29 @@ private fun Rules(c: RuleEditor) {
                         RuleTest.Above -> "Above"
                         RuleTest.Below -> "Below"
                     }, test.label) {
-                        change(rule.copy(test = test, modelUnit = if (rule.metric.source == RuleSource.Model) unit else ""))
+                        change(rule.copy(test = test,
+                            second = rule.second.takeUnless { test == RuleTest.Always },
+                            window = if (test == RuleTest.Always && rule.window.firstMatch) RuleWindow.Now else rule.window,
+                            modelUnit = if (rule.metric.source == RuleSource.Model) unit else ""))
                         if (test != RuleTest.Always) go("Threshold")
                     }
                 }
                 if (unit.isBlank()) info("Load this HRRR graph first to confirm its units.")
             }
-            "Threshold" -> {
-                pick("Enter number", "${rule.limit.pretty()} $unit") { edit = page; go("Input") }
+            "Threshold", "Limit 2" -> {
+                val second = rule.second?.takeIf { page == "Limit 2" }
+                val limit = second?.limit ?: rule.limit
+                val suffix = second?.let { ruleMetrics.getValue(it.field).unit } ?: unit
+                pick("Enter number", "${limit.pretty()} $suffix") { edit = page; go("Input") }
                 for (step in listOf(1.0, 10.0, 0.1, 100.0, 1000.0)) {
                     for (sign in listOf(1, -1)) {
-                        val v = kotlin.math.round((rule.limit + step * sign) * 1000) / 1000
-                        if (v in -999999.0..999999.0) pick((if (sign > 0) "+" else "−") + step.pretty(), "${v.pretty()} $unit") {
-                            draft = rule.copy(limit = v).json()
+                        val v = kotlin.math.round((limit + step * sign) * 1000) / 1000
+                        if (v in -999999.0..999999.0) pick((if (sign > 0) "+" else "−") + step.pretty(), "${v.pretty()} $suffix") {
+                            draft = (if (second == null) rule.copy(limit = v) else rule.copy(second = second.copy(limit = v))).json()
                         }
                     }
                 }
-                pick("Done", "${rule.limit.pretty()} $unit") { go("Edit") }
+                pick("Done", "${limit.pretty()} $suffix") { go("Edit") }
             }
             "Other reading" -> {
                 for (m in ruleMetrics.values.filter { it.source == rule.metric.source && it != rule.metric }) {
@@ -243,7 +285,7 @@ private fun Rules(c: RuleEditor) {
 private fun RuleInput(label: String, initial: String, cancel: () -> Unit, save: (String) -> Unit) {
     var text by rememberSaveable { mutableStateOf(initial) }
     val focus = remember { FocusRequester() }
-    val valid = text.isNotBlank() && (label != "Threshold" ||
+    val valid = text.isNotBlank() && (label !in listOf("Threshold", "Limit 2") ||
         text.trim().replace(',', '.').toDoubleOrNull()?.let { it in -999999.0..999999.0 } == true)
     fun done() { if (valid) save(text.trim()) }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,

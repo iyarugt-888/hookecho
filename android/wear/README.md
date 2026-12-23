@@ -155,3 +155,35 @@ On a Pixel Watch, test two different slots on the same face, a repeated
 slot on a second face, a custom keyboard label, crown threshold changes,
 short and long layouts, the assigned tap routes, refresh on new data,
 offline expiry through the next hour and loss of the pinned gauge.
+
+#### Two conditions and first matching hour
+
+Set **If** to a comparison to unlock **Second condition** for Hourly or
+Station. Pick **And** for both tests or **Or** for either. Set the second
+reading, comparison and threshold with the crown. Both readings must be
+available from the same snapshot at the same valid time, even for Or.
+For a maximum or minimum, the primary reading selects the hour. Switching
+If to Always removes the second condition and resets a first-match window
+to Current hour.
+
+For Hourly and HRRR, **When → First match** checks six or twelve hours
+including this hour. Choose **Then → Local time** to show the earliest
+qualifying hour. A missing hour before a match makes the result unknown.
+Later gaps do not invalidate an earlier match. Only a complete window
+without a match can show Otherwise, using this hour for any values or
+time in that branch.
+
+* **Rain ≥50%** shows the first local hour with precipitation probability
+  at least 50% in twelve hours. It cannot predict the exact start of rain.
+* **Cold rain** checks for precipitation probability at least 50% and
+  temperature at most 40°F together within six hours. This is a user
+  threshold example and does not determine precipitation type.
+
+For a paired editor, use the canonical JSON from WeatherRule.json().
+Unchanged simple rules remain v1. A First6 or First12 window or a second
+condition requires v2. The optional second object has field, test, limit
+and join. For example, the Cold rain preset adds
+`{"field":"temp°F","test":"AtMost","limit":40,"join":"And"}`.
+Join accepts And or Or. A second test cannot be Always. Read with
+WeatherRule.parse() before saving. Do not downgrade a v2 rule by
+discarding its second comparison. Older builds cannot read advanced slots.

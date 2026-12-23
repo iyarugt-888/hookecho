@@ -82,4 +82,46 @@ class WeatherRuleTest {
         assertEquals("By N", d.copy(storms = listOf(table.copy(cells = listOf(StormSpot("A", 35.52, -97.52)))))
             .evaluate(rule, now).first().reading.short)
     }
+
+    @Test fun firstMatchRespectsGapsAndExpiry() {
+        val r = rulePresets.getValue("Rain ≥50%").copy(yes = "@field:temp°F")
+        fun first(vararg hours: Int) = RuleData(today = d.copy(hours = hours.map { d.hours[it] }))
+            .evaluate(r, now).first().reading
+        assertEquals("51°F", first(0, 1, 2, 3).short)
+        assertEquals(ReadingState.Missing, first(0, 2, 3).state)
+        assertEquals(ReadingState.Missing, first(0, 1, 2).state)
+        val slots = data.evaluate(r.copy(limit = 95.0, no = "No hit"), now)
+        assertEquals(listOf("No hit", "No data", "No data", "Stale"), slots.map { it.reading.short })
+    }
+
+    @Test fun combinedTestsUseTheSameHour() {
+        val r = rulePresets.getValue("Cold rain").copy(yes = "{v}{u}")
+        val second = r.second!!
+        fun result(other: SecondCondition) = data.evaluate(r.copy(second = other), now).first().reading.short
+        assertEquals("No hit", result(second))
+        assertEquals("65%", result(second.copy(limit = 51.0)))
+        assertEquals("10%", result(second.copy(limit = 51.0, join = RuleJoin.Or)))
+        assertEquals("80%", data.evaluate(r.copy(window = RuleWindow.Peak,
+            second = second.copy(limit = 52.0)), now).first().reading.short)
+    }
+
+    @Test fun missingSecondNeverTakesEitherBranch() {
+        val r = WeatherRule("obs°F", test = RuleTest.Above, limit = 10.0, yes = "Yes", no = "No",
+            second = SecondCondition("gustkt", RuleTest.Above, 25.0, RuleJoin.Or))
+        assertEquals(ReadingState.Missing, data.evaluate(r, now).first().reading.state)
+        assertEquals("Yes", data.evaluate(r.copy(second = r.second!!.copy(field = "pressure")), now).first().reading.short)
+    }
+
+    @Test fun compoundSchemaRejectsDowngradeAndMixedSources() {
+        val r = rulePresets.getValue("Cold rain")
+        assertEquals(2, JSONObject(r.json()).getInt("v"))
+        assertEquals(1, JSONObject(WeatherRule().json()).getInt("v"))
+        assertNull(WeatherRule.parse(JSONObject(r.json()).put("v", 1).toString()))
+        val second = r.second!!
+        for (bad in listOf(second.copy(field = "obs°F"), second.copy(field = "?"), second.copy(test = RuleTest.Always)))
+            assertNull(WeatherRule.parse(r.copy(second = bad).json()))
+        assertFalse(r.copy(test = RuleTest.Always).valid())
+        assertFalse(r.copy(second = second.copy(limit = Double.NaN)).valid())
+        assertEquals(ReadingState.Missing, data.evaluate(r.copy(field = "bad"), now).single().reading.state)
+    }
 }

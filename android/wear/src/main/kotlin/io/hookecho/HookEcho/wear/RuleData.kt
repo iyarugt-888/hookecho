@@ -67,14 +67,23 @@ internal data class RuleData(
         fun empty(reason: String, stale: Boolean = false) = FaceSlot(
             FaceReading(if (stale) ReadingState.Stale else ReadingState.Missing,
                 if (stale) "Stale" else "No data", rule.title, reason, rule.title,
-                "${rule.title} · ${rule.metric.label} · $reason"), null)
+                "${rule.title} · ${ruleMetrics[rule.field]?.label ?: "Unknown"} · $reason"), null)
         fun missing(reason: String) = listOf(empty(reason))
         fun stale(source: String) = empty("Stale · $source", true)
         if (!rule.valid()) return missing("Check rule settings")
         val unit = rule.metric.unit
+        // Missing data cannot satisfy either branch, even for an OR.
+        fun passes(sample: RuleSample): Boolean? {
+            val primary = rule.test.passes(sample.value, rule.limit)
+            val second = rule.second ?: return primary
+            val other = value(ruleMetrics.getValue(second.field), sample.at)?.takeIf { it.isFinite() } ?: return null
+            val matches = second.test.passes(other, second.limit)
+            return if (second.join == RuleJoin.And) primary && matches else primary || matches
+        }
         fun show(sample: RuleSample): FaceReading {
-            val output = if (rule.test.passes(sample.value, rule.limit)) rule.yes else rule.no
-            if (!output.startsWith("@field:")) return rule.display(sample)
+            val passed = passes(sample) ?: return empty("Missing second reading").reading
+            val output = if (passed) rule.yes else rule.no
+            if (!output.startsWith("@field:")) return rule.display(sample, passed = passed)
             val metric = ruleMetrics.getValue(output.removePrefix("@field:"))
             val other = WeatherRule(metric.id, rule.title, digits = rule.digits)
             val alternate = if (metric.source == RuleSource.Model) {
@@ -92,10 +101,18 @@ internal data class RuleData(
         fun hourly(samples: List<RuleSample>, issued: Long, lifetime: Long, source: String): List<FaceSlot> {
             if (issued <= 0 || issued > now) return missing("Invalid source time")
             val expires = issued + lifetime
+            fun firstMatch(start: Long): RuleSample? {
+                // Later gaps cannot change an earlier match. Otherwise needs the entire window.
+                for (i in 0 until rule.window.count) {
+                    val sample = samples.firstOrNull { it.at == start + i * 3600L && it.value.isFinite() } ?: return null
+                    if (passes(sample) ?: return null) return sample
+                }
+                return samples.first { it.at == start }
+            }
             return buildList {
                 var start = now - now % 3600
                 while (start < expires && now < expires) {
-                    val sample = rule.window.select(start, samples)
+                    val sample = if (rule.window.firstMatch) firstMatch(start) else rule.window.select(start, samples)
                     val reading = sample?.let(::show) ?: empty("Incomplete · $source").reading
                     start += 3600
                     add(FaceSlot(reading, Instant.ofEpochSecond(minOf(start, expires))))
