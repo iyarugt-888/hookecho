@@ -834,6 +834,7 @@ impl HookEchoApp {
             show_3d: false,
             vol3d: Default::default(),
             vol3d_build: Default::default(),
+            strict: Default::default(),
             vol3d_range: (-30.0, 80.0),
             vol3d_pending: None,
             // `[None; MAX_PANES]` needs `Option<T>: Copy`, which a

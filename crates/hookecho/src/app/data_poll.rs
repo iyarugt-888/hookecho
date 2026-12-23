@@ -49,6 +49,8 @@ impl HookEchoApp {
                 } => {
                     let scan = Arc::new(scan);
                     self.scan_cache.put(name.clone(), Arc::clone(&scan));
+                    // Strict linked playback shows it from the cache, with its linked views.
+                    let strict = self.strict_owns(view);
                     let v = &mut self.views[view];
                     // A completed fetch may belong to a cursor the user has since left. Keep
                     // the scan in cache for a later revisit, but never paint it over the frame
@@ -117,8 +119,10 @@ impl HookEchoApp {
                     // it over an older loop frame either (it did, every poll, so a live loop kept
                     // snapping to its newest scan between frames). Every other case updates the
                     // displayed volume.
-                    if !looping
-                        || (!new_head && v.timeline.current().is_some_and(|id| id.name() == name))
+                    if !strict
+                        && (!looping
+                            || (!new_head
+                                && v.timeline.current().is_some_and(|id| id.name() == name)))
                     {
                         v.show_volume(scan, name, time);
                     }

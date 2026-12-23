@@ -61,6 +61,14 @@ pub struct Volume3dState {
     pub turntable: bool,
     /// Depth cue presentation effect: the far side of the storm drawn darker (colour only).
     pub depth_cue: bool,
+    /// Strict linked playback (`app/strict_playback.rs`): the linked panes, the section and the
+    /// 3D views change scan together, once all of them have it. Off is fluid playback.
+    pub strict: bool,
+    /// What strict playback is waiting for, or that every view is in step.
+    pub strict_status: Option<String>,
+    /// The scan and revision the last pass really painted, `None` when the view was blank.
+    #[cfg(test)]
+    pub painted: Option<(String, u64)>,
 }
 
 /// The three quality rungs, coarsest first. 256 is what the window shipped with.
@@ -94,6 +102,10 @@ impl Default for Volume3dState {
             view_rect: None,
             turntable: false,
             depth_cue: false,
+            strict: false,
+            strict_status: None,
+            #[cfg(test)]
+            painted: None,
         }
     }
 }
@@ -752,6 +764,7 @@ pub fn body(
     let previous_selection = st.selected_elevs.clone();
     {
         let _ = source_status(ui, st);
+        strict_row(ui, &mut st.strict, st.strict_status.as_deref());
         ui.weak("Drag to orbit · scroll to zoom");
         render_mode_row(ui, &mut st.render);
         ui.checkbox(&mut st.turntable, "Turntable")
@@ -928,6 +941,26 @@ pub fn body(
         };
         ui.painter()
             .add(egui_wgpu::Callback::new_paint_callback(rect, cb));
+        #[cfg(test)]
+        {
+            st.painted = st
+                .frame
+                .as_ref()
+                .map(|(label, _)| (label.volume.clone(), label.revision));
+        }
+    }
+}
+
+/// The choice between fluid and strict linked playback, with what strict is waiting for. Shared
+/// by the 3D volume window, the 3D map's controls and the pane links.
+pub(crate) fn strict_row(ui: &mut egui::Ui, strict: &mut bool, status: Option<&str>) {
+    ui.checkbox(strict, "Strict linked playback").on_hover_text(
+        "Move the linked radar panes, the section and the 3D views to the next scan together, \
+         once every one of them has it. Playback is only as fast as the slowest view. Off, each \
+         view moves as soon as it can, under its own time",
+    );
+    if let Some(status) = status.filter(|_| *strict) {
+        ui.add(egui::Label::new(egui::RichText::new(status).weak()).wrap());
     }
 }
 

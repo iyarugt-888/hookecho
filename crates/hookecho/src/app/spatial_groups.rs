@@ -201,6 +201,11 @@ impl HookEchoApp {
                 // Joining adopts the group's analysis time on the next sync
                 // (`pane_time::sync_time_groups`); the group left keeps its own.
                 self.views[self.active].time_group = group;
+                crate::ui::volume3d_window::strict_row(
+                    ui,
+                    &mut self.vol3d.strict,
+                    self.vol3d.strict_status.as_deref(),
+                );
             });
     }
     pub(super) fn toggle_spatial_link(&mut self, toggle: OverlayToggle) {

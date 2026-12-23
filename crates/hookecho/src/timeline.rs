@@ -332,8 +332,13 @@ impl Timeline {
         }
     }
 
+    /// Whether the next forward step stays in this frame, on a later visit to the shown tilt.
+    pub(crate) fn visit_pending(&self) -> bool {
+        self.visits > 1 && self.visit_index() + 1 < self.visits
+    }
+
     /// Index of the frame whose time is closest to `target`.
-    fn nearest_frame(&self, target: DateTime<Utc>) -> Option<usize> {
+    pub(crate) fn nearest_frame(&self, target: DateTime<Utc>) -> Option<usize> {
         let available: Vec<_> = self
             .frames
             .iter()
@@ -598,6 +603,19 @@ mod visit_tests {
         );
         t.step(1);
         assert_eq!((t.playhead, t.visit()), (1, None));
+    }
+
+    /// Strict playback asks whether a step stays within the scan on screen.
+    #[test]
+    fn a_pending_visit_is_a_step_inside_the_frame() {
+        let mut t = timeline(2);
+        assert!(!t.visit_pending());
+        t.visits = 3;
+        assert!(!t.visit_pending(), "on the newest visit already");
+        t.step(-1);
+        assert!(t.visit_pending());
+        t.step(1);
+        assert!(!t.visit_pending());
     }
 
     /// Without repeat visits, steps move frames exactly as before.

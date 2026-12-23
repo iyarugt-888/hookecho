@@ -153,6 +153,7 @@ mod scenes;
 mod settings_bundle;
 mod sharing;
 mod standalone_volume;
+mod strict_playback;
 mod surface_feeds;
 mod terrain_cache;
 mod time_layers;
@@ -771,6 +772,55 @@ struct XsectionSource {
     moment: Moment,
     tilts: usize,
     span: Option<(DateTime<Utc>, DateTime<Utc>)>,
+}
+
+/// A section and everything that goes on screen with it.
+struct SectionSample {
+    source: XsectionSource,
+    section: wxdata::xsection::CrossSection,
+    /// The tilts it was sampled from, for adding nearby radars.
+    sweeps: Vec<BinnedSweep>,
+    time: DateTime<Utc>,
+}
+
+/// Sample `moment` of pane `pane`'s volume from `a` to `b`. `None` with no such tilts or no
+/// panel to draw.
+fn sample_section(
+    vol: &mut Volume,
+    pane: usize,
+    moment: Moment,
+    a: [f64; 2],
+    b: [f64; 2],
+) -> Option<SectionSample> {
+    let sweeps = vol.moment_tilts(moment);
+    if sweeps.is_empty() {
+        return None;
+    }
+    // The span the contributing tilts were scanned over, from their own radial clocks.
+    let span = vol
+        .elevations
+        .iter()
+        .filter_map(|&e| level2::sweep_time_range(&vol.scan, e, moment))
+        .fold(
+            None,
+            |acc: Option<(DateTime<Utc>, DateTime<Utc>)>, (s, e)| {
+                Some(acc.map_or((s, e), |(a, b)| (a.min(s), b.max(e))))
+            },
+        );
+    let section = wxdata::xsection::build(&sweeps, (a[0], a[1]), (b[0], b[1]), 300, 120, 18.0)?;
+    Some(SectionSample {
+        source: XsectionSource {
+            pane,
+            volume: vol.name.clone(),
+            revision: vol.revision(),
+            moment,
+            tilts: sweeps.len(),
+            span,
+        },
+        section,
+        sweeps,
+        time: vol.time,
+    })
 }
 
 /// The ZDR-column cache: the volume it was computed for, its columns, and the bright band the
@@ -2276,6 +2326,8 @@ pub struct HookEchoApp {
     vol3d: ui::volume3d_window::Volume3dState,
     /// One bounded worker, its attempted context and the context of the accepted 3D grid.
     vol3d_build: standalone_volume::VolumeBuildState,
+    /// Sets being prepared for strict linked playback (`Volume3dState::strict` turns it on).
+    strict: strict_playback::StrictPlayback,
     /// The built volume's dBZ span, which the window's threshold slider works in.
     vol3d_range: (f32, f32),
     vol3d_pending: Option<crate::render3d::Volume3dUpload>,
@@ -3022,43 +3074,29 @@ impl HookEchoApp {
         let Some(vol) = self.views[idx].volume.as_mut() else {
             return;
         };
-        let moment = self.xsection_moment;
-        let vol_time = vol.time;
-        let sweeps = vol.moment_tilts(moment); // owned → the &mut vol borrow ends here
-        if sweeps.is_empty() {
-            return;
-        }
-        // The span the contributing tilts were scanned over, from their own radial clocks.
-        let span = vol
-            .elevations
-            .iter()
-            .filter_map(|&e| level2::sweep_time_range(&vol.scan, e, moment))
-            .fold(
-                None,
-                |acc: Option<(DateTime<Utc>, DateTime<Utc>)>, (s, e)| {
-                    Some(acc.map_or((s, e), |(a, b)| (a.min(s), b.max(e))))
-                },
-            );
-        let source = XsectionSource {
-            pane: idx,
-            volume: vol.name.clone(),
-            revision: vol.revision(),
-            moment,
-            tilts: sweeps.len(),
-            span,
-        };
-        let Some(xs) = wxdata::xsection::build(&sweeps, (a[0], a[1]), (b[0], b[1]), 300, 120, 18.0)
-        else {
+        let Some(sample) = sample_section(vol, idx, self.xsection_moment, a, b) else {
             return;
         };
+        self.show_section(sample, [a, b], ctx);
+    }
+
+    /// Put a sampled section on screen, under the scan it was sampled from.
+    fn show_section(&mut self, sample: SectionSample, line: [[f64; 2]; 2], ctx: &egui::Context) {
+        let SectionSample {
+            source,
+            section,
+            sweeps,
+            time,
+        } = sample;
+        let pane = source.pane;
+        let table =
+            crate::colormap::effective_table(&self.palettes, source.moment, self.settings.theme);
         self.xsection_source = Some(source);
-        let hc_table =
-            crate::colormap::effective_table(&self.palettes, moment, self.settings.theme);
-        let img = ui::xsection_window::to_image(&xs, &hc_table);
+        let img = ui::xsection_window::to_image(&section, &table);
         self.xsection_tex = Some(ctx.load_texture("xsection", img, egui::TextureOptions::LINEAR));
-        self.xsection = Some(xs);
+        self.xsection = Some(section);
         // With nearby radars on, the fused panel replaces this one when it is ready.
-        self.start_xs_fusion(idx, a, b, sweeps, vol_time, ctx);
+        self.start_xs_fusion(pane, line[0], line[1], sweeps, time, ctx);
     }
 
     /// Detail card for a tapped Spotter Network dot. Their report text sometimes carries a
@@ -8352,6 +8390,7 @@ impl HookEchoApp {
         self.sync_forecast_scrub();
         self.drive_model_timeline(ctx);
         self.poll_messages();
+        self.drive_strict_playback(ctx);
         self.poll_overlays();
         // Time-machine warnings + storm reports: swap in archived sets while scrubbed.
         self.sync_archive_warnings(ctx);
@@ -8894,6 +8933,9 @@ mod probe_grid_tests;
 
 #[cfg(test)]
 mod comparison_display_tests;
+
+#[cfg(all(test, target_os = "linux"))]
+mod linked_playback_tests;
 
 /// The one-line trail readout for Layer options: progress while folding, the restart reason when
 /// the sequence changed beam, and what is being kept once it is complete.

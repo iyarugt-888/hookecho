@@ -152,13 +152,25 @@ impl HookEchoApp {
         self.views[idx].timeline.visits = visits;
         // Likewise while its 3D is still being built, so the 3D view plays frame for frame
         // rather than showing one scan's volume under the next scan's time (ROADMAP_NEW H8).
-        if !next_pending && !self.next_frame_3d_pending(idx) {
+        // Strict linked playback has its own rule: the next set is ready, or was given up.
+        let strict = self.strict_owns(idx);
+        let held = if strict {
+            !self.strict_may_tick(idx)
+        } else {
+            next_pending || self.next_frame_3d_pending(idx)
+        };
+        if !held {
             self.views[idx].timeline.tick();
         }
         // Playback paces itself rather than riding whatever the idle heartbeat happens to give
         // it: ask for a repaint exactly when the next frame is due.
         if let Some(dt) = self.views[idx].timeline.time_to_next_frame() {
-            ctx.request_repaint_after(dt);
+            // Held strict playback leaves the processor to the build it is waiting for.
+            ctx.request_repaint_after(if strict && held {
+                dt.max(strict_playback::HELD_REPAINT)
+            } else {
+                dt
+            });
         }
         self.sync_timeline(idx, ctx, site_changed);
 
@@ -217,10 +229,12 @@ impl HookEchoApp {
                 let light_ok = self.light_ok(idx);
                 // A light loop frame on screen stands until the loop stops (or needs the whole
                 // volume for 3D, Max or Clean); then the full volume replaces it.
-                let need = match self.views[idx].volume.as_ref() {
-                    Some(v) if v.name == name => v.light && !light_ok,
-                    _ => true,
-                };
+                // Strict linked playback loads and shows it with the views linked to it.
+                let need = !self.strict_owns(idx)
+                    && match self.views[idx].volume.as_ref() {
+                        Some(v) if v.name == name => v.light && !light_ok,
+                        _ => true,
+                    };
                 if need {
                     if let Some(scan) = self.scan_cache.get(&name).map(Arc::clone) {
                         wxdata::stats::bump(wxdata::stats::Counter::ScanCacheHits);

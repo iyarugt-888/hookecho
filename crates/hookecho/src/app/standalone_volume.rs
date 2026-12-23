@@ -19,20 +19,44 @@ pub(super) struct VolumeKey {
 impl VolumeKey {
     fn for_view(view: &MapView, settings: &Settings, chosen: &[f32], palette: u64) -> Option<Self> {
         let vol = view.volume.as_ref()?;
+        Some(Self {
+            revision: vol.revision(),
+            acquisition: vol.acquisition_for(view.site.as_deref()).cloned(),
+            policy: radar_products::policy(view, settings),
+            ..Self::for_scan(
+                view.site.clone(),
+                vol.name.clone(),
+                &vol.scan,
+                settings,
+                chosen,
+                palette,
+            )
+        })
+    }
+
+    /// The key a complete, freshly shown scan will have ([`MapView::show_prepared`]).
+    fn for_scan(
+        site: Option<String>,
+        volume: String,
+        scan: &Arc<Scan>,
+        settings: &Settings,
+        chosen: &[f32],
+        palette: u64,
+    ) -> Self {
         let mut chosen: Vec<_> = chosen.iter().map(|e| e.to_bits()).collect();
         chosen.sort_unstable();
         chosen.dedup();
-        Some(Self {
-            site: view.site.clone(),
-            volume: vol.name.clone(),
-            revision: vol.revision(),
-            scan: radar_products::ScanIdentity::new(&vol.scan),
-            acquisition: vol.acquisition_for(view.site.as_deref()).cloned(),
-            policy: radar_products::policy(view, settings),
+        Self {
+            site,
+            volume,
+            revision: 0,
+            scan: radar_products::ScanIdentity::new(scan),
+            acquisition: None,
+            policy: TemporalPolicy::Continuous,
             chosen,
             palette,
             high_contrast: crate::theme::is_high_contrast(settings.theme),
-        })
+        }
     }
 
     fn includes(&self, elevation: f32) -> bool {
@@ -179,7 +203,49 @@ fn build(
     })
 }
 
+/// [`build`] at the 3D window's own grid size.
+pub(super) fn build_grid(
+    sweeps: Vec<BinnedSweep>,
+    key: &VolumeKey,
+    table: &crate::colormap::ColorTable,
+) -> Result<VolumeBuilt, String> {
+    build(sweeps, key, table, VOL3D_N, VOL3D_NZ)
+}
+
 impl HookEchoApp {
+    /// The key the 3D window will ask for once `scan` is shown, under its current controls.
+    pub(super) fn volume3d_key_for(
+        &self,
+        site: Option<String>,
+        volume: String,
+        scan: &Arc<Scan>,
+    ) -> VolumeKey {
+        VolumeKey::for_scan(
+            site,
+            volume,
+            scan,
+            &self.settings,
+            &self.vol3d.selected_elevs,
+            self.palettes.gen,
+        )
+    }
+
+    /// Whether the shown scan's grid is on screen, or was tried and could not be built.
+    pub(super) fn volume3d_settled(&self) -> bool {
+        let actual = self.current_volume3d_key();
+        actual.is_none()
+            || self.vol3d_build.ready(actual.as_ref())
+            || (self.vol3d_build.rx.is_none() && self.vol3d_build.attempted == actual)
+    }
+
+    /// Take a grid built ahead for the scan that has just been shown. Goes through the same
+    /// acceptance as the window's own builds; one still running for another scan is let go.
+    pub(super) fn install_volume3d(&mut self, key: VolumeKey, result: Result<VolumeBuilt, String>) {
+        self.vol3d_build.rx = None;
+        self.vol3d_build.attempted = Some(key.clone());
+        self.publish_volume3d(VolumeDelivery { key, result });
+    }
+
     fn current_volume3d_key(&self) -> Option<VolumeKey> {
         VolumeKey::for_view(
             &self.views[self.active],
@@ -236,12 +302,10 @@ impl HookEchoApp {
         self.vol3d.error = None;
         self.spawner.spawn(async move {
             let worker_key = key.clone();
-            let result = wxdata::task::blocking(move || {
-                build(sweeps, &worker_key, &table, VOL3D_N, VOL3D_NZ)
-            })
-            .await
-            .map_err(|error| format!("3D worker failed: {error}"))
-            .and_then(|result| result);
+            let result = wxdata::task::blocking(move || build_grid(sweeps, &worker_key, &table))
+                .await
+                .map_err(|error| format!("3D worker failed: {error}"))
+                .and_then(|result| result);
             let _ = tx.send(VolumeDelivery { key, result });
         });
     }
@@ -263,6 +327,11 @@ impl HookEchoApp {
             }
         };
         self.vol3d_build.rx = None;
+        self.publish_volume3d(delivery);
+        ctx.request_repaint();
+    }
+
+    fn publish_volume3d(&mut self, delivery: VolumeDelivery) {
         let actual = self.current_volume3d_key();
         let label = delivery.key.frame_label();
         match self.vol3d_build.accept(delivery, actual.as_ref()) {
@@ -282,7 +351,6 @@ impl HookEchoApp {
             None => {}
         }
         self.sync_volume3d_status();
-        ctx.request_repaint();
     }
 }
 
@@ -345,6 +413,42 @@ mod tests {
 
     fn key(view: &MapView) -> VolumeKey {
         VolumeKey::for_view(view, &Settings::default(), &[], 0).unwrap()
+    }
+
+    /// Strict playback builds a grid before its scan is shown. Whatever the pane held under that
+    /// name, the scan it then shows has exactly the key the grid was built for.
+    #[test]
+    fn a_grid_built_ahead_has_the_key_of_the_scan_once_shown() {
+        let settings = Settings::default();
+        let mut view = fixture_view();
+        view.timeline.following = false;
+        let old = view.volume.take().unwrap();
+        let (name, time) = (old.name.clone(), old.time);
+        let scan = Arc::clone(&old.scan);
+        let ahead = |scan: &Arc<Scan>| {
+            VolumeKey::for_scan(
+                view.site.clone(),
+                name.clone(),
+                scan,
+                &settings,
+                &[1.5, 0.5],
+                3,
+            )
+        };
+        let (first, other) = (ahead(&scan), Arc::new((*scan).clone()));
+        let second = ahead(&other);
+        assert_ne!(first, second, "another decode is another scan");
+        let shown = |view: &MapView| VolumeKey::for_view(view, &settings, &[0.5, 1.5], 3).unwrap();
+        view.show_prepared(Arc::clone(&scan), name.clone(), time);
+        assert_eq!(shown(&view), first);
+        // Off to another scan and back, by way of the pane's own recent volumes.
+        view.show_prepared(Arc::clone(&scan), "another".into(), time);
+        view.show_prepared(Arc::clone(&scan), name.clone(), time);
+        assert_eq!(shown(&view), first);
+        // The recent copy is a different decode now: the prepared one wins.
+        view.show_prepared(Arc::clone(&scan), "another".into(), time);
+        view.show_prepared(Arc::clone(&other), name.clone(), time);
+        assert_eq!(shown(&view), second);
     }
 
     #[test]

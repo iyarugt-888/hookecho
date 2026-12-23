@@ -10,11 +10,21 @@ impl HookEchoApp {
     /// The 3D builds pane `idx` needs for volume `name` (a complete volume) that are neither
     /// cached nor known to be empty.
     pub(crate) fn loop3d_missing(&self, idx: usize, name: &str) -> Vec<JobKey> {
-        let Some(source) = self.cached_volume_key(idx, name) else {
-            return Vec::new();
-        };
+        self.cached_volume_key(idx, name)
+            .map_or_else(Vec::new, |source| {
+                self.loop3d_missing_for(idx, source, true)
+            })
+    }
+
+    /// [`Self::loop3d_missing`] for a known source, at loop or full quality.
+    pub(crate) fn loop3d_missing_for(
+        &self,
+        idx: usize,
+        source: crate::loop3d::SourceKey,
+        loop_quality: bool,
+    ) -> Vec<JobKey> {
         let mut out = Vec::new();
-        if let Some(k) = self.smooth_key_for(idx, source.clone(), true) {
+        if let Some(k) = self.smooth_key_for(idx, source.clone(), loop_quality) {
             if !self.loop3d[idx].smooth.contains(&k) {
                 out.push(JobKey::Smooth(idx, k));
             }
@@ -52,39 +62,50 @@ impl HookEchoApp {
             let Some(scan) = self.scan_cache.peek(&name).cloned() else {
                 continue;
             };
-            for job in missing {
-                if !self.loop3d_jobs.wants(&job)
-                    || self.loop3d_jobs.running(idx) >= crate::loop3d::MAX_BUILDS_PER_PANE
-                {
-                    continue;
+            self.start_loop3d(idx, missing, &scan, true, ctx);
+        }
+    }
+
+    /// Start the builds in `missing` for `scan`, as far as the pane's share of workers goes.
+    pub(crate) fn start_loop3d(
+        &mut self,
+        idx: usize,
+        missing: Vec<JobKey>,
+        scan: &Arc<Scan>,
+        loop_quality: bool,
+        ctx: &egui::Context,
+    ) {
+        for job in missing {
+            if !self.loop3d_jobs.wants(&job)
+                || self.loop3d_jobs.running(idx) >= crate::loop3d::MAX_BUILDS_PER_PANE
+            {
+                continue;
+            }
+            let source = match &job {
+                JobKey::Smooth(_, key) => &key.source,
+                JobKey::Iso(_, key) => &key.source,
+            };
+            let sweeps = crate::loop3d::Sweeps::captured(Arc::clone(scan), source.acquisition());
+            match &job {
+                JobKey::Smooth(_, key) => {
+                    let policy = key.source.policy;
+                    let Some(spec) = self.smooth_spec(idx, loop_quality) else {
+                        continue;
+                    };
+                    self.loop3d_jobs.start(job, &self.spawner, ctx, move || {
+                        crate::loop3d::Built::Smooth(crate::loop3d::build_smooth_covered(
+                            sweeps, &spec, policy,
+                        ))
+                    });
                 }
-                let source = match &job {
-                    JobKey::Smooth(_, key) => &key.source,
-                    JobKey::Iso(_, key) => &key.source,
-                };
-                let sweeps =
-                    crate::loop3d::Sweeps::captured(Arc::clone(&scan), source.acquisition());
-                match &job {
-                    JobKey::Smooth(_, key) => {
-                        let policy = key.source.policy;
-                        let Some(spec) = self.smooth_spec(idx, true) else {
-                            continue;
-                        };
-                        self.loop3d_jobs.start(job, &self.spawner, ctx, move || {
-                            crate::loop3d::Built::Smooth(crate::loop3d::build_smooth_covered(
-                                sweeps, &spec, policy,
-                            ))
-                        });
-                    }
-                    JobKey::Iso(_, key) => {
-                        let policy = key.source.policy;
-                        let spec = self.iso_spec(idx);
-                        self.loop3d_jobs.start(job, &self.spawner, ctx, move || {
-                            crate::loop3d::Built::Iso(crate::loop3d::build_iso_covered(
-                                sweeps, &spec, policy,
-                            ))
-                        });
-                    }
+                JobKey::Iso(_, key) => {
+                    let policy = key.source.policy;
+                    let spec = self.iso_spec(idx);
+                    self.loop3d_jobs.start(job, &self.spawner, ctx, move || {
+                        crate::loop3d::Built::Iso(crate::loop3d::build_iso_covered(
+                            sweeps, &spec, policy,
+                        ))
+                    });
                 }
             }
         }
@@ -256,6 +277,11 @@ impl HookEchoApp {
             &inputs,
             &mut self.views[idx],
             &mut self.settings,
+        );
+        crate::ui::volume3d_window::strict_row(
+            ui,
+            &mut self.vol3d.strict,
+            self.vol3d.strict_status.as_deref(),
         );
         if out.retry {
             for key in &failed {
