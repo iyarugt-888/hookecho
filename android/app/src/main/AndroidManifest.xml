@@ -122,6 +122,19 @@
             android:parentActivityName=".MainActivity"
             android:label="@string/app_name" />
 
+        <!-- What background alerts last checked and what the phone is blocking. Android's own
+             notification settings link here through the filter below. -->
+        <activity
+            android:name=".AlertHealthActivity"
+            android:exported="true"
+            android:label="Alert delivery"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.NOTIFICATION_PREFERENCES" />
+            </intent-filter>
+        </activity>
+
         <!-- Home-screen widget: current alerts at the saved locations, tap to open there. -->
         <receiver
             android:name=".AlertWidget"
@@ -172,6 +185,8 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <!-- Alarms armed before the grant are inexact ones; arm an exact one now. -->
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
 

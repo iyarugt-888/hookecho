@@ -32,21 +32,22 @@ import android.os.PowerManager
 class AlertAlarm : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (!AlertService.isEnabled(context)) return
-        AlertService.createChannels(context)
-        // The alarm wakes the CPU only long enough to deliver this broadcast; a poll is a network
-        // round trip, so it needs its own lock or the device sleeps mid-fetch.
-        val wl = context.getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hookecho:alarm")
-        try {
-            wl.acquire(60_000L)
-            AlertService.pollOnce(context, AlertService.loadSeen(context))
-            AlertWidget.refresh(context)
-            markPolled(context)
-        } finally {
-            if (wl.isHeld) wl.release()
-            // Re-arm last and unconditionally: a poll that threw must not end the chain.
-            arm(context)
-        }
+        // The check is network I/O, which Android refuses on the main thread that delivers this
+        // broadcast. goAsync keeps the broadcast open while a thread does it.
+        val pending = goAsync()
+        // The alarm holds the CPU only until this method returns, so the lock starts here.
+        val wl = AlertPoll.wakeLock(context, "hookecho:alarm")
+        Thread {
+            try {
+                AlertService.createChannels(context)
+                AlertPoll.run(context, Scheduler.ALARM)
+            } finally {
+                // Re-arm last and unconditionally: a poll that threw must not end the chain.
+                runCatching { arm(context) }
+                if (wl.isHeld) wl.release()
+                pending?.finish()
+            }
+        }.start()
     }
 
     companion object {
@@ -110,7 +111,10 @@ class AlertAlarm : BroadcastReceiver() {
             prefs(context).edit().remove(KEY_NEXT).apply()
         }
 
-        /** Record that a poll actually happened, for the health readout. */
+        /** When the next alarm is due, epoch ms, or 0 when none is armed. */
+        fun nextAt(context: Context): Long = prefs(context).getLong(KEY_NEXT, 0L)
+
+        /** Record that a poll reached every place, for the health readout. */
         @JvmStatic
         fun markPolled(context: Context) {
             prefs(context).edit().putLong(KEY_LAST_POLL, System.currentTimeMillis()).apply()

@@ -10,7 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
-import android.os.PowerManager
 
 /**
  * Watches the user's saved markers for NWS alerts while the app is closed.
@@ -23,15 +22,24 @@ import android.os.PowerManager
  *
  * A foreground service, not WorkManager: a tornado warning that arrives on the OS's deferred
  * schedule is not a warning. The cost is the permanent notification, which is why this is opt-in.
- * [AlertWorker] is the safety net underneath it, not a replacement — both run the same
- * [pollOnce].
+ * [AlertWorker] is the safety net underneath it, not a replacement — both run the same check,
+ * [AlertPoll].
  *
  * [AlertAlarm] is the third leg: an exact alarm is the one schedule Doze honours on time, so a
  * poll still lands when this service has been killed and WorkManager's 15-minute floor is too
  * slow to be a warning.
  */
-class AlertService : Service() {
+open class AlertService : Service() {
     @Volatile private var running = false
+        set(on) {
+            field = on
+            // The newest instance speaks for the class: an old one's onDestroy can land after its
+            // replacement has started.
+            if (on) alive = this else if (alive === this) alive = null
+        }
+
+    /** Its own method so a test can refuse the start the way Android 15 does. */
+    protected open fun startForegroundNow(n: Notification) = startForeground(FOREGROUND_ID, n)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -39,7 +47,7 @@ class AlertService : Service() {
         if (running) return START_STICKY
         createChannels(this)
         try {
-            startForeground(FOREGROUND_ID, statusNotification())
+            startForegroundNow(statusNotification())
         } catch (e: Exception) {
             // After Android 15's six-hour `dataSync` cap is spent, starting the foreground
             // service again is refused until the user opens the app. That refusal must not
@@ -47,11 +55,16 @@ class AlertService : Service() {
             // [AlertWorker].
             if (Build.VERSION.SDK_INT < 31 || e !is ForegroundServiceStartNotAllowedException) throw e
             markStoppedByOs(this)
+            AlertPoll.update(this) {
+                it.failed(Failure.START_REFUSED, Scheduler.SERVICE, System.currentTimeMillis())
+            }
+            showPaused(this)
             stopSelf()
             return START_NOT_STICKY
         }
         running = true
         clearStoppedByOs(this)
+        manager(this).cancel(PAUSED_ID)
         Thread { pollLoop() }.start()
         return START_STICKY
     }
@@ -63,13 +76,18 @@ class AlertService : Service() {
      * alerts on (expansion.md §6.2).
      *
      * Stop cleanly and record when, so the settings panel can say why the persistent
-     * notification went away. Polling does not stop: [AlertAlarm]'s exact alarm and [AlertWorker]
-     * run the same [pollOnce]. Opening the app resets the window, and [MainActivity] restarts the
+     * notification went away. A dismissible notice says so where that one was. Polling does not stop: [AlertAlarm]'s exact alarm and [AlertWorker]
+     * run the same check ([AlertPoll]). Opening the app resets the window, and [MainActivity] restarts the
      * service then.
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
         running = false
         markStoppedByOs(this)
+        AlertPoll.update(this) { it.copy(timedOutAt = System.currentTimeMillis()) }
+        // Whatever is left of the alarm's five minutes is the gap; the alarm may also have been
+        // lost, so make sure one is armed.
+        AlertAlarm.arm(this)
+        showPaused(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -80,30 +98,19 @@ class AlertService : Service() {
     }
 
     private fun pollLoop() {
-        val seen = loadSeen(this)
         while (running) {
             // Wake lock only around the network pass: holding it across the sleep would keep the
             // CPU up for five minutes to do a second of work.
-            val wl = getSystemService(PowerManager::class.java)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hookecho:alerts")
-            val hot = try {
-                wl.acquire(60_000L)
-                pollOnce(this, seen)
-            } finally {
-                if (wl.isHeld) wl.release()
-            }
-            // The widget's own 30-minute clock is a floor; while the service runs it stays as
-            // fresh as the poll it just did.
-            AlertWidget.refresh(this)
-            AlertAlarm.markPolled(this)
+            val hot = AlertPoll.run(this, Scheduler.SERVICE)
             // Tighten the cadence while something is actually warned at a watched point. Battery
             // saver stretches the calm case only: once a warning is up, the user has bigger
             // problems than battery, and the tight loop is the whole reason this service exists.
-            val waitMs = when {
-                hot -> 60_000L
-                batterySaver(this) -> 900_000L
-                else -> 300_000L
-            }
+            // A failed check is retried sooner than the calm cadence too.
+            val waitMs = DeliveryHealth.serviceWaitMs(
+                hot, batterySaver(this), AlertPoll.health(this).failuresInARow,
+            )
+            AlertPoll.update(this) { it.copy(serviceNextAt = System.currentTimeMillis() + waitMs) }
+            if (running) manager(this).notify(FOREGROUND_ID, statusNotification())
             var slept = 0L
             while (running && slept < waitMs) {
                 Thread.sleep(5_000L.coerceAtMost(waitMs - slept))
@@ -112,16 +119,23 @@ class AlertService : Service() {
         }
     }
 
-    private fun statusNotification(): Notification =
-        Notification.Builder(this, CH_STATUS)
-            .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setContentTitle("HookEcho is watching your locations")
-            .setContentText("Alerts arrive even with the app closed")
-            .setOngoing(true)
-            .build()
+    private fun statusNotification(): Notification = status(
+        this, "HookEcho is watching your locations",
+        AlertPoll.health(this).takeIf { it.lastRunAt > 0 }
+            ?.let { h -> DeliveryText.summary(h) { AlertPoll.clock(this, it) } }
+            ?: "Alerts arrive even with the app closed",
+    ).setOngoing(true).build()
 
     companion object {
         private const val FOREGROUND_ID = 1
+        private const val PAUSED_ID = 2
+
+        /** The running instance, if any. Dies with the process, as the service does. */
+        @Volatile private var alive: AlertService? = null
+
+        /** Whether the service is running in this process, which is the only one there is. */
+        fun isAlive(): Boolean = alive != null
+
         private const val CH_STATUS = "status"
         private const val CH_WATCH = "watch"
         // Versioned id: a channel's vibration is fixed at creation and the OS ignores later
@@ -131,13 +145,9 @@ class AlertService : Service() {
         private const val CH_WARNING_OLD = "warning"
         private const val CH_EMERGENCY = "emergency"
         private const val PREFS = "alerts"
-        private const val KEY_SEEN = "seen"
         private const val KEY_ENABLED = "enabled"
         private const val KEY_SAVER = "battery_saver"
         private const val KEY_STOPPED_BY_OS = "stopped_by_os"
-
-        /** Newest-last, so trimming from the front drops the oldest IDs. */
-        private const val SEEN_CAP = 200
 
         private fun prefs(context: Context) =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -174,87 +184,95 @@ class AlertService : Service() {
         @JvmStatic
         fun isEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_ENABLED, false)
 
-        /**
-         * Already-notified alert IDs. Memory-only dedup re-notified everything the first time the
-         * process was recreated, which for a long-lived warning is a duplicate every few minutes.
-         */
-        fun loadSeen(context: Context): LinkedHashSet<String> =
-            LinkedHashSet(prefs(context).getString(KEY_SEEN, "").orEmpty().split("\n").filter { it.isNotEmpty() })
+        /** A low-importance notification about the watch itself, opening [AlertHealthActivity]. */
+        private fun status(context: Context, title: String, text: String) =
+            Notification.Builder(context, CH_STATUS)
+                .setSmallIcon(android.R.drawable.ic_menu_compass)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(Notification.BigTextStyle().bigText(text))
+                .setOnlyAlertOnce(true)
+                .setContentIntent(
+                    PendingIntent.getActivity(
+                        context, 0, Intent(context, AlertHealthActivity::class.java),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    )
+                )
 
-        private fun saveSeen(context: Context, seen: LinkedHashSet<String>) {
-            while (seen.size > SEEN_CAP) seen.remove(seen.first())
-            prefs(context).edit().putString(KEY_SEEN, seen.joinToString("\n")).apply()
-        }
-
-        /**
-         * One poll pass over every watched point: notify what is new, return whether anything at
-         * warning tier or above is active (the service uses it to tighten its cadence).
-         *
-         * Shared by the service and [AlertWorker] so there is exactly one poll path.
-         */
-        @JvmStatic
-        fun pollOnce(context: Context, seen: LinkedHashSet<String>): Boolean {
-            var hot = false
-            val before = seen.size
-            // Quiet hours silences everything below the emergency tier. The alert is still
-            // recorded as seen, so it does not re-fire the moment the window ends.
-            val quiet = Nws.inQuietHours(
-                context.filesDir,
-                java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
+        /** Say that the service is gone and what carries on, instead of just vanishing. */
+        private fun showPaused(context: Context) {
+            manager(context).notify(
+                PAUSED_ID,
+                status(
+                    context, "Background watch paused by Android",
+                    "Backup checks continue. Open HookEcho to resume the full watch.",
+                ).build(),
             )
-            val watched = runCatching { Nws.watched(context.filesDir) }.getOrDefault(emptyList())
-            fun found(m: Nws.Watch, a: Nws.Alert) {
-                if (a.tier >= Nws.TIER_WARNING) hot = true
-                val loud = !quiet || a.tier >= Nws.TIER_EMERGENCY
-                if (seen.add(a.id) && loud) notify(context, m, a)
-            }
-            runCatching {
-                for (m in watched) {
-                    for (p in m.samples) {
-                        for (a in Nws.alertsAt(p[0], p[1])) found(m, a)
-                    }
-                }
-            }.onFailure { /* offline or NWS hiccup: try again next pass */ }
-            // The polygons themselves, against each place's whole watch circle or zone: a narrow
-            // warning that passes between the point samples above is still a warning here.
-            // Alert IDs are the same in both answers, so nothing is notified twice.
-            runCatching {
-                val states = watched.mapNotNull { Nws.stateFor(context.filesDir, it.lat, it.lon) }.toSet()
-                for (pa in Nws.polygonAlerts(states)) {
-                    for (m in watched) {
-                        if (pa.rings.any { Nws.covers(m, it) }) found(m, pa.alert)
-                    }
-                }
-            }.onFailure { /* the point samples above still ran */ }
-            if (seen.size != before) saveSeen(context, seen)
-            return hot
         }
 
-        private fun notify(context: Context, m: Nws.Watch, a: Nws.Alert) {
+        /** Alert channels the user has switched off, by name. */
+        fun blockedChannels(context: Context): List<String> =
+            listOf(CH_EMERGENCY, CH_WARNING, CH_WATCH).mapNotNull { id ->
+                manager(context).getNotificationChannel(id)
+                    ?.takeIf { it.importance == NotificationManager.IMPORTANCE_NONE }?.name?.toString()
+            }
+
+        /** Puts [AlertPass]'s decisions on screen. */
+        fun sink(context: Context) = object : AlertPass.Sink {
+            private val m = manager(context)
+
+            override fun show(post: AlertPass.Post, sound: Boolean): Boolean {
+                val channel = channelFor(post.tier)
+                if (!m.areNotificationsEnabled() ||
+                    m.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE
+                ) return false
+                val what = if (post.cancelled) "Cancelled: ${post.event}" else post.event
+                m.notify(post.slot, alert(context, post, channel, what, post.headline, !sound))
+                return true
+            }
+
+            override fun revise(post: AlertPass.Post, ended: Boolean) {
+                if (m.activeNotifications.none { it.id == post.slot && it.tag == null }) return
+                val what = when {
+                    ended -> "Ended: ${post.event}"
+                    post.cancelled -> "Cancelled: ${post.event}"
+                    else -> post.event
+                }
+                val text = if (!ended) post.headline else
+                    "No longer in the active alerts as of ${AlertPoll.clock(context, System.currentTimeMillis())}. " +
+                        "Was: ${post.headline}"
+                m.notify(post.slot, alert(context, post, channelFor(post.tier), what, text, true))
+            }
+        }
+
+        private fun channelFor(tier: Int) = when (tier) {
+            Nws.TIER_EMERGENCY -> CH_EMERGENCY
+            Nws.TIER_WARNING -> CH_WARNING
+            else -> CH_WATCH
+        }
+
+        private fun alert(
+            context: Context, p: AlertPass.Post, channel: String, what: String, text: String, silent: Boolean,
+        ): Notification {
             // Deep-link back to the watched point. The site field is left empty: the app keeps
             // whichever radar it was on and just flies the camera there.
-            val goto = ",%.4f,%.4f,9".format(java.util.Locale.US, m.lon, m.lat)
+            val goto = ",%.4f,%.4f,9".format(java.util.Locale.US, p.lon, p.lat)
             val intent = Intent(context, MainActivity::class.java)
                 .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(MainActivity.EXTRA_GOTO, goto)
             val pending = PendingIntent.getActivity(
-                context, a.id.hashCode(), intent,
+                context, p.slot, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val channel = when (a.tier) {
-                Nws.TIER_EMERGENCY -> CH_EMERGENCY
-                Nws.TIER_WARNING -> CH_WARNING
-                else -> CH_WATCH
-            }
-            val n = Notification.Builder(context, channel)
+            return Notification.Builder(context, channel)
                 .setSmallIcon(android.R.drawable.ic_dialog_alert)
-                .setContentTitle("${a.event} — ${m.name}")
-                .setContentText(a.headline)
-                .setStyle(Notification.BigTextStyle().bigText(a.headline))
+                .setContentTitle("$what — ${p.names.joinToString()}")
+                .setContentText(text)
+                .setStyle(Notification.BigTextStyle().bigText(text))
                 .setContentIntent(pending)
                 .setAutoCancel(true)
+                .setOnlyAlertOnce(silent)
                 .build()
-            manager(context).notify(a.id.hashCode(), n)
         }
 
         private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)
@@ -324,6 +342,7 @@ class AlertService : Service() {
                 context.stopService(intent)
                 AlertWorker.cancel(context)
                 AlertAlarm.cancel(context)
+                manager(context).cancel(PAUSED_ID)
             }
         }
     }

@@ -35,11 +35,12 @@ class AlertWorker(context: Context, params: WorkerParameters) : Worker(context, 
                 context.startForegroundService(Intent(context, AlertService::class.java))
             } catch (e: Exception) {
                 if (Build.VERSION.SDK_INT >= 31 && e !is ForegroundServiceStartNotAllowedException) throw e
+                AlertPoll.update(context) {
+                    it.failed(Failure.START_REFUSED, Scheduler.WORKER, System.currentTimeMillis())
+                }
             }
         }
-        AlertService.pollOnce(context, AlertService.loadSeen(context))
-        AlertWidget.refresh(context)
-        AlertAlarm.markPolled(context)
+        AlertPoll.run(context, Scheduler.WORKER)
         // Watchdog half: an exact alarm is a one-shot that re-arms itself, so anything that eats
         // one — a force-stop, a reboot before BootReceiver, the OS cancelling on package replace
         // — ends the chain silently. Re-arming here every 15 minutes is what restarts it.

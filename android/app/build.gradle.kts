@@ -25,6 +25,10 @@ dependencies {
     // with `testReleaseUnitTest` before assembling the APK.
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    // Runs the real service, receivers and worker against Android's own framework code on the JVM:
+    // the Android 15 time limit, denied permissions and a reboot (AlertStackTest).
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.work:work-testing:2.9.1")
 }
 
 // Single source of truth for the version: the workspace Cargo.toml. Hand-maintained gradle
@@ -75,6 +79,8 @@ android {
     }
 
     buildFeatures { buildConfig = true }
+
+    testOptions { unitTests.isIncludeAndroidResources = true }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

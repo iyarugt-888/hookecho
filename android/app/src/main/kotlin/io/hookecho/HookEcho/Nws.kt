@@ -2,8 +2,11 @@ package io.hookecho.HookEcho
 
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
+import java.util.UUID
 
 /**
  * The watched-points alert lookup, shared by the background service and the home-screen widget.
@@ -34,9 +37,30 @@ object Nws {
         val radiusMi: Double = 0.0,
         /** A drawn zone's ring, `[lat, lon]`; empty for a saved place. */
         val ring: List<DoubleArray> = emptyList(),
-    )
+    ) {
+        /**
+         * The place's geometry as text. Moving a marker, changing its radius or redrawing a zone
+         * makes it a different place; renaming it does not.
+         */
+        val key: String = if (ring.isEmpty()) {
+            "p%.4f,%.4f,%.2f".format(Locale.US, lat, lon, radiusMi)
+        } else {
+            "z" + ring.joinToString(";") { "%.4f,%.4f".format(Locale.US, it[0], it[1]) }.let {
+                // A drawn zone can have hundreds of vertices; the hash is all a key needs.
+                UUID.nameUUIDFromBytes(it.toByteArray()).toString()
+            }
+        }
+    }
 
-    data class Alert(val id: String, val event: String, val headline: String, val tier: Int)
+    data class Alert(
+        val id: String,
+        val event: String,
+        val headline: String,
+        val tier: Int,
+        val cancelled: Boolean = false,
+        /** IDs of the earlier messages this one updates or cancels. */
+        val replaces: List<String> = emptyList(),
+    )
 
     /** An alert that carries its own polygon (outer rings, `[lat, lon]` vertices). */
     data class PolyAlert(val alert: Alert, val rings: List<List<DoubleArray>>)
@@ -79,7 +103,7 @@ object Nws {
      *
      * These samples are for `?point=`, which resolves zone-only alerts (null geometry) on the
      * server. Alerts that carry a polygon are also tested against each place's whole watch circle
-     * or zone ([polygonAlerts], [covers]), so a narrow warning between two samples is still
+     * or zone ([parsePolygons], [covers]), so a narrow warning between two samples is still
      * caught (1010.md V2).
      */
     fun watched(filesDir: File): List<Watch> {
@@ -157,47 +181,93 @@ object Nws {
             Geo.circleTouches(w.lat, w.lon, w.radiusMi, ring)
         }
 
-    /**
-     * The state a watched place is in (`OK`), from `api.weather.gov/points`, cached by place in
-     * `alert_states.txt` so it is asked once. `null` offshore, outside the U.S., or offline.
-     */
-    fun stateFor(filesDir: File, lat: Double, lon: Double): String? {
-        val key = "%.2f,%.2f".format(java.util.Locale.US, lat, lon)
-        val cache = File(filesDir, "alert_states.txt")
-        val known = runCatching {
-            cache.readLines().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 } }
-                .associate { it[0] to it[1] }
-        }.getOrDefault(emptyMap())
-        known[key]?.let { return it }
-        val body = get("https://api.weather.gov/points/%.4f,%.4f".format(java.util.Locale.US, lat, lon)) ?: return null
-        val state = runCatching {
-            JSONObject(body).getJSONObject("properties").getJSONObject("relativeLocation")
-                .getJSONObject("properties").getString("state")
-        }.getOrNull()?.takeIf { it.length == 2 } ?: return null
-        runCatching { cache.appendText("$key\t$state\n") }
-        return state
+    /** One HTTP GET. Throws [HttpStatus] for an answer that is not 200, or an [IOException]. */
+    fun interface Http {
+        fun get(url: String, withinMs: Long): String
     }
 
+    class HttpStatus(val code: Int) : IOException("HTTP $code")
+
     /**
-     * Every active alert in [states] that carries a polygon, with its rings (1010.md V2). One
-     * request covers every watched place. The `?point=` samples stay for alerts that only name
-     * zones (null geometry), which the server resolves and this geometry cannot.
+     * The state each watched point is in (`OK`), from `api.weather.gov/points`, cached by place in
+     * `alert_states.txt` so it is asked once.
      */
-    fun polygonAlerts(states: Collection<String>): List<PolyAlert> {
-        if (states.isEmpty()) return emptyList()
-        val body = get("https://api.weather.gov/alerts/active?area=" + states.sorted().joinToString(","))
-            ?: return emptyList()
-        val features = JSONObject(body).optJSONArray("features") ?: return emptyList()
-        return (0 until features.length()).mapNotNull { i ->
-            val f = features.optJSONObject(i) ?: return@mapNotNull null
-            val p = f.optJSONObject("properties") ?: return@mapNotNull null
-            val rings = ringsOf(f.optJSONObject("geometry"))
-            if (rings.isEmpty()) return@mapNotNull null
-            val event = p.optString("event")
-            val id = p.optString("id").ifEmpty { event + p.optString("sent") }
-            val alert = Alert(id, event, p.optString("headline", event), tierOf(p, event))
-            PolyAlert(alert, rings).takeIf { alert.tier > 0 }
+    class StateCache(private val file: File?) {
+        private val known: HashMap<String, String> = runCatching {
+            file!!.readLines().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 } }
+                .associateTo(HashMap()) { it[0] to it[1] }
+        }.getOrDefault(HashMap())
+
+        private fun key(lat: Double, lon: Double) = "%.2f,%.2f".format(Locale.US, lat, lon)
+
+        fun get(lat: Double, lon: Double): String? = known[key(lat, lon)]
+
+        fun put(lat: Double, lon: Double, state: String) {
+            if (known.put(key(lat, lon), state) == null) {
+                runCatching { file?.appendText("${key(lat, lon)}\t$state\n") }
+            }
         }
+
+        /** Rim points outside the service's area, remembered only while the process lives. */
+        fun missed(lat: Double, lon: Double) = synchronized(misses) { key(lat, lon) in misses }
+        fun miss(lat: Double, lon: Double) = synchronized(misses) { misses.add(key(lat, lon)) }
+
+        private companion object {
+            val misses = HashSet<String>()
+        }
+    }
+
+    fun placeUrl(lat: Double, lon: Double) =
+        "https://api.weather.gov/points/%.4f,%.4f".format(Locale.US, lat, lon)
+
+    fun areaUrl(states: Collection<String>) =
+        "https://api.weather.gov/alerts/active?area=" + states.sorted().joinToString(",")
+
+    fun pointUrl(lat: Double, lon: Double) =
+        "https://api.weather.gov/alerts/active?point=%.4f,%.4f".format(Locale.US, lat, lon)
+
+    /** The state in a `/points` answer; null offshore or outside the U.S. */
+    fun parseState(body: String): String? = JSONObject(body).optJSONObject("properties")
+        ?.optJSONObject("relativeLocation")?.optJSONObject("properties")?.optString("state")
+        ?.takeIf { it.length == 2 }
+
+    /**
+     * The alerts in an `/alerts/active` answer that carry a polygon, with their rings
+     * (1010.md V2). Alerts that only name zones (null geometry) are resolved by the server for
+     * `?point=` and by [parseAlerts].
+     */
+    fun parsePolygons(body: String): List<PolyAlert> = features(body).mapNotNull { f ->
+        val rings = ringsOf(f.optJSONObject("geometry"))
+        if (rings.isEmpty()) null else alertOf(f)?.let { PolyAlert(it, rings) }
+    }
+
+    /** Every alert in an `/alerts/active` answer that is a warning, watch or emergency. */
+    fun parseAlerts(body: String): List<Alert> = features(body).mapNotNull(::alertOf)
+
+    /** Throws when [body] is not an alert list: a login page is not "no alerts". */
+    private fun features(body: String): List<JSONObject> {
+        val a = JSONObject(body).getJSONArray("features")
+        return (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+    }
+
+    private fun alertOf(f: JSONObject): Alert? {
+        val p = f.optJSONObject("properties") ?: return null
+        // The feed carries tests and exercises next to the real thing.
+        if (p.optString("status", "Actual") != "Actual") return null
+        val event = p.optString("event")
+        val tier = tierOf(p, event)
+        if (tier == 0) return null
+        val refs = p.optJSONArray("references")
+        return Alert(
+            id = p.optString("id").ifEmpty { event + p.optString("sent") },
+            event = event,
+            headline = p.optString("headline", event),
+            tier = tier,
+            cancelled = p.optString("messageType") == "Cancel",
+            replaces = (0 until (refs?.length() ?: 0)).mapNotNull {
+                refs?.optJSONObject(it)?.optString("identifier")?.takeIf { id -> id.isNotEmpty() }
+            },
+        )
     }
 
     /** The outer rings of a GeoJSON Polygon or MultiPolygon, as `[lat, lon]` vertices. */
@@ -220,43 +290,37 @@ object Nws {
         }
     }
 
-    /** A GET to api.weather.gov; `null` on any non-200 answer. */
-    private fun get(url: String): String? {
+    /** A GET to api.weather.gov that gives up, body included, after about [withinMs]. */
+    fun get(url: String, withinMs: Long): String {
+        val stopAt = System.nanoTime() + withinMs * 1_000_000
+        val step = withinMs.coerceIn(1_000, 15_000).toInt()
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             setRequestProperty("User-Agent", USER_AGENT)
             setRequestProperty("Accept", "application/geo+json")
-            connectTimeout = 15_000
-            readTimeout = 15_000
+            connectTimeout = step
+            readTimeout = step
         }
         return try {
-            if (conn.responseCode != 200) null else conn.inputStream.bufferedReader().readText()
+            if (conn.responseCode != 200) throw HttpStatus(conn.responseCode)
+            conn.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16_384)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    // The read timeout restarts with every byte, so a trickle needs its own limit.
+                    if (System.nanoTime() > stopAt) throw IOException("too slow")
+                }
+                out.toString("UTF-8")
+            }
         } finally {
             conn.disconnect()
         }
     }
 
-    fun alertsAt(lat: Double, lon: Double): List<Alert> {
-        val url = URL("https://api.weather.gov/alerts/active?point=%.4f,%.4f".format(java.util.Locale.US, lat, lon))
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "application/geo+json")
-            connectTimeout = 15_000
-            readTimeout = 15_000
-        }
-        val body = try {
-            if (conn.responseCode != 200) return emptyList()
-            conn.inputStream.bufferedReader().readText()
-        } finally {
-            conn.disconnect()
-        }
-        val features = JSONObject(body).optJSONArray("features") ?: return emptyList()
-        return (0 until features.length()).mapNotNull { i ->
-            val p = features.optJSONObject(i)?.optJSONObject("properties") ?: return@mapNotNull null
-            val event = p.optString("event")
-            val id = p.optString("id").ifEmpty { event + p.optString("sent") }
-            Alert(id, event, p.optString("headline", event), tierOf(p, event))
-        }.filter { it.tier > 0 }
-    }
+    /** The alerts at a point. Throws when the service did not answer. */
+    fun alertsAt(lat: Double, lon: Double): List<Alert> = parseAlerts(get(pointUrl(lat, lon), 30_000))
 
     /**
      * Escalation tier from the alert's own words. `tornadoDamageThreat` is the field that
