@@ -1,0 +1,6 @@
+geojson    9 features, worst vertex 0.0000 mm: ok
+projected  9 features, worst vertex 0.0846 mm: ok
+shp        9 features, worst vertex 0.0846 mm: ok
+kml        9 features, worst vertex 0.0000 mm: ok
+kmz        9 features, worst vertex 0.0000 mm: ok
+app        9 features, worst vertex 0.0000 mm: ok

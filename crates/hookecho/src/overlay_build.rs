@@ -621,6 +621,7 @@ mod high_contrast_tests {
             [-98.0, 35.0],
         ]];
         let (shapes, _) = crate::gis_import::to_renderable(vec![wxdata::gis::GisFeature {
+            id: None,
             geometry: wxdata::gis::Geometry::Polygon(rings),
             properties: Default::default(),
         }]);
@@ -643,6 +644,7 @@ mod high_contrast_tests {
             [-98.0, 35.0],
         ]];
         let (shapes, _) = crate::gis_import::to_renderable(vec![wxdata::gis::GisFeature {
+            id: None,
             geometry: wxdata::gis::Geometry::Polygon(rings),
             properties: Default::default(),
         }]);

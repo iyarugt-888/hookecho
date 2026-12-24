@@ -275,7 +275,7 @@ fn load_source(
 }
 
 /// A layer's shown features (valid at the view's time and passing its filter) with the
-/// attributes its file gave them, plus `hookecho: "imported"` and the layer's name.
+/// ids and attributes its file gave them, plus `hookecho: "imported"` and the layer's name.
 pub(crate) fn layer_features(
     config: &crate::settings::GisLayerConfig,
     layer: &LoadedGis,
@@ -291,45 +291,79 @@ pub(crate) fn layer_features_of(
     keep: impl Fn(usize) -> bool,
 ) -> Vec<wxdata::gis::GisFeature> {
     use wxdata::gis::{Geometry, GisFeature};
-    let wanted = |src: Option<&usize>| src.is_some_and(|&s| keep(s));
-    let mut out = Vec::new();
-    let config_name = &config.name;
     let m = &layer.marks;
-    let props = |src: Option<&usize>| {
-        let mut p = src
-            .and_then(|&s| m.props.get(s))
-            .cloned()
-            .unwrap_or_default();
-        p.insert("hookecho".into(), "imported".into());
-        p.insert("layer".into(), config_name.clone().into());
-        p
+    let wanted = |src: Option<&usize>| {
+        let &s = src?;
+        (layer.valid(src) && keep(s)).then_some(s)
     };
+    // Each source feature's shapes, back together: a multi-part feature leaves as the one feature
+    // it came in as.
+    let mut shapes: Vec<Vec<Geometry>> = vec![Vec::new(); m.props.len()];
     for (i, f) in layer.shapes.iter().enumerate() {
-        let src = m.shape_src.get(i);
-        if layer.valid(src) && wanted(src) && !f.rings.is_empty() {
-            out.push(GisFeature {
-                geometry: Geometry::Polygon(f.rings.clone()),
-                properties: props(src),
-            });
+        if let Some(s) = wanted(m.shape_src.get(i)).filter(|_| !f.rings.is_empty()) {
+            shapes[s].push(Geometry::Polygon(f.rings.clone()));
         }
     }
     for (i, line) in m.lines.iter().enumerate() {
-        let src = m.line_src.get(i);
-        if layer.valid(src) && wanted(src) {
-            out.push(GisFeature {
-                geometry: Geometry::LineString(line.clone()),
-                properties: props(src),
-            });
+        if let Some(s) = wanted(m.line_src.get(i)) {
+            shapes[s].push(Geometry::LineString(line.clone()));
         }
     }
     for (i, p) in m.points.iter().enumerate() {
-        let src = m.point_src.get(i);
-        if layer.valid(src) && wanted(src) {
+        if let Some(s) = wanted(m.point_src.get(i)) {
+            shapes[s].push(Geometry::Point(*p));
+        }
+    }
+    let mut out = Vec::new();
+    for (s, shapes) in shapes.into_iter().enumerate() {
+        if shapes.is_empty() {
+            continue;
+        }
+        let mut properties = m.props[s].clone();
+        properties.insert("hookecho".into(), "imported".into());
+        // A file can have a `layer` attribute of its own, which is not ours to replace.
+        let layer_key = if properties.contains_key("layer") {
+            "hookecho_layer"
+        } else {
+            "layer"
+        };
+        properties.insert(layer_key.into(), config.name.clone().into());
+        for geometry in wxdata::gis::combine(shapes) {
             out.push(GisFeature {
-                geometry: Geometry::Point(*p),
-                properties: props(src),
+                id: m.ids.get(s).cloned().flatten(),
+                geometry,
+                properties: properties.clone(),
             });
         }
+    }
+    out
+}
+
+/// Several layers' features in one file, their ids kept distinct: one that two layers both use
+/// (every shapefile counts its records from 0) becomes `<layer>/<id>`.
+fn merge_layers(layers: Vec<(&str, Vec<wxdata::gis::GisFeature>)>) -> Vec<wxdata::gis::GisFeature> {
+    let text = |id: &serde_json::Value| match id {
+        serde_json::Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    let mut users: std::collections::HashMap<String, usize> = Default::default();
+    for (_, features) in &layers {
+        let ids: std::collections::HashSet<String> = features
+            .iter()
+            .filter_map(|f| f.id.as_ref().map(text))
+            .collect();
+        for id in ids {
+            *users.entry(id).or_default() += 1;
+        }
+    }
+    let mut out = Vec::new();
+    for (name, features) in layers {
+        out.extend(features.into_iter().map(|mut f| {
+            if let Some(id) = f.id.as_ref().map(text).filter(|id| users[id] > 1) {
+                f.id = Some(format!("{name}/{id}").into());
+            }
+            f
+        }));
     }
     out
 }
@@ -972,10 +1006,12 @@ impl HookEchoApp {
     /// `hookecho: "imported"` and the layer's name, for the map's GeoJSON export.
     pub(crate) fn gis_export_features(&self) -> Vec<wxdata::gis::GisFeature> {
         let zoom = self.views[self.active].camera.zoom;
-        self.gis_marks_shown(zoom)
-            .into_iter()
-            .flat_map(|(config, layer)| layer_features(config, layer))
-            .collect()
+        merge_layers(
+            self.gis_marks_shown(zoom)
+                .into_iter()
+                .map(|(config, layer)| (config.name.as_str(), layer_features(config, layer)))
+                .collect(),
+        )
     }
 
     /// Write one layer's shown features — valid at the view's time and passing its filter — as
@@ -1443,6 +1479,7 @@ mod tests {
     #[test]
     fn a_layer_keeps_its_own_time_filter_and_colours() {
         let feature = |name: &str, start: &str| wxdata::gis::GisFeature {
+            id: None,
             geometry: wxdata::gis::Geometry::Point([-97.0, 35.0]),
             properties: serde_json::json!({ "NAME": name, "START": start, "POP": 5 })
                 .as_object()
@@ -1481,10 +1518,12 @@ mod tests {
         let at = |lon: f64, lat: f64| crate::render::mercator::lonlat_to_world(lon, lat);
         let features = vec![
             wxdata::gis::GisFeature {
+                id: None,
                 geometry: wxdata::gis::Geometry::LineString(vec![[-98.0, 35.0], [-96.0, 35.0]]),
                 properties: Default::default(),
             },
             wxdata::gis::GisFeature {
+                id: None,
                 geometry: wxdata::gis::Geometry::Point([-97.0, 35.0]),
                 properties: Default::default(),
             },
@@ -1530,6 +1569,7 @@ mod tests {
                 p["POP"] = v.into();
             }
             wxdata::gis::GisFeature {
+                id: None,
                 geometry: wxdata::gis::Geometry::Point([-97.0, 35.0]),
                 properties: p.as_object().unwrap().clone(),
             }
@@ -1611,6 +1651,7 @@ mod tests {
                 p["POP"] = v.into();
             }
             wxdata::gis::GisFeature {
+                id: None,
                 geometry: wxdata::gis::Geometry::MultiPoint(vec![[-97.0, 35.0], [-96.0, 36.0]]),
                 properties: p.as_object().unwrap().clone(),
             }
@@ -1668,6 +1709,7 @@ mod tests {
         let square = |x: f64| vec![vec![[x, 35.0], [x + 0.1, 35.0], [x + 0.1, 35.1], [x, 35.0]]];
         let layer_features = vec![
             wxdata::gis::GisFeature {
+                id: None,
                 geometry: wxdata::gis::Geometry::Polygon(square(-97.0)),
                 properties: serde_json::json!({"KEEP": true})
                     .as_object()
@@ -1675,6 +1717,7 @@ mod tests {
                     .clone(),
             },
             wxdata::gis::GisFeature {
+                id: None,
                 geometry: wxdata::gis::Geometry::MultiPolygon(vec![square(-96.0), square(-95.0)]),
                 properties: serde_json::json!({"KEEP": true})
                     .as_object()
@@ -1682,6 +1725,7 @@ mod tests {
                     .clone(),
             },
             wxdata::gis::GisFeature {
+                id: None,
                 geometry: wxdata::gis::Geometry::Polygon(square(-94.0)),
                 properties: serde_json::json!({"KEEP": false})
                     .as_object()
@@ -1719,18 +1763,21 @@ mod tests {
         let attrs = |v: serde_json::Value| v.as_object().unwrap().clone();
         let imported = vec![
             wxdata::gis::GisFeature {
+                id: None,
                 geometry: wxdata::gis::Geometry::Point([-97.4, 35.2]),
                 properties: attrs(
                     serde_json::json!({"NAME": "Siren 12", "POP": 5000, "hookecho": "imported", "layer": "Sirens"}),
                 ),
             },
             wxdata::gis::GisFeature {
+                id: None,
                 geometry: wxdata::gis::Geometry::LineString(vec![[-97.5, 35.1], [-97.3, 35.3]]),
                 properties: attrs(
                     serde_json::json!({"NAME": "Route 9", "hookecho": "imported", "layer": "Roads"}),
                 ),
             },
             wxdata::gis::GisFeature {
+                id: None,
                 geometry: wxdata::gis::Geometry::Polygon(vec![vec![
                     [-97.6, 35.0],
                     [-97.2, 35.0],
@@ -1794,5 +1841,88 @@ mod tests {
             contours: &contours,
         });
         std::fs::write(path, wxdata::gis::to_geojson(&features)).unwrap();
+    }
+
+    /// The round-trip fixture through the app's own layers: imported, drawn as shapes and marks,
+    /// and exported. With `HOOKECHO_GIS_OUT` set, `app.geojson` is written there for
+    /// `scripts/verification/gis_roundtrip.py check`.
+    #[test]
+    fn an_exported_layer_is_the_file_that_was_imported() {
+        let text = include_str!("../../../wxdata/tests/data/gis/roundtrip/reference.geojson");
+        let source = wxdata::gis::parse_geojson(text).unwrap();
+        let config = GisLayerConfig {
+            id: 1,
+            name: "reference.geojson".into(),
+            ..Default::default()
+        };
+        let layer = LoadedGis::new(1, source.clone());
+        let out = layer_features(&config, &layer);
+        assert_eq!(out.len(), source.len(), "one feature for one");
+        for (want, got) in source.iter().zip(&out) {
+            assert_eq!(got.id, want.id);
+            assert_eq!(got.geometry, want.geometry);
+            for (k, v) in &want.properties {
+                assert_eq!(&got.properties[k], v, "{k}, its own `layer` included");
+            }
+            assert_eq!(got.properties["hookecho_layer"], "reference.geojson");
+        }
+        if let Ok(dir) = std::env::var("HOOKECHO_GIS_OUT") {
+            std::fs::write(format!("{dir}/app.geojson"), wxdata::gis::to_geojson(&out)).unwrap();
+        }
+    }
+
+    #[test]
+    fn two_layers_that_both_count_from_zero_keep_their_ids_apart() {
+        let feature = |id: serde_json::Value| wxdata::gis::GisFeature {
+            id: Some(id),
+            geometry: wxdata::gis::Geometry::Point([0.0, 0.0]),
+            properties: Default::default(),
+        };
+        let out = merge_layers(vec![
+            ("roads.shp", vec![feature(0.into()), feature(1.into())]),
+            ("sirens.shp", vec![feature(0.into()), feature("own".into())]),
+        ]);
+        let ids: Vec<_> = out.into_iter().map(|f| f.id.unwrap()).collect();
+        assert_eq!(
+            ids,
+            [
+                serde_json::json!("roads.shp/0"),
+                serde_json::json!(1),
+                serde_json::json!("sirens.shp/0"),
+                serde_json::json!("own")
+            ]
+        );
+    }
+
+    /// A browser keeps an import as GeoJSON under a name; a reload must give each layer its own.
+    #[test]
+    fn browser_layers_from_like_named_files_each_come_back_as_themselves() {
+        use crate::gis_import::web_name;
+        let names = ["sites.kmz", "sites.zip", "sites.SHP", "sites.geojson"].map(|n| {
+            if crate::gis_import::is_binary(n) {
+                web_name(n)
+            } else {
+                n.to_string()
+            }
+        });
+        let mut settings = crate::settings::Settings::default();
+        for (i, name) in names.iter().enumerate() {
+            let feature = wxdata::gis::GisFeature {
+                id: Some(i.into()),
+                geometry: wxdata::gis::Geometry::Point([i as f64, 0.0]),
+                properties: Default::default(),
+            };
+            settings.add_gis_layer(name.clone());
+            settings
+                .web_files
+                .insert(name.clone(), wxdata::gis::to_geojson(&[feature]));
+        }
+        // Through the saved settings, as a reload does.
+        let saved = serde_json::to_string(&settings).unwrap();
+        let settings: crate::settings::Settings = serde_json::from_str(&saved).unwrap();
+        for (i, l) in settings.gis_layers.iter().enumerate() {
+            let back = load_source(&settings, &l.source).unwrap().features;
+            assert_eq!(back[0].id, Some(i.into()), "{}", l.source);
+        }
     }
 }

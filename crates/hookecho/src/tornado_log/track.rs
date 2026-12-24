@@ -76,6 +76,7 @@ pub fn geojson(t: &Tornado, pts: &[&Entry]) -> String {
     let mut features = Vec::with_capacity(pts.len() + 1);
     if pts.len() >= 2 {
         features.push(GisFeature {
+            id: None,
             geometry: Geometry::LineString(pts.iter().map(|e| [e.lon, e.lat]).collect()),
             properties: serde_json::json!({
                 "hookecho": "tornado-track",
@@ -99,6 +100,7 @@ pub fn geojson(t: &Tornado, pts: &[&Entry]) -> String {
     }
     for e in pts {
         features.push(GisFeature {
+            id: None,
             geometry: Geometry::Point([e.lon, e.lat]),
             properties: serde_json::json!({
                 "hookecho": "tornado-verdict",

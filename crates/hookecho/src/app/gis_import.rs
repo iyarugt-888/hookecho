@@ -129,11 +129,7 @@ impl HookEchoApp {
                     let remembered = match &import.bytes {
                         None => Ok(import.path.to_string_lossy().into_owned()),
                         Some(_) if crate::gis_import::is_binary(&import.name()) => {
-                            let stem = import.path.file_stem().map_or_else(
-                                || "import".to_string(),
-                                |s| s.to_string_lossy().into_owned(),
-                            );
-                            let name = format!("{stem}.geojson");
+                            let name = crate::gis_import::web_name(&import.name());
                             self.settings
                                 .web_files
                                 .insert(name.clone(), wxdata::gis::to_geojson(&loaded.features));

@@ -390,6 +390,7 @@ pub(crate) fn wind_barb_features(
             properties.insert("valid_utc".into(), valid.to_rfc3339().into());
             properties.insert("source".into(), source.into());
             out.push(wxdata::gis::GisFeature {
+                id: None,
                 geometry: wxdata::gis::Geometry::Point([lon, lat]),
                 properties,
             });

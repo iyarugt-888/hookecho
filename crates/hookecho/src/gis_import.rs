@@ -40,6 +40,8 @@ pub(crate) struct Marks {
     pub lines: Vec<Vec<[f64; 2]>>,
     /// Each source feature's attributes, once (I4): what labels and colours are chosen from.
     pub props: Vec<serde_json::Map<String, serde_json::Value>>,
+    /// Each source feature's id in its own file, beside `props`, so an export keeps it.
+    pub ids: Vec<Option<serde_json::Value>>,
     /// The feature (an index into `props`) each point, line and polygon part came from, in the
     /// same order as `points`, `lines` and the polygons `to_renderable` returned.
     pub point_src: Vec<usize>,
@@ -230,10 +232,21 @@ fn number(v: &serde_json::Value) -> Option<f64> {
     .filter(|x: &f64| x.is_finite())
 }
 
+/// `#rrggbb` as a colour.
+fn hex_color(s: &str) -> Option<[u8; 3]> {
+    let hex = s.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
+    Some([r, g, b])
+}
+
 /// Each feature's colour by attribute `key` (indexed like `marks.props`; `None` where the
 /// feature lacks it, which then keeps the layer's own colour), and the legend that explains
 /// them. Numeric when every present value is a number and they are not all equal; categorical
-/// otherwise, the commonest values getting the first colours.
+/// otherwise, the commonest values getting the first colours — or, when every value is a colour
+/// itself (`#rrggbb`, as in a file's own `stroke` or `fill`), those colours.
 pub(crate) fn color_by(marks: &Marks, key: &str) -> (Vec<Option<[u8; 3]>>, Legend) {
     let values: Vec<Option<&serde_json::Value>> = marks
         .props
@@ -266,11 +279,19 @@ pub(crate) fn color_by(marks: &Marks, key: &str) -> (Vec<Option<[u8; 3]>>, Legen
     }
     let mut order: Vec<(String, usize)> = counts.into_iter().collect();
     order.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let palette: std::collections::HashMap<&str, [u8; 3]> = order
-        .iter()
-        .zip(CATEGORIES)
-        .map(|((v, _), c)| (v.as_str(), c))
-        .collect();
+    let own: Option<Vec<[u8; 3]>> = order.iter().map(|(v, _)| hex_color(v)).collect();
+    let palette: std::collections::HashMap<&str, [u8; 3]> = match &own {
+        Some(own) => order
+            .iter()
+            .map(|(v, _)| v.as_str())
+            .zip(own.iter().copied())
+            .collect(),
+        None => order
+            .iter()
+            .map(|(v, _)| v.as_str())
+            .zip(CATEGORIES)
+            .collect(),
+    };
     let colors = values
         .iter()
         .map(|v| v.map(|v| palette.get(text(v).as_str()).copied().unwrap_or(OTHER)))
@@ -279,7 +300,10 @@ pub(crate) fn color_by(marks: &Marks, key: &str) -> (Vec<Option<[u8; 3]>>, Legen
     let values = order
         .into_iter()
         .zip(CATEGORIES)
-        .map(|((v, _), c)| (v, c))
+        .map(|((v, _), c)| {
+            let c = hex_color(&v).filter(|_| own.is_some()).unwrap_or(c);
+            (v, c)
+        })
         .collect();
     (colors, Legend::Categories { values, others })
 }
@@ -441,6 +465,7 @@ pub(crate) fn to_renderable(features: Vec<GisFeature>) -> (Vec<GeoFeature>, Mark
         let detail = feature_detail(&f);
         let src = marks.props.len();
         marks.props.push(f.properties.clone());
+        marks.ids.push(f.id.clone());
         let anchors = &mut marks.anchors;
         let mut anchor = |at: Option<[f64; 2]>| {
             if let Some(at) = at {
@@ -623,30 +648,74 @@ pub(crate) fn is_binary(name: &str) -> bool {
     is_shapefile(name) || is_kmz(name) || is_zip(name)
 }
 
+/// The name a browser keeps a binary file's shapes under: it says what they came from, so
+/// `sites.kmz`, `sites.zip` and `sites.geojson` do not overwrite each other.
+pub(crate) fn web_name(name: &str) -> String {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) => format!("{stem} ({}).geojson", ext.to_ascii_lowercase()),
+        None => format!("{name}.geojson"),
+    }
+}
+
+/// The largest single file an import reads, the same limit as one file inside a zip.
+const MAX_IMPORT_BYTES: u64 = 512 * 1024 * 1024;
+
+/// `what`, refused when `bytes` is more than an import reads.
+fn within_limit(what: &str, bytes: u64) -> Result<(), String> {
+    if bytes > MAX_IMPORT_BYTES {
+        return Err(format!(
+            "{what} is too large to import ({} MB; the limit is {} MB)",
+            bytes / (1024 * 1024),
+            MAX_IMPORT_BYTES / (1024 * 1024)
+        ));
+    }
+    Ok(())
+}
+
+/// A file's bytes, unless it is too large: checked before reading any of it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn read_limited(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    within_limit(&name, size)?;
+    std::fs::read(path).map_err(|e| e.to_string())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn read_limited(_: &std::path::Path) -> Result<Vec<u8>, String> {
+    Err("a browser has no file to read".to_string())
+}
+
+fn text_limited(path: &std::path::Path) -> Result<String, String> {
+    String::from_utf8(read_limited(path)?).map_err(|_| "the file is not UTF-8 text".to_string())
+}
+
+/// Features and notes as a [`Loaded`].
+fn loaded((features, notes): (Vec<GisFeature>, Vec<String>)) -> Loaded {
+    Loaded {
+        features,
+        note: (!notes.is_empty()).then(|| notes.join("; ")),
+    }
+}
+
 pub(crate) fn load_kml(text: &str) -> Result<Loaded, String> {
-    wxdata::kml::parse(text)
-        .map(|features| Loaded {
-            features,
-            note: None,
-        })
+    wxdata::kml::parse_noted(text)
+        .map(loaded)
         .map_err(|e| format!("{e:#}"))
 }
 
 pub(crate) fn load_kmz(bytes: &[u8]) -> Result<Loaded, String> {
-    wxdata::kml::parse_kmz(bytes)
-        .map(|features| Loaded {
-            features,
-            note: None,
-        })
+    wxdata::kml::parse_kmz_noted(bytes)
+        .map(loaded)
         .map_err(|e| format!("{e:#}"))
 }
 
 pub(crate) fn load_geojson(text: &str) -> Result<Loaded, String> {
-    wxdata::gis::parse_geojson(text)
-        .map(|features| Loaded {
-            features,
-            note: None,
-        })
+    wxdata::gis::parse_geojson_noted(text)
+        .map(loaded)
         .map_err(|e| e.to_string())
 }
 
@@ -740,10 +809,8 @@ pub(crate) fn load_shapefile_path(path: &std::path::Path) -> Result<Loaded, Stri
             .map(|e| path.with_extension(e))
             .find(|p| p.is_file())
     };
-    let shp = std::fs::read(path).map_err(|e| e.to_string())?;
-    let dbf = sibling("dbf")
-        .map(|p| std::fs::read(p).map_err(|e| e.to_string()))
-        .transpose()?;
+    let shp = read_limited(path)?;
+    let dbf = sibling("dbf").map(|p| read_limited(&p)).transpose()?;
     let prj = sibling("prj")
         .map(|p| std::fs::read_to_string(p).map_err(|e| e.to_string()))
         .transpose()?;
@@ -785,23 +852,24 @@ pub(crate) fn load_shapefile_path(path: &std::path::Path) -> Result<Loaded, Stri
 pub(crate) fn load_path(path: &str) -> Result<Loaded, String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
+        let file = std::path::Path::new(path);
         if let (zip, Some(dataset)) = split_dataset(path) {
-            let bytes = std::fs::read(zip).map_err(|e| e.to_string())?;
+            let bytes = read_limited(std::path::Path::new(zip))?;
             return load_shapefile_zip_dataset(&bytes, dataset);
         }
         if is_shapefile(path) {
-            return load_shapefile_path(std::path::Path::new(path));
+            return load_shapefile_path(file);
         }
         if is_kmz(path) {
-            return load_kmz(&std::fs::read(path).map_err(|e| e.to_string())?);
+            return load_kmz(&read_limited(file)?);
         }
         if is_zip(path) {
-            return load_shapefile_zip(&std::fs::read(path).map_err(|e| e.to_string())?);
+            return load_shapefile_zip(&read_limited(file)?);
         }
         if is_kml(path) {
-            return load_kml(&std::fs::read_to_string(path).map_err(|e| e.to_string())?);
+            return load_kml(&text_limited(file)?);
         }
-        load_geojson(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)
+        load_geojson(&text_limited(file)?)
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -812,23 +880,30 @@ pub(crate) fn load_path(path: &str) -> Result<Loaded, String> {
 /// Read what the picker just returned, whichever format it is.
 pub(crate) fn load_import(import: &crate::dialog::Import) -> Result<Loaded, String> {
     let name = import.name();
+    let text = || match &import.bytes {
+        Some(_) => import.text(),
+        None => text_limited(&import.path),
+    };
+    if let Some(bytes) = &import.bytes {
+        within_limit(&name, bytes.len() as u64)?;
+    }
     if is_kmz(&name) {
         return match &import.bytes {
             Some(bytes) => load_kmz(bytes),
-            None => load_kmz(&std::fs::read(&import.path).map_err(|e| e.to_string())?),
+            None => load_kmz(&read_limited(&import.path)?),
         };
     }
     if is_zip(&name) {
         return match &import.bytes {
             Some(bytes) => load_shapefile_zip(bytes),
-            None => load_shapefile_zip(&std::fs::read(&import.path).map_err(|e| e.to_string())?),
+            None => load_shapefile_zip(&read_limited(&import.path)?),
         };
     }
     if is_kml(&name) {
-        return load_kml(&import.text()?);
+        return load_kml(&text()?);
     }
     if !is_shapefile(&name) {
-        return load_geojson(&import.text()?);
+        return load_geojson(&text()?);
     }
     match &import.bytes {
         Some(bytes) => load_shapefile_bytes(bytes),
@@ -852,9 +927,43 @@ mod tests {
 
     fn feature(geometry: Geometry, props: serde_json::Value) -> GisFeature {
         GisFeature {
+            id: None,
             geometry,
             properties: props.as_object().cloned().unwrap_or_default(),
         }
+    }
+
+    #[test]
+    fn a_files_own_colours_are_used_when_a_layer_is_coloured_by_them() {
+        let f = |c: &str| feature(Geometry::Point([0.0, 0.0]), json!({ "stroke": c }));
+        let (_, marks) = to_renderable(vec![f("#ff8000"), f("#0000ff"), f("#ff8000")]);
+        let (colors, legend) = color_by(&marks, "stroke");
+        assert_eq!(
+            colors,
+            [Some([255, 128, 0]), Some([0, 0, 255]), Some([255, 128, 0])]
+        );
+        let Legend::Categories { values, .. } = legend else {
+            panic!("categories");
+        };
+        assert_eq!(values[0], ("#ff8000".to_string(), [255, 128, 0]));
+        // One value that is not a colour, and they are ordinary categories again.
+        let (_, marks) = to_renderable(vec![f("#ff8000"), f("none")]);
+        assert_eq!(color_by(&marks, "stroke").0[0], Some(CATEGORIES[0]));
+    }
+
+    #[test]
+    fn an_oversized_file_is_refused_by_size_before_it_is_read() {
+        let dir = std::env::temp_dir().join(format!("hookecho-big-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["big.geojson", "big.kml", "big.kmz", "big.shp", "big.zip"] {
+            let path = dir.join(name);
+            // Sparse: it takes no disk, and reading it would take half a gigabyte of memory.
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_len(MAX_IMPORT_BYTES + 1).unwrap();
+            let err = load_path(path.to_str().unwrap()).err().expect(name);
+            assert!(err.contains("too large") && err.contains(name), "{err}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

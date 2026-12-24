@@ -1,0 +1,168 @@
+geojson    9 features, worst vertex 0.0000 mm: 9 problems
+    Siren 1: id 'sirens.0' became None
+    Café & <Co>: id 'sirens.1' became None
+    東: id 'sirens.2' became None
+    S-4: id 'sirens.3' became None
+    Pair: id 'sirens.4' became None
+    Route 9: id 'roads.0' became None
+    Split road: id 'roads.1' became None
+    With a hole: id 'districts.0' became None
+    Two islands: id 'districts.1' became None
+projected  9 features, worst vertex 0.0846 mm: 9 problems
+    Siren 1: id 'sirens.0' became None
+    Café & <Co>: id 'sirens.1' became None
+    東: id 'sirens.2' became None
+    S-4: id 'sirens.3' became None
+    Pair: id 'sirens.4' became None
+    Route 9: id 'roads.0' became None
+    Split road: id 'roads.1' became None
+    With a hole: id 'districts.0' became None
+    Two islands: id 'districts.1' became None
+shp        9 features, worst vertex 0.0846 mm: 11 problems
+    Siren 1: id None
+    Café & <Co>: id None
+    東: id None
+    S-4: id None
+    Pair: id None
+    Route 9: id None
+    Split road: id None
+    With a hole: id None
+    With a hole: outer ring is clockwise (RFC 7946 wants counterclockwise)
+    Two islands: id None
+    Two islands: outer ring is clockwise (RFC 7946 wants counterclockwise)
+kml        12 features, worst vertex 0.0000 mm: 67 problems
+    12 features, not 9
+    Siren 1.POP: 5000 became '5000' (GDAL reads '5000')
+    Siren 1.HEIGHT: 12.5 became '12.5' (GDAL reads '12.5')
+    Siren 1.folder: 'sirens' became None (GDAL reads None)
+    Siren 1: id 'sirens.0' became None
+    Siren 1: stroke '#ff0000' became None
+    Siren 1: stroke-width 1.0 became None
+    Siren 1: stroke-opacity 1.0 became None
+    Café & <Co>.POP: 0 became '0' (GDAL reads '0')
+    Café & <Co>.HEIGHT: 0.125 became '0.125' (GDAL reads '0.125')
+    Café & <Co>.folder: 'sirens' became None (GDAL reads None)
+    Café & <Co>: id 'sirens.1' became None
+    Café & <Co>: stroke '#ff0000' became None
+    Café & <Co>: stroke-width 1.0 became None
+    Café & <Co>: stroke-opacity 1.0 became None
+    東.POP: -7 became '-7' (GDAL reads '-7')
+    東.HEIGHT: 0.001 became '0.001' (GDAL reads '0.001')
+    東.folder: 'sirens' became None (GDAL reads None)
+    東: id 'sirens.2' became None
+    東: stroke '#ff0000' became None
+    東: stroke-width 1.0 became None
+    東: stroke-opacity 1.0 became None
+    S-4.POP: 2000000000 became '2000000000' (GDAL reads '2000000000')
+    S-4.HEIGHT: 33.0 became '33.0' (GDAL reads '33.0')
+    S-4.folder: 'sirens' became None (GDAL reads None)
+    S-4: id 'sirens.3' became None
+    S-4: stroke '#ff0000' became None
+    S-4: stroke-width 1.0 became None
+    S-4: stroke-opacity 1.0 became None
+    Pair: parts or vertices differ
+    Pair.POP: 12 became '12' (GDAL reads '12')
+    Pair.HEIGHT: 7.25 became '7.25' (GDAL reads '7.25')
+    Pair.folder: 'sirens' became None (GDAL reads None)
+    Pair: id 'sirens.4' became None
+    Pair: stroke '#ff0000' became None
+    Pair: stroke-width 1.0 became None
+    Pair: stroke-opacity 1.0 became None
+    Route 9.LANES: 2 became '2' (GDAL reads '2')
+    Route 9.folder: 'roads' became None (GDAL reads None)
+    Route 9: id 'roads.0' became None
+    Route 9: stroke '#0080ff' became None
+    Route 9: stroke-width 3.0 became None
+    Route 9: stroke-opacity 1.0 became None
+    Split road: parts or vertices differ
+    Split road.LANES: 4 became '4' (GDAL reads '4')
+    Split road.folder: 'roads' became None (GDAL reads None)
+    Split road: id 'roads.1' became None
+    Split road: stroke '#0080ff' became None
+    Split road: stroke-width 3.0 became None
+    Split road: stroke-opacity 1.0 became None
+    With a hole.AREA_KM2: 47.0 became '47.0' (GDAL reads '47.0')
+    With a hole.folder: 'districts' became None (GDAL reads None)
+    With a hole: id 'districts.0' became None
+    With a hole: stroke '#ffa000' became None
+    With a hole: stroke-width 2.0 became None
+    With a hole: stroke-opacity 0.8 became None
+    With a hole: fill '#ffa000' became None
+    With a hole: fill-opacity 0.251 became None
+    Two islands: parts or vertices differ
+    Two islands.AREA_KM2: 10.0 became '10.0' (GDAL reads '10.0')
+    Two islands.folder: 'districts' became None (GDAL reads None)
+    Two islands: id 'districts.1' became None
+    Two islands: stroke '#ffa000' became None
+    Two islands: stroke-width 2.0 became None
+    Two islands: stroke-opacity 0.8 became None
+    Two islands: fill '#ffa000' became None
+    Two islands: fill-opacity 0.251 became None
+kmz        12 features, worst vertex 0.0000 mm: 67 problems
+    12 features, not 9
+    Siren 1.POP: 5000 became '5000' (GDAL reads '5000')
+    Siren 1.HEIGHT: 12.5 became '12.5' (GDAL reads '12.5')
+    Siren 1.folder: 'sirens' became None (GDAL reads None)
+    Siren 1: id 'sirens.0' became None
+    Siren 1: stroke '#ff0000' became None
+    Siren 1: stroke-width 1.0 became None
+    Siren 1: stroke-opacity 1.0 became None
+    Café & <Co>.POP: 0 became '0' (GDAL reads '0')
+    Café & <Co>.HEIGHT: 0.125 became '0.125' (GDAL reads '0.125')
+    Café & <Co>.folder: 'sirens' became None (GDAL reads None)
+    Café & <Co>: id 'sirens.1' became None
+    Café & <Co>: stroke '#ff0000' became None
+    Café & <Co>: stroke-width 1.0 became None
+    Café & <Co>: stroke-opacity 1.0 became None
+    東.POP: -7 became '-7' (GDAL reads '-7')
+    東.HEIGHT: 0.001 became '0.001' (GDAL reads '0.001')
+    東.folder: 'sirens' became None (GDAL reads None)
+    東: id 'sirens.2' became None
+    東: stroke '#ff0000' became None
+    東: stroke-width 1.0 became None
+    東: stroke-opacity 1.0 became None
+    S-4.POP: 2000000000 became '2000000000' (GDAL reads '2000000000')
+    S-4.HEIGHT: 33.0 became '33.0' (GDAL reads '33.0')
+    S-4.folder: 'sirens' became None (GDAL reads None)
+    S-4: id 'sirens.3' became None
+    S-4: stroke '#ff0000' became None
+    S-4: stroke-width 1.0 became None
+    S-4: stroke-opacity 1.0 became None
+    Pair: parts or vertices differ
+    Pair.POP: 12 became '12' (GDAL reads '12')
+    Pair.HEIGHT: 7.25 became '7.25' (GDAL reads '7.25')
+    Pair.folder: 'sirens' became None (GDAL reads None)
+    Pair: id 'sirens.4' became None
+    Pair: stroke '#ff0000' became None
+    Pair: stroke-width 1.0 became None
+    Pair: stroke-opacity 1.0 became None
+    Route 9.LANES: 2 became '2' (GDAL reads '2')
+    Route 9.folder: 'roads' became None (GDAL reads None)
+    Route 9: id 'roads.0' became None
+    Route 9: stroke '#0080ff' became None
+    Route 9: stroke-width 3.0 became None
+    Route 9: stroke-opacity 1.0 became None
+    Split road: parts or vertices differ
+    Split road.LANES: 4 became '4' (GDAL reads '4')
+    Split road.folder: 'roads' became None (GDAL reads None)
+    Split road: id 'roads.1' became None
+    Split road: stroke '#0080ff' became None
+    Split road: stroke-width 3.0 became None
+    Split road: stroke-opacity 1.0 became None
+    With a hole.AREA_KM2: 47.0 became '47.0' (GDAL reads '47.0')
+    With a hole.folder: 'districts' became None (GDAL reads None)
+    With a hole: id 'districts.0' became None
+    With a hole: stroke '#ffa000' became None
+    With a hole: stroke-width 2.0 became None
+    With a hole: stroke-opacity 0.8 became None
+    With a hole: fill '#ffa000' became None
+    With a hole: fill-opacity 0.251 became None
+    Two islands: parts or vertices differ
+    Two islands.AREA_KM2: 10.0 became '10.0' (GDAL reads '10.0')
+    Two islands.folder: 'districts' became None (GDAL reads None)
+    Two islands: id 'districts.1' became None
+    Two islands: stroke '#ffa000' became None
+    Two islands: stroke-width 2.0 became None
+    Two islands: stroke-opacity 0.8 became None
+    Two islands: fill '#ffa000' became None
+    Two islands: fill-opacity 0.251 became None

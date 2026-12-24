@@ -385,7 +385,7 @@ pub fn polygons_of(value: &GeometryValue) -> Vec<Vec<Vec<[f64; 2]>>> {
 /// length of that exact body, and a message that sends you looking at the parser instead of at
 /// the service. Checked here rather than at twelve call sites, because every one of them arrives
 /// through this function.
-fn upstream_error(json: &str) -> Option<String> {
+pub(crate) fn upstream_error(json: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let err = v.get("error")?;
     // Both shapes seen in the wild: an object with a message, or a bare string.

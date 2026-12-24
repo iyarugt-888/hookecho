@@ -171,6 +171,17 @@ pub fn parse_with(
         }
     }
 
+    // Without a .dbf to count against, a file cut off between two records would import as a smaller
+    // file that looks whole.
+    let declared = (i32::from_be_bytes(shp[24..28].try_into().expect("4 bytes")).max(0) as usize)
+        .saturating_mul(2);
+    if rows.is_none() && declared > shp.len() {
+        bail!(
+            "the .shp is cut short: it says it holds {declared} bytes and has {}",
+            shp.len()
+        );
+    }
+
     let mut out = Vec::new();
     for (i, shape) in shapes.into_iter().enumerate() {
         let row = rows.as_ref().map(|r| &r[i]);
@@ -181,6 +192,7 @@ pub fn parse_with(
         }
         let Some(geometry) = shape else { continue };
         out.push(GisFeature {
+            id: Some(i.into()),
             geometry,
             properties: row.map(|r| r.properties.clone()).unwrap_or_default(),
         });
@@ -393,7 +405,7 @@ fn split_parts(starts: &[i32], pts: &[[f64; 2]]) -> Result<Vec<Vec<[f64; 2]>>> {
 
 /// Twice the signed area: negative for clockwise (a shapefile outer ring), positive for
 /// counter-clockwise (a hole).
-fn signed_area2(ring: &[[f64; 2]]) -> f64 {
+pub(crate) fn signed_area2(ring: &[[f64; 2]]) -> f64 {
     ring.windows(2)
         .map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1])
         .sum()
@@ -429,7 +441,16 @@ fn assemble_polygons(rings: Vec<Vec<[f64; 2]>>) -> Geometry {
         }
     }
     for hole in holes {
-        let owner = polys.iter().position(|p| point_in_ring(hole[0], &p[0]));
+        // The smallest polygon around it: an island in a lake can have a lake of its own.
+        let owner = polys
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| point_in_ring(hole[0], &p[0]))
+            .min_by(|(_, a), (_, b)| {
+                let size = |p: &[Vec<[f64; 2]>]| signed_area2(&p[0]).abs();
+                size(a).total_cmp(&size(b))
+            })
+            .map(|(i, _)| i);
         match owner {
             Some(i) => polys[i].push(hole),
             None => polys.push(vec![hole]),
@@ -472,8 +493,18 @@ fn read_dbf(dbf: &[u8], cp: Codepage) -> Result<Vec<Row>> {
     while at + DBF_FIELD_DESC_LEN <= header_len && dbf[at] != 0x0D {
         let d = &dbf[at..at + DBF_FIELD_DESC_LEN];
         let name_end = d[..11].iter().position(|&b| b == 0).unwrap_or(11);
+        let name = decode_text(&d[..name_end], cp).trim().to_string();
+        // Names are cut to ten bytes, so two long ones can end up the same. Both columns are kept.
+        let taken = |n: &str| fields.iter().any(|f: &Field| f.name == n);
+        let name = (0..)
+            .map(|k| match k {
+                0 => name.clone(),
+                k => format!("{name}_{k}"),
+            })
+            .find(|n| !taken(n))
+            .expect("one is free");
         fields.push(Field {
-            name: decode_text(&d[..name_end], cp).trim().to_string(),
+            name,
             kind: d[11],
             len: d[16] as usize,
             decimals: d[17],
@@ -1210,5 +1241,48 @@ mod tests {
         }
         // ...and the untruncated pair still parses.
         assert_eq!(parse(&shp, Some(&dbf), Some(WGS84)).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_feature_is_known_by_its_record_number_even_after_a_gap() {
+        let shp = shp_file(&[point(1.0, 2.0), null_shape(), point(3.0, 4.0)]);
+        let ids: Vec<_> = parse(&shp, None, None)
+            .unwrap()
+            .into_iter()
+            .map(|f| f.id)
+            .collect();
+        assert_eq!(ids, [Some(0.into()), Some(2.into())]);
+    }
+
+    #[test]
+    fn a_shp_cut_between_two_records_is_refused_without_a_dbf_to_count_against() {
+        let shp = shp_file(&[point(1.0, 2.0), point(3.0, 4.0)]);
+        let err = parse(&shp[..shp.len() - 28], None, None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("cut short"), "{err}");
+    }
+
+    #[test]
+    fn a_hole_belongs_to_the_smallest_polygon_around_it() {
+        let square = |lo: f64, hi: f64, clockwise: bool| {
+            let mut r = vec![[lo, lo], [lo, hi], [hi, hi], [hi, lo], [lo, lo]];
+            if !clockwise {
+                r.reverse();
+            }
+            r
+        };
+        // An island in a lake, with a pond of its own.
+        let rings = vec![
+            square(0.0, 10.0, true),
+            square(1.0, 9.0, false),
+            square(2.0, 8.0, true),
+            square(3.0, 7.0, false),
+        ];
+        let Geometry::MultiPolygon(p) = assemble_polygons(rings) else {
+            panic!("two polygons");
+        };
+        assert_eq!(p[0][1][0], [1.0, 1.0]);
+        assert_eq!(p[1][1][0], [3.0, 3.0]);
     }
 }

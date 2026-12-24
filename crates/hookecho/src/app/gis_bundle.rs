@@ -18,18 +18,21 @@ pub(crate) struct BundlePick {
 }
 
 /// The layer source for dataset `name` of a bundle: `path#name` where the bundle has a path,
-/// else the name a browser keeps its content under.
-fn dataset_source(path: Option<&str>, file: &str, name: &str) -> String {
-    match path {
-        Some(p) => format!("{p}#{name}"),
-        None => {
-            let stem = |s: &str| {
-                let s = s.rsplit('/').next().unwrap_or(s);
-                s.rsplit_once('.').map_or(s, |(a, _)| a).to_string()
-            };
-            format!("{}-{}.geojson", stem(file), stem(name))
-        }
-    }
+/// else the name a browser keeps its content under. `others` are the bundle's dataset names: two
+/// folders can each hold a `roads.shp`, and then the folder is part of the name.
+fn dataset_source(path: Option<&str>, file: &str, name: &str, others: &[String]) -> String {
+    let Some(p) = path else {
+        let base = |s: &str| s.rsplit('/').next().unwrap_or(s).to_ascii_lowercase();
+        let stem = |s: &str| s.rsplit_once('.').map_or(s, |(a, _)| a).to_string();
+        let alike = others.iter().filter(|o| base(o) == base(name)).count() > 1;
+        let inner = if alike {
+            name.replace('/', "-")
+        } else {
+            name.rsplit('/').next().unwrap_or(name).to_string()
+        };
+        return format!("{}-{}.geojson", stem(file), stem(&inner));
+    };
+    format!("{p}#{name}")
 }
 
 /// The picker's contents: the bundle's datasets to tick, and `Some(together)` when a button
@@ -82,7 +85,7 @@ impl HookEchoApp {
         }
         let bytes = match &import.bytes {
             Some(b) => b.clone(),
-            None => match std::fs::read(&import.path) {
+            None => match crate::gis_import::read_limited(&import.path) {
                 Ok(b) => b,
                 Err(_) => return false,
             },
@@ -148,15 +151,16 @@ impl HookEchoApp {
         let mut layers: Vec<(String, Vec<wxdata::gis::GisFeature>)> = Vec::new();
         if together {
             let features: Vec<_> = datasets.into_iter().flat_map(|d| d.features).collect();
-            let source = path.clone().unwrap_or_else(|| {
-                let stem = file.rsplit_once('.').map_or(file.as_str(), |(a, _)| a);
-                format!("{stem}.geojson")
-            });
+            let source = path
+                .clone()
+                .unwrap_or_else(|| crate::gis_import::web_name(&file));
             layers.push((source, features));
         } else {
+            let names: Vec<String> = datasets.iter().map(|d| d.name.clone()).collect();
             for (d, on) in datasets.into_iter().zip(chosen) {
                 if on {
-                    layers.push((dataset_source(path.as_deref(), &file, &d.name), d.features));
+                    let source = dataset_source(path.as_deref(), &file, &d.name, &names);
+                    layers.push((source, d.features));
                 }
             }
         }
@@ -206,6 +210,7 @@ mod tests {
             name: name.into(),
             features: (0..n)
                 .map(|i| wxdata::gis::GisFeature {
+                    id: None,
                     geometry: wxdata::gis::Geometry::Point([-97.0 + i as f64 * 0.01, 35.0]),
                     properties: Default::default(),
                 })
@@ -235,14 +240,26 @@ mod tests {
     #[test]
     fn each_dataset_reopens_as_itself() {
         assert_eq!(
-            dataset_source(Some("C:/gis/county.zip"), "county.zip", "data/roads.shp"),
+            dataset_source(
+                Some("C:/gis/county.zip"),
+                "county.zip",
+                "data/roads.shp",
+                &[]
+            ),
             "C:/gis/county.zip#data/roads.shp"
         );
         let (zip, ds) = crate::gis_import::split_dataset("C:/gis/county.zip#data/roads.shp");
         assert_eq!((zip, ds), ("C:/gis/county.zip", Some("data/roads.shp")));
         assert_eq!(
-            dataset_source(None, "county.zip", "data/roads.shp"),
+            dataset_source(None, "county.zip", "data/roads.shp", &[]),
             "county-roads.geojson"
+        );
+        let two = ["2025/roads.shp", "2026/Roads.shp"].map(String::from);
+        assert_eq!(
+            two.each_ref()
+                .map(|n| dataset_source(None, "county.zip", n, &two)),
+            ["county-2025-roads.geojson", "county-2026-Roads.geojson"],
+            "the second does not replace the first"
         );
         // Not a bundle dataset: left as it is.
         assert_eq!(

@@ -94,6 +94,7 @@ pub(crate) fn to_features(map: &MapContents<'_>) -> Vec<GisFeature> {
             continue;
         }
         out.push(GisFeature {
+            id: None,
             geometry: Geometry::LineString(stroke.points.clone()),
             properties: props([
                 ("hookecho", text("annotation")),
@@ -104,6 +105,7 @@ pub(crate) fn to_features(map: &MapContents<'_>) -> Vec<GisFeature> {
 
     for marker in map.markers {
         out.push(GisFeature {
+            id: None,
             geometry: Geometry::Point([marker.lon, marker.lat]),
             properties: props([
                 ("hookecho", text("marker")),
@@ -117,6 +119,7 @@ pub(crate) fn to_features(map: &MapContents<'_>) -> Vec<GisFeature> {
             continue;
         }
         out.push(GisFeature {
+            id: None,
             geometry: Geometry::Polygon(vec![closed(&zone.ring)]),
             properties: props([
                 ("hookecho", text("watch-zone")),
@@ -129,6 +132,7 @@ pub(crate) fn to_features(map: &MapContents<'_>) -> Vec<GisFeature> {
     // no movement or intensity beside it is the one part of this that would be useless elsewhere.
     for cell in map.cells {
         out.push(GisFeature {
+            id: None,
             geometry: Geometry::Point([cell.lon, cell.lat]),
             properties: props([
                 ("hookecho", text("storm-cell")),
@@ -157,6 +161,7 @@ pub(crate) fn to_features(map: &MapContents<'_>) -> Vec<GisFeature> {
             continue;
         }
         out.push(GisFeature {
+            id: None,
             geometry: Geometry::LineString(r.coords.clone()),
             properties: props([
                 ("hookecho", text("route")),
@@ -174,6 +179,7 @@ pub(crate) fn to_features(map: &MapContents<'_>) -> Vec<GisFeature> {
             continue;
         }
         out.push(GisFeature {
+            id: None,
             geometry: Geometry::Polygon(feature.rings.iter().map(|r| closed(r)).collect()),
             properties: props([
                 (
@@ -395,10 +401,12 @@ mod tests {
         };
         let imported = vec![
             GisFeature {
+                id: None,
                 geometry: Geometry::Point([-97.4, 35.2]),
                 properties: attrs("Siren 12"),
             },
             GisFeature {
+                id: None,
                 geometry: Geometry::LineString(vec![[-97.5, 35.1], [-97.3, 35.3]]),
                 properties: attrs("Route 9"),
             },

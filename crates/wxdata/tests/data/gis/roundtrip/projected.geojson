@@ -1,0 +1,282 @@
+{
+ "type": "FeatureCollection",
+ "crs": {
+  "type": "name",
+  "properties": {
+   "name": "urn:ogc:def:crs:EPSG::26914"
+  }
+ },
+ "features": [
+  {
+   "type": "Feature",
+   "id": "sirens.0",
+   "properties": {
+    "NAME": "Siren 1",
+    "POP": 5000,
+    "HEIGHT": 12.5,
+    "layer": "sirens"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     640000.0,
+     3900000.0
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "sirens.1",
+   "properties": {
+    "NAME": "Café & <Co>",
+    "POP": 0,
+    "HEIGHT": 0.125,
+    "layer": "sirens"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     641234.567,
+     3900987.654
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "sirens.2",
+   "properties": {
+    "NAME": "東",
+    "POP": -7,
+    "HEIGHT": 0.001,
+    "layer": "sirens"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     642469.134,
+     3901975.308
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "sirens.3",
+   "properties": {
+    "NAME": "S-4",
+    "POP": 2000000000,
+    "HEIGHT": 33.0,
+    "layer": "sirens"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     643703.701,
+     3902962.962
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "sirens.4",
+   "properties": {
+    "NAME": "Pair",
+    "POP": 12,
+    "HEIGHT": 7.25,
+    "layer": "sirens"
+   },
+   "geometry": {
+    "type": "MultiPoint",
+    "coordinates": [
+     [
+      639499.75,
+      3899749.25
+     ],
+     [
+      639249.5,
+      3899874.875
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "roads.0",
+   "properties": {
+    "NAME": "Route 9",
+    "LANES": 2,
+    "layer": "roads"
+   },
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      640000.0,
+      3900000.0
+     ],
+     [
+      645000.5,
+      3900250.25
+     ],
+     [
+      649000.0,
+      3899899.875
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "roads.1",
+   "properties": {
+    "NAME": "Split road",
+    "LANES": 4,
+    "layer": "roads"
+   },
+   "geometry": {
+    "type": "MultiLineString",
+    "coordinates": [
+     [
+      [
+       640000.0,
+       3904000.0
+      ],
+      [
+       643000.0,
+       3904000.0
+      ]
+     ],
+     [
+      [
+       643500.0,
+       3904100.0
+      ],
+      [
+       647000.0,
+       3904200.0
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "districts.0",
+   "properties": {
+    "NAME": "With a hole",
+    "AREA_KM2": 47.0,
+    "layer": "districts"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       640000.0,
+       3900000.0
+      ],
+      [
+       648000.0,
+       3900000.0
+      ],
+      [
+       648000.0,
+       3906000.0
+      ],
+      [
+       640000.0,
+       3906000.0
+      ],
+      [
+       640000.0,
+       3900000.0
+      ]
+     ],
+     [
+      [
+       642000.0,
+       3902000.0
+      ],
+      [
+       642000.0,
+       3903000.0
+      ],
+      [
+       643000.0,
+       3903000.0
+      ],
+      [
+       643000.0,
+       3902000.0
+      ],
+      [
+       642000.0,
+       3902000.0
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "districts.1",
+   "properties": {
+    "NAME": "Two islands",
+    "AREA_KM2": 10.0,
+    "layer": "districts"
+   },
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        631000.0,
+        3900000.0
+       ],
+       [
+        634000.0,
+        3900000.0
+       ],
+       [
+        634000.0,
+        3903000.0
+       ],
+       [
+        631000.0,
+        3903000.0
+       ],
+       [
+        631000.0,
+        3900000.0
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        635000.0,
+        3900000.0
+       ],
+       [
+        636000.0,
+        3900000.0
+       ],
+       [
+        636000.0,
+        3901000.0
+       ],
+       [
+        635000.0,
+        3901000.0
+       ],
+       [
+        635000.0,
+        3900000.0
+       ]
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

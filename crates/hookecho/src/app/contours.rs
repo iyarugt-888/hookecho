@@ -284,6 +284,7 @@ pub(crate) fn contour_features(
             p.insert("run".into(), time(entry.run));
             p.insert("valid".into(), time(entry.valid));
             wxdata::gis::GisFeature {
+                id: None,
                 geometry: wxdata::gis::Geometry::LineString(
                     l.pts.iter().map(|&(lon, lat)| [lon, lat]).collect(),
                 ),

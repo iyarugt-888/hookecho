@@ -143,6 +143,7 @@ pub(crate) fn threshold_outlines(
             let closed = l.pts.first() == l.pts.last();
             p.insert("closed".into(), closed.into());
             out.push(wxdata::gis::GisFeature {
+                id: None,
                 geometry: wxdata::gis::Geometry::LineString(
                     l.pts.iter().map(|&(lon, lat)| [lon, lat]).collect(),
                 ),

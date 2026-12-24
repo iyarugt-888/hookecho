@@ -138,10 +138,12 @@ impl ManualTrack {
         }
         vec![
             GisFeature {
+                id: None,
                 geometry: Geometry::LineString(path),
                 properties: base("manual-track-path"),
             },
             GisFeature {
+                id: None,
                 geometry: Geometry::Polygon(vec![ring]),
                 properties: base("manual-track-swath"),
             },

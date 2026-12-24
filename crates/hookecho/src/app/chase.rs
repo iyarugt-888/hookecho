@@ -442,6 +442,7 @@ impl HookEchoApp {
             let features: Vec<wxdata::gis::GisFeature> = rings
                 .into_iter()
                 .map(|r| wxdata::gis::GisFeature {
+                    id: None,
                     geometry: wxdata::gis::Geometry::LineString(
                         r.into_iter().map(|(x, y)| [x, y]).collect(),
                     ),
