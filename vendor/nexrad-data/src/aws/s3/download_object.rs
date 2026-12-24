@@ -1,6 +1,6 @@
 use crate::aws::client::client;
 use crate::aws::s3::bucket_object::BucketObject;
-use crate::aws::s3::downloaded_bucket_object::DownloadedBucketObject;
+use crate::aws::s3::downloaded_bucket_object::{Arrival, DownloadedBucketObject};
 use crate::result::aws::AWSError;
 use crate::result::aws::AWSError::{S3GetObject, S3GetObjectRequest, S3Streaming};
 use crate::result::Error;
@@ -30,6 +30,7 @@ pub async fn download_object(
         .send()
         .await
         .map_err(S3GetObjectRequest)?;
+    let first_byte = Utc::now(); // hookecho patch: see `Arrival`
     trace!(
         "  Object \"{}\" download response status: {}",
         key,
@@ -52,6 +53,10 @@ pub async fn download_object(
                     size: data.len() as u64,
                 },
                 data,
+                arrival: Arrival {
+                    first_byte,
+                    complete: Utc::now(),
+                },
             })
         }
         _ => Err(Error::AWS(S3GetObject(response.text().await.ok()))),

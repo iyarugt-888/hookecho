@@ -409,6 +409,7 @@ impl Level2LiveProvider for HookEchoRelayLevel2Provider {
                 name: format!("relay-{site}-{volume_start_ms}-{update_count}"),
                 time: newest_radial_time,
                 received_at: Some(received_at),
+                transfer: None, // a WebSocket hands over whole messages
                 radial_coverage,
                 scan: merged.clone(),
                 changed,

@@ -660,6 +660,7 @@ mod tests {
             name: "KFTG20261013_002258_V06".into(),
             time: volume_time,
             received_at: None,
+            transfer: None,
             radial_coverage: Some(wxdata::live::RadialCoverage {
                 progress: wxdata::live::ScanProgress {
                     volume_start_ms: Some(volume_time.timestamp_millis()),

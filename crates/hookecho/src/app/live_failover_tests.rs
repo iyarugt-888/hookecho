@@ -19,7 +19,7 @@ const VOLUMES: [&str; 3] = [
     "KTLX20130520_201229_V06",
 ];
 
-fn moore(name: &str) -> Vec<u8> {
+pub(super) fn moore(name: &str) -> Vec<u8> {
     let dir = std::env::var("HOOKECHO_MOORE_DIR").expect("HOOKECHO_MOORE_DIR");
     let gz = std::fs::read(std::path::Path::new(&dir).join(format!("{name}.gz"))).unwrap();
     let mut out = Vec::new();
@@ -27,7 +27,7 @@ fn moore(name: &str) -> Vec<u8> {
     out
 }
 
-fn start_time(name: &str) -> DateTime<Utc> {
+pub(super) fn start_time(name: &str) -> DateTime<Utc> {
     Identifier::new(name.into()).date_time().unwrap()
 }
 
@@ -85,6 +85,7 @@ impl crate::volume::Level2LiveProvider for ScriptedPrimary {
                         name: format!("{name}-{k:02}"),
                         time: start_time(name),
                         received_at: Some(received_at),
+                        transfer: None,
                         radial_coverage: Some(wxdata::live::RadialCoverage {
                             progress,
                             radials: volume.sweeps()[k - 1]
@@ -118,7 +119,7 @@ impl crate::volume::Level2LiveProvider for ScriptedPrimary {
     }
 }
 
-fn progress(scan: &Scan, name: &str, sweep_index: usize) -> wxdata::live::ScanProgress {
+pub(super) fn progress(scan: &Scan, name: &str, sweep_index: usize) -> wxdata::live::ScanProgress {
     let sweep = &scan.sweeps()[sweep_index];
     let cut = &scan.coverage_pattern().elevation_cuts()[usize::from(sweep.elevation_number()) - 1];
     wxdata::live::ScanProgress {
@@ -137,7 +138,7 @@ fn progress(scan: &Scan, name: &str, sweep_index: usize) -> wxdata::live::ScanPr
 }
 
 /// Newest radial time in the first `k` sweeps.
-fn sweeps_clock(scan: &Scan, k: usize) -> DateTime<Utc> {
+pub(super) fn sweeps_clock(scan: &Scan, k: usize) -> DateTime<Utc> {
     let ms = scan.sweeps()[..k]
         .iter()
         .flat_map(|s| s.radials().iter().map(|r| r.collection_timestamp()))
@@ -149,7 +150,7 @@ fn sweeps_clock(scan: &Scan, k: usize) -> DateTime<Utc> {
 /// Upload and draw the accepted revision, then repaint straight away as a running app would:
 /// that second frame registers the GPU completion callback for the first. Wait for the device
 /// so it fires, then capture pane 0.
-fn repaint_then_capture(
+pub(super) fn repaint_then_capture(
     app: &mut HookEchoApp,
     state: &eframe::egui_wgpu::RenderState,
     scan: &Scan,
@@ -180,13 +181,13 @@ fn repaint_then_capture(
     frame(app, state, scan, 0, label, dir, frames)
 }
 
-fn set_now(t: DateTime<Utc>) {
+pub(super) fn set_now(t: DateTime<Utc>) {
     *test_seam::NOW.lock().unwrap() = Some(t);
 }
 
 /// Run the app's own frame-time work until `done` or `real` elapses. `virtual_step` advances
 /// the monotonic clock `manage_stream_at` sees on each pass, to skip retry waits.
-fn pump(
+pub(super) fn pump(
     app: &mut HookEchoApp,
     clock: &mut Instant,
     virtual_step: std::time::Duration,
@@ -207,7 +208,7 @@ fn pump(
     false
 }
 
-fn tier(app: &HookEchoApp) -> Option<SelectedTier> {
+pub(super) fn tier(app: &HookEchoApp) -> Option<SelectedTier> {
     app.views[0]
         .radar_providers
         .as_ref()

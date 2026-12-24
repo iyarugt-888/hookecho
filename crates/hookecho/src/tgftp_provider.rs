@@ -52,6 +52,21 @@ struct CachedVolume {
     listed_bytes: u64,
     time: DateTime<Utc>,
     scan: Arc<Scan>,
+    receipt: Receipt,
+}
+
+/// What this client measured while fetching one volume.
+#[derive(Clone, Copy)]
+struct Receipt {
+    received_at: wxdata::clock::Instant,
+    transfer: wxdata::live::Transfer,
+    decode_time: std::time::Duration,
+}
+
+struct Download {
+    bytes: Vec<u8>,
+    received_at: wxdata::clock::Instant,
+    transfer: wxdata::live::Transfer,
 }
 
 /// NOAA TGFTP's completed-volume-only Level II mirror — the roadmap's own "final fallback mode
@@ -113,11 +128,27 @@ impl NoaaTgftpLevel2Provider {
         .await?
     }
 
-    async fn fetch_volume_bytes(&self, site: &str, filename: &str) -> anyhow::Result<Vec<u8>> {
+    async fn fetch_volume_bytes(&self, site: &str, filename: &str) -> anyhow::Result<Download> {
         let url = format!("{}/{}/{filename}", self.base_url, site.to_ascii_uppercase());
         wxdata::task::timeout(self.volume_timeout, async {
             let response = reqwest::get(&url).await?.error_for_status()?;
-            Ok(response.bytes().await?.to_vec())
+            let first_byte = Utc::now();
+            let published = response
+                .headers()
+                .get("last-modified")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| DateTime::parse_from_rfc2822(value).ok())
+                .map(|time| time.with_timezone(&Utc));
+            let bytes = response.bytes().await?.to_vec();
+            Ok(Download {
+                bytes,
+                received_at: wxdata::clock::Instant::now(),
+                transfer: wxdata::live::Transfer {
+                    first_byte,
+                    complete: Utc::now(),
+                    published,
+                },
+            })
         })
         .await?
     }
@@ -172,8 +203,16 @@ impl NoaaTgftpLevel2Provider {
         time: DateTime<Utc>,
         listed_bytes: u64,
     ) -> anyhow::Result<CachedVolume> {
-        let bytes = self.fetch_volume_bytes(site, &name).await?;
-        let scan = wxdata::task::blocking(move || wxdata::level2::decode_volume(bytes)).await??;
+        let Download {
+            bytes,
+            received_at,
+            transfer,
+        } = self.fetch_volume_bytes(site, &name).await?;
+        let (scan, decode_time) = wxdata::task::blocking(move || {
+            let started = wxdata::clock::Instant::now();
+            wxdata::level2::decode_volume(bytes).map(|scan| (scan, started.elapsed()))
+        })
+        .await??;
         anyhow::ensure!(
             wxdata::level2::scan_complete(&scan),
             "TGFTP volume has no end-of-scan marker (still publishing or truncated)"
@@ -190,6 +229,11 @@ impl NoaaTgftpLevel2Provider {
             listed_bytes,
             time,
             scan: Arc::new(scan),
+            receipt: Receipt {
+                received_at,
+                transfer,
+                decode_time,
+            },
         };
         let mut cache = self.last_known.lock().unwrap();
         // Another poll may have finished while this one downloaded/decoded. A late older
@@ -317,6 +361,7 @@ impl Level2LiveProvider for NoaaTgftpLevel2Provider {
         let mut current_name: Option<String> = None;
 
         while active() {
+            let poll_started = wxdata::clock::Instant::now();
             // Dropping the poll cancels an in-flight HTTP read. Switching providers, sites or
             // going to the background must not retain a hung fallback until its deadline.
             let result = {
@@ -340,6 +385,17 @@ impl Level2LiveProvider for NoaaTgftpLevel2Provider {
             }
             match result {
                 Ok(LatestVolume::New { name, time, scan }) => {
+                    // The other live sources date an update by its end. Dating this one by the
+                    // volume's start made the complete copy of an interrupted volume look older
+                    // than the partial copy on screen, and it was refused.
+                    let time = wxdata::live::newest_radial_clock(&scan, time).unwrap_or(time);
+                    // A volume another pane already fetched arrived before this poll; its
+                    // receipt would charge that wait to this update.
+                    let receipt = self
+                        .cached_for(&site)
+                        .filter(|cached| cached.name == name)
+                        .map(|cached| cached.receipt)
+                        .filter(|receipt| receipt.received_at >= poll_started);
                     let (new_scan, changed) = wxdata::live::merge_scan(&merged, scan);
                     current_name = Some(name.clone());
                     if !changed.is_empty() {
@@ -347,12 +403,13 @@ impl Level2LiveProvider for NoaaTgftpLevel2Provider {
                         on_update(Update {
                             name,
                             time,
-                            received_at: None,
+                            received_at: receipt.map(|r| r.received_at),
+                            transfer: receipt.map(|r| r.transfer),
                             radial_coverage: None,
                             scan: merged.clone(),
                             changed,
                             retries: 0,
-                            decode_time: None,
+                            decode_time: receipt.map(|r| r.decode_time),
                         });
                     }
                 }
@@ -866,13 +923,23 @@ mod tests {
         let update = rx.recv().await.unwrap();
         assert_eq!(requests.load(Ordering::Relaxed), 2, "no hot retry loop");
         assert_eq!(update.name, RECOVERY_NAME);
-        assert_eq!(update.time, parse_filename_time(RECOVERY_NAME).unwrap());
-        assert_eq!(update.scan.sweeps(), expected.sweeps());
-        assert!(update.received_at.is_none() && update.radial_coverage.is_none());
-        assert!(
-            update.decode_time.is_none(),
-            "unobserved fallback decode must not report zero"
+        let start = parse_filename_time(RECOVERY_NAME).unwrap();
+        assert_eq!(
+            update.time,
+            wxdata::live::newest_radial_clock(&expected, start).unwrap(),
+            "an update is dated by its end, like every other live source"
         );
+        assert!(update.time > start);
+        assert_eq!(update.scan.sweeps(), expected.sweeps());
+        assert!(update.radial_coverage.is_none());
+        assert!(update.received_at.is_some_and(|at| at > started));
+        let transfer = update.transfer.expect("the adapter fetched this volume");
+        assert!(transfer.first_byte <= transfer.complete);
+        assert_eq!(
+            transfer.published, None,
+            "a server that sends no Last-Modified leaves the publication time unknown"
+        );
+        assert!(update.decode_time.is_some_and(|spent| !spent.is_zero()));
         assert!(started.elapsed() >= provider.list_timeout + provider.poll_interval);
         println!(
             "TGFTP timeout -> retry -> recovered update: {} ms, 2 polls",

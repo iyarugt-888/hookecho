@@ -78,6 +78,7 @@ pub(crate) use radar_outlines::{
 mod data_age;
 mod data_poll;
 mod detectors;
+mod diagnostics;
 mod digest_brief;
 mod draw_panes;
 mod feature_chooser;
@@ -896,6 +897,8 @@ enum DataMsg {
         time: DateTime<Utc>,
         /// Client transport receipt before decode, when the provider exposes it.
         received_at: Option<wxdata::clock::Instant>,
+        /// See `wxdata::live::Update::transfer`.
+        transfer: Option<Box<wxdata::live::Transfer>>,
         radial_coverage: Option<wxdata::live::RadialCoverage>,
         /// Already shared with the streaming task's running volume (see `wxdata::live::Update`).
         scan: Arc<Scan>,
@@ -6809,57 +6812,6 @@ impl HookEchoApp {
             crate::dialog::Saved::Failed(e) => {
                 log::warn!("settings export failed: {e}");
                 self.toast(ToastKind::Error, format!("Settings export failed: {e}"));
-            }
-            crate::dialog::Saved::Cancelled => {}
-        }
-    }
-
-    /// ROADMAP_NEW N4's local diagnostics bundle: app version, platform, renderer, every active
-    /// source's current health, recent warnings/errors, on-disk cache size, and the process-life
-    /// performance counters, as one exportable JSON. Deliberately absent: no location history, no
-    /// API keys, no filesystem paths of the user's own — the same discipline `crash.rs`'s own
-    /// panic report already commits to.
-    /// Every active source's health as the diagnostics bundle and the local API report it.
-    fn diagnostics_source_health(&mut self) -> Vec<DiagnosticsSourceHealth> {
-        let entries = self.source_entries();
-        ui::source_health_window::active_health_rows(&entries)
-            .into_iter()
-            .map(DiagnosticsSourceHealth::from)
-            .collect()
-    }
-
-    fn export_diagnostics_bundle(&mut self) {
-        let source_health = self.diagnostics_source_health();
-        let bundle = DiagnosticsBundle {
-            generated_at: chrono::Utc::now().to_rfc3339(),
-            version: ui::about_window::VERSION,
-            platform: std::env::consts::OS,
-            renderer: self.gpu_info.clone(),
-            cache_bytes: crate::paths::cache_dir_bytes(),
-            performance_counters: wxdata::stats::snapshot().into_iter().collect(),
-            source_health,
-            live_revision_traces: self
-                .views
-                .iter()
-                .flat_map(|v| v.live_queue_timings.revision_traces())
-                .collect(),
-            recent_warnings: crate::devlog::recent_warnings(200),
-        };
-        let json = match serde_json::to_string_pretty(&bundle) {
-            Ok(json) => json,
-            Err(e) => {
-                log::warn!("diagnostics export failed: {e}");
-                self.toast(ToastKind::Error, format!("Diagnostics export failed: {e}"));
-                return;
-            }
-        };
-        match crate::dialog::save_bytes("hookecho-diagnostics.json", "json", json.as_bytes()) {
-            crate::dialog::Saved::Where(w) => {
-                self.toast(ToastKind::Success, format!("Diagnostics saved to {w}"))
-            }
-            crate::dialog::Saved::Failed(e) => {
-                log::warn!("diagnostics export failed: {e}");
-                self.toast(ToastKind::Error, format!("Diagnostics export failed: {e}"));
             }
             crate::dialog::Saved::Cancelled => {}
         }

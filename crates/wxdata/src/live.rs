@@ -171,6 +171,38 @@ pub fn stale_feed(
     (age > chrono::Duration::minutes(MAX_LIVE_VOLUME_AGE_MIN)).then_some(age)
 }
 
+/// When one response arrived. `published` is the server's clock; the others are this machine's.
+/// Subtracting one from the other measures the clocks' disagreement along with the delay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Transfer {
+    /// The response's status line and headers were in: the first byte came no later than this.
+    pub first_byte: chrono::DateTime<chrono::Utc>,
+    /// Its whole body was in.
+    pub complete: chrono::DateTime<chrono::Utc>,
+    /// When the server says it stored the object (`Last-Modified`, whole seconds).
+    pub published: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// The newest radial in one decoded volume, as its source clock.
+///
+/// Live updates are ordered by time, and a volume's *start* is not comparable with a chunk's:
+/// the complete copy of a volume starts before the partial one on screen ends. Radials outside
+/// the volume's possible span (clock errors, padding) are ignored; None when no radial qualifies.
+pub fn newest_radial_clock(
+    scan: &Scan,
+    volume_start: chrono::DateTime<chrono::Utc>,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    let start = volume_start.timestamp_millis();
+    let span = start - 60_000..=start + 60_000 * MAX_LIVE_VOLUME_AGE_MIN;
+    scan.sweeps()
+        .iter()
+        .flat_map(|sweep| sweep.radials())
+        .map(|radial| radial.collection_timestamp())
+        .filter(|time| span.contains(time))
+        .max()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+}
+
 /// A merged live volume ready to display.
 pub struct Update {
     /// A synthetic name identifying this update (volume prefix + sequence).
@@ -178,6 +210,9 @@ pub struct Update {
     pub time: chrono::DateTime<chrono::Utc>,
     /// Client transport receipt before assembly. Completed-volume paths may not expose this.
     pub received_at: Option<crate::clock::Instant>,
+    /// When the response behind this update arrived. None where the adapter cannot see it: a
+    /// relay's WebSocket hands over whole messages, and a joined volume is many responses.
+    pub transfer: Option<Transfer>,
     /// Current update's raw radial positions; completed-volume sources cannot provide this.
     pub radial_coverage: Option<RadialCoverage>,
     /// Shared with the streaming task's running volume — the app puts this straight into its
@@ -334,6 +369,7 @@ where
         total_retries,
         crate::clock::Instant::now(),
         EmissionProgress {
+            transfer: None,
             passes: &mut passes,
             sequences: &mut sequences,
             continuous: false,
@@ -368,6 +404,11 @@ where
         match it.try_next().await {
             Ok(Some(dc)) => {
                 let received_at = crate::clock::Instant::now();
+                let transfer = dc.arrival.map(|arrival| Transfer {
+                    first_byte: arrival.first_byte,
+                    complete: arrival.complete,
+                    published: dc.identifier.upload_date_time(),
+                });
                 fails = 0;
                 let seq = dc.identifier.sequence();
                 // Admission precedes assembly, progress and source receipts. An iterator that
@@ -414,6 +455,7 @@ where
                         total_retries,
                         received_at,
                         EmissionProgress {
+                            transfer,
                             passes: &mut passes,
                             sequences: &mut sequences,
                             source_scope: &source_scope,
@@ -521,6 +563,7 @@ fn tolerate_failure(consecutive: u32) -> bool {
 /// Assemble `chunks`, merge into `merged`, and emit if anything changed. Assembly failure
 /// (e.g. a still-incomplete volume) is skipped; the next sweep boundary self-heals.
 struct EmissionProgress<'a> {
+    transfer: Option<Transfer>,
     passes: &'a mut crate::live_pass::PassTracker,
     sequences: &'a mut crate::live_sequence::SequenceLedger,
     continuous: bool,
@@ -668,6 +711,8 @@ async fn emit<F: FnMut(Update), P: FnMut(ScanProgress)>(
         source_attribution: None,
         source_scope: progress.source_scope.receipt().map(Arc::new),
     });
+    let volume_start = it.current().map(|id| id.date_time_prefix().and_utc());
+    let newest_radial = volume_start.and_then(|start| newest_radial_clock(&partial, start));
     let (new_scan, changed) = merge_scan(merged, partial);
     if changed.is_empty() {
         return true; // decoding succeeded; metadata/duplicates do not interrupt source continuity
@@ -685,7 +730,11 @@ async fn emit<F: FnMut(Update), P: FnMut(ScanProgress)>(
         .map(|id| {
             (
                 id.name().to_string(),
-                id.upload_date_time().unwrap_or_else(chrono::Utc::now),
+                // A browser can be refused the Last-Modified header. The data's own clock is
+                // the next best; this machine's would date an old chunk "now".
+                id.upload_date_time()
+                    .or(newest_radial)
+                    .unwrap_or_else(|| id.date_time_prefix().and_utc()),
             )
         })
         .unwrap_or_else(|| (String::from("live"), chrono::Utc::now()));
@@ -693,6 +742,7 @@ async fn emit<F: FnMut(Update), P: FnMut(ScanProgress)>(
         name,
         time,
         received_at: Some(received_at),
+        transfer: progress.transfer,
         radial_coverage,
         scan: Arc::clone(merged),
         changed,
@@ -921,6 +971,26 @@ mod tests {
             p.elevation_angle_deg,
             f64::from(sweep.elevation_angle_degrees().unwrap())
         );
+    }
+
+    #[test]
+    fn a_volumes_clock_is_its_newest_plausible_radial() {
+        let start = chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+        let ms = start.timestamp_millis();
+        let at = |times: &[i64]| {
+            let sweeps = times.iter().map(|t| wedge(1, 0..2, *t)).collect();
+            newest_radial_clock(&Scan::new(vcp(212), sweeps), start)
+        };
+        assert_eq!(
+            at(&[ms + 5_000, ms + 240_000, ms + 9_000]),
+            chrono::DateTime::from_timestamp_millis(ms + 240_000)
+        );
+        // Unset clocks, and one hours ahead, say nothing about when this volume was scanned.
+        assert_eq!(
+            at(&[0, i64::MAX, ms + 36_000_000, ms + 1_000]),
+            chrono::DateTime::from_timestamp_millis(ms + 1_000)
+        );
+        assert_eq!(at(&[0, 0]), None);
     }
 
     #[test]

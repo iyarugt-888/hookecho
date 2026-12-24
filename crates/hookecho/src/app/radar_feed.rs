@@ -560,6 +560,7 @@ impl HookEchoApp {
                     name: u.name,
                     time: u.time,
                     received_at: u.received_at,
+                    transfer: u.transfer.map(Box::new),
                     radial_coverage: u.radial_coverage,
                     scan: u.scan,
                     changed: u.changed,

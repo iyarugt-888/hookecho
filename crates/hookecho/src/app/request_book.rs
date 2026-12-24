@@ -285,6 +285,7 @@ pub(crate) struct DiagnosticsBundle {
     pub(crate) performance_counters: std::collections::BTreeMap<&'static str, u64>,
     pub(crate) source_health: Vec<DiagnosticsSourceHealth>,
     pub(crate) live_revision_traces: Vec<crate::render::live_trace::RevisionTrace>,
+    pub(crate) live_latency_summary: Vec<crate::render::live_latency::StageSummary>,
     pub(crate) recent_warnings: Vec<crate::devlog::LogEntry>,
 }
 

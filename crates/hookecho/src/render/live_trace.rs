@@ -12,8 +12,9 @@ pub struct RevisionIdentity {
     /// Adapter label only, never an endpoint or credentials.
     pub provider: Option<String>,
     pub volume: String,
-    /// Source volume start, not the acquisition time of every gate.
-    pub volume_start_unix_ms: i64,
+    /// Source volume start as the feed's own metadata states it, not the acquisition time of
+    /// every gate; null when the feed did not state it.
+    pub volume_start_unix_ms: Option<i64>,
     pub accepted_revision: u64,
     pub raw_acquisition: Option<RawAcquisition>,
 }
@@ -78,8 +79,15 @@ pub struct RevisionTrace {
     pub receipt_to_gpu_callback_us: Option<u64>,
     pub first_2d_upload: Option<DrawIdentity>,
     pub gpu_observation: &'static str,
+    /// This machine's clock when the response headers were in; the first byte came no later.
     pub first_byte_unix_ms: Option<i64>,
-    pub first_byte_unavailable_reason: &'static str,
+    pub first_byte_unavailable_reason: Option<&'static str>,
+    /// Response headers → whole body, both on this machine's clock.
+    pub first_byte_to_complete_us: Option<u64>,
+    /// The source server's clock (`Last-Modified`, whole seconds). Never this machine's.
+    pub published_unix_ms: Option<i64>,
+    /// This machine's clock when the app accepted the revision.
+    pub accepted_unix_ms: i64,
     /// Receipt → the same pane prepared its next frame. In a window that happens only after the
     /// swap-chain present call for the frame that drew this revision returned, so this bounds
     /// "present returned" from above (idle time before the next frame included); without a
@@ -104,6 +112,7 @@ impl RevisionTraces {
         &self,
         identity: RevisionIdentity,
         receipt_to_accept: Option<Duration>,
+        transfer: Option<wxdata::live::Transfer>,
         decode_work: Option<Duration>,
     ) {
         let mut rows = self
@@ -121,9 +130,18 @@ impl RevisionTraces {
             receipt_to_gpu_callback_us: None,
             first_2d_upload: None,
             gpu_observation: "no_observed_2d_upload",
-            first_byte_unix_ms: None,
-            first_byte_unavailable_reason:
-                "provider receipt does not expose a first-byte UTC clock",
+            first_byte_unix_ms: transfer.map(|t| t.first_byte.timestamp_millis()),
+            first_byte_unavailable_reason: transfer
+                .is_none()
+                .then_some("provider receipt does not expose a first-byte UTC clock"),
+            // A clock stepped backwards mid-transfer leaves the duration unknown, not zero.
+            first_byte_to_complete_us: transfer
+                .and_then(|t| (t.complete - t.first_byte).to_std().ok())
+                .map(micros),
+            published_unix_ms: transfer
+                .and_then(|t| t.published)
+                .map(|t| t.timestamp_millis()),
+            accepted_unix_ms: chrono::Utc::now().timestamp_millis(),
             receipt_to_present_returned_us: None,
             receipt_to_visible_presentation_us: None,
             presentation_unavailable_reason: "no compositor or external display observer attached",
@@ -202,7 +220,7 @@ impl RevisionTraces {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -219,13 +237,13 @@ mod tests {
         );
     }
 
-    pub(super) fn identity(revision: u64) -> RevisionIdentity {
+    pub(in crate::render) fn identity(revision: u64) -> RevisionIdentity {
         RevisionIdentity {
             receiver_pane: 1,
             site: Some("KTLX".into()),
             provider: Some("test adapter".into()),
             volume: "KTLX20261013_000000".into(),
-            volume_start_unix_ms: 1791849600000,
+            volume_start_unix_ms: Some(1791849600000),
             accepted_revision: revision,
             raw_acquisition: None,
         }
@@ -238,6 +256,7 @@ mod tests {
             trace.accept(
                 identity(revision),
                 Some(Duration::from_micros(10)),
+                None,
                 Some(Duration::from_micros(3)),
             );
         }
@@ -279,10 +298,38 @@ mod tests {
     }
 
     #[test]
+    fn transfer_clocks_are_recorded_as_given_and_never_invented() {
+        let at = |ms| chrono::DateTime::from_timestamp_millis(ms).unwrap();
+        let trace = RevisionTraces::default();
+        let transfer = |first, complete, published| wxdata::live::Transfer {
+            first_byte: at(first),
+            complete: at(complete),
+            published,
+        };
+        trace.accept(
+            identity(1),
+            None,
+            Some(transfer(5_000, 5_250, Some(at(4_000)))),
+            None,
+        );
+        trace.accept(identity(2), None, Some(transfer(5_000, 4_000, None)), None);
+        trace.accept(identity(3), None, None, None);
+        let rows = trace.snapshot();
+        assert_eq!(rows[0].first_byte_unix_ms, Some(5_000));
+        assert_eq!(rows[0].first_byte_unavailable_reason, None);
+        assert_eq!(rows[0].first_byte_to_complete_us, Some(250_000));
+        assert_eq!(rows[0].published_unix_ms, Some(4_000));
+        assert_eq!(rows[1].first_byte_to_complete_us, None, "the clock stepped");
+        assert_eq!(rows[1].published_unix_ms, None);
+        assert_eq!(rows[2].first_byte_unix_ms, None);
+        assert!(rows[2].first_byte_unavailable_reason.is_some());
+    }
+
+    #[test]
     fn missing_decode_work_is_null_and_measured_zero_remains_distinct() {
         let trace = RevisionTraces::default();
-        trace.accept(identity(1), None, None);
-        trace.accept(identity(2), None, Some(Duration::ZERO));
+        trace.accept(identity(1), None, None, None);
+        trace.accept(identity(2), None, None, Some(Duration::ZERO));
         let rows = serde_json::to_value(trace.snapshot()).unwrap();
         assert!(rows[0]["decode_work_us"].is_null());
         assert!(rows[0]["decode_work_unavailable_reason"]
@@ -297,7 +344,7 @@ mod tests {
     fn bounded_history_and_missing_receipts_cannot_acquire_foreign_callbacks() {
         let trace = RevisionTraces::default();
         for revision in 0..=RevisionTraces::CAPACITY as u64 {
-            trace.accept(identity(revision), None, None);
+            trace.accept(identity(revision), None, None, None);
         }
         trace.gpu_done(Some(0), Duration::from_secs(1));
         trace.gpu_done(None, Duration::from_secs(2));

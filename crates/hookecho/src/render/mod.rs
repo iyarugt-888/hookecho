@@ -2,6 +2,7 @@
 //! inside egui's render pass via [`egui_wgpu::CallbackTrait`].
 
 pub mod field_ramps;
+pub mod live_latency;
 pub mod live_trace;
 pub mod mercator;
 
@@ -33,10 +34,15 @@ impl LiveQueueTimings {
         &self,
         identity: live_trace::RevisionIdentity,
         received: Option<wxdata::clock::Instant>,
+        transfer: Option<wxdata::live::Transfer>,
         decode_work: Option<std::time::Duration>,
     ) {
-        self.revision_traces
-            .accept(identity, received.map(|r| r.elapsed()), decode_work);
+        self.revision_traces.accept(
+            identity,
+            received.map(|r| r.elapsed()),
+            transfer,
+            decode_work,
+        );
     }
 
     pub fn revision_traces(&self) -> Vec<live_trace::RevisionTrace> {

@@ -5,7 +5,7 @@
 //! where manual timing control is preferred.
 
 use crate::aws::realtime::{
-    download_chunk, estimate_chunk_availability_time, get_latest_volume, list_chunks_in_volume,
+    download_chunk, download_chunk_timed, estimate_chunk_availability_time, get_latest_volume, list_chunks_in_volume,
     project_scan_timing, Chunk, ChunkIdentifier, ChunkMetadata, ChunkTimingStats, ChunkType,
     ElevationChunkMapper, NextChunk, RetryPolicy, RetryState, ScanTimingProjection, VolumeIndex,
 };
@@ -23,6 +23,8 @@ pub struct DownloadedChunk {
     pub chunk: Chunk<'static>,
     /// Number of attempts required to download this chunk.
     pub attempts: usize,
+    /// hookecho patch: when the response arrived, where this download observed it.
+    pub arrival: Option<crate::aws::s3::downloaded_bucket_object::Arrival>,
 }
 
 /// Result of initializing a [`ChunkIterator`].
@@ -204,6 +206,7 @@ impl ChunkIterator {
                     identifier,
                     chunk,
                     attempts: 1,
+                    arrival: None,
                 });
             }
         }
@@ -367,7 +370,7 @@ impl ChunkIterator {
             None => return Ok(None),
         };
 
-        let (identifier, chunk) = download_chunk(&self.site, latest).await?;
+        let (identifier, chunk, arrival) = download_chunk_timed(&self.site, latest).await?;
         self.requests_made += 1;
         self.bytes_downloaded += chunk.data().len() as u64;
 
@@ -375,6 +378,7 @@ impl ChunkIterator {
             identifier,
             chunk,
             attempts: 1,
+            arrival: Some(arrival),
         }))
     }
 
@@ -391,8 +395,8 @@ impl ChunkIterator {
     ) -> Result<Option<DownloadedChunk>> {
         self.requests_made += 1;
 
-        match download_chunk(&self.site, &chunk_id).await {
-            Ok((identifier, chunk)) => {
+        match download_chunk_timed(&self.site, &chunk_id).await {
+            Ok((identifier, chunk, arrival)) => {
                 self.bytes_downloaded += chunk.data().len() as u64;
 
                 // Update VCP if this is a start chunk
@@ -418,6 +422,7 @@ impl ChunkIterator {
                     identifier,
                     chunk,
                     attempts: 1,
+                    arrival: Some(arrival),
                 }))
             }
             Err(Error::AWS(AWSError::S3ObjectNotFound)) => {

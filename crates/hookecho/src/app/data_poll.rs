@@ -11,6 +11,14 @@ mod delivery_fault_tests;
 #[path = "live_failover_tests.rs"]
 mod live_failover_tests;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "live_fault_matrix_tests.rs"]
+mod live_fault_matrix_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "live_observe_tests.rs"]
+mod live_observe_tests;
+
 impl HookEchoApp {
     pub(crate) fn poll_messages(&mut self) {
         self.drain_feed_errors();
@@ -73,9 +81,13 @@ impl HookEchoApp {
                     }
                     let previous_provider = v.live_scan.provider.clone();
                     let reason = v.live_scan.poll_reason();
+                    // Compared with the stream's clock, which dates an update by its end. The
+                    // volume's start would lose to the partial copy of the same volume that a
+                    // dead stream left on screen.
+                    let source_end = wxdata::live::newest_radial_clock(&scan, time).unwrap_or(time);
                     if live_poll
                         && v.timeline.following
-                        && !v.live_scan.accept_volume(&name, time, Utc::now())
+                        && !v.live_scan.accept_volume(&name, source_end, Utc::now())
                     {
                         v.loading = false;
                         continue;
@@ -171,6 +183,7 @@ impl HookEchoApp {
                     name,
                     time,
                     received_at,
+                    transfer,
                     radial_coverage,
                     scan,
                     changed,
@@ -190,6 +203,10 @@ impl HookEchoApp {
                     v.live_sweep = radial_coverage.as_ref().and_then(|coverage| {
                         live_sweep::LiveSweep::capture(&scan, v.site.as_deref(), coverage)
                     });
+                    // Only the feed's own statement counts: `time` is an upload or end time.
+                    let volume_start_unix_ms = radial_coverage
+                        .as_ref()
+                        .and_then(|coverage| coverage.progress.volume_start_ms);
                     let raw_acquisition = radial_coverage
                         .as_ref()
                         .map(crate::render::live_trace::RawAcquisition::from_coverage);
@@ -228,11 +245,12 @@ impl HookEchoApp {
                             site: v.site.clone(),
                             provider: v.live_scan.provider.clone(),
                             volume: v.live_scan.volume.clone().unwrap_or_default(),
-                            volume_start_unix_ms: time.timestamp_millis(),
+                            volume_start_unix_ms,
                             accepted_revision: v.live_scan_revision,
                             raw_acquisition,
                         },
                         received_at,
+                        transfer.map(|t| *t),
                         decode_time,
                     );
                     // Phase B5's "follow newest low-level cut": jump to the lowest tilt the

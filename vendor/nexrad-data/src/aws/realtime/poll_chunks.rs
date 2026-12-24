@@ -235,6 +235,7 @@ async fn fetch_next_chunk(state: &mut ChunkStreamState) -> Result<DownloadedChun
         identifier: chunk_id,
         chunk,
         attempts,
+        arrival: None,
     })
 }
 

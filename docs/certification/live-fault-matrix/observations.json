@@ -1,0 +1,114 @@
+{
+  "events": [
+    {
+      "revision": 3,
+      "step": "duplicates ignored"
+    },
+    {
+      "elevation": 4,
+      "newest_radial_in_gap_unix_ms": 1369080300298,
+      "step": "sweep 3 dropped"
+    },
+    {
+      "shown": "20130520-200811-007-I",
+      "step": "late sweep merged"
+    },
+    {
+      "app_clock_s": 0,
+      "real_ms": 0,
+      "reason": "stale source data",
+      "step": "stall gave way to the mirror"
+    },
+    {
+      "offered": "KTLX_20130520_200356.bz2",
+      "shown": "20130520-200811-007-I",
+      "step": "older fallback volume refused"
+    },
+    {
+      "shown": "KTLX_20130520_200811.bz2",
+      "step": "mirror completed the interrupted volume",
+      "sweeps": 17
+    },
+    {
+      "real_ms": 2718,
+      "shown": "20130520-201229-004-I",
+      "step": "primary recovered"
+    },
+    {
+      "revision": 9,
+      "shown": "KTLX20130520_200356_V06",
+      "step": "archive pick held through the reconnect"
+    },
+    {
+      "real_ms": 198,
+      "shown": "20130520-201229-005-I",
+      "step": "back to live"
+    }
+  ],
+  "frames": [
+    {
+      "display_failures": [
+        0,
+        0,
+        0
+      ],
+      "following": true,
+      "frame": "completed-by-mirror",
+      "live_revision": 6,
+      "pane": 0,
+      "playing": false,
+      "revision_traces": [
+        {
+          "accepted_unix_ms": 1798139926469,
+          "decode_work_unavailable_reason": null,
+          "decode_work_us": 107745,
+          "first_2d_upload": {
+            "clean_reflectivity": false,
+            "column_max": false,
+            "moment": "REF",
+            "pane": 0,
+            "previous_visit": null,
+            "product_key": null,
+            "tilt": 0
+          },
+          "first_byte_to_complete_us": 63365,
+          "first_byte_unavailable_reason": null,
+          "first_byte_unix_ms": 1798139926157,
+          "gpu_observation": "callback_observed_not_presentation",
+          "identity": {
+            "accepted_revision": 6,
+            "provider": "NOAA TGFTP (degraded)",
+            "raw_acquisition": null,
+            "receiver_pane": 0,
+            "site": "KTLX",
+            "volume": "KTLX_20130520_200811.bz2",
+            "volume_start_unix_ms": null
+          },
+          "presentation_unavailable_reason": "no compositor or external display observer attached",
+          "published_unix_ms": null,
+          "receipt_to_accept_us": 248358,
+          "receipt_to_gpu_callback_us": 487289,
+          "receipt_to_present_returned_us": 295033,
+          "receipt_to_queue_writes_us": 293737,
+          "receipt_to_visible_presentation_us": null
+        }
+      ],
+      "sha256_rgba": "414d9076b1144f6a623c814d4ee0208611fccce039706f887bbf7c56e18b0757",
+      "source_clock": "2013-05-20T20:12:22.003Z",
+      "source_phase_at_host_clock": "Stale",
+      "source_radials": 8280,
+      "uploaded": false,
+      "volume": "KTLX_20130520_200811.bz2",
+      "volume_clock": "2013-05-20T20:12:22.003Z",
+      "volume_revision": 6
+    }
+  ],
+  "gpu": "llvmpipe (LLVM 20.1.2, 256 bits) (Vulkan, Cpu)",
+  "scope": "real app loop, failover manager, monitor, TGFTP adapter over loopback HTTP, merge and GPU upload; scripted primary wire and source clock; no window, compositor or scan-out",
+  "size": 512,
+  "volumes": [
+    "KTLX20130520_200356_V06",
+    "KTLX20130520_200811_V06",
+    "KTLX20130520_201229_V06"
+  ]
+}

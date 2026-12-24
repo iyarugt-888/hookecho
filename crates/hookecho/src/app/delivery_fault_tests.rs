@@ -71,6 +71,7 @@ fn send(app: &HookEchoApp, view: usize, generation: u64, name: &str, scan: Arc<S
             name: name.into(),
             time: Identifier::new(NAME.into()).date_time().unwrap(),
             received_at: None, // controlled channel input supplies no byte-transport receipt
+            transfer: None,
             radial_coverage: Some(coverage),
             scan,
             changed,
