@@ -1,0 +1,281 @@
+design,window,storm_events_id,storm_type,basis,words
+severe,KABR 2026-08-18 01:08,1372566,unlabelled,,
+severe,KAKQ 2026-04-25 23:24,1330098,unlabelled,,
+severe,KBUF 2026-03-13 20:44,1317579,qlcs,event,line of severe thunderstorms
+severe,KCAE 2026-03-12 13:41,1316756,unlabelled,,
+severe,KCLE 2026-04-14 23:32,1329875,mixed,episode,line of storms / supercell
+severe,KCLX 2026-03-12 12:58,1315024,qlcs,episode,QLCS
+severe,KCXX 2026-06-06 22:25,1329523,unlabelled,,
+severe,KCXX 2026-06-18 17:21,1349632,unlabelled,,
+severe,KCYS 2026-06-24 02:49,1344534,unlabelled,,
+severe,KDDC 2026-04-12 00:00,1330125,unlabelled,,
+severe,KDDC 2026-06-09 06:20,1352966,unlabelled,,
+severe,KDMX 2026-06-17 10:51,1358275,qlcs,episode,line of storms
+severe,KEAX 2026-03-07 03:38,1311919,mixed,episode,squall line / supercell
+severe,KEVX 2026-05-07 15:16,1338466,unlabelled,,
+severe,KFFC 2026-03-12 09:15,1325510,qlcs,episode,QLCS
+severe,KFTG 2026-06-09 00:57,1350425,unlabelled,,
+severe,KGRR 2026-03-26 22:15,1345748,supercell,episode,supercell
+severe,KHDX 2026-06-18 00:13,1353928,unlabelled,,
+severe,KHTX 2026-04-28 07:34,1330483,unlabelled,,
+severe,KHTX 2026-04-30 04:13,1323427,unlabelled,,
+severe,KILN 2026-03-16 03:46,1321953,qlcs,episode,quasi-linear
+severe,KILN 2026-03-23 00:15,1316332,unlabelled,,
+severe,KIND 2026-03-23 01:25,1322509,supercell,episode,supercell
+severe,KIND 2026-05-16 21:40,1341772,unlabelled,,
+severe,KINX 2026-08-07 19:40,1372328,unlabelled,,
+severe,KINX 2026-08-22 11:29,1371391,unlabelled,,
+severe,KIWA 2026-08-13 01:40,1359454,unlabelled,,
+severe,KJAX 2026-05-02 17:00,1331279,unlabelled,,
+severe,KJAX 2026-06-27 22:00,1347586,unlabelled,,
+severe,KLBB 2026-05-10 21:04,1323408,unlabelled,,
+severe,KLCH 2026-07-06 01:07,1364767,unlabelled,,
+severe,KLIX 2026-03-12 00:50,1323942,qlcs,event,line of severe thunderstorms
+severe,KLOT 2026-06-16 21:59,1337626,supercell,episode,supercell
+severe,KLSX 2026-06-18 00:50,1334174,unlabelled,,
+severe,KLTX 2026-08-03 22:16,1361075,unlabelled,,
+severe,KLWX 2026-05-27 16:10,1327219,unlabelled,,
+severe,KLWX 2026-06-15 00:06,1350687,mixed,episode,line of thunderstorms / supercell
+severe,KMKX 2026-07-09 01:10,1367803,unlabelled,,
+severe,KMOB 2026-07-07 06:40,1362099,unlabelled,,
+severe,KMXX 2026-05-24 20:39,1338276,unlabelled,,
+severe,KMXX 2026-06-19 01:25,1345617,unlabelled,,
+severe,KNQA 2026-04-28 05:28,1331108,mixed,episode,bowing line / supercell
+severe,KPAH 2026-06-01 14:20,1346953,unlabelled,,
+severe,KSHV 2026-06-24 01:25,1351438,unlabelled,,
+severe,KSRX 2026-06-07 01:12,1342413,unlabelled,,
+severe,KTYX 2026-04-14 19:36,1333013,qlcs,episode,linear storm
+severe,KVAX 2026-07-10 20:55,1348343,unlabelled,,
+severe,KVBX 2026-02-16 17:00,1319693,unlabelled,,
+severe,KVNX 2026-04-17 20:37,1333367,unlabelled,,
+severe,KVNX 2026-04-26 00:26,1333487,unlabelled,,
+quiet,KAKC 2026-01-30 15:48,,none,,
+quiet,KAMA 2026-05-21 13:51,,none,,
+quiet,KBLX 2026-05-10 08:08,,none,,
+quiet,KBMX 2026-06-03 00:36,,none,,
+quiet,KBOX 2026-06-23 09:03,,none,,
+quiet,KBRO 2026-03-30 14:46,,none,,
+quiet,KCRP 2026-06-15 02:50,,none,,
+quiet,KDAX 2026-06-11 15:45,,none,,
+quiet,KDDC 2026-08-03 00:55,,none,,
+quiet,KDGX 2026-02-25 20:26,,none,,
+quiet,KEMX 2026-07-21 15:31,,none,,
+quiet,KENX 2026-02-18 23:07,,none,,
+quiet,KESX 2026-04-06 10:22,,none,,
+quiet,KFDX 2026-04-11 19:53,,none,,
+quiet,KFFC 2026-06-14 00:53,,none,,
+quiet,KGJX 2026-04-16 09:46,,none,,
+quiet,KGRB 2026-01-12 20:54,,none,,
+quiet,KGRK 2026-03-06 12:21,,none,,
+quiet,KGSP 2026-02-25 11:21,,none,,
+quiet,KGSP 2026-04-27 07:10,,none,,
+quiet,KGWX 2026-04-25 23:40,,none,,
+quiet,KINX 2026-05-30 21:14,,none,,
+quiet,KINX 2026-07-08 09:26,,none,,
+quiet,KJAX 2026-02-10 04:30,,none,,
+quiet,KJGX 2026-05-15 08:30,,none,,
+quiet,KJKL 2026-07-10 20:19,,none,,
+quiet,KLBB 2026-03-25 09:49,,none,,
+quiet,KLTX 2026-07-01 02:41,,none,,
+quiet,KLWX 2026-05-07 23:30,,none,,
+quiet,KMOB 2026-04-21 11:00,,none,,
+quiet,KMPX 2026-07-06 07:46,,none,,
+quiet,KMQT 2026-05-25 19:54,,none,,
+quiet,KMRX 2026-03-22 22:31,,none,,
+quiet,KPUX 2026-04-23 08:31,,none,,
+quiet,KRGX 2026-04-02 03:59,,none,,
+quiet,KRTX 2026-06-01 22:02,,none,,
+quiet,KSGF 2026-01-15 02:18,,none,,
+quiet,KTYX 2026-06-01 15:56,,none,,
+quiet,KVNX 2026-01-16 18:00,,none,,
+quiet,KVNX 2026-08-17 13:48,,none,,
+nontornadic,KAMA 2026-05-29 23:20,1335781,unlabelled,,
+nontornadic,KARX 2026-04-14 01:59,1328655,unlabelled,,
+nontornadic,KBGM 2026-04-14 23:48,1332206,unlabelled,,
+nontornadic,KBGM 2026-07-02 01:10,1358908,unlabelled,,
+nontornadic,KBMX 2026-05-24 14:45,1339870,unlabelled,,
+nontornadic,KBOX 2026-08-08 00:44,1349106,unlabelled,,
+nontornadic,KBUF 2026-01-09 20:52,1312390,unlabelled,,
+nontornadic,KCCX 2026-04-15 23:29,1332295,unlabelled,,
+nontornadic,KCLE 2026-04-15 21:53,1329152,unlabelled,,
+nontornadic,KCLE 2026-08-22 21:51,1374804,unlabelled,,
+nontornadic,KDDC 2026-06-13 05:05,1353778,unlabelled,,
+nontornadic,KDVN 2026-03-31 14:20,1323978,unlabelled,,
+nontornadic,KEMX 2026-08-06 05:34,1378215,unlabelled,,
+nontornadic,KENX 2026-03-31 23:39,1325431,unlabelled,,
+nontornadic,KENX 2026-06-12 22:42,1354438,unlabelled,,
+nontornadic,KEYX 2026-02-16 18:32,1319697,unlabelled,,
+nontornadic,KFDR 2026-04-14 22:05,1333760,unlabelled,,
+nontornadic,KFDX 2026-06-25 04:33,1335958,unlabelled,,
+nontornadic,KGGW 2026-04-23 01:50,1325596,unlabelled,,
+nontornadic,KGLD 2026-05-10 01:49,1336819,unlabelled,,
+nontornadic,KGLD 2026-06-30 23:54,1354757,unlabelled,,
+nontornadic,KGRB 2026-06-30 22:51,1337365,unlabelled,,
+nontornadic,KGWX 2026-06-01 18:52,1354715,unlabelled,,
+nontornadic,KHPX 2026-07-11 23:32,1368119,unlabelled,,
+nontornadic,KHTX 2026-04-16 23:40,1318986,qlcs,episode,line of thunderstorms
+nontornadic,KILX 2026-03-31 14:20,1323978,unlabelled,,
+nontornadic,KINX 2026-06-12 00:42,1334720,unlabelled,,
+nontornadic,KLBB 2026-04-04 03:30,1320031,qlcs,episode,line of storms
+nontornadic,KLNX 2026-07-01 03:36,1357059,unlabelled,,
+nontornadic,KLTX 2026-07-07 21:20,1357724,unlabelled,,
+nontornadic,KMOB 2026-04-30 00:10,1334904,unlabelled,,
+nontornadic,KMTX 2026-04-02 13:40,1334894,unlabelled,,
+nontornadic,KOHX 2026-03-11 19:46,1310295,qlcs,episode,line of thunderstorms
+nontornadic,KOHX 2026-07-02 22:00,1338658,unlabelled,,
+nontornadic,KSHV 2026-05-22 23:52,1340316,qlcs,episode,line of severe thunderstorms
+nontornadic,KTLH 2026-06-24 01:53,1346322,unlabelled,,
+nontornadic,KTWX 2026-05-05 05:31,1331371,unlabelled,,
+nontornadic,KVAX 2026-06-19 17:05,1341060,unlabelled,,
+nontornadic,KVNX 2026-05-30 20:48,1341156,unlabelled,,
+nontornadic,KVNX 2026-08-07 10:17,1355203,unlabelled,,
+qlcs,KBGM 2026-07-21 17:10,1364050,qlcs,event,Quasi-Linear
+qlcs,KCCX 2026-06-14 20:01,1352442,qlcs,episode,line of thunderstorms
+qlcs,KDGX 2026-01-10 07:23,1302408,qlcs,episode,line of storms
+qlcs,KDGX 2026-03-12 00:56,1321483,qlcs,episode,line of storms
+qlcs,KDLH 2026-06-30 05:01,1355653,qlcs,event,line of storms
+qlcs,KEOX 2026-03-12 09:08,1327633,qlcs,episode,squall line
+qlcs,KGLD 2026-04-26 21:41,1329018,qlcs,episode,line of thunderstorms
+qlcs,KGWX 2026-03-16 00:42,1326527,qlcs,episode,line of storms
+qlcs,KICT 2026-04-23 23:13,1335462,qlcs,episode,line of thunderstorms
+qlcs,KILX 2026-03-15 22:12,1325692,qlcs,episode,QLCS
+qlcs,KILX 2026-04-18 01:48,1333712,qlcs,episode,line of severe thunderstorms
+qlcs,KIND 2026-04-02 23:01,1322567,qlcs,event,QLCS
+qlcs,KIND 2026-06-12 00:24,1342106,qlcs,episode,squall line
+qlcs,KINX 2026-04-15 02:17,1325192,qlcs,episode,squall line
+qlcs,KIWX 2026-04-04 17:43,1326349,qlcs,event,line of severe thunderstorms
+qlcs,KIWX 2026-06-12 01:36,1335182,qlcs,episode,squall line
+qlcs,KJGX 2026-03-12 09:45,1328503,qlcs,episode,QLCS
+qlcs,KJGX 2026-03-16 11:23,1328648,qlcs,episode,QLCS
+qlcs,KLIX 2026-01-09 11:58,1306721,qlcs,episode,line of storms
+qlcs,KLOT 2026-04-18 00:41,1333719,qlcs,episode,line of severe thunderstorms
+qlcs,KLSX 2026-03-11 09:30,1325483,qlcs,episode,QLCS
+qlcs,KLSX 2026-03-15 22:12,1325691,qlcs,episode,QLCS
+qlcs,KLVX 2026-04-28 05:49,1336750,qlcs,episode,line of thunderstorms
+qlcs,KMKX 2026-04-14 05:10,1326657,qlcs,episode,line of storms
+qlcs,KMOB 2026-03-16 06:08,1325228,qlcs,episode,line of thunderstorms
+qlcs,KMXX 2026-01-25 16:41,1304055,qlcs,episode,line of thunderstorms
+qlcs,KNQA 2026-03-15 22:49,1325464,qlcs,episode,line of storms
+qlcs,KOHX 2026-04-28 06:53,1322384,qlcs,episode,line of thunderstorms
+qlcs,KPAH 2026-03-15 22:57,1334670,qlcs,episode,squall line
+qlcs,KPBZ 2026-06-14 19:53,1350639,qlcs,episode,line of thunderstorms
+qlcs,KPBZ 2026-08-16 19:40,1373274,qlcs,event,quasi-linear
+qlcs,KSGF 2026-03-15 20:20,1316969,qlcs,episode,line of thunderstorms
+qlcs,KSGF 2026-04-24 04:39,1329336,qlcs,episode,line of severe thunderstorms
+qlcs,KSGF 2026-04-27 01:58,1329375,qlcs,episode,line of storms
+qlcs,KSRX 2026-03-11 05:37,1326489,qlcs,event,line of severe thunderstorms
+qlcs,KSRX 2026-04-15 04:19,1325210,qlcs,episode,squall line
+qlcs,KTLH 2026-03-12 10:28,1327635,qlcs,episode,squall line
+qlcs,KTLX 2026-01-08 12:49,1311609,qlcs,episode,quasi-linear
+qlcs,KTWX 2026-06-09 02:02,1329880,qlcs,episode,bow echo
+qlcs,KVWX 2026-03-16 00:30,1323823,qlcs,episode,line of storms
+supercell,KARX 2026-06-17 22:25,1353787,supercell,episode,supercell
+supercell,KBMX 2026-02-26 21:06,1308701,supercell,episode,supercell
+supercell,KBMX 2026-05-22 16:38,1329075,supercell,episode,supercell
+supercell,KCLE 2026-04-01 01:20,1315998,supercell,episode,supercell
+supercell,KDVN 2026-04-02 22:34,1328363,supercell,episode,supercell
+supercell,KDVN 2026-04-14 23:01,1328430,supercell,episode,supercell
+supercell,KEAX 2026-04-14 00:43,1318046,supercell,event,supercell
+supercell,KFDR 2026-04-25 23:40,1330707,supercell,episode,supercell
+supercell,KFTG 2026-05-21 23:00,1328103,supercell,episode,supercell
+supercell,KFWS 2026-04-26 01:28,1331444,supercell,episode,supercell
+supercell,KHTX 2026-06-22 17:58,1357434,supercell,episode,supercell
+supercell,KILX 2026-04-02 22:43,1324886,supercell,episode,supercell
+supercell,KILX 2026-06-12 00:04,1342849,supercell,episode,supercell
+supercell,KINX 2026-03-07 01:54,1320958,supercell,episode,supercell
+supercell,KINX 2026-04-27 01:22,1325230,supercell,episode,supercell
+supercell,KIWX 2026-03-06 19:34,1317678,supercell,episode,supercell
+supercell,KIWX 2026-03-11 00:32,1317749,supercell,event,supercell
+supercell,KIWX 2026-03-26 22:31,1345857,supercell,episode,supercell
+supercell,KIWX 2026-06-16 21:23,1337616,supercell,event,supercell
+supercell,KLIX 2026-06-18 08:15,1345533,supercell,episode,supercell
+supercell,KLIX 2026-06-19 22:16,1352368,supercell,episode,supercell
+supercell,KLOT 2026-06-12 00:09,1342850,supercell,episode,supercell
+supercell,KLWX 2026-03-16 15:27,1314493,supercell,event,supercell
+supercell,KLWX 2026-07-21 21:50,1346860,supercell,episode,supercell
+supercell,KMKX 2026-06-17 22:57,1353801,supercell,episode,supercell
+supercell,KMQT 2026-06-30 22:58,1345526,supercell,event,supercell
+supercell,KMRX 2026-05-22 22:23,1338670,supercell,episode,supercell
+supercell,KMVX 2026-06-23 22:55,1347950,supercell,event,supercell
+supercell,KMVX 2026-06-30 01:13,1351401,supercell,episode,supercell
+supercell,KOAX 2026-04-23 18:11,1333252,supercell,episode,supercell
+supercell,KOAX 2026-05-22 22:07,1339547,supercell,episode,supercell
+supercell,KOAX 2026-06-30 04:41,1352305,supercell,episode,supercell
+supercell,KPBZ 2026-07-21 23:20,1362560,supercell,event,supercell
+supercell,KTBW 2026-05-12 17:39,1338347,supercell,event,supercell
+supercell,KTLX 2026-04-04 02:12,1329301,supercell,episode,supercell
+supercell,KTLX 2026-04-26 00:17,1329627,supercell,episode,supercell
+supercell,KTLX 2026-04-28 20:02,1329808,supercell,episode,supercell
+supercell,KTWX 2026-06-01 02:08,1337239,supercell,episode,supercell
+supercell,KVNX 2026-04-23 23:32,1331020,supercell,episode,supercell
+supercell,KVWX 2026-02-19 21:57,1317793,supercell,episode,supercell
+distant,KARX 2026-04-17 18:20,1328854,unlabelled,,
+distant,KARX 2026-07-02 03:33,1363365,qlcs,episode,line of storms
+distant,KCLE 2026-03-27 00:08,1319117,mixed,event,bow echo / supercell
+distant,KCYS 2026-06-01 21:57,1338555,unlabelled,,
+distant,KDIX 2026-07-21 21:40,1363565,unlabelled,,
+distant,KDMX 2026-05-16 22:16,1345746,unlabelled,,
+distant,KDMX 2026-06-06 03:38,1357358,unlabelled,,
+distant,KDVN 2026-03-11 02:03,1322021,unlabelled,,
+distant,KDVN 2026-05-16 04:34,1329366,unlabelled,,
+distant,KDVN 2026-06-11 20:40,1337528,unlabelled,,
+distant,KDVN 2026-06-17 11:48,1337558,unlabelled,,
+distant,KEAX 2026-04-18 00:09,1329357,mixed,episode,bowing line / supercell
+distant,KFSX 2026-07-21 21:40,1357843,unlabelled,,
+distant,KFWS 2026-04-28 19:19,1331972,unlabelled,,
+distant,KGLD 2026-05-30 23:39,1350865,unlabelled,,
+distant,KGRB 2026-04-17 21:09,1319061,unlabelled,,
+distant,KILN 2026-03-11 13:47,1316310,unlabelled,,
+distant,KILN 2026-06-18 03:50,1339291,unlabelled,,
+distant,KILX 2026-03-11 00:26,1319505,mixed,episode,line of thunderstorms / supercell
+distant,KIND 2026-04-18 03:10,1339172,mixed,episode,squall line / supercell
+distant,KLOT 2026-08-21 23:36,1369658,unlabelled,,
+distant,KLSX 2026-04-18 00:56,1331511,unlabelled,,
+distant,KLVX 2026-07-21 21:02,1366606,mixed,episode,bowing segment / supercell
+distant,KMOB 2026-03-12 02:53,1319896,unlabelled,,
+distant,KMOB 2026-05-22 13:53,1344116,unlabelled,,
+distant,KOAX 2026-08-13 07:03,1369187,unlabelled,,
+distant,KPBZ 2026-05-13 19:57,1338532,unlabelled,,
+distant,KPBZ 2026-06-22 21:36,1353573,unlabelled,,
+distant,KRLX 2026-07-21 19:39,1352917,unlabelled,,
+distant,KTBW 2026-06-28 20:39,1355105,unlabelled,,
+weak,KBGM 2026-06-18 15:11,1354463,unlabelled,,
+weak,KBIS 2026-06-29 01:25,1358003,supercell,episode,Supercell
+weak,KCCX 2026-08-22 23:20,1372886,mixed,event,line of thunderstorms / supercell
+weak,KCYS 2026-05-21 22:13,1331808,unlabelled,,
+weak,KCYS 2026-06-02 19:04,1338558,unlabelled,,
+weak,KCYS 2026-08-12 22:11,1359999,unlabelled,,
+weak,KDGX 2026-04-25 07:23,1330658,unlabelled,,
+weak,KDGX 2026-05-22 09:02,1339177,unlabelled,,
+weak,KDMX 2026-04-23 23:45,1344108,unlabelled,,
+weak,KDVN 2026-04-17 23:40,1338165,mixed,episode,squall line / supercell
+weak,KDYX 2026-03-10 21:55,1322690,unlabelled,,
+weak,KDYX 2026-04-12 04:03,1334350,unlabelled,,
+weak,KEOX 2026-01-25 19:27,1311730,unlabelled,,
+weak,KEVX 2026-01-25 18:48,1311727,unlabelled,,
+weak,KEWX 2026-07-15 09:45,1365241,unlabelled,,
+weak,KFFC 2026-03-16 09:36,1328618,qlcs,event,line of storms
+weak,KFSD 2026-06-01 00:35,1344414,unlabelled,,
+weak,KGRR 2026-03-06 21:23,1327109,unlabelled,,
+weak,KGSP 2026-07-10 22:13,1367482,unlabelled,,
+weak,KHPX 2026-03-16 02:10,1327088,mixed,episode,quasi-linear / supercell
+weak,KILX 2026-04-03 22:25,1324935,supercell,episode,Supercell
+weak,KILX 2026-04-28 00:20,1332582,unlabelled,,
+weak,KILX 2026-06-17 21:30,1347168,unlabelled,,
+weak,KINX 2026-01-08 14:06,1299990,qlcs,episode,line of thunderstorms
+weak,KJGX 2026-03-12 12:27,1328606,qlcs,episode,QLCS
+weak,KLIX 2026-04-25 10:51,1334839,unlabelled,,
+weak,KLIX 2026-06-18 12:27,1346293,mixed,episode,bow echo / supercell
+weak,KLOT 2026-03-10 23:16,1318815,unlabelled,,
+weak,KLVX 2026-03-16 02:29,1327006,mixed,episode,quasi-linear / supercell
+weak,KLVX 2026-04-29 01:17,1336748,qlcs,episode,line of thunderstorms
+weak,KMKX 2026-04-15 00:51,1326755,mixed,episode,squall line / supercell
+weak,KMKX 2026-04-17 22:27,1329343,mixed,episode,squall line / supercell
+weak,KMOB 2026-05-07 13:41,1342401,unlabelled,,
+weak,KMOB 2026-06-18 23:43,1351028,unlabelled,,
+weak,KPBZ 2026-06-06 18:22,1345720,unlabelled,,
+weak,KRLX 2026-04-29 19:28,1331439,unlabelled,,
+weak,KSGF 2026-06-07 23:03,1334492,unlabelled,,
+weak,KSGF 2026-06-14 04:13,1337897,unlabelled,,
+weak,KTWX 2026-04-13 23:27,1318035,supercell,episode,Supercell
+weak,KVWX 2026-08-12 18:28,1358741,unlabelled,,

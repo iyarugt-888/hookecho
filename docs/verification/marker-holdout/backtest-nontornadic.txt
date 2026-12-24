@@ -1,0 +1,42 @@
+# Held out for the tornado marker: design `nontornadic` of scripts/verification/holdout.py,
+# 40 of 950. Reading its results to choose a rule ends that.
+KAMA 2026-05-29 23:20   # Thunderstorm Wind, 9 severe reports
+KARX 2026-04-14 01:59   # Thunderstorm Wind, 64 severe reports
+KBGM 2026-04-14 23:48   # Thunderstorm Wind, 6 severe reports
+KBGM 2026-07-02 01:10   # Thunderstorm Wind, 28 severe reports
+KBMX 2026-05-24 14:45   # Thunderstorm Wind, 7 severe reports
+KBOX 2026-08-08 00:44   # Thunderstorm Wind, 12 severe reports
+KBUF 2026-01-09 20:52   # Thunderstorm Wind, 16 severe reports
+KCCX 2026-04-15 23:29   # Thunderstorm Wind, 18 severe reports
+KCLE 2026-04-15 21:53   # Hail, 59 severe reports
+KCLE 2026-08-22 21:51   # Thunderstorm Wind, 19 severe reports
+KDDC 2026-06-13 05:05   # Thunderstorm Wind, 5 severe reports
+KDVN 2026-03-31 14:20   # Hail, 17 severe reports
+KEMX 2026-08-06 05:34   # Thunderstorm Wind, 24 severe reports
+KENX 2026-03-31 23:39   # Thunderstorm Wind, 10 severe reports
+KENX 2026-06-12 22:42   # Thunderstorm Wind, 5 severe reports
+KEYX 2026-02-16 18:32   # Thunderstorm Wind, 6 severe reports
+KFDR 2026-04-14 22:05   # Hail, 20 severe reports
+KFDX 2026-06-25 04:33   # Thunderstorm Wind, 7 severe reports
+KGGW 2026-04-23 01:50   # Thunderstorm Wind, 14 severe reports
+KGLD 2026-05-10 01:49   # Thunderstorm Wind, 7 severe reports
+KGLD 2026-06-30 23:54   # Thunderstorm Wind, 17 severe reports
+KGRB 2026-06-30 22:51   # Thunderstorm Wind, 8 severe reports
+KGWX 2026-06-01 18:52   # Thunderstorm Wind, 128 severe reports
+KHPX 2026-07-11 23:32   # Thunderstorm Wind, 11 severe reports
+KHTX 2026-04-16 23:40   # Thunderstorm Wind, 13 severe reports
+KILX 2026-03-31 14:20   # Hail, 6 severe reports
+KINX 2026-06-12 00:42   # Hail, 12 severe reports
+KLBB 2026-04-04 03:30   # Hail, 5 severe reports
+KLNX 2026-07-01 03:36   # Thunderstorm Wind, 22 severe reports
+KLTX 2026-07-07 21:20   # Thunderstorm Wind, 5 severe reports
+KMOB 2026-04-30 00:10   # Hail, 5 severe reports
+KMTX 2026-04-02 13:40   # Thunderstorm Wind, 8 severe reports
+KOHX 2026-03-11 19:46   # Thunderstorm Wind, 23 severe reports
+KOHX 2026-07-02 22:00   # Thunderstorm Wind, 10 severe reports
+KSHV 2026-05-22 23:52   # Hail, 15 severe reports
+KTLH 2026-06-24 01:53   # Thunderstorm Wind, 5 severe reports
+KTWX 2026-05-05 05:31   # Thunderstorm Wind, 5 severe reports
+KVAX 2026-06-19 17:05   # Thunderstorm Wind, 16 severe reports
+KVNX 2026-05-30 20:48   # Hail, 14 severe reports
+KVNX 2026-08-07 10:17   # Hail, 5 severe reports

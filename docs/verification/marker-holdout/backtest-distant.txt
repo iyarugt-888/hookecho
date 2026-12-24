@@ -1,0 +1,32 @@
+# Held out for the tornado marker: design `distant` of scripts/verification/holdout.py,
+# 30 of 225. Reading its results to choose a rule ends that.
+KARX 2026-04-17 18:20   # EF0 unlabelled, 123 km
+KARX 2026-07-02 03:33   # EF1 qlcs, 107 km
+KCLE 2026-03-27 00:08   # EF1 mixed, 124 km
+KCYS 2026-06-01 21:57   # EFU unlabelled, 135 km
+KDIX 2026-07-21 21:40   # EF0 unlabelled, 122 km
+KDMX 2026-05-16 22:16   # EFU unlabelled, 143 km
+KDMX 2026-06-06 03:38   # EF0 unlabelled, 113 km
+KDVN 2026-03-11 02:03   # EF1 unlabelled, 117 km
+KDVN 2026-05-16 04:34   # EF0 unlabelled, 106 km
+KDVN 2026-06-11 20:40   # EFU unlabelled, 140 km
+KDVN 2026-06-17 11:48   # EF1 unlabelled, 142 km
+KEAX 2026-04-18 00:09   # EF0 mixed, 125 km
+KFSX 2026-07-21 21:40   # EFU unlabelled, 105 km
+KFWS 2026-04-28 19:19   # EF0 unlabelled, 122 km
+KGLD 2026-05-30 23:39   # EFU unlabelled, 130 km
+KGRB 2026-04-17 21:09   # EF1 unlabelled, 127 km
+KILN 2026-03-11 13:47   # EF0 unlabelled, 128 km
+KILN 2026-06-18 03:50   # EF0 unlabelled, 100 km
+KILX 2026-03-11 00:26   # EF0 mixed, 103 km
+KIND 2026-04-18 03:10   # EF0 mixed, 124 km
+KLOT 2026-08-21 23:36   # EF0 unlabelled, 108 km
+KLSX 2026-04-18 00:56   # EF0 unlabelled, 118 km
+KLVX 2026-07-21 21:02   # EF1 mixed, 110 km
+KMOB 2026-03-12 02:53   # EF1 unlabelled, 124 km
+KMOB 2026-05-22 13:53   # EF0 unlabelled, 123 km
+KOAX 2026-08-13 07:03   # EF1 unlabelled, 111 km
+KPBZ 2026-05-13 19:57   # EF0 unlabelled, 117 km
+KPBZ 2026-06-22 21:36   # EF0 unlabelled, 117 km
+KRLX 2026-07-21 19:39   # EF2 unlabelled, 131 km
+KTBW 2026-06-28 20:39   # EF0 unlabelled, 122 km
