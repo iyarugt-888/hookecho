@@ -56,7 +56,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// Bytes received from the archive, TLS included.
-static WIRE: AtomicU64 = AtomicU64::new(0);
+pub(super) static WIRE: AtomicU64 = AtomicU64::new(0);
 
 /// Read an HTTP head, up to and including the blank line.
 async fn head(s: &mut tokio::net::TcpStream) -> std::io::Result<String> {
@@ -69,7 +69,7 @@ async fn head(s: &mut tokio::net::TcpStream) -> std::io::Result<String> {
 
 /// A CONNECT proxy that shares `kbps` between its connections, through `upstream` when there is a
 /// proxy in the environment already. Returns its address.
-async fn relay(kbps: u64, upstream: Option<String>) -> String {
+pub(super) async fn relay(kbps: u64, upstream: Option<String>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     // When the shared link is next free.

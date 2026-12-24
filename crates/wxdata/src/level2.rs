@@ -1261,6 +1261,11 @@ pub async fn read_volume(id: Identifier, cache_dir: Option<PathBuf>) -> anyhow::
 }
 
 impl VolumeFile {
+    /// Whether it was downloaded, rather than found in the disk cache.
+    pub fn downloaded(&self) -> bool {
+        self.fresh.is_some()
+    }
+
     /// The second half of [`download_scan`]: decode, and keep a fresh download that is whole.
     pub async fn decode(self) -> anyhow::Result<Scan> {
         let VolumeFile {

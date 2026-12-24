@@ -5,7 +5,11 @@
 //!
 //! - **The volume a pane has selected comes first.** It never waits for a slot behind prefetch:
 //!   what is in its way and still downloading is dropped. While it downloads for a paused pane, it
-//!   has the link to itself: no prefetch starts.
+//!   has the link to itself: no prefetch starts. The exception is a link that has just carried a
+//!   volume within [`OPEN_LINK`]: there prefetch runs beside it, until the selected volume itself
+//!   takes longer than that, and then what runs beside it is dropped.
+//! - **What a strict linked set still needs** ([`ArchiveLoads::reserve`]) is wanted like a
+//!   neighbour, whichever pane's listing it is in, for as long as that set is being prepared.
 //! - **Then its neighbours**, in the direction the playhead last moved ([`neighbours`]), at most
 //!   [`NEIGHBOURS`] of them and [`MAX_PREFETCH_INFLIGHT`] at once. They are neighbours in the
 //!   listing: a gap in the day is a gap, and the scan on its far side is the next one.
@@ -34,6 +38,20 @@ pub(super) const NEIGHBOURS: usize = 4;
 
 /// Times prefetch tries a volume before leaving it until someone selects it.
 const PREFETCH_TRIES: u32 = 3;
+
+/// A link that delivers a volume this fast is shared with prefetch while the selected volume
+/// downloads. It is also the most a wrong guess can cost that volume. Never on a phone or in a
+/// browser: a fast link there can still be a metered one, and a scrub would pay for what it passes.
+pub(super) const OPEN_LINK: Duration =
+    if cfg!(target_os = "android") || cfg!(target_arch = "wasm32") {
+        Duration::ZERO
+    } else {
+        Duration::from_millis(300)
+    };
+
+/// Neighbours downloading at once on a link that is not known to be an open one. More would bring
+/// all of them later, and the next one, which is the likeliest to be asked for, later most of all.
+const SLOW_LINK_SLOTS: usize = 2;
 
 /// Which way through time the playhead last moved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +158,10 @@ pub(super) struct ArchiveLoads {
     jobs: HashMap<String, Job>,
     panes: HashMap<usize, Pane>,
     failures: HashMap<String, Failure>,
+    /// Volumes the strict sets being prepared still miss.
+    reserved: Vec<String>,
+    /// The last download seen was a fast one ([`OPEN_LINK`]).
+    open_link: bool,
     last_token: u64,
 }
 
@@ -211,6 +233,14 @@ impl ArchiveLoads {
         }
     }
 
+    /// The strict sets being prepared still miss `names`, and nothing else.
+    pub(super) fn reserve(&mut self, names: Vec<String>) {
+        if self.reserved != names {
+            self.reserved = names;
+            self.drop_unwanted();
+        }
+    }
+
     /// The volume pane `view` is waiting for.
     pub(super) fn wanted(&self, view: usize) -> Option<&str> {
         self.panes.get(&view)?.want.as_deref()
@@ -221,9 +251,10 @@ impl ArchiveLoads {
     }
 
     fn drop_unwanted(&mut self) {
-        let panes = &self.panes;
+        let (panes, reserved) = (&self.panes, &self.reserved);
         self.jobs.retain(|name, job| {
             let keep = job.background
+                || reserved.contains(name)
                 || job.stage != Stage::Receiving
                 || panes
                     .values()
@@ -243,6 +274,14 @@ impl ArchiveLoads {
             .count()
     }
 
+    /// Those of [`Self::others`] still downloading.
+    fn others_on_link(&self) -> usize {
+        self.jobs
+            .iter()
+            .filter(|(name, job)| job.stage == Stage::Receiving && !self.selected_somewhere(name))
+            .count()
+    }
+
     /// What to do about the volume pane `view` has selected. After [`Ask::Start`] the caller
     /// [`begin`](Self::begin)s it.
     pub(super) fn ask(&mut self, view: usize, now: Instant) -> Ask {
@@ -250,8 +289,14 @@ impl ArchiveLoads {
             return Ask::Nothing;
         };
         let pane = self.panes.get_mut(&view).expect("it wants something");
-        if self.jobs.contains_key(&name) {
+        if let Some(job) = self.jobs.get(&name) {
             pane.asked = true;
+            let slow = job.stage == Stage::Receiving
+                && now.saturating_duration_since(job.started) > OPEN_LINK;
+            if slow && std::mem::take(&mut self.open_link) {
+                // Not the link it was taken for. The selected volume gets all of it back.
+                while self.give_way() {}
+            }
             return Ask::Wait;
         }
         // Newly selected, it is tried at once, whatever prefetch made of it.
@@ -271,6 +316,8 @@ impl ArchiveLoads {
                 return Ask::Wait; // all of them decoding, which is soon over
             }
         }
+        // Of what a scrub passed on a slow link, only the nearest goes on beside it.
+        while !self.open_link && self.others_on_link() > 1 && self.give_way() {}
         self.panes.get_mut(&view).expect("as above").asked = true;
         Ask::Start
     }
@@ -278,6 +325,9 @@ impl ArchiveLoads {
     /// Drop the least wanted neighbour still downloading. False when there is none.
     fn give_way(&mut self) -> bool {
         let far = |name: &String| {
+            if self.reserved.contains(name) {
+                return 0;
+            }
             let ranks = self.panes.values().filter_map(|p| {
                 let at = p.near.iter().position(|n| n == name)?;
                 Some(at)
@@ -298,15 +348,18 @@ impl ArchiveLoads {
         true
     }
 
-    /// Whether prefetch has to wait: every slot is taken, or a paused pane's own volume is still
-    /// downloading. Not while that one decodes, or a scrub over files already on disk, which has
-    /// nothing to download, would never get ahead of itself.
+    /// Whether prefetch has to wait: every slot is taken; or the link is not known to be an open
+    /// one and carries as many as it should ([`SLOW_LINK_SLOTS`]), or a paused pane's own volume.
+    /// Not while that one decodes, or a scrub over files already on disk, which has nothing to
+    /// download, would never get ahead of itself.
     pub(super) fn is_full(&self) -> bool {
         self.others() >= MAX_PREFETCH_INFLIGHT
-            || self.panes.values().filter(|p| !p.playing).any(|p| {
-                let job = p.want.as_ref().and_then(|name| self.jobs.get(name));
-                job.is_some_and(|job| job.stage == Stage::Receiving)
-            })
+            || (!self.open_link && self.others_on_link() >= SLOW_LINK_SLOTS)
+            || (!self.open_link
+                && self.panes.values().filter(|p| !p.playing).any(|p| {
+                    let job = p.want.as_ref().and_then(|name| self.jobs.get(name));
+                    job.is_some_and(|job| job.stage == Stage::Receiving)
+                }))
     }
 
     /// The neighbour of pane `view` to load next, when there is a slot for it. `held` says what
@@ -359,12 +412,23 @@ impl ArchiveLoads {
         self.jobs.get_mut(name).filter(|job| job.token == token)
     }
 
-    /// The bytes are here. Returns whether they are still wanted enough to decode.
-    pub(super) fn decoding(&mut self, name: &str, token: u64, now: Instant) -> bool {
+    /// The bytes are here, `downloaded` or off the disk. Returns whether they are still wanted
+    /// enough to decode.
+    pub(super) fn decoding(
+        &mut self,
+        name: &str,
+        token: u64,
+        downloaded: bool,
+        now: Instant,
+    ) -> bool {
         let Some(job) = self.job(name, token) else {
             return false;
         };
         (job.stage, job.since) = (Stage::Decoding, now);
+        let quick = now.saturating_duration_since(job.started) <= OPEN_LINK;
+        if downloaded && quick && !OPEN_LINK.is_zero() {
+            self.open_link = true;
+        }
         true
     }
 
@@ -423,6 +487,20 @@ impl ArchiveLoads {
 
     pub(super) fn contains_key(&self, name: &str) -> bool {
         self.jobs.contains_key(name)
+    }
+
+    /// Volumes still on the link, for the tests that count what a scrub leaves behind.
+    #[cfg(test)]
+    pub(super) fn receiving(&self) -> Vec<String> {
+        let on_link = |(_, job): &(&String, &Job)| job.stage == Stage::Receiving;
+        let mut names: Vec<String> = self
+            .jobs
+            .iter()
+            .filter(on_link)
+            .map(|(n, _)| n.clone())
+            .collect();
+        names.sort();
+        names
     }
 
     /// Whether `name` is loading and has been for less than `limit`.

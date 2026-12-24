@@ -186,6 +186,12 @@ impl HookEchoApp {
         self.spawn_load(idx, id, true, ctx);
     }
 
+    /// Load a volume a strict set needs that no pane has selected. It belongs to that set, not to
+    /// a tool: once the set is given up it is dropped like any other volume nobody wants.
+    pub(super) fn spawn_for_set(&mut self, idx: usize, id: Identifier, ctx: &egui::Context) {
+        self.spawn_load(idx, id, false, ctx);
+    }
+
     /// Read or download a volume the timeline names, decode it, and send it to the scan cache.
     /// Dropped by the book when nothing wants it before it is decoded.
     fn spawn_load(&self, view: usize, id: Identifier, background: bool, ctx: &egui::Context) {
@@ -206,7 +212,8 @@ impl HookEchoApp {
             };
             let decoded = match raw.unwrap_or_else(Err) {
                 Ok(raw) => {
-                    if !book(&loads).decoding(&name, token, Instant::now()) {
+                    let downloaded = raw.downloaded();
+                    if !book(&loads).decoding(&name, token, downloaded, Instant::now()) {
                         return;
                     }
                     wxdata::task::timeout(VOLUME_TIMEOUT, raw.decode())

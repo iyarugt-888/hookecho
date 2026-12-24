@@ -123,10 +123,16 @@ impl Sim {
         self.loads.iter().filter(|l| l.name == n).count()
     }
 
-    /// The bytes of `hhmm` arrive. Returns whether it goes on to decode.
+    /// The bytes of `hhmm` come off the disk. Returns whether it goes on to decode.
     fn bytes(&mut self, hhmm: u32) -> bool {
         let (n, token) = (name("KTLX", hhmm), self.load(hhmm).token);
-        self.book.decoding(&n, token, self.now)
+        self.book.decoding(&n, token, false, self.now)
+    }
+
+    /// The same over the network.
+    fn download(&mut self, hhmm: u32) -> bool {
+        let (n, token) = (name("KTLX", hhmm), self.load(hhmm).token);
+        self.book.decoding(&n, token, true, self.now)
     }
 
     /// `hhmm` finishes, all the way into the cache. Returns whether it did, as a dropped load
@@ -188,7 +194,11 @@ fn the_selected_volume_loads_alone_and_its_neighbours_after_it() {
     // It is off the link: now they can have it.
     assert!(s.bytes(1925));
     assert_eq!(s.frame(), Ask::Wait);
-    assert_eq!(s.loading(), [1925, 1930, 1920, 1935, 1915]);
+    assert_eq!(
+        s.loading(),
+        [1925, 1930, 1920],
+        "two of them, until the link is seen to be quick"
+    );
 
     assert!(s.finish(1925));
     assert_eq!(s.frame(), Ask::Nothing);
@@ -224,7 +234,11 @@ fn a_rapid_scrub_always_loads_where_it_is_and_drops_what_it_passed() {
     // Then its neighbours in the direction it was going, around the one still loading behind it.
     let mut near = s.loading();
     near.sort();
-    assert_eq!(near, [2125, 2135, 2140, 2145]);
+    assert_eq!(
+        near,
+        [2125, 2135],
+        "two at a time on a link not seen to be quick"
+    );
 }
 
 /// Volumes that come off the disk are decoding before the next step, and that cannot be stopped.
@@ -253,6 +267,7 @@ fn a_scrub_over_cached_files_cannot_pile_up_decodes() {
 #[test]
 fn reversing_turns_the_prefetch_round_and_keeps_what_is_still_near() {
     let mut s = Sim::new(&regular(20), 8);
+    s.book.open_link = true;
     s.frame();
     s.finish(1940);
     s.go(9);
@@ -273,8 +288,9 @@ fn reversing_turns_the_prefetch_round_and_keeps_what_is_still_near() {
     assert!(s.load(1955).dropped() && s.load(2000).dropped());
 
     // And back again: 19:35 was on its way and is not started over.
+    let before = s.started(1935);
     s.go(7);
-    assert_eq!(s.started(1935), 1);
+    assert_eq!(s.started(1935), before);
     assert!(!s.load(1935).dropped());
 }
 
@@ -299,6 +315,7 @@ fn selecting_a_volume_already_on_its_way_joins_it() {
 fn a_gap_in_the_day_stays_a_gap() {
     let times = [1900, 1905, 1910, 2140, 2145, 2150];
     let mut s = Sim::new(&times, 1);
+    s.book.open_link = true;
     s.frame();
     s.finish(1905);
     s.go(2);
@@ -338,7 +355,7 @@ fn a_failed_volume_is_reported_kept_and_retried_after_a_growing_wait() {
     assert_eq!(s.shown, None, "no other scan stands in for it");
     assert_eq!(s.tl.frames.len(), 12);
     // Its neighbours load all the same.
-    assert_eq!(s.loading(), [1930, 1920, 1935, 1915]);
+    assert_eq!(s.loading(), [1930, 1920]);
 
     s.pass(1999);
     assert_eq!(s.started(1925), 1);
@@ -363,6 +380,7 @@ fn a_failed_volume_is_reported_kept_and_retried_after_a_growing_wait() {
 #[test]
 fn a_failed_neighbour_is_quiet_and_given_up_until_it_is_selected() {
     let mut s = Sim::new(&regular(12), 5);
+    s.book.open_link = true;
     s.frame();
     s.finish(1925);
     s.frame();
@@ -402,7 +420,7 @@ fn an_answer_from_a_dropped_load_cannot_end_its_successor() {
     let second = s.load(1925).token;
     assert_ne!(first, second);
 
-    assert!(!s.book.decoding(&n, first, s.now));
+    assert!(!s.book.decoding(&n, first, true, s.now));
     s.book.failed(&n, first, "late".into(), s.now);
     s.book.received(&n, first);
     assert_eq!(s.frame(), Ask::Wait);
@@ -458,6 +476,7 @@ fn a_volume_between_the_task_and_the_cache_is_not_started_again() {
 fn a_loop_loads_ahead_in_its_own_order_and_keeps_what_it_passes() {
     let mut s = Sim::new(&regular(12), 10);
     (s.tl.playing, s.tl.loop_enabled) = (true, true);
+    s.book.open_link = true;
     s.frame();
     // The one it is on first, then on past the wrap, as many as there are slots.
     let order = [1950, 1955, 1900, 1905];
@@ -522,4 +541,72 @@ fn a_task_that_vanished_is_forgotten_after_its_deadline() {
     s.pass(1_000);
     s.book.reap(s.now, limit);
     assert_eq!(s.frame(), Ask::Start);
+}
+
+/// A link that has just carried a volume in a moment is shared with prefetch, still inside the
+/// same bounds, so a scrub finds the next volumes on their way.
+#[test]
+fn an_open_link_carries_the_neighbours_beside_the_selected_volume() {
+    let mut s = Sim::new(&regular(40), 5);
+    s.frame();
+    s.pass(120);
+    assert!(s.download(1925));
+    s.finish(1925);
+    s.frame();
+    for at in 6..=30 {
+        s.pass(40);
+        assert_ne!(s.go(at), Ask::Nothing);
+        assert!(s.loading().len() <= 1 + MAX_PREFETCH_INFLIGHT);
+        assert!(at == 6 || s.loading().contains(&regular(40)[at + 1]));
+    }
+    assert!(s.load(1935).dropped(), "what it passed is still dropped");
+}
+
+/// The guess is wrong, or the link got worse: the selected volume has it to itself again within
+/// [`OPEN_LINK`], and nothing is shared until a volume has been quick again.
+#[test]
+fn a_link_that_turns_slow_goes_back_to_the_selected_volume() {
+    let mut s = Sim::new(&regular(40), 5);
+    s.frame();
+    s.pass(120);
+    s.download(1925);
+    s.finish(1925);
+    s.go(20);
+    assert_eq!(s.loading().len(), 1 + MAX_PREFETCH_INFLIGHT);
+    s.pass(OPEN_LINK.as_millis() as u64 + 1);
+    s.frame();
+    assert_eq!(s.loading(), [2040], "all of the link is the selected one's");
+    s.pass(3000);
+    s.download(2040);
+    s.finish(2040);
+    s.go(30);
+    assert_eq!(s.loading(), [2130], "and the next one's");
+}
+
+/// A file off the disk says nothing about the link.
+#[test]
+fn a_cached_file_does_not_open_the_link() {
+    let mut s = Sim::new(&regular(40), 5);
+    s.frame();
+    s.finish(1925);
+    s.go(20);
+    assert_eq!(s.loading(), [2040]);
+}
+
+/// A strict set may need another radar's volume that no pane has selected yet. It is kept while
+/// that set is prepared, gives way only when nothing else can, and goes when the set does.
+#[test]
+fn a_volume_reserved_for_a_set_lives_as_long_as_the_set() {
+    let mut s = Sim::new(&regular(40), 5);
+    s.frame();
+    s.finish(1925);
+    s.frame();
+    let other = name("KINX", 1930);
+    s.book.reserve(vec![other.clone()]);
+    let (_, registration) = s.book.begin(&other, false, s.now);
+    // A jump over a full book: neighbours go, not this.
+    s.go(20);
+    assert!(!registration.handle().is_aborted());
+    s.book.reserve(Vec::new());
+    assert!(registration.handle().is_aborted());
 }

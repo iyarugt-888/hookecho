@@ -6,6 +6,10 @@
 //! wants a dead proxy, so a scan that is not in the scan cache really is missing.
 use super::*;
 
+/// The same rig over scans that have to be loaded first.
+#[path = "strict_archive_tests.rs"]
+mod archive;
+
 const KTLX: [&str; 6] = [
     "KTLX20130520_195941_V06.gz",
     "KTLX20130520_200356_V06.gz",
@@ -60,10 +64,10 @@ struct Rig {
     frame: eframe::Frame,
     ctx: egui::Context,
     target: wgpu::Texture,
-    t0: std::time::Instant,
+    t0: wxdata::clock::Instant,
     passes: Vec<Pass>,
     /// When the app asked for its next pass, from any thread, as a window's event loop hears it.
-    wake: Arc<std::sync::Mutex<std::time::Instant>>,
+    wake: Arc<std::sync::Mutex<wxdata::clock::Instant>>,
     adapter: wgpu::AdapterInfo,
 }
 
@@ -99,9 +103,32 @@ impl Rig {
                 "the rig must not reach the network"
             );
         }
+        let mut rig = Self::bare(linked);
         let moore = std::path::PathBuf::from(
             std::env::var("HOOKECHO_MOORE_DIR").expect("HOOKECHO_MOORE_DIR"),
         );
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for (site, names) in [("KTLX", &KTLX), ("KINX", &KINX)] {
+            if site == "KINX" && !linked {
+                continue;
+            }
+            for name in names {
+                let bytes = std::fs::read(moore.join(name)).unwrap();
+                let scan = rt
+                    .block_on(wxdata::level2::scan_from_volume_bytes(name, bytes))
+                    .unwrap();
+                rig.app.scan_cache.put(name.to_string(), Arc::new(scan));
+            }
+        }
+        rig.set_site(0, "KTLX", &KTLX);
+        if linked {
+            rig.set_site(1, "KINX", &KINX);
+        }
+        rig
+    }
+
+    /// The app on storage of its own, with nothing decoded and no radar listed.
+    fn bare(linked: bool) -> Self {
         let storage = out_dir().join(format!("storage-{}", std::process::id()));
         crate::paths::set_base(storage.clone());
         let config = crate::paths::config_dir().unwrap();
@@ -143,47 +170,31 @@ impl Rig {
         let mut cc = eframe::CreationContext::_new_kittest(egui::Context::default());
         cc.wgpu_render_state = Some(state.clone());
         let mut app = HookEchoApp::new(&cc);
-        for (site, names) in [("KTLX", &KTLX), ("KINX", &KINX)] {
-            if site == "KINX" && !linked {
-                continue;
-            }
-            for name in names {
-                let bytes = std::fs::read(moore.join(name)).unwrap();
-                let scan = rt
-                    .block_on(wxdata::level2::scan_from_volume_bytes(name, bytes))
-                    .unwrap();
-                app.scan_cache.put(name.to_string(), Arc::new(scan));
-            }
-        }
         app.set_pane_count(if linked { 2 } else { 1 });
         app.active = 0;
         app.link_times = linked;
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts::base());
         crate::theme::apply(&ctx, None);
-        let wake = Arc::new(std::sync::Mutex::new(std::time::Instant::now()));
+        let wake = Arc::new(std::sync::Mutex::new(wxdata::clock::Instant::now()));
         let heard = Arc::clone(&wake);
         ctx.set_request_repaint_callback(move |info| {
-            let at = std::time::Instant::now() + info.delay.min(std::time::Duration::from_secs(1));
+            let at =
+                wxdata::clock::Instant::now() + info.delay.min(std::time::Duration::from_secs(1));
             let mut wake = heard.lock().unwrap();
             *wake = at.min(*wake);
         });
-        let mut rig = Self {
+        Self {
             app,
             state,
             frame: eframe::Frame::_new_kittest(),
             ctx,
             target,
-            t0: std::time::Instant::now(),
+            t0: wxdata::clock::Instant::now(),
             passes: Vec::new(),
             wake,
             adapter: info,
-        };
-        rig.set_site(0, "KTLX", &KTLX);
-        if linked {
-            rig.set_site(1, "KINX", &KINX);
         }
-        rig
     }
 
     /// Put pane `idx` on a listed archive day of `site`, at its first frame.
@@ -232,8 +243,8 @@ impl Rig {
 
     /// Wait for the repaint the app asked for (at most a tenth of a second), then paint.
     fn paced_pass(&mut self) {
-        let cap = std::time::Instant::now() + std::time::Duration::from_millis(100);
-        while std::time::Instant::now() < cap.min(*self.wake.lock().unwrap()) {
+        let cap = wxdata::clock::Instant::now() + std::time::Duration::from_millis(100);
+        while wxdata::clock::Instant::now() < cap.min(*self.wake.lock().unwrap()) {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         self.pass();
@@ -241,9 +252,10 @@ impl Rig {
 
     fn pass(&mut self) -> &Pass {
         use eframe::egui_wgpu::ScreenDescriptor;
-        *self.wake.lock().unwrap() = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        *self.wake.lock().unwrap() =
+            wxdata::clock::Instant::now() + std::time::Duration::from_secs(1);
         self.app.vol3d.painted = None;
-        let t = std::time::Instant::now();
+        let t = wxdata::clock::Instant::now();
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -323,7 +335,7 @@ impl Rig {
 
     /// Paint passes until `done`, at most `secs`: the bound every wait in these tests has.
     fn until(&mut self, what: &str, secs: u64, mut done: impl FnMut(&Self) -> bool) {
-        let t = std::time::Instant::now();
+        let t = wxdata::clock::Instant::now();
         loop {
             self.paced_pass();
             if done(self) {
@@ -355,7 +367,7 @@ impl Rig {
         let _ = std::fs::write("/proc/self/clear_refs", "5"); // restart VmHWM here
         let rss_before = mem_mib("VmRSS");
         let from = self.passes.len();
-        let t = std::time::Instant::now();
+        let t = wxdata::clock::Instant::now();
         while t.elapsed().as_secs_f64() < secs {
             self.paced_pass();
         }

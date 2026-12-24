@@ -389,6 +389,9 @@ impl HookEchoApp {
             for v in self.views.iter_mut().filter(|v| v.site != v.loaded_site) {
                 v.volume = None;
             }
+            // A step taken since the panes were last aligned (a loop export takes its own before
+            // this) has moved the lead alone. Its set is not the one the timelines say yet.
+            self.sync_linked_pane_times();
         }
         let groups = self.strict_groups();
         self.strict.blind.clear();
@@ -401,6 +404,7 @@ impl HookEchoApp {
         self.keep_section_with_its_radar(&groups, ctx);
         self.vol3d.strict_status = None;
         if !self.vol3d.strict || !crate::platform::activity::is_active() {
+            self.reserve_for_sets();
             if self.strict.stages.is_empty() {
                 // Its answer has nowhere to go; the thread finishes on its own.
                 self.strict.worker = None;
@@ -416,6 +420,7 @@ impl HookEchoApp {
                 ctx.request_repaint_after(again);
             }
         }
+        self.reserve_for_sets();
         self.vol3d.strict_status = Some(if groups.is_empty() {
             "Nothing to hold: strict playback applies to a timeline with a section, a built 3D \
              view or linked panes, not to the live head."
@@ -577,7 +582,22 @@ impl HookEchoApp {
         None
     }
 
-    /// Hold every scan of the stage, asking for the ones not decoded yet.
+    /// Tell the book which volumes the sets being prepared still miss: those are kept loading,
+    /// and those of a set that was scrubbed past are not.
+    fn reserve_for_sets(&self) {
+        let missing = |s: &Stage| {
+            let absent = |m: &&Member| !s.scans.contains_key(&m.pane);
+            let names = s.members.iter().filter(absent);
+            let names = names.filter_map(|m| Some(m.scan.as_ref()?.0.clone()));
+            names.collect::<Vec<_>>()
+        };
+        let names = self.strict.stages.values().flat_map(missing).collect();
+        book(&self.archive_loads).reserve(names);
+    }
+
+    /// Hold every scan of the stage, asking for the ones not decoded yet. One a pane has
+    /// selected and cannot show is loaded ahead of everything by the demand loader; this waits
+    /// for it. The rest are the set's own.
     fn load_scans(&mut self, stage: &mut Stage, ctx: &egui::Context) -> bool {
         let mut all = true;
         for m in &stage.members {
@@ -601,8 +621,10 @@ impl HookEchoApp {
             let mut slot = stage.fetches.remove(name);
             let (ask, failed) = Fetch::look(&mut slot, in_flight, room, Instant::now());
             stage.fetches.extend(slot.map(|s| (name.clone(), s)));
-            if ask {
-                self.spawn_prefetch(m.pane, Identifier::new(name.clone()), ctx);
+            // One the demand loader is after is its own to start and to retry.
+            let demanded = book(&self.archive_loads).wanted(m.pane) == Some(name.as_str());
+            if ask && !demanded {
+                self.spawn_for_set(m.pane, Identifier::new(name.clone()), ctx);
             }
             if failed {
                 stage.skip = Some(format!("{} could not be loaded", clock(name)));
@@ -808,6 +830,13 @@ impl HookEchoApp {
 
 fn scan_id(id: &Identifier) -> Option<(String, DateTime<Utc>)> {
     Some((id.name().to_string(), id.date_time()?))
+}
+
+#[cfg(test)]
+impl StrictPlayback {
+    pub(super) fn is_idle(&self) -> bool {
+        self.stages.is_empty()
+    }
 }
 
 #[cfg(test)]

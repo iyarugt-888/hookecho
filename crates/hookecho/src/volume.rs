@@ -95,6 +95,17 @@ pub async fn read(
 }
 
 impl Raw {
+    /// Whether it came over the network, rather than from this device.
+    pub fn downloaded(&self) -> bool {
+        match self {
+            Raw::Decoded(_) => false,
+            #[cfg(not(target_arch = "wasm32"))]
+            Raw::File(file) => file.downloaded(),
+            #[cfg(target_arch = "wasm32")]
+            Raw::Bytes { keep, .. } => *keep,
+        }
+    }
+
     pub async fn decode(self) -> anyhow::Result<Scan> {
         match self {
             Raw::Decoded(scan) => Ok(*scan),

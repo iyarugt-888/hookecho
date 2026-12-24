@@ -1,0 +1,86 @@
+== base, 2500 kB/s
+linked, link 2500 kB/s, 3 runs: median (min-max) ms to decoded, to the whole set; MB
+cold jump                            8269 (7575-8319)    8319 (7575-8435)   77.2
+12 forward, 80 ms each              17974 (17491-19494)   17974 (17491-19494)  104.3
+8 forward, 5 back, 80 ms each       16460 (15390-16899)   16460 (15390-16899)   71.4
+5 steps back, 1.5 s each, total      9736 (8676-10114)   26493 (25810-26658)  130.5
+5 steps forward, 1.5 s, total       17610 (15347-18322)   29009 (27280-29210)  149.1
+== base, open link, run a
+linked, link open, 3 runs: median (min-max) ms to decoded, to the whole set; MB
+cold jump                             776 (699-810)     794 (776-810)   72.7
+12 forward, 80 ms each                933 (914-1003)     998 (933-1003)  116.5
+8 forward, 5 back, 80 ms each         833 (693-971)     856 (833-971)   93.6
+5 steps back, 1.5 s each, total       905 (898-915)    1304 (1293-1309)  135.1
+5 steps forward, 1.5 s, total         882 (800-897)    1278 (1195-1289)  168.8
+== base, open link, run b
+linked, link open, 3 runs: median (min-max) ms to decoded, to the whole set; MB
+cold jump                             716 (689-781)     783 (781-807)   72.7
+12 forward, 80 ms each               1040 (1030-1104)    1040 (1030-1104)  116.1
+8 forward, 5 back, 80 ms each         915 (850-999)     999 (992-1015)   93.5
+5 steps back, 1.5 s each, total       894 (891-902)    1285 (1278-1289)  134.9
+5 steps forward, 1.5 s, total         891 (888-893)    1278 (1275-1278)  168.8
+== base, plain pane (archive_selection_timings), open link, run a
+network: one jump                                508 (501-518) ms    34.2 MB
+network: 12 frames forward, 80 ms each           857 (697-903) ms    44.2 MB
+network: 8 forward then 5 back, 80 ms each       820 (770-890) ms    33.6 MB
+disk: one jump                                   163 (114-171) ms     0.0 MB
+disk: 12 frames forward, 80 ms each                0 (0-0) ms     0.0 MB
+disk: 8 forward then 5 back, 80 ms each            0 (0-0) ms     0.0 MB
+network: 5 steps back, 1.5 s each, total           8 (7-9) ms    82.0 MB
+network: 5 steps forward, 1.5 s each, total        8 (1-10) ms    93.3 MB
+memory: one step                                   0 (0-0) ms     0.0 MB
+a missing volume asked for in 5 s: 2 times
+== base, plain pane (archive_selection_timings), open link, run b
+network: one jump                                508 (454-537) ms    34.2 MB
+network: 12 frames forward, 80 ms each           855 (844-919) ms    43.8 MB
+network: 8 forward then 5 back, 80 ms each       876 (756-1581) ms    33.6 MB
+disk: one jump                                   164 (118-174) ms     0.0 MB
+disk: 12 frames forward, 80 ms each                0 (0-0) ms     0.0 MB
+disk: 8 forward then 5 back, 80 ms each            0 (0-0) ms     0.0 MB
+network: 5 steps back, 1.5 s each, total           8 (8-9) ms    82.0 MB
+network: 5 steps forward, 1.5 s each, total        9 (1-10) ms    93.3 MB
+memory: one step                                   0 (0-0) ms     0.0 MB
+a missing volume asked for in 5 s: 2 times
+== new, 2500 kB/s
+linked, link 2500 kB/s, 3 runs: median (min-max) ms to decoded, to the whole set; MB
+cold jump                            5982 (5962-6093)    5982 (5962-6093)   71.2
+12 forward, 80 ms each               9823 (9716-10885)    9823 (9716-10885)   83.2
+8 forward, 5 back, 80 ms each        8257 (8110-8325)    8325 (8189-8440)   60.8
+5 steps back, 1.5 s each, total      8290 (6410-11637)   29528 (28614-30723)  131.5
+5 steps forward, 1.5 s, total       14280 (12067-14674)   31099 (30660-31553)  146.9
+== new, open link, run a
+linked, link open, 3 runs: median (min-max) ms to decoded, to the whole set; MB
+cold jump                             713 (707-741)     713 (707-741)   74.7
+12 forward, 80 ms each               1054 (1041-1202)    1054 (1041-1202)   80.9
+8 forward, 5 back, 80 ms each         927 (856-951)     951 (940-1005)   64.7
+5 steps back, 1.5 s each, total       795 (791-911)     795 (792-911)  137.3
+5 steps forward, 1.5 s, total         863 (821-891)     863 (821-891)  167.7
+== new, open link, run b
+linked, link open, 3 runs: median (min-max) ms to decoded, to the whole set; MB
+cold jump                             701 (640-736)     714 (701-736)   67.1
+12 forward, 80 ms each               1094 (964-1126)    1094 (964-1126)   81.0
+8 forward, 5 back, 80 ms each         950 (944-982)     950 (944-982)   64.8
+5 steps back, 1.5 s each, total       884 (783-904)     884 (783-904)  135.3
+5 steps forward, 1.5 s, total         893 (677-902)     893 (677-902)  167.9
+== new, plain pane (archive_selection_timings), open link, run a
+network: one jump                                503 (479-560) ms    42.2 MB
+network: 12 frames forward, 80 ms each           917 (894-952) ms    42.9 MB
+network: 8 forward then 5 back, 80 ms each       861 (803-899) ms    32.4 MB
+disk: one jump                                   122 (107-158) ms     0.0 MB
+disk: 12 frames forward, 80 ms each                0 (0-0) ms     0.0 MB
+disk: 8 forward then 5 back, 80 ms each            0 (0-0) ms     0.0 MB
+network: 5 steps back, 1.5 s each, total           8 (8-9) ms    83.4 MB
+network: 5 steps forward, 1.5 s each, total        8 (0-10) ms    95.5 MB
+memory: one step                                   0 (0-0) ms     0.0 MB
+a missing volume asked for in 5 s: 2 times
+== new, plain pane (archive_selection_timings), open link, run b
+network: one jump                                486 (475-517) ms    39.3 MB
+network: 12 frames forward, 80 ms each           847 (738-887) ms    42.9 MB
+network: 8 forward then 5 back, 80 ms each       754 (713-824) ms    32.6 MB
+disk: one jump                                   118 (108-172) ms     0.0 MB
+disk: 12 frames forward, 80 ms each                0 (0-0) ms     0.0 MB
+disk: 8 forward then 5 back, 80 ms each            0 (0-0) ms     0.0 MB
+network: 5 steps back, 1.5 s each, total           8 (8-9) ms    83.6 MB
+network: 5 steps forward, 1.5 s each, total        8 (0-11) ms    93.3 MB
+memory: one step                                   0 (0-0) ms     0.0 MB
+a missing volume asked for in 5 s: 2 times

@@ -1405,10 +1405,12 @@ impl MapView {
         }
     }
 
-    /// The whole decoded scan of `name`, when this pane still holds it from an earlier frame.
+    /// The whole decoded scan of `name`, when this pane is showing it or still holds it from an
+    /// earlier frame.
     pub(crate) fn held_scan(&self, name: &str) -> Option<Arc<Scan>> {
-        self.recent
-            .peek(name)
+        let shown = self.volume.as_ref().filter(|v| v.name == name && !v.live);
+        shown
+            .or_else(|| self.recent.peek(name))
             .filter(|v| !v.light)
             .map(|v| Arc::clone(&v.scan))
     }
