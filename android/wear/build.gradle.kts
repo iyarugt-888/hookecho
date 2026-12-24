@@ -52,6 +52,8 @@ android {
         compose = true
         buildConfig = true
     }
+    // The activity tests read the real theme and strings.
+    testOptions { unitTests.isIncludeAndroidResources = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
 
     kotlinOptions { jvmTarget = "17" }
@@ -111,8 +113,14 @@ dependencies {
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
     // play-services-wearable brings an old Fragment; activity-result permission requests need 1.3+.
     implementation("androidx.fragment:fragment-ktx:1.8.2")
+    // First, so its matchers win over an older copy another test library carries.
+    testImplementation("org.hamcrest:hamcrest:2.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    // The activity itself, off a device: only this shows what survives being rebuilt.
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
 }
 
 // Package the signed, resource-only WFF apps with the matching watch variant.

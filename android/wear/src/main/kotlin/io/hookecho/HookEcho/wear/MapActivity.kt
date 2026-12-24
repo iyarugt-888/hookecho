@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +75,13 @@ import java.time.Duration
 import java.time.Instant
 
 abstract class CrownActivity : ComponentActivity() {
+    private val rim = RimCrown()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        CrownTune.now = WatchSettings.load(this).crown
+    }
+
     /** Every crown turn goes to the screen on top ([CrownBus]), whatever Compose has focused. */
     override fun dispatchGenericMotionEvent(ev: android.view.MotionEvent): Boolean {
         if (ev.action == android.view.MotionEvent.ACTION_SCROLL &&
@@ -89,7 +97,34 @@ abstract class CrownActivity : ComponentActivity() {
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
         PinchGuard.input()
-        return super.dispatchTouchEvent(ev)
+        return rimTurn(ev) || super.dispatchTouchEvent(ev)
+    }
+
+    /** True when the touch is a turn along the rim, which the screen underneath must not see. */
+    private fun rimTurn(ev: android.view.MotionEvent): Boolean {
+        val w = window.decorView.width
+        val h = window.decorView.height
+        when (ev.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                rim.end()
+                if (CrownTune.now.rim) rim.down(ev.x, ev.y, w, h)
+            }
+            android.view.MotionEvent.ACTION_MOVE -> {
+                val before = rim.claimed
+                val px = rim.move(ev.x, ev.y, w, h)
+                if (rim.claimed && !before) {
+                    // What had the touch so far has to let go of it: no tap, press or pan follows.
+                    val cancel = android.view.MotionEvent.obtain(ev).apply { action = android.view.MotionEvent.ACTION_CANCEL }
+                    super.dispatchTouchEvent(cancel)
+                    cancel.recycle()
+                }
+                if (px != null && px != 0f) CrownBus.dispatch(px)
+                return rim.claimed
+            }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL ->
+                return rim.claimed.also { rim.end() }
+        }
+        return rim.claimed
     }
 }
 
@@ -168,7 +203,9 @@ class MapActivity : CrownActivity() {
         ) {
             askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        route(intent)
+        // A rebuilt activity still holds the intent that first opened it: following it again would
+        // throw away where the person went from there.
+        if (savedInstanceState == null) route(intent)
         setContent {
             WatchApp(
                 sites = sites,
@@ -202,7 +239,7 @@ class MapActivity : CrownActivity() {
     }
 }
 
-private enum class Screen { Wheel, PhoneView, Today, Map, Dashboard, Places, Place, Observations, Rivers, Rain, Pinch, Tiles, Settings, Sites, Alerts, Alert, Storms, Track, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather }
+private enum class Screen { Wheel, PhoneView, Today, Map, Dashboard, Places, Place, Observations, Rivers, Rain, Pinch, Crown, Tiles, Settings, Sites, Alerts, Alert, Storms, Track, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather }
 
 @Composable
 private fun WatchApp(
@@ -237,7 +274,13 @@ private fun WatchApp(
             runCatching { ForecastTile.refresh(context) }
         }
     }
-    val history = remember {
+    val history = androidx.compose.runtime.saveable.rememberSaveable(
+        saver = androidx.compose.runtime.saveable.listSaver<RouteHistory<Screen>, String>(
+            { it.path.map(Screen::name) },
+            // A name this version does not know is skipped, not guessed at.
+            { names -> RouteHistory(Screen.Map).apply { restore(names.mapNotNull { n -> Screen.entries.firstOrNull { it.name == n } }) } },
+        ),
+    ) {
         RouteHistory(Screen.Map).apply {
             if (openAlerts + openTemperature + openForecast + openToday + mapLaunch.first == 0) {
                 if (settings.todayLaunch) open(Screen.Today) else if (settings.dashboard) open(Screen.Dashboard)
@@ -257,15 +300,23 @@ private fun WatchApp(
     val here = settings.home(fix)
     var selectedTrack by remember { mutableStateOf<TrackSnapshot?>(null) }
     var opened by remember { mutableStateOf<Alert?>(null) }
+    // What outlives the activity is which one, never what it said: see RouteRestore.kt.
+    var trackKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var openedId by rememberSaveable { mutableStateOf<String?>(null) }
+    fun openAlert(a: Alert) { opened = a; openedId = a.id; open(Screen.Alert) }
+    LaunchedEffect(settings.crown) { CrownTune.now = settings.crown }
     val scope = rememberCoroutineScope()
     // Keep the latest phone detections and recheck their age every minute.
     val relayed by Relay.latest.collectAsState()
     var gauges by remember { mutableStateOf(emptyList<Gauge>()) }
     var stations by remember { mutableStateOf(emptyList<StationReport>()) }
     var clock by remember { mutableStateOf(Instant.now()) }
+    /** The phone's last table has been read from storage, so a missing cell really is missing. */
+    var phoneRead by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { Relay.load(context) }
         withContext(Dispatchers.IO) { PhoneData.load(context) }
+        phoneRead = true
         // Catch up at once from the Data Layer, in case the listener missed the latest.
         Relay.pull(context)
         PhoneData.pull(context)
@@ -287,6 +338,7 @@ private fun WatchApp(
     // NWS alerts: at "me" and across the site's state, every five minutes while the app is open.
     val pointUrl = here?.let { NwsAlerts.pointUrl(it[0], it[1]) }
     var feed by remember(site.state, pointUrl) { mutableStateOf(WatchAlerts(notice = "Checking NWS…")) }
+    var alertsAnswered by remember(site.state, pointUrl) { mutableStateOf(false) }
     val alerts = remember(feed, clock) { feed.active(clock) }
     LaunchedEffect(openAlerts) {
         if (openAlerts > 0) open(Screen.Alerts)
@@ -307,6 +359,7 @@ private fun WatchApp(
             feed = feed.refreshed(point, area, checked).let {
                 if (pointUrl == null && area != null) it.copy(notice = "State only · ${site.state}") else it
             }
+            alertsAnswered = true
             delay(if (point == null || area == null) 60_000 else 300_000)
         }
     }
@@ -335,8 +388,11 @@ private fun WatchApp(
 
     val store = remember(context) { SavedPlace.store(context) }
     var places by remember { mutableStateOf(SavedPlace.decode(store.getString("points", "[]") ?: "[]", sites)) }
-    var selectedPlace by remember { mutableStateOf(SavedPlace(site.id, view.lat, view.lon, view.zoom)) }
-    var candidate by remember { mutableStateOf(selectedPlace) }
+    val placeSaver = androidx.compose.runtime.saveable.Saver<SavedPlace, String>(
+        { SavedPlace.encode(listOf(it)) }, { SavedPlace.decode(it, sites).firstOrNull() },
+    )
+    var selectedPlace by rememberSaveable(stateSaver = placeSaver) { mutableStateOf(SavedPlace(site.id, view.lat, view.lon, view.zoom)) }
+    var candidate by rememberSaveable(stateSaver = placeSaver) { mutableStateOf(selectedPlace) }
     fun savePlaces(items: List<SavedPlace>) {
         places = items
         store.edit().putString("points", SavedPlace.encode(items)).apply()
@@ -345,25 +401,27 @@ private fun WatchApp(
     // The phone's graphs: its storm cells and the forecasts it read for the watch.
     val phoneCells by PhoneData.cells.collectAsState()
     val forecasts by PhoneData.forecasts.collectAsState()
-    var cellSite by remember { mutableStateOf("") }
-    var cellId by remember { mutableStateOf<String?>(null) }
-    var trend by remember { mutableStateOf(TrendKind.Reflectivity) }
-    var forecastHours by remember { mutableIntStateOf(48) }
+    var cellSite by rememberSaveable { mutableStateOf("") }
+    var cellId by rememberSaveable { mutableStateOf<String?>(null) }
+    /** Picked while this activity has been up. One from before has to be fresh to come back. */
+    var cellPicked by remember { mutableStateOf(false) }
+    var trend by rememberSaveable { mutableStateOf(TrendKind.Reflectivity) }
+    var forecastHours by rememberSaveable { mutableIntStateOf(48) }
     /** The forecast is for me (or the map's centre when I am not known), or for the map's centre. */
-    var forecastAtMap by remember { mutableStateOf(false) }
-    var chartProduct by remember { mutableStateOf("t2m") }
-    var compare by remember { mutableStateOf(false) }
-    var comparison by remember { mutableStateOf(CompareSet.Workspace) }
+    var forecastAtMap by rememberSaveable { mutableStateOf(false) }
+    var chartProduct by rememberSaveable { mutableStateOf("t2m") }
+    var compare by rememberSaveable { mutableStateOf(false) }
+    var comparison by rememberSaveable { mutableStateOf(CompareSet.Workspace) }
     var link by remember { mutableStateOf<String?>(null) }
-    var group by remember { mutableStateOf(ForecastGroup.Overview) }
+    var group by rememberSaveable { mutableStateOf(ForecastGroup.Overview) }
     var askAgain by remember { mutableIntStateOf(0) }
     var lastRetry by remember { mutableIntStateOf(0) }
     /** A point long-pressed on the map ("HRRR forecast here"), until "Where" is changed. */
-    var analysisView by remember { mutableStateOf(view) }
-    var stationPoint by remember { mutableStateOf(doubleArrayOf(view.lat, view.lon)) }
-    var forecastPin by remember { mutableStateOf<DoubleArray?>(null) }
+    var analysisView by rememberSaveable(stateSaver = viewSaver) { mutableStateOf(view) }
+    var stationPoint by rememberSaveable { mutableStateOf(doubleArrayOf(view.lat, view.lon)) }
+    var forecastPin by rememberSaveable { mutableStateOf<DoubleArray?>(null) }
     /** The chart shows the phone's background forecast rather than an asked-for one. */
-    var chartFromBackground by remember { mutableStateOf(false) }
+    var chartFromBackground by rememberSaveable { mutableStateOf(false) }
     val background by PhoneData.background.collectAsState()
     LaunchedEffect(openTemperature) {
         if (openTemperature > 0) {
@@ -445,10 +503,10 @@ private fun WatchApp(
         phoneCentre?.let { view = View(it[0], it[1], view.zoom) }
     }
     BackHandler(enabled = screen != Screen.Map, onBack = dismiss)
-    var dailyPoint by remember { mutableStateOf(TodayStore.selected(context) ?: DailyPoint.of(tilePoint[0], tilePoint[1])) }
+    var dailyPoint by rememberSaveable(stateSaver = dailySaver) { mutableStateOf(TodayStore.selected(context) ?: DailyPoint.of(tilePoint[0], tilePoint[1])) }
     var dailyVisit by remember { mutableIntStateOf(0) }
-    var dailySetup by remember { mutableStateOf(false) }
-    var dailyPrecip by remember { mutableStateOf(false) }
+    var dailySetup by rememberSaveable { mutableStateOf(false) }
+    var dailyPrecip by rememberSaveable { mutableStateOf(false) }
     fun today(point:DailyPoint?=null,setup:Boolean=false,precip:Boolean=false){
         dailyPrecip = precip
         dailyPoint=point ?: TodayStore.selected(context) ?: DailyPoint.of(tilePoint[0],tilePoint[1])
@@ -457,8 +515,8 @@ private fun WatchApp(
         open(Screen.Today)
     }
     LaunchedEffect(openToday){ if(openToday>0) today() }
-    var quickLayer by remember(site.id) { mutableStateOf(false) }
-    var layersOpen by remember(site.id) { mutableStateOf(false) }
+    var quickLayer by rememberSaveable(site.id) { mutableStateOf(false) }
+    var layersOpen by rememberSaveable(site.id) { mutableStateOf(false) }
     LaunchedEffect(mapLaunch) {
         if (mapLaunch.first == 0) return@LaunchedEffect
         layersOpen = false
@@ -498,7 +556,10 @@ private fun WatchApp(
         update(settings.copy(locationMode = LocationMode.Manual, homeLat = lat, homeLon = lon))
     }
     val setArchive: (java.time.Instant?) -> Unit = { t -> update(settings.copy(archiveAt = t?.epochSecond ?: 0)) }
-    var outgoing by remember { mutableStateOf<RadarOffer?>(null) }
+    // An offer older than ten minutes does not come back: RadarOffer.parse refuses it.
+    var outgoing by rememberSaveable(stateSaver = androidx.compose.runtime.saveable.Saver<RadarOffer?, String>(
+        { it?.json() }, { RadarOffer.parse(it) },
+    )) { mutableStateOf<RadarOffer?>(null) }
     var prior by remember { mutableStateOf<WatchSettings?>(null) }
     // The long-press menu's choices for the point pressed.
     val mapAction: (MapAction, Double, Double) -> Unit = { action, lat, lon ->
@@ -634,7 +695,7 @@ private fun WatchApp(
                 dismiss = dismiss,
             )
             Screen.Wheel -> WeatherMenu("wheel", wheelRows(settings, update), dismiss)
-            Screen.PhoneView -> PhoneViewScreen(requireNotNull(outgoing), prior != null, restore = {
+            Screen.PhoneView -> if (outgoing == null) LaunchedEffect(Unit) { dismiss() } else PhoneViewScreen(requireNotNull(outgoing), prior != null, restore = {
                 prior?.let { old ->
                     view = View(old.lat, old.lon, old.zoom)
                     update(settings.copy(site = old.site, lat = old.lat, lon = old.lon, zoom = old.zoom,
@@ -708,8 +769,10 @@ private fun WatchApp(
                     .putExtra(MapActivity.EXTRA_SCREEN, "plot/$id"))
             }, refreshNow, tilePreview), dismiss)
             Screen.Pinch -> PinchLab(settings, update, dismiss)
+            Screen.Crown -> CrownLab(settings, update, dismiss)
             Screen.Settings -> SettingsScreen(
                 onPinch = { open(Screen.Pinch) },
+                onCrown = { open(Screen.Crown) },
                 onDaily = { today(setup=true) },
                 settings = settings,
                 site = site,
@@ -777,10 +840,7 @@ private fun WatchApp(
             )
             Screen.Alerts -> AlertsScreen(
                 alerts = alerts,
-                onOpen = {
-                    opened = it
-                    open(Screen.Alert)
-                },
+                onOpen = ::openAlert,
                 onDismiss = dismiss,
             )
             Screen.Alert -> {
@@ -791,8 +851,14 @@ private fun WatchApp(
                         onShow = NwsAlerts.centre(a)?.let { c -> { showOnMap(c[0], c[1]) } },
                         onDismiss = dismiss,
                     )
-                } else {
-                    LaunchedEffect(Unit) { open(Screen.Alerts) }
+                } else when (val r = restoreAlert(openedId, feed, alertsAnswered, clock)) {
+                    is Restored.Found -> LaunchedEffect(r.item.id) { opened = r.item }
+                    Restored.Waiting -> Reopening("Checking the alert…")
+                    Restored.Gone -> LaunchedEffect(Unit) {
+                        if (openedId != null) toast(context, "That alert is no longer listed")
+                        openedId = null
+                        open(Screen.Alerts)
+                    }
                 }
             }
             Screen.Products -> ProductsScreen(
@@ -803,24 +869,35 @@ private fun WatchApp(
                 },
                 onDismiss = dismiss,
             )
-            Screen.Track -> selectedTrack?.let {
+            Screen.Track -> if (selectedTrack == null) {
+                val key = TrackKey.decode(trackKey)
+                when (val r = restoreTrack(key, site, storms, stormFailed || !settings.storms, settings.archive != null, clock)) {
+                    is Restored.Found -> LaunchedEffect(trackKey) { selectedTrack = r.item }
+                    Restored.Waiting -> Reopening("Checking the storm…")
+                    Restored.Gone -> LaunchedEffect(Unit) {
+                        if (key != null) toast(context, "Storm ${key.cell} is no longer current")
+                        trackKey = null
+                        open(Screen.Storms)
+                    }
+                }
+            } else selectedTrack?.let {
                 TrackScreen(it, clock, here, settings.speedUnit, alerts, { lat, lon ->
                     if (site.id != it.site.id) toast(context, "Radar changed · now ${site.id}")
                     showOnMap(lat, lon)
                 },
-                    { a -> opened = a; open(Screen.Alert) }, dismiss)
+                    ::openAlert, dismiss)
             }
             Screen.Storms -> StormsScreen(
                 enableTracks = if (settings.storms) null else ({ update(settings.copy(storms = true)) }),
                 failed = stormFailed,
                 inspect = { cell, scan ->
-                    selectedTrack = TrackSnapshot(site, scan, cell, settings.archive != null)
+                    selectedTrack = TrackSnapshot(site, scan, cell, settings.archive != null).also { trackKey = TrackKey.of(it).encode() }
                     open(Screen.Track)
                 },
                 now = clock,
                 archive = settings.archive != null,
                 alerts = alerts,
-                onAlert = { opened = it; open(Screen.Alert) },
+                onAlert = ::openAlert,
                 storms = storms,
                 relayed = relayed?.takeIf { settings.archive == null && settings.relay && it.fresh(clock) },
                 site = site,
@@ -838,6 +915,7 @@ private fun WatchApp(
                 onOpen = {
                     cellSite = phoneCells?.site.orEmpty()
                     cellId = it.id
+                    cellPicked = true
                     open(Screen.PhoneCell)
                 },
                 onDismiss = dismiss,
@@ -845,7 +923,8 @@ private fun WatchApp(
             Screen.PhoneCell, Screen.CellTrend -> {
                 // The cell as the phone last sent it: a newer table updates the console in place.
                 val cell = phoneCells?.takeIf { it.site == cellSite }?.cells?.firstOrNull { it.id == cellId }
-                if (cell == null) {
+                if (!cellPicked && !phoneRead) Reopening("Checking the storm…")
+                else if (cell == null || !cellPicked && phoneCells?.fresh(clock) != true) {
                     LaunchedEffect(Unit) { open(Screen.PhoneCells) }
                 } else if (screen == Screen.PhoneCell) {
                     PhoneCellScreen(
@@ -946,6 +1025,20 @@ private fun WatchApp(
         }
     } }
     }
+}
+
+private val viewSaver = androidx.compose.runtime.saveable.listSaver<View, Double>(
+    { listOf(it.lat, it.lon, it.zoom) }, { View(it[0], it[1], it[2]) },
+)
+
+private val dailySaver = androidx.compose.runtime.saveable.listSaver<DailyPoint, Int>(
+    { listOf(it.y, it.x) }, { DailyPoint(it[0], it[1]) },
+)
+
+/** Shown while a rebuilt screen finds out whether what it had open is still current. */
+@Composable
+private fun Reopening(text: String) = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Text(text, textAlign = TextAlign.Center)
 }
 
 /** A short note at the bottom of the screen, for an action's outcome. */

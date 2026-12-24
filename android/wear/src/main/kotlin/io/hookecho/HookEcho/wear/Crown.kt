@@ -42,7 +42,7 @@ class CrownSteps(private val stepPx: Float) {
 @Composable
 fun rememberTick(): () -> Unit {
     val view = LocalView.current
-    return remember(view) { { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) } }
+    return remember(view) { { view.crownBuzz(HapticFeedbackConstants.CLOCK_TICK) } }
 }
 
 /**
@@ -66,7 +66,7 @@ object CrownBus {
             return true
         }
         val h = synchronized(handlers) { handlers.lastOrNull() } ?: return false
-        h(px)
+        h(px * CrownTune.now.gain)
         return true
     }
 
@@ -110,22 +110,22 @@ fun CrownInput(
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     DisposableEffect(Unit) {
-        val gesture = CrownGesture()
+        val gesture = CrownGesture { CrownTune.now.window }
         var timer: Job? = null
         val h: (Float) -> Unit = { px ->
             timer?.cancel()
             val previous = gesture.phase
             val result = if (select == null) CrownGesture.Result(px) else gesture.feed(px, System.nanoTime() / 1_000_000)
-            if (gesture.phase == 2 && previous != 2) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            if (gesture.phase == 2 && previous != 2) view.crownBuzz(HapticFeedbackConstants.CLOCK_TICK)
             if (result.select) {
                 CrownBus.quiet()
-                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                view.crownBuzz(HapticFeedbackConstants.CONFIRM)
                 select?.invoke()
             } else if (result.move != 0f) {
                 latest(result.move)
             } else if (gesture.phase != 0) {
                 timer = scope.launch {
-                    delay(CrownGesture.WINDOW)
+                    delay(CrownTune.now.window)
                     val delta = gesture.expire().move
                     if (delta != 0f && view.hasWindowFocus()) latest(delta)
                 }
@@ -203,7 +203,7 @@ fun rememberBack(): () -> Unit {
 @Composable
 fun rememberExitBuzz(): () -> Unit {
     val view = LocalView.current
-    return remember(view) { { view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) } }
+    return remember(view) { { view.crownBuzz(HapticFeedbackConstants.LONG_PRESS) } }
 }
 
 /**
@@ -270,7 +270,7 @@ internal fun rememberEndBump(): (Boolean) -> Unit {
     return remember(view) {
         var held = false
         { stuck: Boolean ->
-            if (stuck && !held) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            if (stuck && !held) view.crownBuzz(HapticFeedbackConstants.KEYBOARD_TAP)
             held = stuck
         }
     }

@@ -3,7 +3,7 @@ package io.hookecho.HookEcho.wear
 /** After a pause, rock clockwise, back, clockwise. Never dispatch a click on a timer.
  * Buffer the short prefix so opening the wheel doesn't zoom or change the selection.
  */
-internal class CrownGesture {
+internal class CrownGesture(private val window: () -> Long = { WINDOW }) {
     data class Result(val move: Float = 0f, val select: Boolean = false)
     private var last = -1000L
     private var stroke = 0f
@@ -22,9 +22,9 @@ internal class CrownGesture {
     fun feed(px: Float, now: Long): Result {
         val gap = now - last
         last = now
-        if (phase != 0 && gap >= WINDOW) return Result(expire().move + px)
+        if (phase != 0 && gap >= window()) return Result(expire().move + px)
         if (phase == 0) {
-            if (gap < 550 || px <= 0) return Result(px)
+            if (gap < REST || px <= 0) return Result(px)
             phase = 1
         }
         if (phase == 1 && px < 0) {
@@ -42,8 +42,11 @@ internal class CrownGesture {
     }
 
     companion object {
+        /** The longest wait between two turns of one gesture, unless calibrated. */
         const val WINDOW = 360L
-        private const val MIN = 12f
-        private const val MAX = 112f
+        /** The rest before it: a turn sooner than this after the last is part of ordinary turning. */
+        const val REST = 550L
+        const val MIN = 12f
+        const val MAX = 112f
     }
 }

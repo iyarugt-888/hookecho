@@ -244,6 +244,7 @@ fun SettingsScreen(
     updates: UpdateUi = UpdateUi(),
     onDaily: () -> Unit = {},
     onPinch: () -> Unit = {},
+    onCrown: () -> Unit = {},
 ) {
     val groups = settingsGroups(
         settings, site, onChange, onSites, onLocation, onRefreshNow, onAlerts, alertCount, here,
@@ -254,7 +255,7 @@ fun SettingsScreen(
         onArchive = onArchive,
         tile = tile,
         updates = updates,
-        onPinch = onPinch, onDaily = onDaily,
+        onPinch = onPinch, onCrown = onCrown, onDaily = onDaily,
     )
     // One level down: the group open, by title, kept while a screen it leads to is up.
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
@@ -356,9 +357,10 @@ fun settingsRows(
     updates: UpdateUi = UpdateUi(),
     onDaily: () -> Unit = {},
     onPinch: () -> Unit = {},
+    onCrown: () -> Unit = {},
 ): List<Row> = settingsGroups(
     settings, site, onChange, onSites, onLocation, onRefreshNow, onAlerts, alertCount, here, onStorms, stormCount, onCentre,
-    onCentreSite, onProducts, relayed, phone, onArchive, tile, updates, onDaily, onPinch,
+    onCentreSite, onProducts, relayed, phone, onArchive, tile, updates, onDaily, onPinch, onCrown,
 ).flatMap { it.rows }
 
 /** One part of the settings: a title, what it is set to now, and its rows. */
@@ -388,6 +390,7 @@ fun settingsGroups(
     updates: UpdateUi = UpdateUi(),
     onDaily: () -> Unit = {},
     onPinch: () -> Unit = {},
+    onCrown: () -> Unit = {},
 ): List<SettingsGroup> = listOf(
     SettingsGroup("Go to", null, listOf<Row>(
         { ListHeader { Text("Go to") } },
@@ -570,11 +573,12 @@ fun settingsGroups(
             )
         },
     )),
-    SettingsGroup("App", "Start screen · look · pinch", listOf<Row>(
+    SettingsGroup("App", "Start screen · look · crown · pinch", listOf<Row>(
         { ListHeader { Text("App") } },
         { ValueChip("Start screen", if(settings.todayLaunch) "Today" else if(settings.dashboard) "Dashboard" else "Radar") {
             onChange(settings.copy(dashboard = !settings.dashboard && !settings.todayLaunch, todayLaunch = settings.dashboard))
         } },
+        { ValueChip("Crown", crownText(settings.crown), onCrown) },
         { ValueChip("Pinch gesture", "2× ${settings.pinchDouble.label} · 3× ${settings.pinchTriple.label}", onPinch) },
         { ListHeader { Text("Look") } },
         {

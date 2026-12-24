@@ -40,6 +40,16 @@ internal class RouteHistory<T>(private val root: T) {
     private val stack = mutableListOf(root)
     val current get() = stack.last()
 
+    /** The way here from the root, for [restore]. */
+    val path: List<T> get() = stack.toList()
+
+    /** Walk a saved [path] again. The root is always this version's. */
+    fun restore(path: List<T>) {
+        stack.clear()
+        stack.add(root)
+        for (step in path) if (step !in stack) stack.add(step)
+    }
+
     fun open(next: T): T {
         val existing = stack.indexOf(next)
         if (existing < 0) stack.add(next)

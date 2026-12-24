@@ -86,6 +86,8 @@ data class WatchSettings(
     val pinchDouble: PinchAction = PinchAction.Off,
     val pinchTriple: PinchAction = PinchAction.Off,
     val pinchSensitivity: Int = 1,
+    /** The crown as calibrated: see [CrownTuning]. */
+    val crown: CrownTuning = CrownTuning(),
     val wheel: String? = null,
     val previousProduct: Product = Product.Velocity,
     /** How the app looks ([Look]): its accent, closer rows, and no animation. */
@@ -135,6 +137,12 @@ data class WatchSettings(
                 compact = p.getBoolean("compact", d.compact),
                 still = p.getBoolean("still", d.still),
                 cards = p.getString("cards", null)?.let(DashCard::parse) ?: d.cards,
+                crown = CrownTuning(
+                    p.getInt("crownSensitivity", 1).coerceIn(0, 2),
+                    p.getInt("crownReversal", 1).coerceIn(0, 2),
+                    CrownHaptics.saved(p.getString("crownHaptics", null)),
+                    p.getBoolean("crownRim", false),
+                ),
                 wheel = p.getString("wheel", null),
                 previousProduct = Product.saved(p.getString("previousProduct", null), true),
                 pinchSensitivity = p.getInt("pinchSensitivity", 1).coerceIn(0, 2),
@@ -195,6 +203,10 @@ data class WatchSettings(
                 .putInt("pinchSensitivity", s.pinchSensitivity)
                 .putString("pinchDouble", s.pinchDouble.name)
                 .putString("pinchTriple", s.pinchTriple.name)
+                .putInt("crownSensitivity", s.crown.sensitivity)
+                .putInt("crownReversal", s.crown.reversal)
+                .putString("crownHaptics", s.crown.haptics.name)
+                .putBoolean("crownRim", s.crown.rim)
                 .putString("wheel", s.wheel)
                 .putString("previousProduct", s.previousProduct.name)
                 .putString("product", s.product.name)
