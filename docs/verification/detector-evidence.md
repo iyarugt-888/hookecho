@@ -6,7 +6,7 @@ Every operating point, distance band and storm type is in [detector-evidence-tab
 
 ## Findings
 
-1. **The shipped tornado marker has no held-out evidence.** Every manifest was consulted in choosing at least one of its rules. `detectionplan.md` says of the environment gate that no set was held out from its sweep. All marker figures below are development figures, and may be optimistic.
+1. **The shipped tornado marker has no held-out evidence in this corpus.** (Since 2026-12-25 it has some from 2026: [marker-holdout](marker-holdout/README.md).) Every manifest was consulted in choosing at least one of its rules. `detectionplan.md` says of the environment gate that no set was held out from its sweep. All marker figures below are development figures, and may be optimistic.
 2. **The detectors behind it do have held-out evidence.** That covers the raw fusion score, the original Tornado ID, rotation, debris and hail.
 3. **On random severe days, the marker's POD is 0.40, with an interval of 0.18 to 0.60.** The eight years hold only 73 tornado truths, too few to say more.
 4. **Performance by storm type is not established.** The only held-out windows with a label are five stratiform ones, with no tornado or hail truth. The other types come from hand-picked development cases.

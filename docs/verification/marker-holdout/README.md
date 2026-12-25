@@ -1,6 +1,39 @@
 # The shipped tornado marker on unseen events
 
-`docs/verification/detector-evidence.md` found that the shipped marker had no held-out evidence: every manifest had been read while choosing at least one of its rules. This is a fresh set for it. The protocol and the windows below were committed before any window was run.
+`docs/verification/detector-evidence.md` found that the shipped marker had no held-out evidence: every manifest had been read while choosing at least one of its rules. This is a fresh set for it. The protocol and the windows below were committed (37be110) before any window was run.
+
+## Results
+
+Run 2026-12-25. 271 of 280 windows scored; the archive has no radar data for the other nine (six of KLIX, one each of KCYS, KVAX and KAKC). Every table, with storm type, rating and distance: [results.md](results.md). Never pool the rows: each design has its own base rate.
+
+| Design | Radar-hours | Tornadoes found | POD | FAR, per track | False tracks an hour |
+|---|---|---|---|---|---|
+| Any severe day | 35.0 | 2 of 11 | 0.18 [0.00, 0.50] | 0.75 [0.00, 1.00] | 0.26 [0.00, 0.65] |
+| Quiet day | 35.2 | none occurred | | none drawn | 0 [0, 0.10] |
+| Severe, no tornado | 26.5 | none occurred | | 1.00, 22 of 22 | 0.83 [0.20, 1.65] |
+| Squall line (QLCS) | 47.0 | 34 of 142 | 0.24 [0.11, 0.44] | 0.68 [0.61, 0.78] | 2.47 [1.30, 3.88] |
+| Supercell | 42.4 | 59 of 113 | 0.52 [0.38, 0.71] | 0.31 [0.21, 0.41] | 1.11 [0.64, 1.62] |
+| Distant, 100-150 km | 33.0 | 17 of 59 | 0.29 [0.16, 0.50] | 0.71 [0.49, 0.85] | 2.43 [0.76, 4.83] |
+| Weak, EF0-EF1 and unrated | 42.3 | 30 of 86 | 0.35 [0.23, 0.48] | 0.66 [0.49, 0.79] | 1.91 [1.00, 3.09] |
+
+What they support:
+
+1. **It works best on supercells and misses about three of four squall-line tornadoes.** The intervals of the two designs overlap a little, so the size of the gap is uncertain.
+2. **It drew nothing on quiet days** in 35 hours. The true rate could still be up to 0.10 tracks an hour.
+3. **On severe days without a tornado all 22 tracks were false,** from 6 of 39 windows.
+4. **"Likely" and above is rare.** It found 0 to 10% of the tornadoes in each design. In the whole run it drew 30 tracks, 9 of them false, and none on the quiet days or the severe days without a tornado.
+5. **Lead is short.** Of supercell tornadoes watched for 10 minutes beforehand, 24% [15, 33] already had their track; of squall-line tornadoes, 6% [1, 12]. Median whole-track lead of the tornadoes it found: 7 and 3 minutes. Medians leave out the missed ones.
+
+What they do not:
+
+- **POD on an ordinary severe day.** 11 tornadoes give 0.00 to 0.50. The development figure, 0.40 [0.18, 0.60], is neither confirmed nor refuted.
+- **September to December,** which Storm Events had not published. Autumn and winter lines are missing.
+- **Storm type for many.** 45 of 59 distant tornadoes and 61 of 86 weak ones have a narrative that names none. No radar analyst labelled anything.
+- **Tornadoes nobody reported.** A marker on one counts as false, so FAR may be too high.
+
+About the truth: 976 report and survey rows stood for 411 tornadoes counted in the windows; 578 rows repeated a tornado already counted, and 29 matched none in the record. Nine markers lay only on such a row and are counted neither way. Six weak tornadoes were down only between two scans and are not misses.
+
+**Changed after the first scoring,** which had 264 windows. Seven had failed because the storm-report server dropped the connection, which has nothing to do with the marker; `holdout.py retry` ran exactly those, with the same program. Intervals of zero width, where one day held every tornado, are now left out. No rule, threshold, window or match changed.
 
 ## Protocol
 

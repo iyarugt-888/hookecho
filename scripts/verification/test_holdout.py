@@ -92,6 +92,19 @@ class Scoring(unittest.TestCase):
 
 
 class Draw(unittest.TestCase):
+    def test_only_a_lost_request_is_run_again(self):
+        out = [("KFFC 2026-03-12 09:15", "error sending request for url (https://x): reset by peer"),
+               ("KLIX 2026-03-12 00:50", "no volumes for KLIX from 2026-03-12 00:50:00 UTC")]
+        self.assertEqual(holdout.lost_requests(out), ["KFFC 2026-03-12 09:15"])
+
+    def test_one_day_with_every_tornado_gets_no_interval(self):
+        days = [{"k": 1, "n": 20}] + [{"k": 0, "n": 0}] * 9
+        def total(ds):
+            return sum(d["k"] for d in ds), sum(d["n"] for d in ds)
+        got = holdout.with_interval(days, lambda ds: holdout.stratify.ratio(*total(ds)),
+                                    lambda ds: (*total(ds), False), "t", {"bootstrap_replicates": 200})
+        self.assertEqual((got["value"], got["ci95"]), (0.05, None))
+
     def test_no_radar_day_twice_and_no_consulted_day(self):
         sites = {"KAAA": (-97.0, 35.0), "KBBB": (-90.0, 35.0)}
         events = []

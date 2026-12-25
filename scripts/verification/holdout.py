@@ -4,6 +4,7 @@ chosen on, with the detector and this protocol frozen before anything was scored
     python3 scripts/fusion/stormevents.py fetch 2026
     python3 scripts/verification/holdout.py draw            # once: the windows and protocol.json
     python3 scripts/verification/holdout.py run EXPORTS [JOBS]
+    python3 scripts/verification/holdout.py retry EXPORTS   # windows a dropped connection lost
     python3 scripts/verification/holdout.py score EXPORTS   # results.json and results.md
 
 Everything is under docs/verification/marker-holdout. `draw` and `run` and `score` all read
@@ -355,6 +356,39 @@ def run(args):
         json.dump({"sha256": digest}, f)
 
 
+def lost_requests(left_out):
+    """The windows left out only because a request got no answer. Nothing about the marker or the
+    truth decides that, so they may be run again; a radar without data that day stays out."""
+    return [w for w, why in left_out if "error sending request" in why]
+
+
+def retry(args):
+    """Run the windows of [`lost_requests`] once more, with the program that ran the rest."""
+    check_frozen()
+    binary = os.path.join(REPO, "target", "release", "hookecho")
+    with open(binary, "rb") as f, open(os.path.join(args.exports, "binary.json"), encoding="utf-8") as g:
+        if hashlib.sha256(f.read()).hexdigest() != json.load(g)["sha256"]:
+            sys.exit("target/release/hookecho is not the program that ran the other windows")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("HOOKECHO_")}
+    env.update(HOOKECHO_BACKTEST_HRRR="1", HOOKECHO_BACKTEST_SAILS="1")
+    for design, _, _, volumes in SETTINGS["designs"]:
+        manifest = stratify.read_manifest(os.path.join(OUT, f"backtest-{design}.txt"))
+        lost, part = [], os.path.join(args.exports, f"{design}-retry")
+        for export in sorted(glob.glob(os.path.join(args.exports, f"{design}-[0-9]*", "windows.json"))):
+            lost += lost_requests(stratify.load_export(os.path.dirname(export), manifest)[2])
+        if not lost or os.path.exists(os.path.join(part, "windows.json")):
+            continue
+        with open(part + ".txt", "w", encoding="utf-8") as f:
+            f.writelines(f"{w}\n" for w in lost)
+        cache = os.path.abspath(os.path.join(args.exports, f"cache-{design}"))
+        with open(part + ".log", "w") as log:
+            code = subprocess.call([binary, "--headless-backtest-file", part + ".txt", str(volumes), "--export", part],
+                                   cwd=REPO, env={**env, "HOOKECHO_BACKTEST_CACHE": cache}, stdout=log,
+                                   stderr=subprocess.STDOUT)
+        print(f"{part}: {len(lost)} window(s), exit {code}", flush=True)
+        shutil.rmtree(cache, ignore_errors=True)
+
+
 # --- the score --------------------------------------------------------------------------------------
 
 def kaplan_meier_median(leads):
@@ -441,6 +475,8 @@ def with_interval(days, value, supported, key, settings):
         return {"value": v, "ci95": None, "method": "too_few_days"}
     draws = stratify.resamples(n, f"marker-holdout:{key}:{n}", settings["bootstrap_replicates"])
     ci = stratify.interval([value([d for d, c in zip(days, w) for _ in range(c)]) for w in draws])
+    if ci and ci[0] == ci[1]:
+        ci = None  # one day has all of them, so resampling days only repeats it
     return {"value": v, "ci95": ci, "method": "bootstrap" if ci else "unstable"}
 
 
@@ -527,6 +563,8 @@ def score(args):
                 sys.exit(f"{part}: not run with the shipped switches and {volumes} volumes")
             windows, left_out = windows + got, left_out + out
             ran += [w["requested"] for w in got] + [w for w, _ in out]
+        done = {w["requested"] for w in windows}  # some of them on the second try
+        left_out = [(w, why) for w, why in dict(left_out).items() if w not in done]
         windows, dropped = stratify.drop_overlaps([{**w, "manifest": design} for w in windows])
         coverage[design] = {
             "windows": len(manifest), "scored": len(windows), "left_out": sorted(left_out),
@@ -605,8 +643,9 @@ def to_markdown(report):
                        f"{cell(r['false_episodes_per_hour'])} |")
     out += ["", "## Lead, any tier", "",
             "Warned N min: of every tornado watched for at least that long before it began, missed ones included, the "
-            "share whose marker track (one that verified on it) was already drawn by then. Medians are of found tornadoes only, by Kaplan-Meier. Censored: the "
-            "marker was there on the first scan, or at the 15-minute limit of a match.", "",
+            "share whose marker track (one that verified on it) was already drawn by then. Medians are of found "
+            "tornadoes only, by Kaplan-Meier. Censored: the marker was there on the first scan, or at the "
+            "15-minute limit of a match.", "",
             "| Design | " + " | ".join(f"Warned {s} min (of)" for s in SETTINGS["lead_steps_min"])
             + " | Median, matched (n, censored) | Median, whole track (censored) |",
             "|" + "---|" * (len(SETTINGS["lead_steps_min"]) + 3)]
@@ -643,6 +682,9 @@ def main():
     r.add_argument("exports")
     r.add_argument("jobs", nargs="?", type=int, default=4)
     r.set_defaults(go=run)
+    t = sub.add_parser("retry")
+    t.add_argument("exports")
+    t.set_defaults(go=retry)
     s = sub.add_parser("score")
     s.add_argument("exports")
     s.set_defaults(go=score)
