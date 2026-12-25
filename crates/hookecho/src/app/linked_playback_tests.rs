@@ -14,6 +14,10 @@ mod archive;
 #[path = "program_output_tests.rs"]
 mod program;
 
+/// How fast whole sets follow one another, and which stage they wait for.
+#[path = "volume_throughput_tests.rs"]
+mod throughput;
+
 /// The same app as a phone draws it.
 #[path = "phone_rig_tests.rs"]
 mod phone;
@@ -283,6 +287,7 @@ impl Rig {
             .flat_map(|(_, v)| v.commands.clone())
             .collect();
         let ui_ms = t.elapsed().as_secs_f64() * 1e3;
+        crate::stage_clock::note("pass: app", ui_ms);
         let (device, queue) = (&self.state.device, &self.state.queue);
         let mut renderer = self.state.renderer.write();
         for (id, delta) in &output.textures_delta.set {
@@ -294,6 +299,7 @@ impl Rig {
             size_in_pixels: [size, size],
             pixels_per_point: 1.0,
         };
+        let encoded = wxdata::clock::Instant::now();
         let view = self.target.create_view(&Default::default());
         let mut encoder = device.create_command_encoder(&Default::default());
         let callbacks = renderer.update_buffers(device, queue, &mut encoder, &jobs, &screen);
@@ -322,7 +328,11 @@ impl Rig {
             renderer.free_texture(id);
         }
         drop(renderer);
+        let ms = |t: wxdata::clock::Instant| t.elapsed().as_secs_f64() * 1e3;
+        crate::stage_clock::note("pass: upload and encode", ms(encoded));
+        let drawn = wxdata::clock::Instant::now();
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        crate::stage_clock::note("pass: draw", ms(drawn));
         let app = &self.app;
         self.passes.push(Pass {
             at: self.t0.elapsed().as_secs_f64(),

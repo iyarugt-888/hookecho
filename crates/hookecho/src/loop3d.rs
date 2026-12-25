@@ -7,6 +7,7 @@
 //! lookup. Every cached frame owns its actual decoded scan/revision and temporal policy.
 //! Complete prefetch frames use continuous inputs and share the same decoded source at playback.
 
+use crate::stage_clock::timed;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::mpsc::{Receiver, Sender};
@@ -634,7 +635,9 @@ pub fn build_smooth_covered(
             (sweeps, None, coverage)
         }
         None => {
-            let (mut sweeps, mut mask) = sweeps.resolve(spec.moment, true, masked);
+            let (mut sweeps, mut mask) = timed("smooth: tilts", || {
+                sweeps.resolve(spec.moment, true, masked)
+            });
             let mut coverage =
                 temporal::prepare_with_passes(&mut sweeps, policy, passes.as_deref()).ok()?;
             if let Some(mask) = &mut mask {
@@ -676,7 +679,9 @@ pub fn build_smooth_covered(
         spec.max_dim,
     );
     let center = spec.roi.map_or([0.0, 0.0], |r| r.center_km);
-    let mut v3 = wxdata::volume3d::build_at(&sweeps, n, nz, center, half_km, spec.top_km)?;
+    let mut v3 = timed("smooth: cells", || {
+        wxdata::volume3d::build_at(&sweeps, n, nz, center, half_km, spec.top_km)
+    })?;
     // ZDR and KDP are noise in weak echo, and a maximum-intensity raymarch finds the noise
     // first; they are masked by reflectivity on the same grid.
     if let Some(mask) = mask.as_deref() {

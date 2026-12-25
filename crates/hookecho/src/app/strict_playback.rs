@@ -16,6 +16,7 @@
 use super::standalone_volume::{VolumeBuilt, VolumeKey};
 use super::*;
 use crate::loop3d::SourceKey;
+use crate::stage_clock::timed;
 use std::collections::BTreeMap;
 use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
@@ -672,7 +673,13 @@ impl HookEchoApp {
             Some(Volume::new(Arc::clone(stage.scans.get(&pane)?), name, time))
         };
         let section_volume = key.section.as_ref().and_then(|s| job(s.pane));
-        let grid_volume = key.grid.as_ref().and_then(|(pane, _)| job(*pane));
+        // The section's own volume where it can be: its tilts are then binned once for both.
+        let one = matches!((&key.section, &key.grid), (Some(s), Some((p, _))) if s.pane == *p);
+        let grid_volume = key
+            .grid
+            .as_ref()
+            .filter(|_| !one || section_volume.is_none());
+        let grid_volume = grid_volume.and_then(|(pane, _)| job(*pane));
         let table = crate::colormap::effective_table(
             &self.palettes,
             Moment::Reflectivity,
@@ -687,13 +694,22 @@ impl HookEchoApp {
         let ctx = ctx.clone();
         self.spawner.spawn(async move {
             // A job that panics sends nothing, which the receiver reads as a failed build.
-            if let Ok(built) = wxdata::task::blocking(move || Built {
-                section: key.section.zip(section_volume).and_then(|(k, mut vol)| {
-                    sample_section(&mut vol, k.pane, k.moment, k.line[0], k.line[1])
-                }),
-                grid: key.grid.zip(grid_volume).map(|((_, k), mut vol)| {
-                    standalone_volume::build_grid(vol.reflectivity_tilts(), &k, &table)
-                }),
+            if let Ok(built) = wxdata::task::blocking(move || {
+                let mut section_volume = section_volume;
+                let section = key
+                    .section
+                    .zip(section_volume.as_mut())
+                    .and_then(|(k, vol)| {
+                        timed("section", || {
+                            sample_section(vol, k.pane, k.moment, k.line[0], k.line[1])
+                        })
+                    });
+                let volume = grid_volume.or(section_volume);
+                let grid = key.grid.zip(volume).map(|((_, k), mut vol)| {
+                    let tilts = timed("grid tilts", || vol.reflectivity_tilts());
+                    timed("grid", || standalone_volume::build_grid(tilts, &k, &table))
+                });
+                Built { section, grid }
             })
             .await
             {

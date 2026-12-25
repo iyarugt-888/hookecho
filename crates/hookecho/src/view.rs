@@ -959,20 +959,36 @@ impl Volume {
     /// All tilts of `moment` as owned sweeps (lowest→highest). Cross-sections of velocity show
     /// how a couplet leans with height; CC slices show how deep a debris ball actually is.
     pub fn moment_tilts(&mut self, moment: Moment) -> Vec<BinnedSweep> {
+        self.all_tilts(moment, false)
+    }
+
+    /// Every tilt of `moment` there is, lowest first, those not binned yet binned side by side.
+    fn all_tilts(&mut self, moment: Moment, dealias: bool) -> Vec<BinnedSweep> {
+        let key = |t: usize| (moment, t, dealias);
         let n = self.elevations.len();
-        (0..n)
-            .filter_map(|t| self.binned(moment, t, false).ok().cloned())
-            .collect()
+        let missing: Vec<usize> = (0..n).filter(|&t| !self.binned.contains(&key(t))).collect();
+        let made = level2::bin_tilts_recorded(&self.scan, moment, &missing, dealias);
+        // Taken in order with the ones held, which a small cache may let go of on the way.
+        let mut made = missing.into_iter().zip(made).peekable();
+        let mut out = Vec::with_capacity(n);
+        for t in 0..n {
+            if made.peek().is_some_and(|(m, _)| *m == t) {
+                if let Some((_, Ok(sweep))) = made.next() {
+                    out.push(sweep.clone());
+                    self.binned.put(key(t), sweep);
+                }
+            } else if let Ok(sweep) = self.binned(moment, t, dealias) {
+                out.push(sweep.clone());
+            }
+        }
+        out
     }
 
     /// All velocity tilts, dealiased (lowest→highest) — `moment_tilts`'s own `Moment::Velocity`
     /// call always asks for the folded sweep, which manufactures huge false gate-to-gate jumps if
     /// fed straight into rotation detection.
     pub fn velocity_tilts_dealiased(&mut self) -> Vec<BinnedSweep> {
-        let n = self.elevations.len();
-        (0..n)
-            .filter_map(|t| self.binned(Moment::Velocity, t, true).ok().cloned())
-            .collect()
+        self.all_tilts(Moment::Velocity, true)
     }
 }
 
@@ -1546,7 +1562,7 @@ impl MapView {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     fn marker_progress(cut: usize, chunk: usize, start: i64) -> wxdata::live::ScanProgress {
         wxdata::live::ScanProgress {
             volume_start_ms: Some(start),
@@ -1561,6 +1577,37 @@ mod tests {
             chunk_index: chunk,
             chunks_in_sweep: 3,
         }
+    }
+
+    /// Binning a volume's tilts together gives each tilt what binning it alone gives, in order,
+    /// with one of them held already and with none.
+    pub(crate) fn assert_tilts_agree(scan: &std::sync::Arc<super::Scan>, moment: super::Moment) {
+        use super::*;
+        let say = |s: &BinnedSweep| format!("{s:?}");
+        let new = || Volume::new(Arc::clone(scan), String::new(), DateTime::UNIX_EPOCH);
+        for dealias in [false, moment == Moment::Velocity] {
+            let alone: Vec<_> = (0..new().elevations.len())
+                .filter_map(|t| level2::bin_scan_opts_recorded(scan, moment, t, dealias).ok())
+                .map(|s| say(&s))
+                .collect();
+            assert!(!alone.is_empty(), "{moment:?}");
+            for held in [None, Some(0)] {
+                let mut v = new();
+                held.map(|t| v.binned(moment, t, dealias).is_ok());
+                for _ in 0..2 {
+                    let together = v.all_tilts(moment, dealias);
+                    assert!(together.iter().map(say).eq(alone.iter().cloned()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tilts_binned_together_are_the_tilts_binned_one_by_one() {
+        let bytes =
+            include_bytes!("../../wxdata/tests/data/corpus/denver-hail-2017-first-records.ar2");
+        let scan = std::sync::Arc::new(super::level2::decode_volume(bytes.to_vec()).unwrap());
+        assert_tilts_agree(&scan, super::Moment::Reflectivity);
     }
 
     #[test]
