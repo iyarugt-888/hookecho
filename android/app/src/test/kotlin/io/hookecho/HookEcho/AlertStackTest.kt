@@ -188,6 +188,19 @@ class AlertStackTest {
     }
 
     @Test
+    fun denialBeforeServiceCreationStillArmsBackupDelivery() {
+        val denied = object : android.content.ContextWrapper(app) {
+            override fun startForegroundService(service: Intent): android.content.ComponentName =
+                throw SecurityException("Foreground service permission refused")
+        }
+        AlertService.setEnabled(denied, true)
+        assertTrue(AlertAlarm.nextAt(app) > System.currentTimeMillis())
+        assertEquals(Failure.START_REFUSED, AlertPoll.health(app).failure)
+        assertEquals(ListenableWorker.Result.success(), offMain { worker().doWork() })
+        assertEquals(1, alerts().size)
+    }
+
+    @Test
     fun aRefusedStartIsRecordedNotFatal() {
         val c = Robolectric.buildService(Refused::class.java).create()
         c.get().onStartCommand(null, 0, 1)

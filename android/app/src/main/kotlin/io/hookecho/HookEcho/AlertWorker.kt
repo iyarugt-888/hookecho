@@ -1,9 +1,6 @@
 package io.hookecho.HookEcho
 
-import android.app.ForegroundServiceStartNotAllowedException
 import android.content.Context
-import android.content.Intent
-import android.os.Build
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
@@ -31,14 +28,7 @@ class AlertWorker(context: Context, params: WorkerParameters) : Worker(context, 
         // are, this pass is the alert path. After Android stopped the service at its daily
         // time limit, a start is refused until the app is opened, so do not keep asking.
         if (AlertService.stoppedByOs(context) == 0L) {
-            try {
-                context.startForegroundService(Intent(context, AlertService::class.java))
-            } catch (e: Exception) {
-                if (Build.VERSION.SDK_INT >= 31 && e !is ForegroundServiceStartNotAllowedException) throw e
-                AlertPoll.update(context) {
-                    it.failed(Failure.START_REFUSED, Scheduler.WORKER, System.currentTimeMillis())
-                }
-            }
+            AlertService.requestStart(context, Scheduler.WORKER)
         }
         AlertPoll.run(context, Scheduler.WORKER)
         // Watchdog half: an exact alarm is a one-shot that re-arms itself, so anything that eats

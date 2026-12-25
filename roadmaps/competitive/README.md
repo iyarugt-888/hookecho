@@ -2,6 +2,8 @@
 
 Integration starts at `838a07d`. Preserve account-free public use, local preferences, real watch radar and explicit model runs. The Station dock is the phone target. Keep the other layouts compatible. [Next Opus assignments](opus.md) identify independent changes and dependencies.
 
+[Integration checks for assignments 5–12](../../docs/certification/station-integration/galileo.md)
+
 ## What to try first
 
 1. On a clean Android install open Station in portrait. The resting bottom row should occupy 48 logical points above system insets. Play and Models stay visible. Drag the timestamp to seek, open the extra controls, pin them, unpin and wait three idle seconds. Check Back, a keyboard, a display cutout and rotation while scrubbing. Repeat at widths 320, 360, 390, 412 and 480 and large font scales. Measure usable map height in each state. Landscape has a separate side panel.

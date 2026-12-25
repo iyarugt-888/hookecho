@@ -1,6 +1,5 @@
 package io.hookecho.HookEcho
 
-import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -53,7 +52,7 @@ open class AlertService : Service() {
             // service again is refused until the user opens the app. That refusal must not
             // crash the process: record it, stop, and leave the polls to [AlertAlarm] and
             // [AlertWorker].
-            if (Build.VERSION.SDK_INT < 31 || e !is ForegroundServiceStartNotAllowedException) throw e
+            if (e !is IllegalStateException && e !is SecurityException) throw e
             markStoppedByOs(this)
             AlertPoll.update(this) {
                 it.failed(Failure.START_REFUSED, Scheduler.SERVICE, System.currentTimeMillis())
@@ -175,8 +174,21 @@ open class AlertService : Service() {
         @JvmStatic
         fun resumeIfStoppedByOs(context: Context) {
             if (!isEnabled(context) || stoppedByOs(context) == 0L) return
-            runCatching {
-                context.startForegroundService(Intent(context, AlertService::class.java))
+            requestStart(context, Scheduler.SERVICE)
+        }
+
+        // Android can refuse the request before onStartCommand gets a chance to handle it.
+        // Keep backup delivery independent of the foreground service.
+        internal fun requestStart(context: Context, by: Scheduler) {
+            val started = try {
+                context.startForegroundService(Intent(context, AlertService::class.java)) != null
+            } catch (_: IllegalStateException) {
+                false // includes ForegroundServiceStartNotAllowedException on API 31+
+            } catch (_: SecurityException) {
+                false
+            }
+            if (!started) AlertPoll.update(context) {
+                it.failed(Failure.START_REFUSED, by, System.currentTimeMillis())
             }
         }
 
@@ -335,9 +347,9 @@ open class AlertService : Service() {
                         arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1
                     )
                 }
-                context.startForegroundService(intent)
                 AlertWorker.enqueue(context)
                 AlertAlarm.arm(context)
+                requestStart(context, Scheduler.SERVICE)
             } else {
                 context.stopService(intent)
                 AlertWorker.cancel(context)

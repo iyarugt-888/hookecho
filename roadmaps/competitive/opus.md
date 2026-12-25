@@ -1,6 +1,6 @@
 # HookEcho implementation prompts for Opus 5.6
 
-Use the common instructions and one numbered assignment per session. Start 5, 6, 7 and 8 independently. Start 9 after 5, 10 after 6, 11 after 7 and 12 after 8. Assignments 13–15 can run independently on the forecast integration. Start 16 after 10. Coordinate changes to shared files before merging.
+Use the common instructions and one numbered assignment per session. Start 5, 6, 7 and 8 independently. Start 9 after 5, 10 after 6, 11 after 7 and 12 after 8. Assignments 13–15 can run independently on the forecast integration. Start 16 after 10. Assignments 17–20 build on 5–12. Coordinate changes to shared files before merging.
 
 ## Common instructions
 
@@ -53,3 +53,19 @@ Own accessibility labels and interaction semantics for Station phone playback, w
 ## 16. Experimental volume throughput
 
 Begin after assignment 10. Profile a release build of linked radar, section and smooth-volume playback. Use scripts/certification/playback.py and the Moore test rig. Compare repeated forward, reverse and scrub paths with cold and warm caches. Identify the slowest measured stage and optimize that stage. Keep strict atomic presentation and cancellation. Include bytes retained, peak memory, p95, scan changes per second, missing scans and every blank or mixed pass. Compare identical hardware and inputs. Do not reduce resolution, disable scientific fields or count unchanged passes as new scans. Re-run smooth mode and the gaps/changes test separately.
+
+## 17. Detection reliability and communication
+
+Use docs/verification/marker-holdout/results.md and the frozen protocol. Audit every place the experimental tornado marker reaches the map, storm inspector, saved case, watch, notification and broadcast. Identify any place a user could mistake a marker for a confirmed tornado, an official warning or an all-clear. Improve the wording, timestamp, source and uncertainty disclosure on the surfaces that actually use it. Keep official alerts prominent. Do not tune or change thresholds, reuse the holdout for model selection or edit frozen source files. Test with no marker under an active warning, an experimental marker without a warning, a stale scan, and an archived event. Verify holdout.check_frozen() still passes. Avoid Station playback controls and model panels.
+
+## 18. Repeated archive stepping on a constrained link
+
+Use docs/certification/strict-archive/README.md. Reproduce the regression in time to a complete linked set during five repeated steps at 2500 kB/s. Instrument time waiting for partner volumes, decode, build and presentation with per-scan identities. Optimize only after isolating the cause. Preserve jump and rapid reversal priority, metered phone behavior, disk and memory bounds, no mixed scans and return to live. Report medians, range, transferred bytes, cache state and test machine. Run the three gpu_strict_archive tests separately. Coordinate with 16 and use separate branches. Work on archive demand scheduling only, leaving rendering to 16.
+
+## 19. What actually reaches the display
+
+Read docs/certification/live-fault-matrix/README.md. Extend live latency evidence beyond GPU completion where supported. Match accepted revision, pane, surface generation and presented frame. Never treat GPU submission, GPU completion, redraw request, or a hidden window as observed presentation. Exercise minimize, swapchain recreation, archive transition, one stalled pane and two linked sites. Test clock discontinuities and missing data. Keep unsupported platforms explicitly unmeasured. Document sample counts, missingness and p50/p95/p99 per platform with raw reproducible records. Avoid archive scheduling, model picker, marker and phone UI changes.
+
+## 20. Web regression proof after lazy loading
+
+Use docs/certification/web-payload and scripts/web. Keep all three size budgets intact. Verify the pinned production build after the integration changes, with a throttled network and a service worker upgrading from the previous build. Cover a missing, corrupted, interrupted, stale or mismatched second wasm file and a first click on an unloaded feature. Confirm initially available radar and official warnings survive and retry restores tools without losing the open case. Record every resource, cold and warm time to first useful radar, time to interactive, and feature readiness separately. Keep any fixes isolated to web bootstrap, bundling and tests.
