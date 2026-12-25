@@ -14,6 +14,10 @@ mod archive;
 #[path = "program_output_tests.rs"]
 mod program;
 
+/// The same app as a phone draws it.
+#[path = "phone_rig_tests.rs"]
+mod phone;
+
 const KTLX: [&str; 6] = [
     "KTLX20130520_195941_V06.gz",
     "KTLX20130520_200356_V06.gz",

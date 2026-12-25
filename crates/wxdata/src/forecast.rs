@@ -14,7 +14,7 @@ use chrono::{DateTime, Utc};
 const API: &str = "https://api.weather.gov";
 
 /// One forecast period — a named half-day for the daily view, or one hour for the hourly strip.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Period {
     pub start: DateTime<Utc>,
     /// "This Afternoon", "Tuesday Night" — empty for hourly periods.
@@ -73,6 +73,8 @@ pub struct PointForecast {
     pub hourly_issued: Option<DateTime<Utc>>,
     pub daily: Vec<Period>,
     pub hourly: Vec<Period>,
+    /// Why the National Weather Service's own forecast is not this one, at a place it covers.
+    pub instead_of_nws: Option<String>,
 }
 
 fn parse_periods(body: &str) -> anyhow::Result<Vec<Period>> {
@@ -158,75 +160,175 @@ fn grid_periods(body: Option<&str>) -> (Option<DateTime<Utc>>, Vec<Period>) {
     (issued, rows)
 }
 
+/// Why a request got no answer, in a few words. Never the address asked: it is long, and it has the
+/// tapped place in it.
+pub fn reason(e: &anyhow::Error) -> String {
+    match e.downcast_ref::<reqwest::Error>() {
+        Some(r) if r.is_timeout() => "timed out".into(),
+        Some(r) => match r.status() {
+            Some(s) => format!("HTTP {}", s.as_u16()),
+            None => "no connection".into(),
+        },
+        None => format!("{e:#}"),
+    }
+}
+
+async fn get(http: &reqwest::Client, url: &str) -> anyhow::Result<String> {
+    http.get(crate::net::fetch_url(url))
+        .timeout(crate::net::FEED_TIMEOUT)
+        .header("User-Agent", USER_AGENT)
+        .header("Accept", "application/geo+json")
+        .send()
+        .await?
+        .error_for_status()?
+        .text()
+        .await
+        .map_err(anyhow::Error::from)
+}
+
+/// What the NWS says about a place: its grid cell and stations. The forecast ([`fetch_with`]) and
+/// the nearest observation ([`crate::obs::fetch_nearest_at`]) both start from it, so one answer
+/// serves both.
+#[derive(Debug, Clone)]
+pub enum Place {
+    /// The `/points` body.
+    Nws(String),
+    /// The NWS does not forecast here (its 404).
+    Outside,
+    /// It did not answer, and why.
+    Down(String),
+}
+
+pub async fn place(http: &reqwest::Client, lat: f64, lon: f64) -> Place {
+    match get(http, &format!("{API}/points/{lat:.4},{lon:.4}")).await {
+        Ok(body) if serde_json::from_str::<serde_json::Value>(&body).is_ok() => Place::Nws(body),
+        Ok(_) => Place::Down("unreadable answer".into()),
+        Err(e) => match e.downcast_ref::<reqwest::Error>().and_then(|r| r.status()) {
+            Some(s) if s.as_u16() == 404 => Place::Outside,
+            _ => Place::Down(reason(&e)),
+        },
+    }
+}
+
 /// Fetch the forecast for `(lat, lon)`: `/points` resolves the grid cell, then the two forecast
 /// URLs it hands back. Two round trips, same shape as [`crate::obs::fetch_nearest`].
 pub async fn fetch(http: &reqwest::Client, lat: f64, lon: f64) -> anyhow::Result<PointForecast> {
-    let get = |url: String| {
-        let http = http.clone();
-        async move {
-            http.get(crate::net::fetch_url(&url))
-                .timeout(crate::net::FEED_TIMEOUT)
-                .header("User-Agent", USER_AGENT)
-                .header("Accept", "application/geo+json")
-                .send()
-                .await?
-                .error_for_status()?
-                .text()
-                .await
-                .map_err(anyhow::Error::from)
-        }
-    };
+    let place = place(http, lat, lon).await;
+    fetch_with(http, lat, lon, &place, |_| {}).await
+}
 
-    let points = match get(format!("{API}/points/{lat:.4},{lon:.4}")).await {
-        Ok(body) => body,
-        Err(e) => {
-            log::info!("NWS has no forecast for {lat:.3},{lon:.3} ({e}); using Open-Meteo");
-            return crate::openmeteo::fetch(http, lat, lon).await;
+/// [`fetch`] at a `place` already looked up. The daily and hourly grids are separate products and
+/// either can take most of a minute, so `part` gets the forecast with only the first of them as
+/// soon as that is in.
+pub async fn fetch_with(
+    http: &reqwest::Client,
+    lat: f64,
+    lon: f64,
+    place: &Place,
+    part: impl Fn(PointForecast),
+) -> anyhow::Result<PointForecast> {
+    use futures_util::future::{select, Either};
+    // Open-Meteo in the NWS's place, saying so where the NWS has a forecast of its own.
+    let instead = |nws: Option<String>| async move {
+        match (crate::openmeteo::fetch(http, lat, lon).await, nws) {
+            (Ok(f), nws) => Ok(PointForecast {
+                instead_of_nws: nws,
+                ..f
+            }),
+            (Err(e), Some(why)) => {
+                anyhow::bail!(
+                    "National Weather Service: {why}. Open-Meteo: {}.",
+                    reason(&e)
+                )
+            }
+            (Err(e), None) => anyhow::bail!("Open-Meteo: {}.", reason(&e)),
         }
     };
-    let pv: serde_json::Value = serde_json::from_str(&points)?;
+    let points = match place {
+        Place::Nws(body) => body,
+        Place::Outside => return instead(None).await,
+        Place::Down(why) => {
+            log::info!("the NWS did not answer for a point ({why}); using Open-Meteo");
+            return instead(Some(why.clone())).await;
+        }
+    };
+    let pv: serde_json::Value = serde_json::from_str(points)?;
     let str_at = |ptr: &str| pv.pointer(ptr).and_then(|v| v.as_str()).map(str::to_string);
-    let daily_url = str_at("/properties/forecast");
-    let time_zone = str_at("/properties/timeZone").and_then(|name| name.parse().ok());
-    let hourly_url = str_at("/properties/forecastHourly");
     // Provenance the window prints verbatim, so it has to name the provider, not just the office.
     let office = match str_at("/properties/cwa") {
         Some(cwa) if !cwa.is_empty() => format!("NWS {cwa}"),
         _ => "NWS".to_string(),
     };
+    let mut out = PointForecast {
+        office,
+        time_zone: str_at("/properties/timeZone").and_then(|name| name.parse().ok()),
+        ..Default::default()
+    };
 
     // Independent products share the point lookup. Neither requires the other to succeed.
-    let product = |url: Option<String>| async {
-        match url {
-            Some(url) => match get(url).await {
-                Ok(body) => grid_periods(Some(&body)),
-                Err(e) => {
-                    log::warn!("NWS forecast product unavailable: {e}");
-                    grid_periods(None)
-                }
-            },
-            None => grid_periods(None),
+    let product = |url: Option<String>| async move {
+        let Some(url) = url else {
+            return (grid_periods(None), "no such forecast here".to_string());
+        };
+        match get(http, &url).await {
+            Ok(body) => (grid_periods(Some(&body)), "no usable periods".to_string()),
+            Err(e) => {
+                log::warn!("NWS forecast product unavailable: {}", reason(&e));
+                (grid_periods(None), reason(&e))
+            }
         }
     };
-    let ((daily_issued, daily), (hourly_issued, hourly)) =
-        futures_util::join!(product(daily_url), product(hourly_url));
-    if daily.is_empty() && hourly.is_empty() {
-        return crate::openmeteo::fetch(http, lat, lon).await;
+    let daily = std::pin::pin!(product(str_at("/properties/forecast")));
+    let hourly = std::pin::pin!(product(str_at("/properties/forecastHourly")));
+    let (d, h) = match select(daily, hourly).await {
+        Either::Left((d, hourly)) => {
+            if !d.0 .1.is_empty() {
+                let (daily_issued, daily) = d.0.clone();
+                part(PointForecast {
+                    daily_issued,
+                    daily,
+                    ..out.clone()
+                });
+            }
+            (d, hourly.await)
+        }
+        Either::Right((h, daily)) => {
+            if !h.0 .1.is_empty() {
+                let (hourly_issued, hourly) = h.0.clone();
+                part(PointForecast {
+                    hourly_issued,
+                    hourly,
+                    ..out.clone()
+                });
+            }
+            (daily.await, h)
+        }
+    };
+    if d.0 .1.is_empty() && h.0 .1.is_empty() {
+        return instead(Some(d.1)).await;
     }
-
-    Ok(PointForecast {
-        office,
-        time_zone,
-        daily_issued,
-        hourly_issued,
-        daily,
-        hourly,
-    })
+    (out.daily_issued, out.daily) = d.0;
+    (out.hourly_issued, out.hourly) = h.0;
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a person reads about a failure has no address in it: the tapped place is part of it.
+    #[test]
+    fn a_reason_never_has_the_address_in_it() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let url = "http://127.0.0.1:9/points/35.3000,-97.3000";
+        let e = rt.block_on(get(&http, url)).unwrap_err();
+        assert!(format!("{e:?}").contains("35.3000"));
+        assert_eq!(reason(&e), "no connection");
+    }
 
     #[test]
     fn grid_products_keep_source_update_time_and_deduplicate_instants() {

@@ -2082,11 +2082,11 @@ pub struct HookEchoApp {
     forecast_open: bool,
     forecast_at: Option<(f64, f64)>,
     forecast_state: ui::forecast_window::State,
-    #[allow(clippy::type_complexity)]
     forecast_rx: Option<(
         (i32, i32),
-        point_forecast::Pending<Result<wxdata::forecast::PointForecast, String>>,
+        point_forecast::Pending<point_forecast::Answer>,
     )>,
+    forecast_standing: point_forecast::Standing,
     forecast_cache:
         std::collections::HashMap<(i32, i32), (Instant, wxdata::forecast::PointForecast)>,
     /// Current conditions for the same tapped point, fetched beside the forecast and cached the

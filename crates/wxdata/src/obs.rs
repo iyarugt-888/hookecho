@@ -109,6 +109,15 @@ pub async fn fetch_nearest(
     lat: f64,
     lon: f64,
 ) -> anyhow::Result<StationObs> {
+    match crate::forecast::place(http, lat, lon).await {
+        crate::forecast::Place::Nws(points) => fetch_nearest_at(http, &points).await,
+        crate::forecast::Place::Outside => anyhow::bail!("no observation stations for this point"),
+        crate::forecast::Place::Down(why) => anyhow::bail!("NWS: {why}"),
+    }
+}
+
+/// [`fetch_nearest`] for a place whose NWS `/points` answer is already here.
+pub async fn fetch_nearest_at(http: &reqwest::Client, points: &str) -> anyhow::Result<StationObs> {
     let get = |url: String| {
         let http = http.clone();
         async move {
@@ -125,8 +134,7 @@ pub async fn fetch_nearest(
         }
     };
 
-    let points = get(format!("{API}/points/{lat:.4},{lon:.4}")).await?;
-    let pv: serde_json::Value = serde_json::from_str(&points)?;
+    let pv: serde_json::Value = serde_json::from_str(points)?;
     let stations_url = pv
         .pointer("/properties/observationStations")
         .and_then(|v| v.as_str())
