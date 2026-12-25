@@ -13,6 +13,7 @@ clear before it lands.
 | `crates/nexrad-level3` | From-scratch NEXRAD Level 3 (RPG) product decoder. |
 | `crates/hdf5lite` | Minimal read-only HDF5 reader, enough for NOAA's netCDF-4 granules. |
 | `vendor/gribberish` | Vendored GRIB2 decoder with local fixes; grep `hookecho patch:`. |
+| `vendor/vello_cpu` | Vendored glyph rasterizer, trimmed to text in the browser build; grep `hookecho patch:`. |
 
 Rule of thumb: if it fetches or decodes, it belongs in `wxdata`; if it draws or
 holds UI state, it belongs in `hookecho`.

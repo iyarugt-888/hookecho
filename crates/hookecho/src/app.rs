@@ -8225,9 +8225,11 @@ impl HookEchoApp {
         // "What's new" on a phone or tablet after an update (`ui::whats_new`). Decided once: a
         // new install, still in setup, takes this release's highlights as seen, since nothing
         // changed for them.
-        if self.whats_new.is_none() {
+        let setup = self
+            .help_hub
+            .set_up_at_start(self.settings.setup_done && !self.firstrun.open);
+        if self.whats_new.is_none() && ui::help_hub::settled() {
             let release = ui::help_hub::newest_release();
-            let setup = self.settings.setup_done && !self.firstrun.open;
             self.whats_new = Some(ui::whats_new::wanted(
                 release,
                 &self.settings.whats_new_seen,

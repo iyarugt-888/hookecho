@@ -41,11 +41,11 @@
     <!-- Which radar to open on comes from the edge, and nothing about it depends on the app being
          loaded. Fired here, before the module graph is even parsed, it is almost always already
          resolved by the time Rust asks — the app's opening site costs no round trip at all. -->
-    <!-- The default font faces, hashed by scripts/web/build.sh. They are not compiled into the
-         wasm — a fifth of the bundle for fallback glyphs — so the app fetches them right after
-         boot and hot-adds them; see crates/hookecho/src/fonts.rs. -->
+    <!-- Files the app fetches after start-up, hashed by scripts/web/build.sh: the fallback font
+         faces and the changelog. Compiled in, they would sit between a first visit and its first
+         radar; see crates/hookecho/src/fonts.rs. -->
     <script>
-      globalThis.__fontUrls = __FONT_URLS__;
+      globalThis.__deferredUrls = __DEFERRED_URLS__;
     </script>
     <script>
       globalThis.__geo = fetch("/geo.json").then((r) => r.text()).catch(() => null);
@@ -82,6 +82,7 @@
       try {
       const { default: init, start } = await import("./dist/hookecho.js");
       const { makeBridge } = await import("./decode-bridge.js");
+      const { loadModule } = await import("./boot-load.js");
       // Compile the wasm once and share the compiled module with the decode worker. A
       // `WebAssembly.Module` is structured-cloneable, so the worker gets a second *instance* —
       // its own heap, its own thread — without a second download or a second compile.
@@ -90,7 +91,10 @@
       // seconds of frozen map. See web/decode-worker.js and crates/wxdata/src/wasm_worker.rs.
       const glueUrl = new URL("./dist/hookecho.js", import.meta.url).href;
       const wasmUrl = new URL("./dist/hookecho_bg.wasm", import.meta.url).href;
-      const module = await WebAssembly.compileStreaming(fetch(wasmUrl, { signal: AbortSignal.timeout(60000) }));
+      // Given up on only when it goes silent, never for being slow: see boot-load.js.
+      const module = await loadModule(wasmUrl, {
+        onProgress: (n) => (boot.textContent = `Loading HookEcho… ${(n / 1e6).toFixed(1)} MB`),
+      });
 
       // Job ids, transfers and worker-death handling all live in decode-bridge.js, which takes
       // the spawn as a callback so its failure path can be tested without a browser.
@@ -147,7 +151,12 @@
         boot.textContent = "HookEcho couldn't start. Check your connection and retry.";
         const retry = document.createElement("button");
         retry.textContent = "Retry";
-        retry.onclick = () => location.reload();
+        // A damaged file in the offline copy would fail the same way on every reload.
+        retry.onclick = async () => {
+          const { dropDamaged } = await import("./boot-load.js").catch(() => ({}));
+          await dropDamaged?.().catch(() => {});
+          location.reload();
+        };
         boot.appendChild(retry);
         console.error(e);
       }

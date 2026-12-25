@@ -20,6 +20,12 @@ use std::sync::Arc;
 /// essentially every glyph the app draws comes from.
 const INTER: &[u8] = include_bytes!("../data/fonts/Inter-Regular-subset.ttf");
 
+/// The Phosphor icons this app names and no others: 14 KB gzipped where the whole face is 200 KB.
+/// Rebuilt by `scripts/web/subset-icons.py`; `icon_subset_has_every_icon_the_app_names` fails when
+/// it falls behind. Native keeps the whole face.
+#[cfg(any(target_arch = "wasm32", test))]
+const PHOSPHOR_SUBSET: &[u8] = include_bytes!("../data/fonts/Phosphor-subset.ttf");
+
 /// The font set to start with.
 ///
 /// Native: egui's defaults, plus Phosphor's icon glyphs (the mobile chrome draws line icons egui's
@@ -46,7 +52,17 @@ fn decorate(mut fonts: FontDefinitions) -> FontDefinitions {
     prop.insert(0, "Inter".to_owned());
     // `add_to_fonts` does `insert(1, …)`, which panics on a list shorter than that — on the web,
     // before Inter goes in, the list is empty. Ordering the two this way is not cosmetic.
+    #[cfg(not(target_arch = "wasm32"))]
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    #[cfg(target_arch = "wasm32")]
+    {
+        fonts.font_data.insert(
+            "phosphor".to_owned(),
+            Arc::new(FontData::from_static(PHOSPHOR_SUBSET)),
+        );
+        let prop = fonts.families.entry(FontFamily::Proportional).or_default();
+        prop.insert(1, "phosphor".to_owned());
+    }
     // Monospace is empty on the web until the fetched Hack arrives; Inter is a readable stand-in
     // and an empty family is a panic in egui, not a fallback.
     let mono = fonts.families.entry(FontFamily::Monospace).or_default();
@@ -123,7 +139,7 @@ pub fn full(fetched: Fetched) -> FontDefinitions {
 /// broken UI: the boot fonts stay, the app keeps working without its fallback glyphs, and the
 /// reason goes to the console.
 ///
-/// The URLs are hashed at build time and published by the page as `globalThis.__fontUrls` — the
+/// The URLs are hashed at build time and published by the page as `globalThis.__deferredUrls` — the
 /// same shape the rest of the shell uses to hand hashed asset names to Rust.
 ///
 // ponytail: three tries with a flat backoff and no persistence beyond the browser's own HTTP
@@ -162,43 +178,43 @@ pub(crate) async fn sleep_ms(ms: u32) {
 
 #[cfg(target_arch = "wasm32")]
 async fn load() -> Result<Fetched, String> {
-    let urls = font_urls().ok_or("page published no __fontUrls")?;
     let mut out: Vec<Vec<u8>> = Vec::with_capacity(FILES.len());
-    for url in &urls {
-        let resp = reqwest::get(url).await.map_err(|e| e.to_string())?;
-        if !resp.status().is_success() {
-            return Err(format!("{url}: HTTP {}", resp.status()));
-        }
-        out.push(resp.bytes().await.map_err(|e| e.to_string())?.to_vec());
+    for name in FILES {
+        out.push(fetch_deferred(name).await?);
     }
     let n = out.len();
     out.try_into()
         .map_err(|_| format!("expected {} faces, got {n}", FILES.len()))
 }
 
-/// The four URLs the page published, in [`FILES`] order.
+/// Fetch one file `scripts/web/build.sh` left out of the wasm, by its unhashed name.
 #[cfg(target_arch = "wasm32")]
-fn font_urls() -> Option<Vec<String>> {
-    let obj = js_sys::Reflect::get(&js_sys::global(), &"__fontUrls".into()).ok()?;
-    if obj.is_undefined() || obj.is_null() {
+pub(crate) async fn fetch_deferred(name: &str) -> Result<Vec<u8>, String> {
+    let url = deferred_url(name).ok_or_else(|| format!("the page published no URL for {name}"))?;
+    let resp = reqwest::get(&url).await.map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("{url}: HTTP {}", resp.status()));
+    }
+    Ok(resp.bytes().await.map_err(|e| e.to_string())?.to_vec())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn deferred_url(name: &str) -> Option<String> {
+    let urls = js_sys::Reflect::get(&js_sys::global(), &"__deferredUrls".into()).ok()?;
+    if urls.is_undefined() || urls.is_null() {
         return None;
     }
+    let path = js_sys::Reflect::get(&urls, &name.into())
+        .ok()?
+        .as_string()?;
     // The page publishes site-absolute paths ("/dist/font-…"); reqwest wants a whole URL, and a
     // relative one is a "builder error" it reports long after the useful stack has gone.
     let origin = web_sys::window()?.location().origin().ok()?;
-    FILES
-        .iter()
-        .map(|name| {
-            let path = js_sys::Reflect::get(&obj, &(*name).into())
-                .ok()
-                .and_then(|v| v.as_string())?;
-            Some(if path.starts_with("http") {
-                path
-            } else {
-                format!("{origin}{path}")
-            })
-        })
-        .collect()
+    Some(if path.starts_with("http") {
+        path
+    } else {
+        format!("{origin}{path}")
+    })
 }
 
 #[cfg(test)]
@@ -214,5 +230,61 @@ mod tests {
         let prop = &fonts.families[&egui::FontFamily::Proportional];
         assert_eq!(prop[0], "Inter");
         assert!(prop.contains(&"phosphor".to_owned()));
+    }
+
+    /// The browser build draws a blank box for any icon missing from the subset.
+    #[test]
+    fn icon_subset_has_every_icon_the_app_names() {
+        fn sources(dir: &std::path::Path, out: &mut String) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    sources(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    if text.contains("egui_phosphor") {
+                        out.push_str(&text);
+                    }
+                }
+            }
+        }
+        let mut text = String::new();
+        sources(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut text,
+        );
+        let named: std::collections::HashSet<&str> = text
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .collect();
+
+        let mut fonts = egui::FontDefinitions::empty();
+        fonts.font_data.insert(
+            "icons".into(),
+            std::sync::Arc::new(egui::FontData::from_static(super::PHOSPHOR_SUBSET)),
+        );
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            fonts.families.insert(family, vec!["icons".into()]);
+        }
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts);
+        let id = egui::FontId::proportional(16.0);
+        let mut missing = Vec::new();
+        let mut checked = 0;
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for (name, glyph) in egui_phosphor::regular::ICONS {
+                let constant = name.to_uppercase().replace('-', "_");
+                if named.contains(constant.as_str()) {
+                    checked += 1;
+                    if !ui.fonts_mut(|f| f.has_glyphs(&id, glyph)) {
+                        missing.push(constant);
+                    }
+                }
+            }
+        });
+        assert!(checked > 100, "only {checked} icons found in the source");
+        assert!(
+            missing.is_empty(),
+            "run scripts/web/subset-icons.py: {missing:?}"
+        );
     }
 }

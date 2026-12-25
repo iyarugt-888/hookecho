@@ -22,10 +22,13 @@ exclude = ["fuzz", "scripts/strikes-relay"]
 # reqwest a preconfigured webpki-roots TLS config instead (grep `hookecho patch:` in
 # vendor/nexrad-data/src/aws/client.rs), matching our main reqwest 0.12. Desktop is unaffected.
 # Patched (not a workspace member) so its own tests/benches stay out of --workspace/--all-targets.
+# Vendored vello_cpu 0.0.9, egui's glyph rasterizer, with one patch that applies to wasm32 only: it
+# leaves out the gradients, images, filters and blend modes text never uses (grep `hookecho patch:`).
 [patch.crates-io]
 gribberish = { path = "vendor/gribberish" }
 nexrad-data = { path = "vendor/nexrad-data" }
 nexrad-model = { path = "vendor/nexrad-model" }
+vello_cpu = { path = "vendor/vello_cpu" }
 
 # Release builds strip symbols and use fat LTO — wgpu+egui debug info dominates size, and the
 # AppImage ships the release binary. `codegen-units = 1` costs build time and buys inlining across
@@ -39,26 +42,20 @@ strip = true
 
 # The browser build, used by `scripts/web/build.sh` (`cargo build --profile web`). Every byte here
 # is a byte the visitor downloads before anything is on screen, so it optimizes for size where
-# release optimizes for speed. Not `opt-level = "z"`: with fat LTO already on, "z" buys single
-# digit percent and costs measurably more time in the decode loop below.
+# release optimizes for speed. Measured 2026-12-24 (docs/certification/web-payload): decoding a
+# Moore volume in wasm takes the same time with `wxdata` at "s" as at 3, and 40% longer at "z", so
+# the decode path keeps its own settings below and only the rest is at "z".
 [profile.web]
 inherits = "release"
-opt-level = "s"
-
-# Favor size for the browser UI; decoding crates below keep full optimization.
-[profile.web.package.hookecho]
 opt-level = "z"
 
-# ...except the crates that actually spend the CPU. A Level 2 volume is a gzip wrapper around ~130
-# bzip2-compressed records, and it is decoded before the first pixel of radar exists; shrinking
-# these costs more seconds on screen than it saves on the wire.
+[profile.web.package.wxdata]
+opt-level = "s"
 [profile.web.package.nexrad-decode]
 opt-level = 3
 [profile.web.package.nexrad-data]
 opt-level = 3
 [profile.web.package.libbz2-rs-sys]
-opt-level = 3
-[profile.web.package.wxdata]
 opt-level = 3
 [profile.web.package.miniz_oxide]
 opt-level = 3

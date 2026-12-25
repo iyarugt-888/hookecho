@@ -12,7 +12,9 @@
 use crate::app::PaletteEntry;
 use crate::hotkeys::{self, BindableAction, Binding};
 
-/// What's-new comes from the changelog itself: one file to write at release time, not two.
+/// What's-new comes from the changelog itself: one file to write at release time, not two. The
+/// browser build fetches it after start-up instead: 148 KB gzipped, for a page few visits open.
+#[cfg(not(target_arch = "wasm32"))]
 const CHANGELOG: &str = include_str!("../../../../CHANGELOG.md");
 
 /// Small things people miss, shown one at a time and rotated so a second look is a second tip.
@@ -41,12 +43,43 @@ pub(crate) struct HelpHub {
     query: String,
     tab: Tab,
     changelog: crate::ui::changelog::View,
+    /// Whether setup was already done when this run started. The browser learns what is new only
+    /// after a download, by which time a first visit may have finished setting up.
+    set_up_at_start: Option<bool>,
 }
 
+static RELEASES: std::sync::OnceLock<Vec<crate::ui::changelog::Release>> =
+    std::sync::OnceLock::new();
+
 /// The changelog, parsed once.
+#[cfg(not(target_arch = "wasm32"))]
 fn releases() -> &'static [crate::ui::changelog::Release] {
-    static R: std::sync::OnceLock<Vec<crate::ui::changelog::Release>> = std::sync::OnceLock::new();
-    R.get_or_init(|| crate::ui::changelog::parse(CHANGELOG))
+    RELEASES.get_or_init(|| crate::ui::changelog::parse(CHANGELOG))
+}
+
+/// The changelog; empty until the fetch started by [`load`] answers, and if it failed.
+#[cfg(target_arch = "wasm32")]
+fn releases() -> &'static [crate::ui::changelog::Release] {
+    RELEASES.get().map_or(&[], Vec::as_slice)
+}
+
+/// Fetch the browser build's changelog, quietly, once the app is up.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn load(ctx: egui::Context) {
+    wasm_bindgen_futures::spawn_local(async move {
+        let text = crate::fonts::fetch_deferred("changelog").await;
+        if let Err(e) = &text {
+            log::warn!("changelog: {e}");
+        }
+        let text = text.unwrap_or_default();
+        let _ = RELEASES.set(crate::ui::changelog::parse(&String::from_utf8_lossy(&text)));
+        ctx.request_repaint();
+    });
+}
+
+/// Whether [`newest_release`] has its final answer.
+pub(crate) fn settled() -> bool {
+    cfg!(not(target_arch = "wasm32")) || RELEASES.get().is_some()
 }
 
 /// The newest release in the changelog, for the "What's new" sheet.
@@ -55,6 +88,10 @@ pub(crate) fn newest_release() -> Option<&'static crate::ui::changelog::Release>
 }
 
 impl HelpHub {
+    pub(crate) fn set_up_at_start(&mut self, now: bool) -> bool {
+        *self.set_up_at_start.get_or_insert(now)
+    }
+
     /// Open the hub on the full changelog ("See everything" on the "What's new" sheet).
     pub(crate) fn open_changelog(&mut self) {
         self.open = true;
@@ -133,6 +170,14 @@ impl HelpHub {
             let q = self.query.trim().to_ascii_lowercase();
             if self.tab == Tab::Changelog {
                 ui.add_space(4.0);
+                if releases().is_empty() {
+                    ui.weak(if settled() {
+                        "The changelog could not be downloaded. Reload to try again."
+                    } else {
+                        "Downloading the changelog\u{2026}"
+                    });
+                    return;
+                }
                 self.changelog.show(ui, releases(), &q);
                 return;
             }

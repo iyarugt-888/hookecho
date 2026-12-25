@@ -682,7 +682,7 @@ mod acceptance {
             path
         };
         shoot("-dropped", &mut app, true);
-        let t0 = std::time::Instant::now();
+        let t0 = wxdata::clock::Instant::now();
         while app.rhi_view.is_none() {
             assert!(t0.elapsed().as_secs() < 60, "the RHI view never opened");
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -713,7 +713,7 @@ mod acceptance {
         let mid =
             crate::render::mercator::lonlat_to_world((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0);
         // With reduced motion the move lands at once; allow a few frames all the same.
-        let t0 = std::time::Instant::now();
+        let t0 = wxdata::clock::Instant::now();
         shoot("-map", &mut app, false);
         loop {
             let cam = app.views[app.active].camera;
@@ -851,7 +851,7 @@ mod acceptance {
 
         shoot("-dropped", &mut app, true);
         // The import runs on the app's own worker; keep drawing until it lands on the pane.
-        let t0 = std::time::Instant::now();
+        let t0 = wxdata::clock::Instant::now();
         while !(ov::job().is_some_and(|j| j.applied.load(Ordering::Acquire))
             && app.views[1].timeline.frames.len() == 2
             && app.views[1].volume.is_some())
@@ -886,7 +886,7 @@ mod acceptance {
         for i in 0..2 {
             app.views[1].timeline.playhead = i;
             let want = app.views[1].timeline.frames[i].name().to_string();
-            let t0 = std::time::Instant::now();
+            let t0 = wxdata::clock::Instant::now();
             while app.views[1].volume.as_ref().map(|v| v.name.as_str()) != Some(want.as_str()) {
                 assert!(t0.elapsed().as_secs() < 60, "frame {i} never shown");
                 shoot(&format!("-scan{i}"), &mut app, false);
@@ -977,7 +977,7 @@ mod acceptance {
         for i in [0usize, 1, 0] {
             app.views[1].timeline.playhead = i;
             let want = Some(names[i].clone());
-            let t0 = std::time::Instant::now();
+            let t0 = wxdata::clock::Instant::now();
             while linked(&app).iter().any(|n| *n != want) {
                 assert!(
                     t0.elapsed().as_secs() < 90,
@@ -995,7 +995,7 @@ mod acceptance {
         app.views[1].timeline.speed = 0.1;
         app.views[1].timeline.playing = true;
         let mut seen = [false, false];
-        let t0 = std::time::Instant::now();
+        let t0 = wxdata::clock::Instant::now();
         while !(seen[0] && seen[1]) {
             assert!(
                 t0.elapsed().as_secs() < 120,
@@ -1015,7 +1015,7 @@ mod acceptance {
             shoot("-linked-fast", &mut app, false);
         }
         app.views[1].timeline.playing = false;
-        let t0 = std::time::Instant::now();
+        let t0 = wxdata::clock::Instant::now();
         loop {
             let now = linked(&app);
             if now.iter().all(|n| n.is_some() && *n == now[0]) {
@@ -1110,7 +1110,7 @@ mod acceptance {
         );
         app.show_3d = false;
         app.views[1].timeline.playhead = 1;
-        let t0 = std::time::Instant::now();
+        let t0 = wxdata::clock::Instant::now();
         while app.views[1].volume.as_ref().map(|v| &v.name) != Some(&names[1]) {
             assert!(t0.elapsed().as_secs() < 60, "back to the second scan");
             shoot("-linked-done", &mut app, false);
@@ -1261,7 +1261,7 @@ mod acceptance {
         app.set_pane_count(2);
         app.active = 1;
         shoot("-setup", &mut app, true);
-        let t0 = std::time::Instant::now();
+        let t0 = wxdata::clock::Instant::now();
         while app.views[1].volume.is_none() || app.views[1].site.as_deref() != Some("KTLX-F") {
             assert!(t0.elapsed().as_secs() < 120, "import did not land");
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -1606,7 +1606,7 @@ mod acceptance {
         // A real DWD dual-PRF sweep (Isen, 800/600 Hz, C band) dropped on the file pane.
         *drop.borrow_mut() = repo.join("crates/wxdata/tests/data/dwd-isn-vradh-dualprf.h5");
         shoot("-dprf-drop", &mut app, true);
-        let t0 = std::time::Instant::now();
+        let t0 = wxdata::clock::Instant::now();
         while app.views[1].volume.as_ref().map(|v| v.name.as_str()) == Some(volume.as_str())
             || app.views[1].volume.is_none()
         {

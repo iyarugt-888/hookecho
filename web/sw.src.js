@@ -20,6 +20,9 @@ const SHELL = __SHELL__;
 // the activate step can delete every cache that is not this one.
 const CACHE = "shell-" + __VERSION__;
 
+// The hashed glue file this build's page loads. See the install step.
+const PAGE_GLUE = __PAGE_GLUE__;
+
 // Survives deploys — the tiles in it are not versioned by our build, and throwing them away
 // because the wasm changed would be pure waste.
 const TILES = "tiles-v1";
@@ -61,10 +64,60 @@ async function trim() {
   await Promise.all(keys.slice(0, TILE_TRIM).map((k) => c.delete(k)));
 }
 
+// The digest build.sh put in a file's name, or null for a file that is not content-hashed.
+const named = (path) => (/-([0-9a-f]{8})\.[a-z0-9]+$/.exec(path) || [])[1] || null;
+
+// Is this response really the file its name says? Unhashed files can only be checked for success.
+async function intact(path, res) {
+  if (!res || !res.ok) return false;
+  const want = named(path);
+  if (!want) return true;
+  const sum = new Uint8Array(await crypto.subtle.digest("SHA-256", await res.clone().arrayBuffer()));
+  return [...sum.slice(0, 4)].map((b) => b.toString(16).padStart(2, "0")).join("") === want;
+}
+
+// Put one shell file in the cache, from the cheapest place that has the right bytes: this
+// version's own cache (an earlier install that was interrupted), an older version's (most files
+// survive a deploy unchanged), the network, and last the network past a damaged HTTP cache.
+async function precache(cache, path) {
+  const hashed = named(path) !== null;
+  if (hashed) {
+    if (await intact(path, await cache.match(path))) return;
+    for (const key of await caches.keys()) {
+      if (key === CACHE || !key.startsWith("shell-")) continue;
+      const old = await (await caches.open(key)).match(path);
+      if (await intact(path, old)) return cache.put(path, old);
+    }
+  }
+  for (const mode of hashed ? ["default", "reload"] : ["no-cache"]) {
+    const res = await fetch(path, { cache: mode });
+    if (await intact(path, res)) return cache.put(path, res);
+  }
+  throw new Error(`shell file ${path} is missing or damaged`);
+}
+
 self.addEventListener("install", (e) => {
   // The new worker takes over on the next navigation, not this one — the running page is already
   // wired to the glue it booted with, and swapping the wasm underneath it would break it.
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));
+  //
+  // One missing or damaged file fails the install: the old worker and its whole shell stay in
+  // charge, and the browser tries again later. What did arrive is kept, so the retry resumes.
+  e.waitUntil(
+    (async () => {
+      const cache = await caches.open(CACHE);
+      // Settled, not all(): a sibling still downloading when one file fails is worth keeping.
+      const done = await Promise.allSettled(SHELL.map((path) => precache(cache, path)));
+      const failed = done.find((d) => d.status === "rejected");
+      if (failed) throw failed.reason;
+      // The page names the other files. One from a different deploy would name files this cache
+      // does not hold, which only shows once the visitor is offline.
+      const page = await (await cache.match("/")).text();
+      if (!page.includes(PAGE_GLUE)) {
+        await cache.delete("/");
+        throw new Error("the page belongs to another deploy");
+      }
+    })(),
+  );
 });
 
 self.addEventListener("activate", (e) => {
@@ -127,20 +180,30 @@ self.addEventListener("fetch", (e) => {
   if (url.pathname.startsWith("/lite/")) return;
 
   // A navigation asks for index.html, which names the hashed assets — serving a stale one would
-  // point at a deploy that is already gone. Network first, cache only as the offline answer.
+  // point at a deploy that is already gone. Network first, cache as the answer when the network
+  // or the server behind it is down.
+  //
+  // The fresh page is deliberately not stored. It may be a newer deploy's, and this cache holds
+  // this deploy's files: offline, that page would ask for files nobody has. The newer page arrives
+  // with its own files, in the newer worker's cache.
   if (req.mode === "navigate") {
     e.respondWith(
       fetch(req)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put("/", copy));
-          return res;
-        })
-        .catch(() => caches.match("/").then((r) => r || Response.error())),
+        .catch(() => null)
+        .then(async (res) => {
+          if (res && res.status < 500) return res;
+          const own = url.pathname === "/" || url.pathname === "/index.html";
+          const cached = own || !res ? await shell("/") : undefined;
+          return cached || res || Response.error();
+        }),
     );
     return;
   }
 
   // Everything else in the shell is content-hashed, so a hit is by definition the right bytes.
-  e.respondWith(caches.match(req).then((r) => r || fetch(req)));
+  e.respondWith(shell(req).then((r) => r || fetch(req)));
 });
+
+// This version's copy. Not `caches.match`, which searches every cache oldest first: while a newer
+// worker waits to take over, both versions have a "/" and an unhashed decode-worker.js.
+const shell = (key) => caches.open(CACHE).then((c) => c.match(key));

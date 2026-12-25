@@ -12,7 +12,10 @@ impl HookEchoApp {
         // fallbacks and fetches them a moment later — see `crate::fonts`.
         cc.egui_ctx.set_fonts(crate::fonts::base());
         #[cfg(target_arch = "wasm32")]
-        crate::fonts::spawn_load(cc.egui_ctx.clone());
+        {
+            crate::fonts::spawn_load(cc.egui_ctx.clone());
+            crate::ui::help_hub::load(cc.egui_ctx.clone());
+        }
 
         #[cfg(not(target_arch = "wasm32"))]
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -54,11 +57,10 @@ impl HookEchoApp {
         // (`relaunch_backends` in lib.rs): a lost WebGPU device tends to be lost again.
         #[cfg(target_arch = "wasm32")]
         render_state.device.set_device_lost_callback(|reason, msg| {
-            // `Dropped`/`ReplacedCallback` are clean teardown, not failure.
-            if !matches!(reason, wgpu::DeviceLostReason::Unknown) {
-                return;
-            }
-            log::error!("wgpu device lost: {msg}");
+            // Whatever the reason. Nothing here ever destroys the device, and Chromium says
+            // "destroyed" when its GPU process gives one up under a running page, too. Taken for
+            // a clean teardown, that left a dead map with no reload.
+            log::error!("wgpu device lost ({reason:?}): {msg}");
             let Some(win) = web_sys::window() else { return };
             let search = win.location().search().unwrap_or_default();
             if search.contains("relaunched") {

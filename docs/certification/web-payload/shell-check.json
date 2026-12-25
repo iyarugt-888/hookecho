@@ -1,0 +1,131 @@
+{
+ "date": "2026-12-25T02:51:20.838Z",
+ "cpu": "4 x Intel(R) Xeon(R) Processor @ 2.10GHz",
+ "checks": {
+  "cold and warm": {
+   "coldBootMs": 1042,
+   "coldBootBytes": 6697844,
+   "coldAndOfflineCopyBytes": 6697844,
+   "files": [
+    [
+     "/index.html",
+     3643
+    ],
+    [
+     "/dist/hookecho-7702fc89.js",
+     27052
+    ],
+    [
+     "/dist/hookecho_bg-f55d1f78.wasm",
+     5656891
+    ],
+    [
+     "/decode-bridge.js",
+     1524
+    ],
+    [
+     "/sw.js",
+     4329
+    ],
+    [
+     "/boot-load.js",
+     1496
+    ],
+    [
+     "/index.html",
+     3643
+    ],
+    [
+     "/decode-worker.js",
+     1365
+    ],
+    [
+     "/decode-bridge.js",
+     1524
+    ],
+    [
+     "/boot-load.js",
+     1496
+    ],
+    [
+     "/manifest.webmanifest",
+     278
+    ],
+    [
+     "/icon-192.png",
+     66352
+    ],
+    [
+     "/dist/font-Hack-Regular-15f55cc0.ttf",
+     148487
+    ],
+    [
+     "/dist/font-NotoEmoji-Regular-415dc629.ttf",
+     293062
+    ],
+    [
+     "/dist/font-Ubuntu-Light-80307b8d.ttf",
+     172657
+    ],
+    [
+     "/dist/font-emoji-icon-font-f426bec3.ttf",
+     164339
+    ],
+    [
+     "/dist/changelog-9711fb1c.md",
+     148341
+    ],
+    [
+     "/decode-worker.js",
+     1365
+    ]
+   ],
+   "warmBootMs": 499,
+   "warmBytes": 7972,
+   "newBrowserProcessBootMs": 508,
+   "newBrowserProcessBytes": 3643
+  },
+  "offline after one visit": {
+   "offlineBootMs": 493,
+   "look": "offline-new-visit.png shows whether the volume opened"
+  },
+  "upgrade from an earlier build": {
+   "upgradeBytes": 5837423,
+   "fetched": [
+    "/index.html",
+    "/dist/hookecho-7702fc89.js",
+    "/dist/hookecho_bg-f55d1f78.wasm",
+    "/boot-load.js",
+    "/dist/changelog-9711fb1c.md"
+   ],
+   "offlineBootMs": 533
+  },
+  "an upgrade that is cut off keeps the old version": {
+   "failed": "page.waitForFunction: Timeout 90000ms exceeded."
+  },
+  "a download cut half way is retried": {
+   "bootMs": 600,
+   "wasmRequests": 2
+  },
+  "damaged files are replaced": {
+   "damagedDownloadBootMs": 1135,
+   "damagedCacheBootMs": 729
+  },
+  "webgl2 without webgpu": {
+   "bootMs": 583,
+   "gpu": "gpu: ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver) (Cpu, Gl) driver "
+  },
+  "a gpu crash on webgpu comes back on webgl2": {
+   "cause": "the browser gave the device up by itself",
+   "lost": "wgpu device lost (Destroyed): Device was destroyed.",
+   "before": "gpu:  (Other, BrowserWebGpu) driver ",
+   "after": "gpu: ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver) (Cpu, Gl) driver "
+  },
+  "a gpu crash on webgl2 comes back": {
+   "cause": "GPU process killed",
+   "before": "gpu: ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver) (Cpu, Gl) driver ",
+   "after": "gpu: ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver) (Cpu, Gl) driver "
+  }
+ },
+ "browser": "Chromium 159.0.8154.112"
+}

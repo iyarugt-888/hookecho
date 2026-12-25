@@ -61,37 +61,42 @@ cp "$glue" "web/dist/hookecho-$glue_hash.js"
 # Put the glue back the way git has it; the hashed copy is the one that ships.
 sed -i "s/hookecho_bg-$wasm_hash\.wasm/hookecho_bg.wasm/g" "$glue"
 
-# The four default font faces, which the web build fetches instead of compiling in (see
-# crates/hookecho/src/fonts.rs and web/fonts/README.md). Hashed into /dist/ like everything else,
-# so the year-long immutable `_headers` rule covers them and a face is downloaded once, ever.
-rm -f web/dist/font-*.ttf
-font_urls=""
+# Files the web build fetches after start-up instead of compiling in: the four default font faces
+# (see crates/hookecho/src/fonts.rs and web/fonts/README.md) and the changelog behind Help. Hashed
+# into /dist/ like everything else, so the year-long immutable `_headers` rule covers them and each
+# is downloaded once, ever. They are in the service worker's shell too, so they work offline.
+rm -f web/dist/font-*.ttf web/dist/changelog-*.md
+deferred_urls=""
 for face in Hack-Regular NotoEmoji-Regular Ubuntu-Light emoji-icon-font; do
   src="web/fonts/$face.ttf"
   [ -f "$src" ] || { echo "build.sh: missing $src" >&2; exit 1; }
   h="$(hash_of "$src")"
   cp "$src" "web/dist/font-$face-$h.ttf"
-  font_urls="$font_urls\"$face\":\"/dist/font-$face-$h.ttf\","
+  deferred_urls="$deferred_urls\"$face\":\"/dist/font-$face-$h.ttf\","
 done
+changelog="dist/changelog-$(hash_of CHANGELOG.md).md"
+cp CHANGELOG.md "web/$changelog"
+deferred_urls="$deferred_urls\"changelog\":\"/$changelog\","
 # Trailing comma trimmed: this is pasted into the page as a JS object literal.
-font_urls="{${font_urls%,}}"
+deferred_urls="{${deferred_urls%,}}"
 
 # web/index.html is generated (gitignored); web/index.src.html is the committed source. Generating
 # it rather than sed-ing in place keeps `git status` clean across builds.
 sed \
   -e "s#dist/hookecho\.js#dist/hookecho-$glue_hash.js#g" \
   -e "s#dist/hookecho_bg\.wasm#dist/hookecho_bg-$wasm_hash.wasm#g" \
-  -e "s#__FONT_URLS__#$font_urls#" \
+  -e "s#__DEFERRED_URLS__#$deferred_urls#" \
   web/index.src.html > web/index.html
 
 # web/sw.js is generated the same way, from web/sw.src.js: the shell list has to name the hashed
 # assets of *this* build, and the body doubles as the worker's version — a byte-identical script is
 # a worker the browser never bothers to install.
-font_shell=""
-for f in web/dist/font-*.ttf; do font_shell="$font_shell,\"/${f#web/}\""; done
-shell_json="[\"/\",\"/dist/hookecho-$glue_hash.js\",\"/dist/hookecho_bg-$wasm_hash.wasm\",\"/decode-worker.js?v=vector-tiles\",\"/decode-bridge.js\",\"/manifest.webmanifest\",\"/icon-192.png\",\"/icon-512.png\"$font_shell]"
+deferred_shell=""
+for f in web/dist/font-*.ttf "web/$changelog"; do deferred_shell="$deferred_shell,\"/${f#web/}\""; done
+shell_json="[\"/\",\"/dist/hookecho-$glue_hash.js\",\"/dist/hookecho_bg-$wasm_hash.wasm\",\"/decode-worker.js?v=vector-tiles\",\"/decode-bridge.js\",\"/boot-load.js\",\"/manifest.webmanifest\",\"/icon-192.png\"$deferred_shell]"
 sed \
   -e "s#__SHELL__#$shell_json#" \
+  -e "s#__PAGE_GLUE__#\"dist/hookecho-$glue_hash.js\"#" \
   -e "s#__VERSION__#\"$glue_hash-$wasm_hash\"#" \
   web/sw.src.js > web/sw.js
 
