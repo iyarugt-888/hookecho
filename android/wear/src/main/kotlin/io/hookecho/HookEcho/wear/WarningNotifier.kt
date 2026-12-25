@@ -10,7 +10,7 @@ import android.os.Build
 import android.app.Notification
 
 /**
- * Buzzes the watch once for each new warning in force at "me", from the background refresh. Only
+ * Buzzes the watch once for each new warning in force at "me", from either point refresh. Only
  * warnings (not watches or advisories), each only once: the ids already notified are kept, pruned
  * to the ones still in force, so the list stays as short as the alerts themselves.
  */
@@ -38,10 +38,16 @@ object WarningNotifier {
     fun check(context: Context, settings: WatchSettings, alerts: List<Alert>) {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val seen = p.getStringSet(SEEN, emptySet()).orEmpty()
-        val new = if (settings.notifyWarnings && allowed(context)) fresh(alerts, seen) else emptyList()
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val enabled = settings.notifyWarnings && allowed(context) && nm.areNotificationsEnabled() &&
+            nm.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+        val new = if (enabled) fresh(alerts, seen) else emptyList()
+        val retained = keep(alerts, seen, new)
+        // Only a verified point response reaches here. A failed fetch cannot retract a warning.
+        for (id in seen - retained) nm.cancel(id.hashCode())
         for (a in new) post(context, a)
         // With notifications off nothing is marked seen, so turning them on later still tells.
-        p.edit().putStringSet(SEEN, keep(alerts, seen, new)).apply()
+        p.edit().putStringSet(SEEN, retained).apply()
     }
 
     private fun allowed(context: Context): Boolean =
@@ -74,6 +80,9 @@ object WarningNotifier {
             .setColor(NwsAlerts.color(a.event))
             .setCategory(Notification.CATEGORY_ALARM)
             .setContentIntent(open)
+            .apply {
+                a.expires?.let { setTimeoutAfter((it.toEpochMilli() - System.currentTimeMillis()).coerceAtLeast(1)) }
+            }
             .setAutoCancel(true)
             .build()
         nm.notify(a.id.hashCode(), n)

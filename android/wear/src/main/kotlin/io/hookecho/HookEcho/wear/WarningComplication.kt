@@ -59,10 +59,21 @@ class WarningComplication : SuspendingComplicationDataSourceService() {
         @Synchronized
         fun publish(context: Context, pointUrl: String, alerts: List<Alert>, requested: Instant) {
             val prefs = context.getSharedPreferences(CACHE, Context.MODE_PRIVATE)
-            if (requested.toEpochMilli() < prefs.getLong("requested", 0L)) return
-            val warning = PointWarning.top(alerts, requested)
+            // A worker and the open map can finish out of order. Check the current
+            // point and preferences after the fetch, before either surface sees it.
+            val settings = WatchSettings.load(context)
+            val home = settings.home(if (settings.locationMode == LocationMode.Auto) autoPosition(context) else null)
+                ?: return
+            if (pointUrl != NwsAlerts.pointUrl(home[0], home[1])) return
+            val now = Instant.now()
+            if (requested > now || requested <= now.minusSeconds(900)) return
+            val previous = prefs.getLong("requested", 0L)
+            if (previous in requested.toEpochMilli()..now.toEpochMilli()) return
+            val active = alerts.filter { (it.expires ?: Instant.MAX) > now }
+            val warning = PointWarning.top(active, requested)
             prefs.edit().putString("alertId", warning?.alertId).putLong("requested", requested.toEpochMilli()).putString("point", pointUrl)
                 .putString("event", warning?.event).putLong("until", warning?.until?.epochSecond ?: 0).apply()
+            runCatching { WarningNotifier.check(context, settings, active) }
             refresh(context)
         }
     }

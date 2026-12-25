@@ -34,6 +34,43 @@ class RadarValidityTest {
         assertFalse(fix.copy(provider = "").valid(t))
     }
 
+    @Test fun cachedScanRequiresTheResolvedSiteProductAndTilt() {
+        val settings = WatchSettings(product = Product.Reflectivity, tilt = 2)
+        val sample = Snapshot.Meta("KTLX", Product.Reflectivity, now, 42f, 35.0, -97.0,
+            level3Code = "N2B")
+        val cached = requireNotNull(Snapshot.Meta.parse(sample.toJson()))
+        val selected = Snapshot.selection(settings)
+        assertTrue(cached.matches("KTLX", selected))
+        assertFalse(cached.matches("KINX", selected))
+        assertFalse(cached.matches("KTLX", Snapshot.selection(settings.copy(tilt = 0))))
+        assertFalse(cached.matches("KTLX", Snapshot.selection(settings.copy(product = Product.Velocity))))
+        assertFalse(cached.copy(product = Product.Velocity).matches("KTLX", selected))
+        val old = org.json.JSONObject(sample.toJson()).apply { remove("level3Code") }
+        assertFalse(requireNotNull(Snapshot.Meta.parse(old.toString())).matches("KTLX", selected))
+    }
+
+    @Test fun tileUsesTheActualBucketCodeForFallbackAndClampedTilts() {
+        fun code(product: Product) = Snapshot.selection(WatchSettings(product = product, tilt = 3)).code
+        assertEquals("N0B", code(Product.Correlation))
+        assertEquals("N0B", code(Product.Hydrometeor))
+        assertEquals("N1G", code(Product.Velocity))
+        assertEquals("N3B", code(Product.Reflectivity))
+        assertEquals("EET", code(Product.EchoTops))
+    }
+
+    @Test fun refreshOnlyWhenTheSourceChanges() {
+        val s = WatchSettings(site = "KTLX")
+        assertTrue(Snapshot.sourceChanged(s, s.copy(site = PHONE_SITE)))
+        assertTrue(Snapshot.sourceChanged(s, s.copy(tilt = 1)))
+        assertTrue(Snapshot.sourceChanged(s, s.copy(product = Product.Velocity)))
+        assertFalse(Snapshot.sourceChanged(s, s.copy(product = Product.Correlation)))
+        assertFalse(Snapshot.sourceChanged(s, s.copy(zoom = 8.5, speedUnit = SpeedUnit.MilesPerHour)))
+        val pin = s.copy(locationMode = LocationMode.Manual, homeLat = 35.0, homeLon = -97.0)
+        assertTrue(Snapshot.sourceChanged(s, pin))
+        assertFalse(Snapshot.sourceChanged(pin, pin.copy()))
+        assertTrue(Snapshot.sourceChanged(pin, pin.copy(homeLat = 36.0)))
+    }
+
     @Test fun arrivalUsesObservationTimeAndExpiresWithoutRefresh() {
         val sample = Snapshot.Meta("KTLX", Product.Reflectivity, now, 42f, 35.0, -97.0,
             storm = "old text", generation = "frame", origin = "Manual", requested = now.toEpochMilli(),

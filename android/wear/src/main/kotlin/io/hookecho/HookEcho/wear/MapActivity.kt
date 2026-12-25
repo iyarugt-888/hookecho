@@ -263,11 +263,18 @@ private fun WatchApp(
     HookTheme(settings.look()) {
     val tileScope = rememberCoroutineScope()
     val update: (WatchSettings) -> Unit = { s ->
-        val dailyChanged = settings.rainThreshold != s.rainThreshold || settings.fahrenheit != s.fahrenheit || settings.speedUnit != s.speedUnit
+        val radarChanged = Snapshot.sourceChanged(settings, s)
+        val unitsChanged = settings.speedUnit != s.speedUnit
+        val dailyChanged = settings.rainThreshold != s.rainThreshold || settings.fahrenheit != s.fahrenheit || unitsChanged
         val tileChanged = settings.tileMetric != s.tileMetric || settings.tileHours != s.tileHours ||
             settings.tilePlots != s.tilePlots || settings.radarPanel != s.radarPanel || settings.tileProducts != s.tileProducts
         settings = if (s.product == settings.product) s else s.copy(previousProduct = settings.product)
         save(settings)
+        // Invalidate the host's old reading even when a replacement needs connectivity.
+        if (radarChanged) refreshNow()
+        if (radarChanged || unitsChanged) tileScope.launch(Dispatchers.IO) {
+            RefreshWorker.notifySurfaces(context)
+        }
         if (dailyChanged || tileChanged) TodayStore.refresh(context)
         if (tileChanged) tileScope.launch(Dispatchers.IO) {
             androidx.wear.tiles.TileService.getUpdater(context).requestUpdate(RadarTileService::class.java)

@@ -13,6 +13,7 @@ dependencies {
     // Named explicitly rather than left to games-activity: the AAR marks its appcompat dependency
     // compile-only, so without this the Theme.AppCompat parent style doesn't resolve at all.
     implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.core:core:1.13.0")
     // Survives process death and reboot: the alert foreground service can be killed, and only a
     // scheduled worker gets the poll going again (see AlertWorker.kt / BootReceiver.kt).
     implementation("androidx.work:work-runtime-ktx:2.9.1")

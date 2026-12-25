@@ -25,6 +25,25 @@ object Snapshot {
     const val SIZE = 256
     const val NEAR_KM = 15.0
 
+    // Resolve the same Level 3 request when fetching and when reading the cache.
+    // Correlation and classification have no strongest value, so use base REF.
+    internal data class Selection(val product: Product, val tilt: Int) {
+        val code = product.codeAt(tilt)
+    }
+
+    internal fun selection(settings: WatchSettings) =
+        if (settings.product.hasStrength) Selection(settings.product, settings.shownTilt)
+        else Selection(Product.Reflectivity, 0)
+
+    internal fun sourceChanged(before: WatchSettings, after: WatchSettings) =
+        before.site != after.site || selection(before) != selection(after) ||
+            before.locationMode != after.locationMode ||
+            !before.home(null).contentEquals(after.home(null))
+
+    // The packaged site list cannot change during this process.
+    @Volatile private var catalog: List<Site>? = null
+    private fun sites(context: Context) = catalog ?: loadSites(context).also { catalog = it }
+
     data class Meta(
         val site: String,
         /** The product drawn; never correlation, whose "strongest" means nothing. */
@@ -45,7 +64,11 @@ object Snapshot {
         val stormUntil: Long = 0,
         val arrival: Long = 0,
         val stormId: String = "",
+        val level3Code: String = "",
     ) {
+        internal fun matches(siteId: String, selected: Selection) =
+            site == siteId && product == selected.product && level3Code == selected.code
+
         fun stormAt(now: Instant): String? {
             if (now.epochSecond >= stormUntil || radarAge(scan, now) == RadarAge.Expired) return null
             return if (arrival > 0) stormEstimate(stormId, Instant.ofEpochSecond(arrival), now) else storm
@@ -54,6 +77,7 @@ object Snapshot {
         fun toJson(): String = JSONObject()
             .put("generation", generation).put("origin", origin).put("requested", requested)
             .put("stormUntil", stormUntil).put("arrival", arrival).put("stormId", stormId)
+            .put("level3Code", level3Code)
             .put("site", site).put("product", product.name).put("scan", scan.toString())
             .put("strongest", strongest?.toDouble() ?: JSONObject.NULL)
             .put("homeLat", homeLat).put("homeLon", homeLon)
@@ -74,7 +98,7 @@ object Snapshot {
                     if (o.isNull("alert")) null else o.optString("alert").ifEmpty { null },
                     if (o.isNull("storm")) null else o.optString("storm").ifEmpty { null },
                     o.optString("generation", ""), o.optString("origin", ""), o.optLong("requested", 0),
-                    o.optLong("stormUntil", 0), o.optLong("arrival", 0), o.optString("stormId", ""),
+                    o.optLong("stormUntil", 0), o.optLong("arrival", 0), o.optString("stormId", ""), o.optString("level3Code", ""),
                 )
             }.getOrNull()
         }
@@ -95,7 +119,8 @@ object Snapshot {
         val origin = if (home == null) "Site" else settings.locationMode.name
         if (m.origin != origin || (home != null &&
             MapMath.km(m.homeLat, m.homeLon, home[0], home[1]) > 1.0)) return null
-        return m
+        // Older manifests cannot prove which tilt was drawn. Refresh before showing them.
+        return m.takeIf { it.matches(pickSite(context, settings, sites(context)).id, selection(settings)) }
     }
 
     fun png(context: Context, generation: String): File? {
@@ -134,8 +159,7 @@ object Snapshot {
     fun make(context: Context): Boolean {
         val settings = WatchSettings.load(context)
         val requested = Instant.now()
-        val sites = loadSites(context)
-        val site = pickSite(context, settings, sites)
+        val site = pickSite(context, settings, sites(context))
         val position = settings.home(autoPosition(context))
         val home = position ?: doubleArrayOf(site.lat, site.lon)
         // Warning delivery must not depend on an available radar volume.
@@ -143,14 +167,11 @@ object Snapshot {
         val atHome = position?.let { NwsAlerts.fetch(url) }?.filter { (it.expires ?: Instant.MAX) > Instant.now() }
         if (atHome != null && position != null) {
             WarningComplication.publish(context, url, atHome, requested)
-            runCatching { WarningNotifier.check(context, settings, atHome) }
         }
         Radar().use { radar ->
-            // The tile's number is the strongest echo near home: correlation has no "strongest", so
-            // a watch set to CC shows reflectivity at a glance.
-            // Precipitation type is classes, not a strength, so it gets reflectivity too.
-            val product = if (settings.product.hasStrength) settings.product else Product.Reflectivity
-            radar.load(site, product, 1, if (product == settings.product) settings.shownTilt else 0)
+            val selected = selection(settings)
+            val product = selected.product
+            radar.load(site, product, 1, selected.tilt)
             val view = View(home[0], home[1], 7.5)
             val loop = radar.render(view, SIZE, SIZE) ?: return false
             val scan = loop.times.lastOrNull() ?: return false
@@ -200,7 +221,7 @@ object Snapshot {
             return publish(context, Meta(site.id, product, scan, strongest, home[0], home[1],
                 storm = storm.takeIf { position != null }, generation = java.util.UUID.randomUUID().toString(),
                 origin = origin, requested = requested.toEpochMilli(), stormUntil = stormUntil,
-                arrival = if (position != null) arrival else 0, stormId = stormId), out)
+                arrival = if (position != null) arrival else 0, stormId = stormId, level3Code = selected.code), out)
         }
     }
 
