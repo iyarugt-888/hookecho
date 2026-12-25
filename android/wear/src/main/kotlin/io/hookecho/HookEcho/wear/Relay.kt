@@ -18,7 +18,7 @@ data class RelayMark(
     val kind: RelayKind,
     val lat: Double,
     val lon: Double,
-    /** "Tornado likely", "Debris signature", "Couplet · cyclonic". */
+    /** "Likely tornado signature", "Debris signature", "Couplet · cyclonic". */
     val title: String,
     /** "score 0.82 · TDS on 3 tilts", "Vrot 48 kt · confidence 0.7". */
     val detail: String,
@@ -38,14 +38,14 @@ data class Relayed(
     val phoneCentre: DoubleArray? = null,
     val phoneLive: Boolean? = null,
 ) {
-    /** "1 tornado · 1 debris · 2 couplets", or "no detections". */
+    /** "1 tornado marker · 1 debris · 2 couplets", or "no markers": never that all is clear. */
     val counts: String get() {
         val parts = listOfNotNull(
-            marks.count { it.kind == RelayKind.Tornado }.takeIf { it > 0 }?.let { "$it tornado" },
+            marks.count { it.kind == RelayKind.Tornado }.takeIf { it > 0 }?.let { if (it == 1) "1 tornado marker" else "$it tornado markers" },
             marks.count { it.kind == RelayKind.Debris }.takeIf { it > 0 }?.let { "$it debris" },
             marks.count { it.kind == RelayKind.Couplet }.takeIf { it > 0 }?.let { if (it == 1) "1 couplet" else "$it couplets" },
         )
-        return if (parts.isEmpty()) "no detections" else parts.joinToString(" · ")
+        return if (parts.isEmpty()) "no markers" else parts.joinToString(" · ")
     }
 
     /**
@@ -78,7 +78,13 @@ object Relay {
     /** The latest relay received while this process runs (or loaded from the file). */
     val latest: StateFlow<Relayed?> get() = state
 
-    private val TIERS = listOf("Tornado possible", "Tornado likely", "Tornado debris", "Tornado confirmed")
+    /** The detector's own names for its tiers, as the phone sends them, and what the watch calls them. */
+    private val TIERS = listOf(
+        "Tornado possible" to "Possible tornado signature",
+        "Tornado likely" to "Likely tornado signature",
+        "Tornado debris" to "Possible debris signature",
+        "Tornado confirmed" to "Signature near a tornado report",
+    )
 
     /** Parse the phone's payload (format `v` 1, `crates/hookecho/src/app/local_api.rs`). */
     fun parse(json: String, received: Instant): Relayed? = runCatching {
@@ -91,9 +97,9 @@ object Relay {
             val reasons = t.optJSONArray("reasons")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
             marks += RelayMark(
                 RelayKind.Tornado, t.getDouble("lat"), t.getDouble("lon"),
-                tier.ifEmpty { "Tornado ID" },
+                TIERS.firstOrNull { it.first == tier }?.second ?: "Tornado signature",
                 (listOf("score %.2f".format(t.optDouble("score"))) + reasons.take(3)).joinToString(" · "),
-                TIERS.indexOf(tier),
+                TIERS.indexOfFirst { it.first == tier },
             )
         }
         d.optJSONArray("debris")?.forEachObject { h ->
@@ -219,6 +225,6 @@ fun phoneShowsText(r: Relayed): String {
     return (what + listOfNotNull(time)).joinToString(" · ")
 }
 
-/** "Tornado likely 12 km SW": the tile's and a notification's one line about a mark. */
+/** "Likely tornado signature 12 km SW": the tile's and a notification's one line about a mark. */
 fun relayLine(m: RelayMark, lat: Double, lon: Double): String =
     "%s %.0f km %s".format(m.title.substringBefore(" · "), MapMath.km(lat, lon, m.lat, m.lon), compass(lat, lon, m.lat, m.lon))

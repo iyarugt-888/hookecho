@@ -269,7 +269,10 @@ impl StormIdentity {
                 .then(b.id.score.total_cmp(&a.id.score))
         });
         for c in strongest {
-            let mut detail = c.id.tier.label().to_string();
+            let mut detail = format!(
+                "Experimental marker: {}",
+                crate::marker_words::title(c.id.tier)
+            );
             if let Some(v) = c.id.vrot_ms {
                 detail.push_str(&format!(", Vrot {v:.0} m/s"));
             }

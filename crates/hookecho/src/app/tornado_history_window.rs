@@ -359,17 +359,11 @@ pub(super) fn ink(tier: Option<Tier>) -> Color32 {
 
 /// The tier without "Tornado", for tight spaces.
 fn tier_short(tier: Option<Tier>) -> &'static str {
-    match tier {
-        None => "No verdict",
-        Some(Tier::Possible) => "Possible",
-        Some(Tier::Likely) => "Likely",
-        Some(Tier::Debris) => "Debris",
-        Some(Tier::Confirmed) => "Confirmed",
-    }
+    tier.map_or("No verdict", crate::marker_words::short)
 }
 
 pub(super) fn tier_text(tier: Option<Tier>) -> &'static str {
-    tier.map_or("No verdict", |t| t.label())
+    tier.map_or("No verdict", crate::marker_words::title)
 }
 
 pub(super) fn duration(a: DateTime<Utc>, b: DateTime<Utc>) -> String {
@@ -415,7 +409,7 @@ pub(crate) fn body(
             ui.weak("Looking for tornadoes in the scans as they load\u{2026}");
         } else {
             ui.weak(
-                "No Tornado ID verdict in the loaded scans. Read more of the loop, or \
+                "No marker in the loaded scans, which is not an all-clear. Read more of the loop, or \
                  move to a radar near the storm.",
             );
         }
@@ -658,7 +652,7 @@ fn track_chips(ui: &mut egui::Ui, view: &View<'_>, state: &mut UiState) {
                         .stroke(Stroke::new(1.5, ink(s.peak_tier))),
                 )
                 .on_hover_text(format!(
-                    "Tornado #{}: first seen {}, last seen {}, {scans}, peak score {:.2}",
+                    "Signature track #{}: first seen {}, last seen {}, {scans}, peak score {:.2}",
                     t.id,
                     crate::timefmt::fmt_clock(s.first, view.tz, false),
                     crate::timefmt::fmt_clock(s.last, view.tz, false),
@@ -806,7 +800,7 @@ fn detail(
     let narrow = ui.available_width() < 460.0;
     ui.horizontal_wrapped(|ui| {
         ui.heading(
-            egui::RichText::new(format!("Tornado #{}", track.id))
+            egui::RichText::new(format!("Signature track #{}", track.id))
                 .color(ink(s.peak_tier))
                 .strong(),
         );
@@ -1675,7 +1669,7 @@ fn tier_strip(ui: &mut egui::Ui, plot: &Plot<'_>, state: &mut UiState, picks: &m
                 painter.text(
                     block.center(),
                     egui::Align2::CENTER_CENTER,
-                    t.glyph(),
+                    crate::marker_words::glyph(t),
                     egui::FontId::monospace(11.0),
                     Color32::BLACK,
                 );

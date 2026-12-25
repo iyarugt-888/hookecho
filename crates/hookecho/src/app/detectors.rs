@@ -3,6 +3,7 @@
 //! alert rules that watch them. Moved out of `app.rs` unchanged (ROADMAP_2 §7).
 
 use super::*;
+use crate::marker_words as words;
 
 /// How many volumes' fused verdicts are kept for frames shown again.
 pub(crate) const HELD_FUSED: usize = 96;
@@ -1208,6 +1209,12 @@ impl HookEchoApp {
         lineage: Option<&wxdata::detection_lineage::DetectionLineage>,
     ) {
         use wxdata::tornado_id::Tier;
+        // A scan from the past says nothing about now: it neither alerts nor changes what the live
+        // storm last alerted on.
+        let scan = lineage.and_then(words::scanned);
+        if words::past(scan, Utc::now()) {
+            return;
+        }
         let ids: Vec<_> = circulations.iter().map(|c| c.id.clone()).collect();
         let standing_in = lineage.is_some_and(|l| l.stand_in.is_some());
         let (fire, state) = tornado_alert_decision(self.tornado_alerted, &ids, standing_in);
@@ -1241,24 +1248,23 @@ impl HookEchoApp {
             log::info!(
                 target: "wxdata::tornado_id",
                 "{site}: {} — {where_} ({})",
-                t.tier.label(),
+                words::title(t.tier),
                 detail.join(", ")
             );
-            let mark = if t.tier >= Tier::Debris {
-                "\u{26a0}"
-            } else {
-                "\u{27f3}"
-            };
+            let title = banner_title(t.tier);
+            let (official, _) = words::official(self.warnings_beside_markers(), t.lon, t.lat);
+            let scan = words::when(scan, Utc::now());
             // One banner per tornado: a rise (Likely to Debris, or to Confirmed once the reports
             // load) replaces the card it raised before instead of stacking a second one about the
             // same storm.
             self.warning_banners
                 .retain(|(event, _, _)| !is_tornado_detection_banner(event));
             self.banner(
-                format!("{mark} {}", t.tier.label()),
-                format!("{where_} ({})", detail.join(", ")),
+                title.clone(),
+                format!("{where_} ({}). {scan}. {official}.", detail.join(", ")),
             );
-            self.notify_alert(&format!("{mark} {}", t.tier.label()), &where_, true);
+            let body = format!("{where_}. {scan}. {official}. {}", words::NOT);
+            self.notify_alert(&title, &body, true);
             if self.settings.alert_sound {
                 let sound = if t.tier >= Tier::Debris {
                     self.settings.tds_sound.clone()
@@ -1297,17 +1303,15 @@ fn nearest_watched(points: &[WatchedPoint], lon: f64, lat: f64) -> Option<String
 /// Farthest a watched point can be from a tornado and still be named in its alert (km).
 const NEAR_KM: f64 = 120.0;
 
-/// Whether a banner is one Tornado detection raised: "⚠ Tornado debris", "⟳ Tornado likely" and
-/// so on, as `tornado_alert` titles them.
+/// The title of Tornado detection's banner and push. It opens with what it is: a lock screen may
+/// show no more.
+pub(crate) fn banner_title(tier: wxdata::tornado_id::Tier) -> String {
+    format!("Experimental marker: {}", words::title(tier))
+}
+
+/// Whether a banner is one Tornado detection raised, as `tornado_alert` titles them.
 pub(crate) fn is_tornado_detection_banner(event: &str) -> bool {
-    use wxdata::tornado_id::Tier;
-    [Tier::Possible, Tier::Likely, Tier::Debris, Tier::Confirmed]
-        .iter()
-        .any(|tier| {
-            ["\u{26a0}", "\u{27f3}"]
-                .iter()
-                .any(|mark| event == format!("{mark} {}", tier.label()))
-        })
+    event.starts_with("Experimental marker: ")
 }
 
 /// What Tornado detection alerts on, given the tier it last alerted on (`previous`) and this
@@ -1476,9 +1480,9 @@ mod tornado_alert_tests {
 
     #[test]
     fn a_rise_replaces_the_tornado_banner_and_leaves_the_others() {
-        assert!(is_tornado_detection_banner("\u{26a0} Tornado debris"));
-        assert!(is_tornado_detection_banner("\u{26a0} Tornado confirmed"));
-        assert!(is_tornado_detection_banner("\u{27f3} Tornado likely"));
+        for tier in [Tier::Possible, Tier::Likely, Tier::Debris, Tier::Confirmed] {
+            assert!(is_tornado_detection_banner(&super::banner_title(tier)));
+        }
         // An NWS warning banner, or anything else, is not one.
         assert!(!is_tornado_detection_banner("Tornado Warning"));
         assert!(!is_tornado_detection_banner("\u{26a0} Tornado Emergency"));

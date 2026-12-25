@@ -4,6 +4,7 @@
 //! in [`Markers`] under the same names, so the drawing code itself did not change.
 
 use super::*;
+use crate::marker_words as words;
 
 /// What `render_pane` had worked out for this pane's markers.
 pub(crate) struct Markers<'a> {
@@ -68,6 +69,11 @@ impl HookEchoApp {
             let (sx, sy) = cam.world_to_screen(w, vp);
             egui::pos2(prect.left() + sx, prect.top() + sy)
         };
+        // Under every marker's name, so a capture or a stream of the map says it too.
+        let scan = words::when(tornado_lineage.and_then(words::scanned), Utc::now());
+        let stamp = format!("Experimental \u{b7} {scan}");
+        let warnings = self.warnings_beside_markers();
+        let official = |t: &wxdata::tornado_id::TornadoId| words::official(warnings, t.lon, t.lat);
 
         // The experimental LLSD columns (analyst preview): a cyan ring at each column's base, its
         // headline under it, and on hover everything that made it. Drawn first, so the regular
@@ -356,7 +362,7 @@ impl HookEchoApp {
             painter.text(
                 p + egui::vec2(0.0, 1.0),
                 egui::Align2::CENTER_CENTER,
-                t.tier.glyph(),
+                words::glyph(t.tier),
                 egui::FontId::proportional(12.0),
                 egui::Color32::BLACK,
             );
@@ -364,8 +370,8 @@ impl HookEchoApp {
                 p + egui::vec2(0.0, 10.0),
                 egui::Align2::CENTER_TOP,
                 format!(
-                    "{} \u{b7} {}",
-                    t.tier.label(),
+                    "{} \u{b7} {}\n{stamp}",
+                    words::title(t.tier),
                     wxdata::evidence::out_of_100(t.score)
                 ),
                 egui::FontId::proportional(11.5),
@@ -374,7 +380,8 @@ impl HookEchoApp {
             let hit = egui::Rect::from_center_size(p, egui::vec2(28.0, 28.0));
             if response.hover_pos().is_some_and(|hp| hit.contains(hp)) {
                 response.clone().show_tooltip_ui(|ui| {
-                    ui.strong(t.tier.label());
+                    ui.strong(words::title(t.tier));
+                    disclosure(ui, &official(t), &scan, None);
                     for r in &t.reasons {
                         ui.label(r);
                     }
@@ -483,7 +490,7 @@ impl HookEchoApp {
                 painter.text(
                     p + egui::vec2(0.0, -1.0),
                     egui::Align2::CENTER_CENTER,
-                    t.tier.glyph(),
+                    words::glyph(t.tier),
                     egui::FontId::proportional(11.0),
                     col,
                 );
@@ -494,8 +501,8 @@ impl HookEchoApp {
                     p + egui::vec2(0.0, -10.0),
                     egui::Align2::CENTER_BOTTOM,
                     format!(
-                        "Original \u{b7} {} \u{b7} {}",
-                        t.tier.label(),
+                        "Original \u{b7} {} \u{b7} {}\n{stamp}",
+                        words::title(t.tier),
                         wxdata::evidence::out_of_100(t.score)
                     ),
                     egui::FontId::proportional(if touch { 12.5 } else { 11.0 }),
@@ -505,10 +512,11 @@ impl HookEchoApp {
                 if hover.is_some_and(|hp| hit.contains(hp)) {
                     response.clone().show_tooltip_ui(|ui| {
                         ui.strong(format!(
-                            "Original Tornado ID \u{b7} {} \u{b7} {}",
-                            t.tier.label(),
+                            "Original marker \u{b7} {} \u{b7} {}",
+                            words::title(t.tier),
                             wxdata::evidence::out_of_100(t.score)
                         ));
+                        disclosure(ui, &official(t), &scan, None);
                         for r in &t.reasons {
                             ui.label(r);
                         }
@@ -565,7 +573,7 @@ impl HookEchoApp {
                 // the web's labels keep off it; drawn last, on top.
                 let mut label = format!(
                     "{} \u{b7} {}",
-                    t.tier.label(),
+                    words::title(t.tier),
                     wxdata::evidence::out_of_100(t.score)
                 );
                 if let Some(v) = t.vrot_ms {
@@ -577,6 +585,7 @@ impl HookEchoApp {
                 if c.members.len() > 1 && !is_open {
                     label.push_str(&format!(" \u{b7} {} signals", c.members.len()));
                 }
+                label.push_str(&format!("\n{stamp}"));
                 let verdict_label = painter.layout_no_wrap(
                     label,
                     egui::FontId::proportional(if touch { 13.0 } else { 11.5 }),
@@ -711,7 +720,7 @@ impl HookEchoApp {
                 painter.text(
                     p + egui::vec2(0.0, 1.0),
                     egui::Align2::CENTER_CENTER,
-                    t.tier.glyph(),
+                    words::glyph(t.tier),
                     egui::FontId::proportional(12.0),
                     egui::Color32::BLACK,
                 );
@@ -720,9 +729,10 @@ impl HookEchoApp {
                     response.clone().show_tooltip_ui(|ui| {
                         ui.strong(format!(
                             "{} \u{b7} {}",
-                            t.tier.label(),
+                            words::title(t.tier),
                             wxdata::evidence::out_of_100(t.score)
                         ));
+                        disclosure(ui, &official(t), &scan, None);
                         for r in &t.reasons {
                             ui.label(r);
                         }
@@ -757,7 +767,7 @@ impl HookEchoApp {
                                 ui.label(
                                     egui::RichText::new(format!(
                                         "{} \u{b7} {}",
-                                        t.tier.label(),
+                                        words::title(t.tier),
                                         wxdata::evidence::out_of_100(t.score)
                                     ))
                                     .strong()
@@ -785,6 +795,7 @@ impl HookEchoApp {
                                     },
                                 );
                             });
+                            disclosure(ui, &official(t), &scan, Some(body - 1.0));
                             // Where it has been: the history explorer on it, and the log.
                             if let Some(r) = card_links(ui, touch, body, (t.lon, t.lat)) {
                                 request = Some(r);
@@ -949,7 +960,7 @@ fn card_links(
         if ui
             .add(button(format!("{} History & stats", ph::CHART_LINE)))
             .on_hover_text(
-                "Follow this tornado through the loop's scans: its stats, events, charts and \
+                "Follow this signature through the loop's scans: its stats, events, charts and \
                  projected path",
             )
             .clicked()
@@ -1145,6 +1156,37 @@ mod card_placement_tests {
     }
 }
 
+/// Under a marker's name, before its evidence: the official warning there or that none is loaded,
+/// the scan's time, and what the marker is not. `size` is the card's; a hover keeps its own.
+fn disclosure(
+    ui: &mut egui::Ui,
+    (official, warned): &(String, bool),
+    scan: &str,
+    size: Option<f32>,
+) {
+    let text = |s: &str| {
+        let t = egui::RichText::new(s);
+        match size {
+            Some(size) => t.size(size),
+            None => t,
+        }
+    };
+    if *warned {
+        let red = egui::Color32::from_rgb(150, 20, 20);
+        ui.label(
+            text(official)
+                .strong()
+                .color(egui::Color32::WHITE)
+                .background_color(red),
+        );
+    } else {
+        ui.label(text(official));
+    }
+    ui.label(text(&format!("Radar: {scan}")));
+    ui.label(text(words::NOT));
+    ui.label(text(words::HOW_SURE).weak());
+}
+
 /// Where a Tornado ID verdict came from, small and weak under its reasons: which pipeline and
 /// version, the volume, and when its inputs were scanned.
 fn lineage_lines(
@@ -1238,7 +1280,7 @@ mod llsd_preview_snapshots {
                 crate::ui::style::glass(ui, 240).show(ui, |ui| {
                     ui.set_width(300.0);
                     ui.label(
-                        egui::RichText::new("Tornado debris \u{b7} 96")
+                        egui::RichText::new("Possible debris signature \u{b7} 96")
                             .strong()
                             .size(body + 1.5)
                             .color(super::tier_colour(wxdata::tornado_id::Tier::Debris)),
@@ -1325,7 +1367,7 @@ mod llsd_preview_snapshots {
             |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_max_width(480.0);
-                    ui.strong(t.tier.label());
+                    ui.strong(crate::marker_words::title(t.tier));
                     // The first reasons only: the capture is for the lineage under them.
                     for r in t.reasons.iter().take(2) {
                         ui.label(r);

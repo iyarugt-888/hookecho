@@ -1341,7 +1341,13 @@ pub(crate) fn tornado_id_controls(
         ui.add_space(4.0);
         ui.label(egui::RichText::new(text).small().strong());
     };
-    header(ui, "Tornado ID");
+    header(ui, "Tornado ID (experimental)");
+    ui.label(egui::RichText::new(crate::marker_words::NOT).small());
+    ui.label(
+        egui::RichText::new(crate::marker_words::HOW_SURE)
+            .small()
+            .weak(),
+    );
     ui.horizontal(|ui| {
         use crate::settings::TornadoIdSource as S;
         ui.radio_value(&mut detectors.tornado_id_source, S::Fusion, "Fused (default)")

@@ -164,6 +164,7 @@ pub mod tiles;
 pub mod timefmt;
 pub mod tornado_history;
 pub mod tornado_events;
+pub mod marker_words;
 pub mod tornado_log;
 pub mod tornado_projection;
 pub mod timeline;

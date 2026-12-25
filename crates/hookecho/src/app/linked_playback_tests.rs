@@ -18,6 +18,10 @@ mod program;
 #[path = "volume_throughput_tests.rs"]
 mod throughput;
 
+/// What stands beside an experimental tornado marker.
+#[path = "marker_disclosure_tests.rs"]
+mod marker_disclosure;
+
 /// The same app as a phone draws it.
 #[path = "phone_rig_tests.rs"]
 mod phone;

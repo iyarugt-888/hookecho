@@ -20,15 +20,7 @@ const ATTENTION_MIN: i64 = 30;
 /// Narrower than this (a phone's sheet), the tables keep their telling columns only.
 const NARROW_W: f32 = 480.0;
 
-/// A tier in one word, for tight columns.
-fn tier_word(t: Tier) -> &'static str {
-    match t {
-        Tier::Possible => "Possible",
-        Tier::Likely => "Likely",
-        Tier::Debris => "Debris",
-        Tier::Confirmed => "Confirmed",
-    }
-}
+use crate::marker_words::short as tier_word;
 
 /// A time in a tight column: the date only when it is not today's.
 fn short_when(t: DateTime<Utc>, tz: Option<wxdata::tz::Tz>) -> String {
@@ -712,7 +704,7 @@ impl HookEchoApp {
                 ),
                 None => short_when(t.first, None),
             };
-            let text = format!("{when} \u{b7} {}", t.peak.label());
+            let text = format!("{when} \u{b7} {}", crate::marker_words::title(t.peak));
             let size = painter
                 .layout_no_wrap(text.clone(), font.clone(), Color32::WHITE)
                 .size();
@@ -903,14 +895,18 @@ fn show_body(
                 }
             });
         egui::ComboBox::from_id_salt("tlog_tier")
-            .selected_text(state.min_tier.map_or("Every tier", |t| t.label()))
+            .selected_text(
+                state
+                    .min_tier
+                    .map_or("Every tier", crate::marker_words::title),
+            )
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut state.min_tier, None, "Every tier");
                 for t in [Tier::Likely, Tier::Debris, Tier::Confirmed] {
                     ui.selectable_value(
                         &mut state.min_tier,
                         Some(t),
-                        format!("{} or more", t.label()),
+                        format!("{} or more", crate::marker_words::title(t)),
                     );
                 }
             });
@@ -941,7 +937,7 @@ fn show_body(
             s.len()
         };
         // Non-breaking spaces keep each count with its word when a narrow window wraps the line
-        // ("4" at one line's end and "Tornado possible" at the next's read as two things).
+        // ("4" at one line's end and "Possible tornado" at the next's read as two things).
         ui.label(format!(
             "{}\u{a0}tornado{} \u{b7} {}\u{a0}verdict{} \u{b7} {}\u{a0}radar{}",
             tornadoes.len(),
@@ -955,8 +951,11 @@ fn show_body(
             let n = tornadoes.iter().filter(|x| x.peak == t).count();
             if n > 0 {
                 ui.label(
-                    RichText::new(format!("{n}\u{a0}{}", t.label().replace(' ', "\u{a0}")))
-                        .color(tier_ink(t)),
+                    RichText::new(format!(
+                        "{n}\u{a0}{}",
+                        crate::marker_words::title(t).replace(' ', "\u{a0}")
+                    ))
+                    .color(tier_ink(t)),
                 );
             }
         }
@@ -1170,7 +1169,7 @@ fn tornado_tab(
                                     let name = if narrow {
                                         tier_word(t.peak)
                                     } else {
-                                        t.peak.label()
+                                        crate::marker_words::title(t.peak)
                                     };
                                     ui.label(RichText::new(name).color(tier_ink(t.peak)));
                                 }
@@ -1253,7 +1252,7 @@ fn tornado_detail(
     } else {
         crate::timefmt::fmt_date_clock(t.first, view.tz)
     };
-    // A narrow sheet wraps at the dot and the dash, never inside a time or "Tornado debris".
+    // A narrow sheet wraps at the dot and the dash, never inside a time or "Possible debris".
     let whole = |s: &str| s.replace(' ', "\u{a0}");
     ui.horizontal_wrapped(|ui| {
         ui.strong(format!(
@@ -1262,7 +1261,7 @@ fn tornado_detail(
             whole(&start),
             whole(&crate::timefmt::fmt_clock(t.last, view.tz, false))
         ));
-        ui.label(RichText::new(whole(t.peak.label())).color(tier_ink(t.peak)));
+        ui.label(RichText::new(whole(crate::marker_words::title(t.peak))).color(tier_ink(t.peak)));
         ui.weak(if live == pts.len() {
             "logged live".to_owned()
         } else if live == 0 {
@@ -1578,7 +1577,7 @@ fn score_strip(ui: &mut egui::Ui, view: &LogView<'_>, pts: &[&Entry], actions: &
         let resp = resp.on_hover_text_at_pointer(format!(
             "{}\n{} \u{b7} score {:.2}{}{}\nClick to show it on the map",
             crate::timefmt::fmt_clock(e.time, view.tz, false),
-            e.tier.label(),
+            crate::marker_words::title(e.tier),
             e.score,
             e.vrot_ms.map_or(String::new(), |v| format!(
                 " \u{b7} Vrot {}",
@@ -1746,7 +1745,7 @@ fn path_map(ui: &mut egui::Ui, view: &LogView<'_>, pts: &[&Entry], actions: &mut
         let resp = resp.on_hover_text_at_pointer(format!(
             "{} \u{b7} {}\n{:.3}, {:.3}\nClick to show it on the map",
             crate::timefmt::fmt_clock(e.time, view.tz, false),
-            e.tier.label(),
+            crate::marker_words::title(e.tier),
             e.lat,
             e.lon
         ));
@@ -1828,7 +1827,11 @@ fn hour_of_day(ui: &mut egui::Ui, tornadoes: &[Tornado]) {
         let mut text = format!("{h:02}:00\u{2013}{:02}:00 local", (h + 1) % 24);
         for (k, t) in order.iter().enumerate().rev() {
             if c[k] > 0 {
-                text.push_str(&format!("\n{} peaking {}", c[k], t.label()));
+                text.push_str(&format!(
+                    "\n{} peaking {}",
+                    c[k],
+                    crate::marker_words::title(*t)
+                ));
             }
         }
         if c.iter().sum::<usize>() == 0 {
@@ -1920,7 +1923,10 @@ fn verdict_tab(
                         }
                         ui.label(crate::timefmt::fmt_date_clock(e.time, view.tz));
                         ui.label(&e.site);
-                        ui.label(RichText::new(e.tier.label()).color(tier_ink(e.tier)));
+                        ui.label(
+                            RichText::new(crate::marker_words::title(e.tier))
+                                .color(tier_ink(e.tier)),
+                        );
                         ui.label(format!("{:.2}", e.score));
                         ui.label(
                             e.vrot_ms
@@ -2069,7 +2075,7 @@ fn activity_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], tornadoe
         let mut text = label(at(b as i64));
         for (k, t) in order.iter().enumerate().rev() {
             if c[k] > 0 {
-                text.push_str(&format!("\n{} {}", c[k], t.label()));
+                text.push_str(&format!("\n{} {}", c[k], crate::marker_words::title(*t)));
             }
         }
         if c.iter().sum::<usize>() == 0 {
@@ -2118,8 +2124,12 @@ fn activity_tab(ui: &mut egui::Ui, view: &LogView<'_>, kept: &[&Entry], tornadoe
                 }
                 match peak {
                     Some(p) => ui.label(
-                        RichText::new(if narrow { tier_word(p) } else { p.label() })
-                            .color(tier_ink(p)),
+                        RichText::new(if narrow {
+                            tier_word(p)
+                        } else {
+                            crate::marker_words::title(p)
+                        })
+                        .color(tier_ink(p)),
                     ),
                     None => ui.label("\u{2014}"),
                 };

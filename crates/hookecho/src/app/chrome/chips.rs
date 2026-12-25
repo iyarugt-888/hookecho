@@ -244,27 +244,47 @@ impl HookEchoApp {
                 egui::vec2(0.0, crate::ui::style::LANE_TOP_BANNER + pill),
             )
             .show(ctx, |ui| {
-                for (event, area, at) in &self.warning_banners {
+                // Official warnings first; an experimental marker's card never stands over one.
+                let experimental = crate::app::detectors::is_tornado_detection_banner;
+                let mut banners: Vec<_> = self.warning_banners.iter().collect();
+                banners.sort_by_key(|(event, _, _)| experimental(event));
+                for (event, area, at) in banners {
+                    let experimental = experimental(event);
+                    let (fill, line, icon) = if experimental {
+                        (
+                            egui::Color32::from_rgb(40, 44, 52),
+                            egui::Color32::from_rgb(150, 158, 170),
+                            egui_phosphor::regular::INFO,
+                        )
+                    } else {
+                        (
+                            egui::Color32::from_rgb(150, 20, 20),
+                            egui::Color32::from_rgb(255, 120, 120),
+                            egui_phosphor::regular::WARNING,
+                        )
+                    };
+                    let heading = if experimental {
+                        event.clone()
+                    } else {
+                        format!("New {event}")
+                    };
                     // Fade out over the last two seconds instead of vanishing mid-read.
                     let a = ((45.0 - at.elapsed().as_secs_f32()) / 2.0).clamp(0.0, 1.0);
                     let card = egui::Frame::new()
-                        .fill(egui::Color32::from_rgb(150, 20, 20).gamma_multiply(a))
-                        .stroke(egui::Stroke::new(
-                            1.0,
-                            egui::Color32::from_rgb(255, 120, 120).gamma_multiply(a),
-                        ))
+                        .fill(fill.gamma_multiply(a))
+                        .stroke(egui::Stroke::new(1.0, line.gamma_multiply(a)))
                         .corner_radius(egui::CornerRadius::same(6))
                         .inner_margin(egui::Margin::symmetric(12, 6))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    egui::RichText::new(egui_phosphor::regular::WARNING)
+                                    egui::RichText::new(icon)
                                         .size(16.0)
                                         .color(egui::Color32::WHITE.gamma_multiply(a)),
                                 );
                                 ui.vertical(|ui| {
                                     let new = ui.label(
-                                        egui::RichText::new(format!("New {event}"))
+                                        egui::RichText::new(&heading)
                                             .strong()
                                             .color(egui::Color32::WHITE.gamma_multiply(a)),
                                     );
@@ -280,7 +300,7 @@ impl HookEchoApp {
                         });
                     // A new warning cuts in; the same one seen again has the same words, and is
                     // not read again.
-                    let words = format!("New {event}. {area}");
+                    let words = format!("{heading}. {area}");
                     let id = card.response.id.with("said");
                     let card = ui.interact(card.response.rect, id, egui::Sense::hover());
                     card.widget_info(|| {

@@ -332,7 +332,8 @@ impl HookEchoApp {
                     })).collect::<Vec<_>>(),
                     "lineage": lineage.to_json(),
                 })),
-            "note": "HookEcho heuristics, not NWS products",
+            "note": "HookEcho heuristics, not NWS products. A tier is the detector's name for its \
+                     evidence, not a confirmed tornado; no verdict is not an all-clear.",
         })
     }
 
