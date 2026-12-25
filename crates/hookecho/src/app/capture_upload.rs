@@ -26,6 +26,26 @@ impl HookEchoApp {
 
     /// Build the GPU upload for `layer` from its freshly-fetched grid, picking the value→index
     /// mapping and color LUT that suit the product's units.
+    /// The upload for one model request, on that request's own scale.
+    pub(super) fn model_upload(
+        &self,
+        request: ModelRequest,
+        f: &wxdata::mrms::MrmsField,
+    ) -> crate::render::MrmsUpload {
+        match request {
+            ModelRequest::RunPair(pair) => pair.upload(f, self.settings.temp_unit),
+            // A browsed difference draws on its own diverging scale.
+            ModelRequest::Discovered(pick, ..) if pick.minus.is_some() => {
+                model_field::model_difference_upload(f)
+            }
+            // A probability draws on its own fixed 0–100 % scale.
+            ModelRequest::Discovered(pick, ..) if pick.is_probability() => {
+                model_field::probability_upload(f)
+            }
+            _ => self.field_upload(request.layer(), f),
+        }
+    }
+
     pub(crate) fn field_upload(
         &self,
         layer: crate::render::FieldLayer,

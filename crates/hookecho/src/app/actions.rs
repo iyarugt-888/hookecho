@@ -147,6 +147,11 @@ pub(crate) enum PaletteAction {
     SetModelLead(u16),
     /// Model browser: use this model run (Unix seconds), or `None` for the newest available.
     SetModelRun(Option<i64>),
+    /// Compare the run on the map with another (Unix seconds) at the same valid time; `None`
+    /// goes back to the run picked.
+    CompareRun(Option<i64>),
+    /// Which side of that comparison the map shows.
+    ShowRun(crate::app::RunView),
     /// Model browser: swipe the selected model against its natural counterpart at this lead.
     CompareSelected,
     /// Model browser: step the lead by this many of the model's own steps.

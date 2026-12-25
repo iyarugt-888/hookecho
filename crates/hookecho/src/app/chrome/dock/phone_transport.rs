@@ -80,9 +80,14 @@ impl HookEchoApp {
         let live = tl.following && tl.forecast_hour().is_none() && !tl.live_looping();
         let time = if model {
             let input = self.model_panel_input();
+            // Two runs' difference is no one stamp's, but it has their valid time.
+            let compared = input.compare.on.as_ref();
+            let compared = compared.filter(|(.., state)| *state == crate::app::CompareState::Ready);
             let valid = input
                 .stamp
-                .map(|stamp| crate::timefmt::fmt_clock(stamp.valid_time, self.active_tz(), false))
+                .map(|stamp| stamp.valid_time)
+                .or(compared.map(|(_, pair, _)| pair.valid()))
+                .map(|valid| crate::timefmt::fmt_clock(valid, self.active_tz(), false))
                 .unwrap_or_else(|| {
                     format!("… {}", crate::model_browser::format_lead(input.lead_min))
                 });

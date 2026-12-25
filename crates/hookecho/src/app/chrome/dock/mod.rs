@@ -1796,7 +1796,16 @@ pub(crate) fn model_card_rows(
             },
         ),
         ("Product:", sel.product.label().to_string()),
-        ("Run:", run),
+        (
+            "Run:",
+            match &input.compare.on {
+                Some((c, pair, _)) if c.view == crate::app::RunView::Difference => {
+                    let (a, b) = pair.names();
+                    format!("{a} minus {b}")
+                }
+                _ => run,
+            },
+        ),
         (
             "Lead:",
             if input.range.min == input.range.max {
@@ -2763,6 +2772,7 @@ mod model_card_tests {
 
     fn input(stamp: Option<DataStamp>, run: Option<DateTime<Utc>>) -> Input {
         Input {
+            compare: Default::default(),
             sel: Selection {
                 model: BModel::Hrrr,
                 product: Product::Reflectivity,

@@ -378,17 +378,7 @@ impl HookEchoApp {
                 }
                 OverlayMsg::StampedField(layer, field) => {
                     if let Some(request) = model_context {
-                        // A browsed difference draws on its own diverging scale.
-                        let upload = match request {
-                            ModelRequest::Discovered(pick, ..) if pick.minus.is_some() => {
-                                super::model_field::model_difference_upload(&field.data)
-                            }
-                            // A probability draws on its own fixed 0–100 % scale.
-                            ModelRequest::Discovered(pick, ..) if pick.is_probability() => {
-                                super::model_field::probability_upload(&field.data)
-                            }
-                            _ => self.field_upload(layer, &field.data),
-                        };
+                        let upload = self.model_upload(request, &field.data);
                         if let Some(slot) = self.model_fields.get_mut(&request) {
                             if slot.state.stage_model(request, field, upload) {
                                 for idx in 0..self.views.len() {

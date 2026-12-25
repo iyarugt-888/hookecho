@@ -26,6 +26,9 @@ pub(crate) enum ModelRequest {
     Analysis(crate::render::FieldLayer, Option<DateTime<Utc>>),
     /// A field from a regional model's inventory (M5.3) at a forecast hour, from a pinned run.
     Discovered(super::model_field::FieldPick, u16, Option<DateTime<Utc>>),
+    /// Two runs of one model beside each other: worked out here from their own fields, never
+    /// fetched (`run_compare`).
+    RunPair(super::run_compare::RunPair),
 }
 
 pub(super) const MODEL_LAYERS: [crate::render::FieldLayer; 22] = {
@@ -69,13 +72,17 @@ impl ModelRequest {
                 .model
                 .unreadable_here()
                 .or_else(|| pick.minus.and_then(|m| m.unreadable_here())),
-            Self::Subhourly(..) | Self::RegionalProduct(..) | Self::Analysis(..) => None,
+            Self::Subhourly(..)
+            | Self::RegionalProduct(..)
+            | Self::Analysis(..)
+            | Self::RunPair(_) => None,
         }
     }
 
     pub(super) fn description(self) -> String {
         use crate::render::FieldLayer as L;
         let (source, product, minutes, run) = match self {
+            Self::RunPair(pair) => return pair.description(),
             Self::Reflectivity(model, hour, run) => (
                 model.label(),
                 "Composite reflectivity".into(),
@@ -199,6 +206,7 @@ impl ModelRequest {
             }
             Self::Analysis(layer, hour) => OverlaySource::Rtma(layer, hour),
             Self::Discovered(pick, lead, run) => OverlaySource::ModelField(pick, lead, run),
+            Self::RunPair(_) => unreachable!("a pair of runs is not a file"),
         }
     }
 
@@ -206,6 +214,7 @@ impl ModelRequest {
         match self {
             Self::Reflectivity(..) | Self::Subhourly(..) => crate::render::FieldLayer::Hrrr,
             Self::Discovered(..) => crate::render::FieldLayer::ModelField,
+            Self::RunPair(pair) => pair.layer(),
             Self::Environment(layer, ..)
             | Self::RegionalProduct(layer, ..)
             | Self::Global(layer, ..)
@@ -217,6 +226,7 @@ impl ModelRequest {
         use crate::render::FieldLayer as L;
         use wxdata::model::ModelField as F;
         let (source, product, lead, requested_run) = match self {
+            Self::RunPair(pair) => return pair.accepts(stamp),
             Self::Reflectivity(model, hour, run) => (
                 model.label(),
                 "Composite reflectivity".into(),
@@ -470,6 +480,9 @@ impl HookEchoApp {
         idx: usize,
         layer: crate::render::FieldLayer,
     ) -> Option<ModelRequest> {
+        if let Some(shown) = self.compared_request(idx, layer) {
+            return Some(shown);
+        }
         request_for(
             &self.views.get(idx)?.models,
             layer,
@@ -507,7 +520,12 @@ impl HookEchoApp {
         layer: crate::render::FieldLayer,
     ) -> Option<&FieldState> {
         if let Some(request) = self.selected_model_request_for(idx, layer) {
-            self.model_fields.get(&request).map(|slot| &slot.state)
+            // A difference is no value of the field: only what asks for one gets it
+            // (`run_difference`).
+            self.model_fields
+                .get(&request)
+                .filter(|_| !matches!(request, ModelRequest::RunPair(_)))
+                .map(|slot| &slot.state)
         } else if let Some(request) = self.selected_mrms_context_for(idx, layer) {
             self.mrms_fields.get(&request).map(|slot| &slot.state)
         } else if layer == crate::render::FieldLayer::UserColumn {
@@ -548,6 +566,7 @@ impl HookEchoApp {
                     }
                 })
             })
+            .chain((0..self.views.len()).flat_map(|idx| self.compared_sides(idx)))
             .collect()
     }
     // Speculation never appears in the active source list. Only the active forecast
@@ -557,6 +576,7 @@ impl HookEchoApp {
             || !crate::platform::activity::is_active()
             || self.views.get(self.active).is_none()
             || !self.model_timeline_active()
+            || self.run_compare(self.active).is_some()
         {
             return Vec::new();
         }
@@ -579,6 +599,7 @@ impl HookEchoApp {
     }
 
     pub(super) fn schedule_model_fields(&mut self, ctx: &egui::Context) {
+        self.sync_run_differences(ctx);
         let now = Instant::now();
         let cap = self.field_texture_cap();
         let visible = self.wanted_model_requests();
@@ -586,9 +607,11 @@ impl HookEchoApp {
         let mut upcoming = Vec::new();
         if !visible.is_empty()
             && visible.iter().all(|r| {
-                self.model_fields
-                    .get(r)
-                    .is_some_and(|slot| slot.state.model_ready(*r))
+                matches!(r, ModelRequest::RunPair(_))
+                    || self
+                        .model_fields
+                        .get(r)
+                        .is_some_and(|slot| slot.state.model_ready(*r))
             })
         {
             for request in self.model_prefetch() {
@@ -614,6 +637,9 @@ impl HookEchoApp {
         self.model_fields.reconcile(&wanted, now);
         for request in visible.into_iter().chain(upcoming) {
             let state = &mut self.model_fields.ensure(request).state;
+            if matches!(request, ModelRequest::RunPair(_)) {
+                continue;
+            }
             if state.model_due(
                 request,
                 std::time::Duration::from_secs(field_refresh_secs(request.layer())),

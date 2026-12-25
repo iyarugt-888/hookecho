@@ -18,6 +18,8 @@ use std::time::Duration;
 
 #[path = "forecast_phone_tests.rs"]
 mod forecast;
+#[path = "run_compare_tests.rs"]
+mod runs;
 
 /// What the server answers to paths that contain `at`; the newest matching rule wins.
 #[derive(Clone)]
@@ -210,6 +212,9 @@ pub(super) struct Phone {
     /// Left, top, right and bottom system bars or cutouts, in points.
     pub insets: [f32; 4],
     pub scale: f32,
+    /// Hand every frame's textures to the GPU, for a test that shows a field on the map: the app
+    /// gives each one once, to the frame that asks.
+    pub draws: bool,
     pub now: f64,
     /// The last frame's accessibility tree, in the order a reader walks it.
     pub items: Vec<Item>,
@@ -260,6 +265,7 @@ impl Phone {
             size: egui::vec2(w, h),
             insets: [0.0; 4],
             scale: 2.0,
+            draws: false,
             now: 0.0,
             items: Vec::new(),
             cut: Vec::new(),
@@ -325,6 +331,19 @@ impl Phone {
             if let Some(tree) = &update.tree {
                 walk(tree.root, &nodes, &mut self.items);
             }
+        }
+        if self.draws {
+            let side = (self.size.max_elem() * self.scale) as u32;
+            let jobs = self.rig.ctx.tessellate(out.shapes.clone(), self.scale);
+            let (device, queue) = (&self.rig.state.device, &self.rig.state.queue);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let screen = eframe::egui_wgpu::ScreenDescriptor {
+                size_in_pixels: [side, side],
+                pixels_per_point: self.scale,
+            };
+            let mut renderer = self.rig.state.renderer.write();
+            let more = renderer.update_buffers(device, queue, &mut encoder, &jobs, &screen);
+            queue.submit(more.into_iter().chain([encoder.finish()]));
         }
         self.out = Some(out);
     }

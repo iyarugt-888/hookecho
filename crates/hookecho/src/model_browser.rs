@@ -814,7 +814,7 @@ pub fn compare_field(sel: Selection) -> Option<(crate::fielddiff::DiffField, BMo
 }
 
 /// The current choice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Selection {
     pub model: BModel,
     pub product: Product,
@@ -955,7 +955,10 @@ mod tests {
                 B::Gdps
             ]
         );
-        assert!(B::Rap.unreadable_in_browser().unwrap().contains("JPEG 2000"));
+        assert!(B::Rap
+            .unreadable_in_browser()
+            .unwrap()
+            .contains("JPEG 2000"));
         assert!(B::Rrfs.unreadable_in_browser().unwrap().contains("server"));
         #[cfg(not(target_arch = "wasm32"))]
         assert!(B::ALL.iter().all(|m| m.unreadable_here().is_none()));

@@ -187,7 +187,9 @@ mod mrms_context;
 pub(crate) use field_state::{FieldState, MrmsRequest};
 use goes_timeline::nearest_goes;
 pub(crate) use model_context::ModelRequest;
+mod run_compare;
 pub(crate) use mrms_context::MrmsContext;
+pub(crate) use run_compare::{CompareInput, CompareState, RunCompare, RunView};
 mod mobile;
 
 use crate::colormap::{ColorTable, Palettes};
@@ -2082,10 +2084,7 @@ pub struct HookEchoApp {
     forecast_open: bool,
     forecast_at: Option<(f64, f64)>,
     forecast_state: ui::forecast_window::State,
-    forecast_rx: Option<(
-        (i32, i32),
-        point_forecast::Pending<point_forecast::Answer>,
-    )>,
+    forecast_rx: Option<((i32, i32), point_forecast::Pending<point_forecast::Answer>)>,
     forecast_standing: point_forecast::Standing,
     forecast_cache:
         std::collections::HashMap<(i32, i32), (Instant, wxdata::forecast::PointForecast)>,
@@ -2298,6 +2297,8 @@ pub struct HookEchoApp {
     /// The HRRR's isotherm heights (0, -10, -20 °C, km MSL) for the 3D map's model surfaces
     /// (ROADMAP_NEW H6), for the hour they were fetched in, with the run they came from.
     model_isotherms: Option<(i64, ModelIsotherms)>,
+    /// A difference of two runs being worked out (`app::run_compare`).
+    run_difference_rx: Option<run_compare::Working>,
     model_isotherms_rx: Option<(i64, std::sync::mpsc::Receiver<ModelIsotherms>)>,
     cloud_top_rx: Option<(
         (i64, bool),
@@ -3414,9 +3415,7 @@ impl HookEchoApp {
                         _ => {
                             self.mrms_ready_for(idx, *layer)
                                 && self.radar_field_ready(idx, *layer)
-                                && self
-                                    .field_state_for(idx, *layer)
-                                    .is_some_and(|state| state.grid.is_some())
+                                && self.probe_reads(idx, *layer)
                         }
                     }
             })
