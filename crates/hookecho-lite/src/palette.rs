@@ -143,7 +143,7 @@ fn parse(text: &str) -> Table {
         let mut toks = line.split([' ', '\t', ',']).filter(|t| !t.is_empty());
         let Some(key) = toks.next() else { continue };
         let key = key.trim_end_matches(':').to_ascii_lowercase();
-        let n: Vec<f32> = toks.filter_map(|t| t.parse::<f32>().ok()).collect();
+        let n: Vec<f32> = toks.filter_map(nexrad_level3::decimal::parse).collect();
         let byte = |f: f32| f.round().clamp(0.0, 255.0) as u8;
         match key.as_str() {
             "scale" => scale = n.first().copied().filter(|s| *s != 0.0).unwrap_or(1.0),

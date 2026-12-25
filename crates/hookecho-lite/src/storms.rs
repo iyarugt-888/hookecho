@@ -5,6 +5,7 @@
 //! The JNI side hands Kotlin [`encode`]'s text (one cell per line) rather than a Java object
 //! graph: it is a handful of lines every few minutes, and text keeps the binding trivial.
 
+use nexrad_level3::decimal::fixed;
 use nexrad_level3::scit::parse_position_forecast;
 
 const KM_PER_NM: f64 = 1.852;
@@ -119,23 +120,28 @@ pub fn encode(d: &Detections) -> String {
     let mut s = format!("T {}\n", d.time.map_or("-".into(), |t| t.to_string()));
     for c in &d.cells {
         let (toward, kt) = c.motion.map_or(("-".into(), "-".into()), |(d, k)| {
-            (format!("{d:.0}"), format!("{k:.0}"))
+            (fixed(d.into(), 0), fixed(k.into(), 0))
         });
         let track: Vec<String> = c
             .track
             .iter()
-            .map(|(m, la, lo)| format!("{m}:{la:.4}:{lo:.4}"))
+            .map(|(m, la, lo)| format!("{m}:{}:{}", fixed(*la, 4), fixed(*lo, 4)))
             .collect();
         s.push_str(&format!(
-            "{}\t{:.4}\t{:.4}\t{toward}\t{kt}\t{}\n",
+            "{}\t{}\t{}\t{toward}\t{kt}\t{}\n",
             c.id,
-            c.lat,
-            c.lon,
+            fixed(c.lat, 4),
+            fixed(c.lon, 4),
             track.join(";")
         ));
     }
     for r in &d.rotations {
-        s.push_str(&format!("R\t{}\t{:.4}\t{:.4}\n", r.kind, r.lat, r.lon));
+        s.push_str(&format!(
+            "R\t{}\t{}\t{}\n",
+            r.kind,
+            fixed(r.lat, 4),
+            fixed(r.lon, 4)
+        ));
     }
     s
 }

@@ -5,6 +5,7 @@
 //! an unparsed row is skipped and never panics. Shared by the desktop (`wxdata::level3`) and
 //! the watch and car (`hookecho-lite`).
 
+use crate::decimal;
 use std::collections::HashMap;
 
 /// A whitespace field: a numeric pair (`294/ 83`), or a forecast-gap marker.
@@ -44,7 +45,7 @@ fn fields_of(line: &str) -> Vec<Field> {
     let mut out = Vec::new();
     for tok in collapse_slashes(line).split_whitespace() {
         if let Some((a, b)) = tok.split_once('/') {
-            if let (Ok(a), Ok(b)) = (a.trim().parse::<f32>(), b.trim().parse::<f32>()) {
+            if let (Some(a), Some(b)) = (decimal::parse(a.trim()), decimal::parse(b.trim())) {
                 out.push(Field::Pair(a, b));
                 continue;
             }

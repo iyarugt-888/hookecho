@@ -48,6 +48,8 @@ strip = true
 [profile.web]
 inherits = "release"
 opt-level = "z"
+# Function names stay for scripts/web/split.py, which goes by them. They are not in what is served.
+strip = "debuginfo"
 
 [profile.web.package.wxdata]
 opt-level = "s"

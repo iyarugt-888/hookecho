@@ -11,6 +11,7 @@
 
 use std::io::Read;
 
+pub mod decimal;
 pub mod scit;
 
 #[derive(Debug, thiserror::Error)]

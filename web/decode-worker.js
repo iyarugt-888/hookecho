@@ -12,19 +12,25 @@
 // here that lives in a throwaway wasm memory instead of the one holding every texture and tile.
 //
 // Protocol, both directions over postMessage:
-//   in   { module, glue }        boot: compiled module + the URL of the wasm-bindgen glue
+//   in   { module, glue, rest }  boot: compiled module + the URLs of the wasm-bindgen glue and of
+//                                the second wasm file (see wasm-rest.js)
 //   in   { id, op, bytes }       run a job (bytes' buffer is transferred in). `op` is
 //                                "assemble" for a live chunk window, anything else for a volume.
 //   out  { id, ok: ArrayBuffer } postcard-encoded Scan (transferred out)
 //   out  { id, err, fatal }      the job failed; `fatal` means a trap poisoned this heap
 
+import { makeRest } from "./wasm-rest.js";
+
 let ready = null;
 
-async function boot(module, glue) {
+async function boot(module, glue, restUrl) {
+  const rest = (globalThis.__wasmRest = makeRest(restUrl));
   // Dynamic import so this file names no content-hashed asset: the page, which does know the
   // hashed name, passes it in. That keeps decode-worker.js itself unhashed and cache-bustable.
   const wasm = await import(glue);
-  await wasm.default({ module_or_path: module });
+  // Decoding is all in the first file. Should it ever need the second, that loads on demand: this
+  // thread has no picture to freeze.
+  rest.started(await wasm.default({ module_or_path: module }));
   return wasm;
 }
 
@@ -32,7 +38,7 @@ self.onmessage = async (e) => {
   const msg = e.data;
 
   if (msg.module) {
-    ready = boot(msg.module, msg.glue);
+    ready = boot(msg.module, msg.glue, msg.rest);
     // A boot failure must not become an unhandled rejection that kills the worker before the
     // page can hear about it; the first decode reports it instead.
     ready.catch(() => {});

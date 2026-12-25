@@ -83,6 +83,7 @@
       const { default: init, start } = await import("./dist/hookecho.js");
       const { makeBridge } = await import("./decode-bridge.js");
       const { loadModule } = await import("./boot-load.js");
+      const { makeRest, NOT_LOADED } = await import("./wasm-rest.js");
       // Compile the wasm once and share the compiled module with the decode worker. A
       // `WebAssembly.Module` is structured-cloneable, so the worker gets a second *instance* —
       // its own heap, its own thread — without a second download or a second compile.
@@ -91,6 +92,9 @@
       // seconds of frozen map. See web/decode-worker.js and crates/wxdata/src/wasm_worker.rs.
       const glueUrl = new URL("./dist/hookecho.js", import.meta.url).href;
       const wasmUrl = new URL("./dist/hookecho_bg.wasm", import.meta.url).href;
+      const restUrl = __REST_URL__ && new URL(__REST_URL__, import.meta.url).href;
+      // The glue reads this global while it instantiates the first file.
+      const rest = (globalThis.__wasmRest = makeRest(restUrl));
       // Given up on only when it goes silent, never for being slow: see boot-load.js.
       const module = await loadModule(wasmUrl, {
         onProgress: (n) => (boot.textContent = `Loading HookEcho… ${(n / 1e6).toFixed(1)} MB`),
@@ -101,7 +105,7 @@
       globalThis.__decodeVolume = makeBridge({
         spawnWorker: () => {
           const w = new Worker(new URL("./decode-worker.js?v=vector-tiles", import.meta.url), { type: "module" });
-          w.postMessage({ module, glue: glueUrl });
+          w.postMessage({ module, glue: glueUrl, rest: restUrl });
           return w;
         },
       });
@@ -129,13 +133,17 @@
         location.href = url.href;
       });
       addEventListener("error", (e) => {
-        if (String(e.message || "").includes("unreachable")) dead("HookEcho stopped: " + e.message);
+        const why = String(e.message || "");
+        if (why.includes("unreachable")) dead("HookEcho stopped: " + why);
+        if (why.includes(NOT_LOADED)) dead("HookEcho needs a part it could not download. Reconnect and reload the page.");
       });
 
         // The module is already compiled above — hand it over rather than fetching the wasm twice.
-        await init({ module_or_path: module });
+        rest.started(await init({ module_or_path: module }));
         await start("hookecho");
         boot.remove();
+        // Everything starting, live radar and warnings do not need. Not awaited: the app is running.
+        rest.fetch(() => loadModule(restUrl));
         // A recovery reload leaves ?relaunched in the URL, which is our one retry spent. 60s of
         // healthy running earns it back.
         if (new URL(location.href).searchParams.has("relaunched")) {

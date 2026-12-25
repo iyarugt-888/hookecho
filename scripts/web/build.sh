@@ -22,7 +22,10 @@ export RUSTFLAGS="${RUSTFLAGS:-} --cfg getrandom_backend=\"wasm_js\""
 # `--profile web` is release + opt-level="s", with the decode crates pinned back to 3. See the
 # `[profile.web]` block in the workspace Cargo.toml.
 cargo build --profile web --target wasm32-unknown-unknown -p hookecho --lib
-wasm-bindgen --target web --no-typescript \
+# wasm-opt and split.py use the function names and drop them; without those tools nothing else would.
+names=""
+command -v wasm-opt >/dev/null || names="--remove-name-section"
+wasm-bindgen --target web --no-typescript $names \
   --out-dir web/dist --out-name hookecho \
   target/wasm32-unknown-unknown/web/hookecho.wasm
 
@@ -38,10 +41,24 @@ glue="web/dist/hookecho.js"
 # the input didn't already use, so this is "accept what rustc produced", not "target the bleeding
 # edge" — the smoke test is what proves the result still runs.
 if command -v wasm-opt >/dev/null; then
-  wasm-opt -Os -all "$wasm" -o "$wasm.opt"
+  wasm-opt -Os -all -g "$wasm" -o "$wasm.opt"
   mv "$wasm.opt" "$wasm"
+  # For recording a new scripts/web/start-functions.txt, see split.py.
+  if [ -n "${HOOKECHO_KEEP_NAMED_WASM:-}" ]; then cp "$wasm" "$HOOKECHO_KEEP_NAMED_WASM"; fi
 else
   echo "warning: wasm-opt not found (install binaryen) — bundle is ~15% larger than a CI build" >&2
+fi
+
+# Two files: what the app needs to start, and the rest, which web/wasm-rest.js loads right after.
+# Same binaryen; without it the whole app stays in the one file, which the page copes with too.
+rest="web/dist/hookecho_rest.wasm"
+rm -f web/dist/hookecho_rest*.wasm
+if command -v wasm-opt >/dev/null; then
+  python3 scripts/web/split.py "$wasm" "$wasm.first" "$rest"
+  mv "$wasm.first" "$wasm"
+  # wasm-bindgen's glue knows nothing of the stand-ins the first file imports.
+  sed -i 's#^\( *\)"\./hookecho_bg\.js": import0,#&\n\1"placeholder.deferred": globalThis.__wasmRest.standIns,#' "$glue"
+  grep -q '__wasmRest' "$glue" || { echo "build.sh: could not add the stand-ins to $glue" >&2; exit 1; }
 fi
 
 # Content hashing. The committed sources keep their plain names — only the deployed copies get a
@@ -60,6 +77,15 @@ glue_hash="$(hash_of "$glue")"
 cp "$glue" "web/dist/hookecho-$glue_hash.js"
 # Put the glue back the way git has it; the hashed copy is the one that ships.
 sed -i "s/hookecho_bg-$wasm_hash\.wasm/hookecho_bg.wasm/g" "$glue"
+
+rest_url=null
+rest_shell=""
+if [ -f "$rest" ]; then
+  rest_hashed="dist/hookecho_rest-$(hash_of "$rest").wasm"
+  mv "$rest" "web/$rest_hashed"
+  rest_url="\"/$rest_hashed\""
+  rest_shell=",$rest_url"
+fi
 
 # Files the web build fetches after start-up instead of compiling in: the four default font faces
 # (see crates/hookecho/src/fonts.rs and web/fonts/README.md) and the changelog behind Help. Hashed
@@ -86,6 +112,7 @@ sed \
   -e "s#dist/hookecho\.js#dist/hookecho-$glue_hash.js#g" \
   -e "s#dist/hookecho_bg\.wasm#dist/hookecho_bg-$wasm_hash.wasm#g" \
   -e "s#__DEFERRED_URLS__#$deferred_urls#" \
+  -e "s#__REST_URL__#$rest_url#g" \
   web/index.src.html > web/index.html
 
 # web/sw.js is generated the same way, from web/sw.src.js: the shell list has to name the hashed
@@ -93,7 +120,7 @@ sed \
 # a worker the browser never bothers to install.
 deferred_shell=""
 for f in web/dist/font-*.ttf "web/$changelog"; do deferred_shell="$deferred_shell,\"/${f#web/}\""; done
-shell_json="[\"/\",\"/dist/hookecho-$glue_hash.js\",\"/dist/hookecho_bg-$wasm_hash.wasm\",\"/decode-worker.js?v=vector-tiles\",\"/decode-bridge.js\",\"/boot-load.js\",\"/manifest.webmanifest\",\"/icon-192.png\"$deferred_shell]"
+shell_json="[\"/\",\"/dist/hookecho-$glue_hash.js\",\"/dist/hookecho_bg-$wasm_hash.wasm\",\"/decode-worker.js?v=vector-tiles\",\"/decode-bridge.js\",\"/boot-load.js\",\"/wasm-rest.js\"$rest_shell,\"/manifest.webmanifest\",\"/icon-192.png\"$deferred_shell]"
 sed \
   -e "s#__SHELL__#$shell_json#" \
   -e "s#__PAGE_GLUE__#\"dist/hookecho-$glue_hash.js\"#" \
@@ -160,6 +187,21 @@ if [ "$gz_bytes" -gt "$budget" ]; then
   echo "build.sh: wasm is over the size budget — every byte here is on the critical path for a" >&2
   echo "  first-time visitor. Trim it, or raise HOOKECHO_WASM_BUDGET deliberately." >&2
   exit 1
+fi
+
+# The gate above is on what a visitor waits for. Moving code to the second file must not hide it, so
+# the two together have a budget as well: 5616231 as one file on 2026-12-25, plus ordinary growth.
+if [ "$rest_url" != null ]; then
+  rest_gz="$(gzip -9 -c "web/$rest_hashed" | wc -c)"
+  total=$((gz_bytes + rest_gz))
+  total_budget="${HOOKECHO_WASM_TOTAL_BUDGET:-5850000}"
+  printf 'wasm loaded after the start: %s raw, %s gzipped; both files: %s gzipped (budget %s)\n' \
+    "$(stat -c%s "web/$rest_hashed")" "$rest_gz" "$total" "$total_budget"
+  if [ "$total" -gt "$total_budget" ]; then
+    echo "build.sh: the two wasm files together are over their size budget. Trim them, or raise" >&2
+    echo "  HOOKECHO_WASM_TOTAL_BUDGET deliberately." >&2
+    exit 1
+  fi
 fi
 
 # The second budget, on the UNCOMPRESSED module, guarding a different failure. The gate above is

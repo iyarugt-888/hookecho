@@ -6,6 +6,9 @@
 //
 // `--old` is an earlier build, for the upgrade check. `--level2` is a volume to open offline.
 // `--proxy-to` is a running `hookecho --serve`, which answers /proxy/ for live data.
+// `--record <named.wasm> --out <dir>` runs an instrumented copy of the wasm instead and saves which
+// functions were called, for scripts/web/split.py --record. build.sh leaves named.wasm where
+// HOOKECHO_KEEP_NAMED_WASM says; wasm-split must be on PATH.
 // Needs Playwright with its Chromium. Exits 1 if any check fails.
 //
 // The page is served by a small server in this file, so each check can cut, damage or refuse a
@@ -16,6 +19,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, mkdtempSy
 import { createRequire } from "node:module";
 import { gzipSync } from "node:zlib";
 import { tmpdir, cpus } from "node:os";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
@@ -28,6 +32,14 @@ const PROXY_TO = opt("--proxy-to");
 const OUT = opt("--out");
 const ONLY = opt("--only")?.split(",");
 if (OUT) mkdirSync(OUT, { recursive: true });
+const RECORD = opt("--record");
+let instrumented = null;
+if (RECORD) {
+  const file = path.join(OUT, "instrumented.wasm");
+  execFileSync("wasm-split", ["--instrument", "-all", RECORD, "-o", file]);
+  instrumented = readFileSync(file);
+  rmSync(file);
+}
 
 // One tornado warning around Norman, Oklahoma, valid now.
 const at = (min) => new Date(Date.now() + min * 60000).toISOString();
@@ -53,15 +65,18 @@ const TYPES = { ".html": "text/html", ".js": "text/javascript", ".wasm": "applic
 const zipped = new Map();
 
 /// The server: `web` is the folder it serves, `fault(pathname)` may name a way to break a response.
-const site = { web: NEW, down: false, fault: () => null, log: [] };
+const site = { web: NEW, down: false, fault: () => null, geo: null, dataDown: false, log: [] };
 const server = createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   if (site.down) return req.socket.destroy();
-  if (url.pathname === "/geo.json") return res.writeHead(404).end();
+  if (url.pathname === "/geo.json") {
+    return site.geo ? res.writeHead(200, { "content-type": "application/json" }).end(site.geo) : res.writeHead(404).end();
+  }
   if (url.pathname.startsWith("/proxy/api.weather.gov/alerts/active")) {
     return res.writeHead(200, { "content-type": "application/geo+json" }).end(alerts());
   }
   if (url.pathname.startsWith("/proxy/")) {
+    if (site.dataDown) return url.pathname.length % 2 ? res.writeHead(503).end() : req.socket.destroy();
     if (!PROXY_TO) return res.writeHead(502).end();
     const up = request(PROXY_TO + req.url, { headers: { ...req.headers, host: new URL(PROXY_TO).host } }, (r) => {
       res.writeHead(r.statusCode, r.headers);
@@ -74,12 +89,13 @@ const server = createServer((req, res) => {
   const file = path.join(site.web, path.normalize(name));
   if (!file.startsWith(site.web) || !existsSync(file) || !statSync(file).isFile()) return res.writeHead(404).end();
   const ext = path.extname(file);
-  let body = readFileSync(file);
+  let body = instrumented && /hookecho_bg-.*\.wasm$/.test(name) ? instrumented : readFileSync(file);
   const headers = {
     "content-type": TYPES[ext] ?? "application/octet-stream",
     "cache-control": name.startsWith("/dist/") ? "public, max-age=31536000, immutable" : "no-cache",
   };
   const fault = site.fault(name);
+  if (fault === "missing") return res.writeHead(404).end();
   if (fault === "flip") {
     body = Buffer.from(body);
     body[body.length >> 1] ^= 0xff;
@@ -91,6 +107,10 @@ const server = createServer((req, res) => {
     headers["content-encoding"] = "gzip";
   }
   headers["content-length"] = body.length;
+  if (fault === "slow") {
+    site.log.push({ name, bytes: body.length });
+    return setTimeout(() => res.writeHead(200, headers).end(body), 12000);
+  }
   if (fault === "cut") {
     site.log.push({ name, bytes: body.length >> 1, cut: true });
     res.writeHead(200, headers);
@@ -155,9 +175,58 @@ const wasmOf = (web) => /hookecho_bg-[0-9a-f]{8}\.wasm/.exec(readFileSync(path.j
 const shot = (page, name) => OUT && page.screenshot({ path: path.join(OUT, `${name}.png`) });
 /// Close the first-run dialog, which covers the map.
 const greet = (page) => page.mouse.click(751, 160);
+/// The radar and warning flows: live radar, the map, products, the warning list, playback.
+async function tour(page) {
+  const { mouse } = page;
+  await greet(page);
+  await sleep(20000);
+  await mouse.move(900, 350);
+  await mouse.down();
+  await mouse.move(850, 300, { steps: 8 });
+  await mouse.up();
+  await mouse.wheel(0, -400);
+  await sleep(2500);
+  await mouse.wheel(0, 500);
+  await sleep(1500);
+  await mouse.click(880, 350);
+  await sleep(1500);
+  for (const y of [248, 274, 300, 378, 404, 430, 222]) { // products in the layer list
+    await mouse.click(150, y);
+    await sleep(2000);
+  }
+  site.dataDown = true; // the live data stops answering for a while
+  await mouse.wheel(0, 300);
+  await sleep(12000);
+  site.dataDown = false;
+  await mouse.click(660, 22); // the warning list
+  await sleep(2500);
+  await mouse.click(945, 180);
+  await sleep(2000);
+  await mouse.click(94, 601); // play, then stop
+  await sleep(15000);
+  await mouse.click(94, 601);
+  await sleep(3000);
+}
+/// Save which functions an instrumented page or worker has called.
+async function record(target, name) {
+  if (!RECORD) return;
+  const b64 = await target.evaluate(() => {
+    const w = globalThis.__wasmRest.exports;
+    const at = w.memory.grow(32) * 65536;
+    const n = w.__write_profile(at, 32 * 65536);
+    const bytes = new Uint8Array(w.memory.buffer, at, n);
+    let text = "";
+    for (let i = 0; i < n; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+    return btoa(text);
+  });
+  writeFileSync(path.join(OUT, `${name}.prof`), Buffer.from(b64, "base64"));
+}
+const isRest = (name) => name.includes("hookecho_rest");
+const early = (log) => log.filter((l) => /loading the rest/.test(l));
 const need = (ok, what) => { if (!ok) throw new Error(what); };
 
 async function goOffline(v) {
+  if (RECORD) return; // the instrumented copy does not match its name, so there is no offline copy
   site.down = true;
   await v.context.setOffline(true);
 }
@@ -198,14 +267,16 @@ const checks = {
   async "cold and warm"() {
     const v = await visitor();
     const cold = await v.visit();
-    await settled(cold.page);
+    if (!RECORD) await settled(cold.page);
     const total = { bytes: sum(site.log), files: site.log.map((r) => [r.name, r.bytes]) };
     await cold.page.close();
     const warm = await v.visit();
     await sleep(3000);
     const warmBytes = sum(site.log);
+    await record(warm.page, "no-place"); // no #goto, and /geo.json gives none
     need(!panicked(v.log).length, panicked(v.log).join("; "));
-    need(warmBytes < 100000, `a warm visit fetched ${warmBytes} bytes`);
+    need(!early(v.log).length, `the start needed the second file: ${early(v.log)[0]}`);
+    need(RECORD || warmBytes < 100000, `a warm visit fetched ${warmBytes} bytes`);
     await v.restart();
     const again = await v.visit();
     await v.close();
@@ -216,7 +287,7 @@ const checks = {
   async "offline after one visit"() {
     const v = await visitor();
     const first = await v.visit("#goto=35.3,-97.5,8");
-    await settled(first.page);
+    if (!RECORD) await settled(first.page);
     await greet(first.page);
     await sleep(9000);
     await shot(first.page, "online");
@@ -224,11 +295,12 @@ const checks = {
     await goOffline(v);
     await sleep(4000);
     await shot(first.page, "offline-same-page");
+    await record(first.page, "offline-same");
     need(!panicked(v.log).length, panicked(v.log).join("; "));
     await first.page.close();
     // And a new visit starts from the cached shell.
     const later = await v.visit("#goto=35.3,-97.5,8");
-    need(later.bootBytes === 0, "the server was down");
+    need(RECORD || later.bootBytes === 0, "the server was down");
     if (LEVEL2) {
       await sleep(3000);
       await greet(later.page);
@@ -246,6 +318,8 @@ const checks = {
       await sleep(20000);
     }
     await shot(later.page, "offline-new-visit");
+    await record(later.page, "offline-new");
+    for (const [i, w] of later.page.workers().entries()) await record(w, `offline-worker-${i}`);
     need(!panicked(v.log).length, panicked(v.log).join("; "));
     await v.close();
     return { offlineBootMs: later.bootMs, look: "offline-new-visit.png shows whether the volume opened" };
@@ -335,6 +409,56 @@ const checks = {
     return { damagedDownloadBootMs: first.bootMs, damagedCacheBootMs: second.bootMs };
   },
 
+  async "radar and warnings without the second wasm file"() {
+    const v = await visitor();
+    site.fault = (n) => (isRest(n) ? "missing" : null);
+    site.geo = JSON.stringify([-97.5, 35.3]);
+    const { page } = await v.visit();
+    await tour(page);
+    await shot(page, "without-rest");
+    await record(page, "tour");
+    for (const [i, w] of page.workers().entries()) await record(w, `tour-worker-${i}`);
+    const asked = early(v.log).length;
+    need(!asked, `${asked} calls needed the second file: ${early(v.log)[0]} (named in target/wasm-stand-ins.txt)`);
+    await v.close();
+    return { look: "without-rest.png shows live radar and the test warning" };
+  },
+
+  async "webgpu without the second wasm file"() {
+    const v = await visitor({ webgpu: true });
+    site.fault = (n) => (isRest(n) ? "missing" : null);
+    // Placed by the host's /geo.json, where the other checks give a place.
+    site.geo = JSON.stringify([-97.44, 35.22]);
+    const { page } = await v.visit();
+    await sleep(1000);
+    await record(page, "webgpu").catch(() => null); // software WebGPU may have reloaded the page
+    await sleep(8000);
+    await record(page, "webgpu-later");
+    const asked = early(v.log).length;
+    need(!asked, `${asked} calls needed the second file: ${early(v.log)[0]} (named in target/wasm-stand-ins.txt)`);
+    await v.close();
+    return { gpu: v.log.find((l) => /gpu:/.test(l)) };
+  },
+
+  async "a tool opened before the second wasm file is there"() {
+    const v = await visitor();
+    site.fault = (n) => (isRest(n) ? "slow" : null);
+    const { page } = await v.visit("#goto=35.3,-97.5,8");
+    await sleep(1500);
+    await greet(page);
+    await sleep(500);
+    for (const x of [232, 306, 460, 524]) { // Models, Satellite, Analysis, GIS
+      await page.mouse.click(x, 21);
+      await sleep(700);
+    }
+    await sleep(16000);
+    await shot(page, "early-tool");
+    need(early(v.log).length, "nothing asked for the second file early");
+    need(!panicked(v.log).length, panicked(v.log).join("; "));
+    await v.close();
+    return { log: early(v.log)[0] };
+  },
+
   async "webgl2 without webgpu"() {
     const v = await visitor();
     const { page, bootMs } = await v.visit("#goto=35.3,-97.5,8");
@@ -360,7 +484,7 @@ const report = { date: new Date().toISOString(), cpu: `${cpus().length} x ${cpus
 let failed = 0;
 for (const [name, run] of Object.entries(checks)) {
   if (ONLY && !ONLY.some((o) => name.includes(o))) continue;
-  Object.assign(site, { web: NEW, down: false, fault: () => null, log: [] });
+  Object.assign(site, { web: NEW, down: false, fault: () => null, geo: null, dataDown: false, log: [] });
   try {
     const result = await run();
     report.checks[name] = result;
