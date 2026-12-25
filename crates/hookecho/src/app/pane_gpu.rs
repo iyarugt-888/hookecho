@@ -466,12 +466,13 @@ impl HookEchoApp {
             draw_radar,
             observed_upload,
             draw_observed,
-            overlay_upload: if first {
+            overlay_upload: if first || self.output.overlays.drawing() {
                 self.pending_overlay.take()
             } else {
                 None
             },
             draw_overlay: self.overlay_ready,
+            program_overlay: self.output.overlays.drawing(),
             field_uploads,
             model_uploads,
             model_fields,

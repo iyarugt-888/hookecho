@@ -10,6 +10,10 @@ use super::*;
 #[path = "strict_archive_tests.rs"]
 mod archive;
 
+/// The same rig with the output window drawn beside it.
+#[path = "program_output_tests.rs"]
+mod program;
+
 const KTLX: [&str; 6] = [
     "KTLX20130520_195941_V06.gz",
     "KTLX20130520_200356_V06.gz",
@@ -69,6 +73,8 @@ struct Rig {
     /// When the app asked for its next pass, from any thread, as a window's event loop hears it.
     wake: Arc<std::sync::Mutex<wxdata::clock::Instant>>,
     adapter: wgpu::AdapterInfo,
+    /// What the last pass asked of windows other than the main one.
+    commands: Vec<egui::ViewportCommand>,
 }
 
 fn out_dir() -> std::path::PathBuf {
@@ -194,6 +200,7 @@ impl Rig {
             passes: Vec::new(),
             wake,
             adapter: info,
+            commands: Vec::new(),
         }
     }
 
@@ -266,6 +273,11 @@ impl Rig {
         };
         let (app, frame) = (&mut self.app, &mut self.frame);
         let output = self.ctx.run_ui(input, |ui| eframe::App::ui(app, ui, frame));
+        let others = output.viewport_output.iter();
+        self.commands = others
+            .filter(|(id, _)| **id != egui::ViewportId::ROOT)
+            .flat_map(|(_, v)| v.commands.clone())
+            .collect();
         let ui_ms = t.elapsed().as_secs_f64() * 1e3;
         let (device, queue) = (&self.state.device, &self.state.queue);
         let mut renderer = self.state.renderer.write();

@@ -38,6 +38,7 @@ fn callback(pane: u32, context: RasterContext) -> MapCallback {
         draw_observed: false,
         overlay_upload: None,
         draw_overlay: false,
+        program_overlay: false,
         field_uploads: Vec::new(),
         model_uploads: Vec::new(),
         model_fields: Vec::new(),

@@ -617,6 +617,11 @@ impl LiveScan {
         })
     }
 
+    /// The pane shows nothing: there is no volume an older one could take the place of.
+    pub fn nothing_shown(&mut self) {
+        (self.volume, self.volume_time) = (None, None);
+    }
+
     /// Returns false for a delayed older volume, including one from a recovered provider.
     pub fn accept_volume(
         &mut self,

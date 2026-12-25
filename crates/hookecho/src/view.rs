@@ -1405,6 +1405,17 @@ impl MapView {
         }
     }
 
+    /// Whether a live volume is one to show: never one older than the pane has had, unless its map
+    /// is empty. A pane back from the archive has had the volume still being scanned, and with the
+    /// last whole one refused for being older it stayed empty: the live stream, which would bring
+    /// a newer one, waits for a first volume to build on.
+    pub(crate) fn accept_live(&mut self, name: &str, time: DateTime<Utc>) -> bool {
+        if self.volume.is_none() {
+            self.live_scan.nothing_shown();
+        }
+        self.live_scan.accept_volume(name, time, Utc::now())
+    }
+
     /// The whole decoded scan of `name`, when this pane is showing it or still holds it from an
     /// earlier frame.
     pub(crate) fn held_scan(&self, name: &str) -> Option<Arc<Scan>> {
@@ -2139,6 +2150,21 @@ mod tests {
             None,
             "column maximum reads the newest visit"
         );
+    }
+
+    #[test]
+    fn a_pane_back_from_the_archive_takes_the_last_whole_volume() {
+        let now = Utc::now();
+        let whole = now - chrono::Duration::minutes(9);
+        let mut v = MapView::new(Some("KTLX".into()), Camera::at_lonlat(-97.0, 35.0, 8.0));
+        let scan = scan_at_times(&[(0.5, 1_000)]);
+        assert!(v.accept_live("20260520-190900-004-I", now));
+        v.volume = Some(Volume::new(scan, "20260520-190900-004-I".into(), now));
+        assert!(!v.accept_live("KTLX20260520_190000_V06", whole), "older");
+        // Off to an archived scan and back: the map is empty.
+        v.volume = None;
+        assert!(v.accept_live("KTLX20260520_190000_V06", whole));
+        assert!(v.accept_live("20260520-190900-004-I", now), "then on");
     }
 
     #[test]

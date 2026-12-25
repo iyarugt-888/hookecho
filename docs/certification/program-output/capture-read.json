@@ -1,0 +1,2373 @@
+{
+ "summary": {
+  "size": [
+   1920,
+   1080
+  ],
+  "frames": 18000,
+  "seconds": 1800.0,
+  "pictures_read": 360,
+  "consistent": 331,
+  "mixed": 2,
+  "not_fully_readable": 27,
+  "scene_changes": 37,
+  "app_exit": null,
+  "longest_without_a_scan_s": 5.6,
+  "memory_mib": [
+   540,
+   1071,
+   1189,
+   1431,
+   1479,
+   1580,
+   1456,
+   1507,
+   1536,
+   1568,
+   1615
+  ],
+  "scenes": {
+   "Live scene": 118,
+   "Moore scene": 131,
+   "Tulsa scene": 103
+  }
+ },
+ "pictures": [
+  {
+   "at": 2,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 7,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 12,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 17,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 22,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 27,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 32,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 37,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 42,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 47,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 52,
+   "scene": null,
+   "problems": null,
+   "unread": [
+    "strap"
+   ],
+   "text": [
+    "\u201c\n\n.\n\nBarnsdall\n\nREF dBZ\n\nWynona\n\nRamona\n\nChelsea\n\nKetchu\n\nAvant\n\n@\n\nVera\n\n3:04 PM CDT\n\n60\n\nHominy...\n\nburn \u00ae\u2122.\n\nKTLX - May 20, 2013\n\nSS\n\nSkiatook Collinsville\n\n>\n\n\"\n\n50\n\npaCieveland we\n\nClaremore\n\n.\n\nSperry\n\nSalina\n",
+    "debaterrte)~ patted\n\n=o\n\nRoosevelt\n\n*\n\nLindsay:\n\nMaysville\n\nBlair\n\nRush Sp\n\nrings\n\nDodson\n\nMedicine Park\n\nSterling\n\nae\n\nPauls Vall\n\na\n\n#\n\nRar\n\na\n\n@\n\nMarlow\n\nARS.\n\nWynn\n\nCache\n\nBray TOR\n\nElmore City\n\n\u00ae | Moore SC@ne presence\n\nLawton\n\nos\n\nOlustee\n\nTipton\n\nManitou\n\nKe\n\njuncan\n\nGeronimo\n\nost\n\nTatums\n\n@ |\n\nFaxon\n\ngo\n\nVelma\n\nKTLX - REF 0.5\u00b0\n\nMay 20, 3:04 PM CDT - HookEcho\n\no\n\na St\n\n=.\n\n287 WARNINGS Severe Thunderstorm Warning \u2014 OUN e\u00a2 Tornado Warning\u2014OUN \u00ab\n\nTomado \u00a9 Warning \u2014 OUN\n\ne\n\nSevere Thunderstorm Warni\n\ns\n\n2\n\nQuanah\n\n\u00a9 OpenMapTiles \u00a9 OpenStreetMap\n\nChillicothe\n\nDavidson\n\ne/ NS ey\n\nHealdton\n"
+   ]
+  },
+  {
+   "at": 57,
+   "scene": null,
+   "problems": null,
+   "unread": [
+    "strap"
+   ],
+   "text": [
+    "\u201c\n\n\u2014\n\n.\n\nBarnsdall\n\nREF dBZ\n\nWynona\n\nRamona\n\nChelsea\n\n\\44)\n\nZo,\n\nKetchu\n\nAvant\n\n@\n\nVera\n\n3:04 PM CDT\n\n60\n\nHominy ...*\n\nburn \u00ae\u2122.\n\n\u201cSS\n\nKTLX - May 20, 2013\n\nSkiatook Collinsville\n\n\u00bb\n\nq\n\n50\n\nClaremore\n\nei Cleveland . neal\n\ns\n\nSperry\n\nSalina\n",
+    "debater ~ atte\n\nRoosevelt\n\nLindsay:\n\n= Maysville\n\nBlair\n\nDodson\n\nRush spuifigs\n\nSS\n\noh\n\nMedicine Park\n\nSterng\n\nPauls Vall\n\n2\n\n3\n\na\n\n@\n\nMarlow\n\nRSS.\n\nWynn\n\nCache\n\nBray TOR\n\nElmore City\n\n\u00ae | Moore SC@ne\u20ac presence\n\nLawton\n\nyo\n\nhers\n\nOlustee\n\nTipton\n\nManitou\n\nAS\n\nDuncan\n\nGeronimo\n\nae\n\nTatums\n\n@ |\n\nFaxon\n\nVelma\n\nKTLX - REF 0.5\u00b0\n\nMay 20, 3:04 PM CDT - HookEcho\n\n~\n\n&\n\nSas\n\n287 | WARNINGS Severe Thunderstorm Warning \u2014 OUN e Tornado Warning \u2014 OUN .\n\nTorads Wanting \u2014OUN \u00ab Severe Thunderstorm Warni\n\n-\n\n~\n\nQuanah\n\n\u00a9 OpenMapTiles \u00a9 OpenStreetMap\n\nChillicothe\n\nDavidson\n\nf=,\n\nt\n\n\u201c7\n\nHealdton\n"
+   ]
+  },
+  {
+   "at": 62,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 67,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 72,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 77,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 82,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 87,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 92,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 97,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 102,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 107,
+   "scene": "Live scene",
+   "problems": null,
+   "unread": [
+    "clock"
+   ],
+   "text": [
+    "Ww\n\n\u00ae\n\n\u00a9\n\nw\n\nREF dBZ\n\nRolla\n\noe @\n\nEl Dorado Springs\n\nte\n\nStockton\n\n@g-11PM CST\n\n60\n\nKTLX - Dec 24, 2026\n\n1400)\n\n50\n\n@\n\ni\n\nCnrrinnfislA A\n\ni]\n",
+    "1285 |\n\nPlains\n\nTahoka Post\n\nHaskell\n\nFr\n\n@\n\n\u2014\u2014 Jvacksboro 181) (ssw)\n\n@\n\n@\u00ae\n\nLovington Denver City\n\nStamford\n\nAnson\n\nD\n\n1180] Lamesa\n\nSnyder\n\nAlbany Breckenridge &\n\nLive scene\n\nBurleson\n\nSweetwater\n\n@\n\nCisco\n\nAndrews\n\n1377] @ cleburne Wa\n\nBig Spring\n\n@\n\nJal\n\na &\n\n23]\n\nDe Leon\n\n@\n\n\u20186\n\n1285\n\nWinters\n\nKermit\n\nWest Odessa\n\n\u00ae\n\nSterling City\n\nColeman\n\n@ Comanche\n\nClifton @\n\nBallinger\n\nHamilton\n\nKTLX - REF 0.5\u00b0 - Dec 24, 8:11 PM CST - HookEcho\n\n@\n\n@ @\n\nWaco\n\nPecos\n\nCrane\n\nSan Angelo\n\nGoldthwaite\n\nGatesville\n\naon\n\nam\n\n& Mar\n"
+   ]
+  },
+  {
+   "at": 112,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 117,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 122,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 127,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 132,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 137,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 142,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 147,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 152,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 157,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 162,
+   "scene": null,
+   "problems": null,
+   "unread": [
+    "strap"
+   ],
+   "text": [
+    "Vera\n\nBushyhead\n\nOologah\n\nair\n\nJ\n\nREF dBZ\n\nminy ..*\n\nStrang\n\n\u201cSS\n\nSkiatook Collinsville\n\nwes\n\nnd\n\nSperry\n\n3:04 PM CDT\n\n60\n\n\u2018\n\nne)\n\nKTLX - May 20, 2013\n\nTurley\n\nWestport\n\nLocust Grove\n\nKansco\n\nChouteau\n\nAA\n\noA\n\nInola\n",
+    "a\n\na\n\nMedicine Park\n\n\u2014\u2014ow\n\nfeces\n\nHollis\n\nGould\n\nEast Duke\n\nAltus\n\n@\n\nSnyder\n\nCache\n\n@\n\nMarlow\n\nSRE:\n\nWynnewood\n\nBrays TOR ~ 3\n\nElmore City\n\nLawton\n\nXS\n\n=\n\nSa\n\nGeronimo\n\nXS Duncan\n\nTatums\n\nFaxon\n\na\n\nVelma\n\n@\u00ae 7) Sulp!\n\n| Moore SCeNne\u20ac  vanitou\n\nOR\n\nen SV\n\nDougherty\n\nFrederick\n\nwe\n\nos\n\n227\n\nWalters.\n\n=\n\no5)\n\nial\n\n%. Loco\n\nSpringer\n\nKTLX - REF 0.5\u00b0\n\nMay 20, 3:04 PM CDT - HookEcho\n\nJ \u2018\n\n| WARNINGS Severe Thunderstorm Warning \u2014 OUN \u00ab Tornado ead \u2014OUN \u00ab\n\nTornado Warning \u2014 OUN \u00ab Severe Thunderstorm Warnii\n\n\u2014\n\nVernon\n\nOklaunion\n\nSe\n\n\u00ae OpenMapTiles \u00a9 OpenStreetMap\n\n\u00bb ah\n\nay\n\n~~\n\nTD\n\n>\n\n= \u00a5\n\nByerso\n"
+   ]
+  },
+  {
+   "at": 167,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 172,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 177,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 182,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 187,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 192,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 197,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 202,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 207,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 212,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 217,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 222,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 227,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 232,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 237,
+   "scene": "Live scene",
+   "problems": null,
+   "unread": [
+    "caption",
+    "clock"
+   ],
+   "text": [
+    "o\n\nHarrisonville\n\nTipton\n\ney\n\nSaint L\n\nWindsor\n\n17)\n\nJefferson City \u00a9\n\nA\n\nClinton\n\nEldon\n\n13)\n\nButler\n\nWarsaw\n\nSullivan\n\nLake Ozark\n\n\u00a9\n\n63]\n\n\u00ae\n\nRolla\n\n@\n\nEl Dorado Springs\n\nf\n\nEarminatan\n",
+    "Nocona\n\n@\n\n@\n\nLevelland Lubbock\n\n@\n\nSeymour\n\nBowie\n\nSherman\n\n@\n\n1277]\n\nOlney\n\n@\n\n@\n\nLive scene\n\nBrownfield\n\nPost\n\nHaskell\n\ncraham Jacksboro [81] Gew\n\nFrisco\n\nG\n\n@\n\nStamford\n\n@\u00ae\n\nArtesia\n\n@\n\nAnson\n\nDallas\n\n@ Hobbs\n\n[180 ] Lamesa\n\nSnyder\n\nAlbany Breckenridge &\n\n1225\n\nBurleson\n\nSweetwater\n\n@\n\nCisco\n\nKTLX - REF - HookEcho\n\nAndrews\n\n[377] @ Cleburne Waxahachie\n\nBig Spring\n\n@\n\nJal\n\n23]\n\nDe Leon\n\n@\n\n@\n\n2\n\nm @\n\nWinters\n\nCPamancha\n\n\u20186)\n"
+   ]
+  },
+  {
+   "at": 242,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 247,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 252,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 257,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 262,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 267,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 272,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 277,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 282,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 287,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 292,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 297,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 302,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 307,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 312,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 317,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 322,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 327,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 332,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 337,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 342,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 347,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 352,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 357,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 362,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 367,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 372,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 377,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 382,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 387,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 392,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 397,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 402,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 407,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 412,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 417,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 422,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 427,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 432,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 437,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 442,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 447,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 452,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 457,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 462,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 467,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 472,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 477,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 482,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 487,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 492,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 497,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 502,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 507,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 512,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 517,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 522,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 527,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 532,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 537,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 542,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 547,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 552,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 557,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 562,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 567,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 572,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 577,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 582,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 587,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 592,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 597,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 602,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 607,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 612,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 617,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 622,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 627,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 632,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 637,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 642,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 647,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 652,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 657,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 662,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 667,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 672,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 677,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 682,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 687,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 692,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 697,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 702,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 707,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 712,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 717,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 722,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 727,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 732,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 737,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 742,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 747,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 752,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 757,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 762,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 767,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 772,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 777,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 782,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 787,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 792,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 797,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 802,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 807,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 812,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 817,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 822,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 827,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 832,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 837,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 842,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 847,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 852,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 857,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 862,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 867,
+   "scene": "Tulsa scene",
+   "problems": null,
+   "unread": [
+    "clock"
+   ],
+   "text": [
+    "Woy\n\nBoonville\n\nColumbia\n\nTroy |\n\nREF dBZ\n\nHill 150]\n\ne\n\nSedalia\n\nTipton\n\no-: 09 PM CDT\n\n60\n\nWindsor\n\nt7\n\n\u00b0\n\nKINX - May 20, 2013 :\n\nClinton\n\n165)\n\nEldan\n\nfl \u2014_\n",
+    "patbebhient~ baie\n\nPampa\n\nWeatherford\n\ni.\n\n%\n\n\u00a9\n\nWheeler\n\nElk City\n\nHenryetta\n\nsca\n\nShawnee\n\nGroom\n\nNorman\n\ni 81) %\n\nTulsa scene\n\nHoldenville\n\nt\n\nHobart\n\nAnadarko\n\nSR\n\nott\n\nClarendon\n\nMcAlester\n\nWilbur\n\nMangum\n\nKINX - REF 0.5\u00b0\n\nMay 20, 3:09 PM CDT - HookEcho\n\nAda\n\nfe\n\nx\n\ny Pauls Valley\n\ne\n\ne\n\ne\n\nWARNINGS Severe Thunderstorm Warning \u2014 OUN\n\nTornado Warning \u2014 OUN\n\nTornado Warning \u2014 OUN\n\nSevere Thunderstorm Warni\n\nChildress\n\nOpenMapTile\n\ntreetMap\n\nFrederick\n\n8\n\nAtoka\n\nQuanah\n\neo) e\n"
+   ]
+  },
+  {
+   "at": 872,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 877,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 882,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 887,
+   "scene": "Tulsa scene",
+   "problems": null,
+   "unread": [
+    "clock"
+   ],
+   "text": [
+    "Warrenton\n\nSedalia\n\nTipton\n\n@ oe BB\n\n150]\n\na\n\nL\n\nor\n\nJefferson City 3 : 09 p M C DT\n\n60 E\n\n@\n\n5]\n\nEldon\n\nKINX - May 20, 2013\n\nVarsaw\n\nSullivan\n\n@. \u00a7\n",
+    "verwv\n\nElk City\n\n5\n\nStore yuae\n\n\u00e9\n\nTOR! cal ,\n\nShawnee\n\nSayre\n\na) Shamrock Erick\n\n\u00a9 Norman\n\nStigler\n\n@.\n\nAnadarko\n\nHoldenville\n\nt\n\nPotea\n\nMcAlester\n\nWilburton\n\n| Tulsa scene\n\nSb.\n\n\u201c\n\nAda\n\n@@\n\n@\n\nD\n\na)\n\n.3)\n\nos :\n\n\u00a9\n\nKINX - REF 0.5\u00b0 - May 20, 3:09 PM CDT - HookEch ole\n\n0\n\nWARNINGS Severe Thunderstorm Warning \u2014 OUN\n\ne\n\nTornado Warning \u2014 OUN\n\ne\n\nTornado Warning \u2014 OUN\n\ne\n\nSevere Thunderstorm Warni\n\nBe\n\n*\n\n~\n\nM\n\nTishomingo\n\nAntlers\n\nVernon\n\nIa\n\nArdmore\n\nnis\n"
+   ]
+  },
+  {
+   "at": 892,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 897,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 902,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 907,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 912,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 917,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 922,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 927,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 932,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 937,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 942,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 947,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 952,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 957,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 962,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 967,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 972,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 977,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 982,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 987,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 992,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 997,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1002,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1007,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1012,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1017,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1022,
+   "scene": "Moore scene",
+   "problems": null,
+   "unread": [
+    "clock"
+   ],
+   "text": [
+    "Avant\n\nbod\n\nBushyhead\n\nLangley 55\n\n@ @\n\nair\n\nHominy\n\n\\S\n\n\u2018kburn\n\n4\n\nSkiatook Collinsville 3 : 6) 4 Pp M C DT\n\n60\n\nq\n\npa Clevelant \u201cws\n\nSperry\n\nKTLX - May 20, 2013\n\npete\n\n?\n\nOwasso\n\nr\n\nTurley\n\nWestport\n\n$50)\n\nnninac\n\n[momen\n\nCatoosa\n\nChouteau\n\nLocust Grove\n",
+    "Hale\n\ncigin\n\nRUS Ophings\n\nDodson\n\nSS\n\n=e.\n\nMartha\n\nMedicine Park\n\nPauls Va\n\neon\n\nrs\n\n=\n\n@\n\nHollis\n\nGould\n\nSnyder\n\nCache\n\n@\n\nMarlow\n\nBray TOR\n\nRSS.\n\nWyn\n\nHeadrick\n\na\n\nElmore City\n\nLawton\n\nXS\n\npre\n\n| Moore scene\n\nTipton\n\nManitou\n\nWSS\n\nDuncan\n\nGeronimo\n\npe\n\nVelma\n\nTatums\n\n@\n\nFaxon\n\nORR\n\n\u00a5\n\n27]\n\nLo od\n\n&\n\nWi\n\nalters. 2\n\n\u2014\n\nK\n\n= SS\n\nee\n\n#7\n\nain\n\nKTLX - REF 0.5\u00b0 May 20, 3:04 PM CDT - HookEcho\n\n| WARNINGS Severe Thunderstorm Warning \u2014 OUN \u00ab Tornado Warning\u2014OUN \u00ab\n\nTornado Warning \u2014OUN \u00ab Severe Thunderstorm Warni\n\n=o\n\nDevol\n\n>\n\n\u00ae OpenMapTiles \u00a9 OpenStreetMap\n\nVernon\n\nes\n\nWaurika\n\nRingling Wilson\n\nAr\n\nOklaunion\n\n\u2018/ <n Su SVR)\n\ney\n"
+   ]
+  },
+  {
+   "at": 1027,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1032,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1037,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1042,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1047,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1052,
+   "scene": "Live scene",
+   "problems": [
+    "Live scene: caption 8:26 PM, clock 0:20 PM"
+   ],
+   "unread": [],
+   "text": [
+    "YY\n\n64\n\nClinton\n\nEldon\n\n@\n\n\u00ae\n\nREF dBZ\n\nWarsaw\n\nFestus\n\nLake Ozark\n\n>)\n\nek\n\n\u00ae\n\n60\n\nrola 0:20 PM CST\n\nDorado Springs\n\nKTLX - Dec 24, 2026\n\nStockton\n\nSalem\n\n500\n\neS)\n\n\u2014 |\n",
+    "\u2014\u2014\u2014\u2014\u2014\n\nMMII\n\nis\u201d\n\nq\n\nOlney\n\n@\n\n@\n\n@\n\n@ @\n\nPost\n\nCommerc\n\nHaskell\n\ncraham Jacksboro [81] Gaw\n\nFrisco\n\nStamford\n\n@\u00ae\n\nLive scene\n\n\u00a9\n\nAnson\n\nDallas\n\nSnyder\n\nAlbany Breckenridge &\n\n62]\n\nBurleson\n\nEunice\n\n&\n\nSweetwater\n\n@\n\nCisco\n\nMabank\n\n(\n\nAndrews\n\n@\n\n@ Cleburne Waxahachie\n\nBig Spring\n\nAthens\n\n23]\n\nDe Leon\n\n@\n\nKTLX - REF 0.5\u00b0 - Dec 24, 8:26 PM CST - HookEcho\n\n\u20186)\n\nG\n\nWinters\n\n@\u00ae Sterling City\n\nColeman\n\n@ Comanche\n\n1285\n\nKermt\n\nifton @\n\nPal\n\n@ @ Ballinger\n\n34]\n\nHamilton\n\nFairfield\n"
+   ]
+  },
+  {
+   "at": 1057,
+   "scene": "Live scene",
+   "problems": [
+    "Live scene: caption 8:26 PM, clock 0:20 PM"
+   ],
+   "unread": [],
+   "text": [
+    "YY\n\n64\n\nClinton\n\nEldon\n\n@\n\n\u00ae\n\nREF dBZ\n\nWarsaw\n\nFestus\n\nLake Ozark\n\n>)\n\nki\n\n\u00ae\n\n60\n\nrola 0:20 PM CST\n\nDorado Springs\n\nKTLX - Dec 24, 2026\n\nStockton\n\nSalem\n\n500\n\neS)\n\n\u2014 |\n",
+    "\u2014\u2014=\u2014\u2014\n\nMMII\n\nio\u201d\n\nq\n\nOlney\n\n@\n\n@\n\n@\n\n@ @\n\nPost\n\nCommerc\n\nHaskell\n\ncraham Jacksboro [81] Gaw\n\nFrisco\n\nStamford\n\n@\u00ae\n\nLive scene\n\n\u00a9\n\nAnson\n\nDallas\n\nSnyder\n\nAlbany Breckenridge &\n\n62)\n\nBurleson\n\nEunice\n\n&\n\nSweetwater\n\n@\n\nCisco\n\nMabank\n\n(\n\nAndrews\n\n1377]\n\n@ Cleburne Waxahachie\n\nBig Spring\n\nAthens\n\n23]\n\nDe Leon\n\nee\n\nKTLX - REF 0.5\u00b0 - Dec 24, 8:26 PM CST - HookEcho\n\n\u20186\n\nG\n\nWinters\n\n@\u00ae Sterling City\n\nColeman\n\n@ Comanche\n\n1285\n\nKermit\n\nifton @\n\nPal\n\neS @ Ballinger\n\n34]\n\nHamilton\n\nFairfield\n"
+   ]
+  },
+  {
+   "at": 1062,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1067,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1072,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1077,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1082,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1087,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1092,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1097,
+   "scene": "Moore scene",
+   "problems": null,
+   "unread": [
+    "caption"
+   ],
+   "text": [
+    "Avant\n\nw\n\nREF dBZ\n\nVera\n\nOologah\n\nBushyhead\n\na\n\nLangley\n\nTAY\n\nJay\n\nminy .\n\n\u201cSS\n\nSkiatook Collinsville\n\n3:04 PM CDT\n\n60\n\nwes\n\nind\n\nSperry\n\nKTLX - May 20, 2013\n\n5\n\n20\n\nTurley\n\n50\n\nWestport\n\n\u2014\n\nChouteau\n\nLocust Grove\n\nKans\n",
+    "aie\n\nLi\n\nCROC eee\n\nSterling\n\nSS\n\nMartha\n\nMedicine Park\n\n<\n\nPauls Valley\n\n@\n\n=\n\nGould\n\n.\n\nSnyder\n\nCache\n\nMarlow pra\n\nTOR \u2014\n\nWynnewood\n\nLawton\n\nElmore City\n\nXS\n\n\u2014\u2014\n\nho\n\n| Moore scene\n\nManitou\n\nDuncan\n\ngo 4\n\nost\n\nVelm\n\nTatums\n\n@\u00ae 7) Sulp\n\nFaxon\n\n4 <\n\nFrederick\n\non\n\nSs\n\nDoughert\n\nvivre\n\nee\n\n@D  TLX- REF 0.5\u00b0 - May 20, 3:04 PM CDT - HookEcho\n\nies\n\nie\n\n7\n\nain\n\nWARNINGS Severe Thunderstorm Warning \u2014 OUN\n\ne\n\nTornado Warning \u2014 OUN\n\ne\n\nTeeedo Warning \u2014 OUN\n\ne\n\nSevere Thunderstorm Warni\n\n>\n\n\u2014\n\nDevol\n\nSS\n\n\u00ae OpenMapTiles \u00a9 OpenStreetMap\n\nVernon\n\nBi\n\nWaurika\n\nCornish\n\nWilson\n\nArdmore\n\nOklaunion\n\n~ sob\n\nay\n"
+   ]
+  },
+  {
+   "at": 1102,
+   "scene": null,
+   "problems": null,
+   "unread": [
+    "strap"
+   ],
+   "text": [
+    "Ramona\n\nChelsea\n\nBig Cabin\n\nKetchum\n\n@\n\nAvant\n\nSnerhed\n\nVera\n\nBushyhead\n\nLangley\n\nOologah\n\nSkiatook Collinsville\n\n3:04 PM CDT\n\n60\n\nClaremore\n\nSperry\n\nPryor Cree!\n\n, KTLX - May 20, 2013\n\nColcord |50\n\nTurley\n\n\u2014\n\n_\n\nmf.\n\nManeac\n\neT\n",
+    "=r\".\n\nBlair\n\nElgin\n\n8\n\nStratford\n\nRush sprigs >\n\n=\n\nMartha\n\nMedicine Park\n\nsrerina\n\nPauls Valley\n\nMountain Park\n\n<\n\nCache\n\n@\n\n{ Marlow p\n\nra\n\nWynnewood\n\nee\n\nTOR \u2014 ug\n\nElmore City\n\nRoff\n\ne\n\nLawton\n\nXS\n\n\u2014\n\n=4\n\n\u00b0 | Moore scen\n\n~~ Duncan\n\nEldorado\n\na\n\nVelma\n\nTatums\n\n@\u00ae 7) Sulphur\n\nFaxon\n\nMill C\n\nLem\n\nDougherty\n\nKTLX - REF 0.5\u00b0\n\nMay 20, 3:04 PM CDT - HookEcho\n\nie, \u201cioe\n\neS\n\n[287] WARNINGS Severe Thunderstorm Warning \u2014 OUN Torn\u00e9dy Warning \u2014 on e Tornado Warning\u2014OUN e Severe Thunderstorm Warnii\n\naT\n\noa),\n\nHastings\n\nfa\n\n\u00ae OpenMapTiles \u00a9 OpenStreetMap\n\nDevol\n\nMannsvil\n\nVernon\n\n_\n\nRandlett\n\nAa\u201d ia\n\nWaurika\n\nCornish\n\nWilson\n\nArdmore\n"
+   ]
+  },
+  {
+   "at": 1107,
+   "scene": null,
+   "problems": null,
+   "unread": [
+    "strap"
+   ],
+   "text": [
+    "Ramona\n\nChelsea\n\nBig Cabin\n\nKetchum\n\n@\n\nAvant\n\nSnerhed\n\nVera\n\nBushyhead\n\nLangley\n\nOologah\n\nSkiatook Collinsville\n\n3:04 PM CDT\n\n60\n\nClaremore\n\nSperry\n\nPryor Cree!\n\n, KTLX - May 20, 2013\n\nColcord |50\n\nTurley\n\n\u2014\n\n_\n\nmf.\n\nManeac\n\neT\n",
+    "=r\".\n\nBlair\n\nElgin\n\n8\n\nStratford\n\nRush sprigs >\n\n=\n\nMartha\n\nMedicine Park\n\nsrerina\n\nPauls Valley\n\nMountain Park\n\n<\n\nCache\n\n@\n\n{ Marlow p\n\nra\n\nWynnewood\n\nee\n\nTOR \u2014 ug\n\nElmore City\n\nRoff\n\ne\n\nLawton\n\nXS\n\n\u2014\n\n=4\n\n\u00b0 | Moore scen\n\n~~ Duncan\n\nEldorado\n\na\n\nVelma\n\nTatums\n\n@\u00ae 7) Sulphur\n\nFaxon\n\nMill C\n\nLem\n\nDougherty\n\nKTLX - REF 0.5\u00b0\n\nMay 20, 3:04 PM CDT - HookEcho\n\nie, \u201cioe\n\neS\n\n[287] WARNINGS Severe Thunderstorm Warning \u2014 OUN Torn\u00e9dy Warning \u2014 on e Tornado Warning\u2014OUN e Severe Thunderstorm Warnii\n\naT\n\noa),\n\nHastings\n\nfa\n\n\u00ae OpenMapTiles \u00a9 OpenStreetMap\n\nDevol\n\nMannsvil\n\nVernon\n\n_\n\nRandlett\n\nAa\u201d ia\n\nWaurika\n\nCornish\n\nWilson\n\nArdmore\n"
+   ]
+  },
+  {
+   "at": 1112,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1117,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1122,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1127,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1132,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1137,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1142,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1147,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1152,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1157,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1162,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1167,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1172,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1177,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1182,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1187,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1192,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1197,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1202,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1207,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1212,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1217,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1222,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1227,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1232,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1237,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1242,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1247,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1252,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1257,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1262,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1267,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1272,
+   "scene": "Tulsa scene",
+   "problems": null,
+   "unread": [
+    "clock"
+   ],
+   "text": [
+    "Vindsor\n\n150]\n\nJefferson City\n\n@\n\n@\n\n\u00a9\n\nEldon\n\nS 3:09 PM chr.\n\nWarsaw\n\nKINX - May 20, \u2018ois\n\nOsage Beach\n\n\\ 50\n\ndQ\n\n6\n\nfF\n\nos\n",
+    "\u2014\n\nSNAMTOCK CICK\n\nNorman\n\nt\n\nAnadarko\n\nHoldenville\n\nHobart\n\nft\n\nMcAlester\n\nWilburton\n\nwu\n\nAda\n\nS)\n\n\u00a5 Pauls Valley\n\n@ | Tulsa scene\n\nLawton\n\nMas |\n\n3\n\nt3)\n\n\u00a9 w\n\n@\n\n@ Sulphur\n\n@\n\nbe\n\nAtoka\n\nKINX - REF 0.5\u00b0 - May 20, 3:09 PM CDT - Hooke\n\nWARNINGS Severe Thunderstorm Warning \u2014 OUN \u00ab Tornado Wanine wi OUN \u00ab Tornado Warning\u2014OUN e\u00a2 Severe Thunderstorm Warni\n\nel\n\nPaducah\n\nElectra \\~\n\n@\n\nDurant\n\nHugo\n\n@\n\nWichita Falls\n\na\n\n=\n\nIdabel\n"
+   ]
+  },
+  {
+   "at": 1277,
+   "scene": "Tulsa scene",
+   "problems": null,
+   "unread": [
+    "clock"
+   ],
+   "text": [
+    "Vindsor\n\n150]\n\nJefferson City\n\n@\n\n@\n\n\u00a9\n\nEldon\n\n@ 3:09 PM CDT \u00a2\n\nWarsaw\n\nKINX - May 20, \u2018ors\n\nOsage Beach\n\n\\ 50\n\ndQ\n\n6\n\nfF\n\n| oS\n",
+    "\u2014\n\nSNAMTOCK ETICK\n\nNorman\n\nt\n\nAnadarko\n\nHoldenville\n\nHobart\n\nft\n\nMcAlester\n\nWilburton\n\nou\n\nAda\n\nS)\n\n\u00a5 Pauls Valley\n\n@ | Tulsa scene\n\nLawton\n\nLo |\n\n<s\n\nt3)\n\n\u00a9 w\n\n@\n\n@ Sulphur\n\n@\n\nbe\n\nAtoka\n\nKINX - REF 0.5\u00b0 - May 20, 3:09 PM CDT - Hooke\n\nWARNINGS Severe Thunderstorm Warning \u2014 OUN \u00ab Tornado Wwarnine wl OUN \u00ab Tornado Warning\u2014OUN e Severe Thunderstorm Warnii\n\neel\n\nPaducah\n\nElectra \\~\n\n@\n\nDurant\n\nHugo\n\n@\n\nWichita Falls\n\na\n\n=\n\nIdabel\n"
+   ]
+  },
+  {
+   "at": 1282,
+   "scene": "Tulsa scene",
+   "problems": null,
+   "unread": [
+    "clock"
+   ],
+   "text": [
+    "Vindsor\n\n150]\n\nJefferson City\n\n@\n\n@\n\n\u00a9\n\nEldon\n\n@ 3:09 PM CDT \u00a2\n\nWarsaw\n\nKINX - May 20, \u2018ors\n\nOsage Beach\n\n\\ 50\n\ndQ\n\n6\n\nfF\n\n| oS\n",
+    "\u2014\n\nSNAMTOCK ETICK\n\nNorman\n\nt\n\nAnadarko\n\nHoldenville\n\nHobart\n\nft\n\nMcAlester\n\nWilburton\n\nou\n\nAda\n\nS)\n\n\u00a5 Pauls Valley\n\n@ | Tulsa scene\n\nLawton\n\nLo |\n\n<s\n\nt3)\n\n\u00a9 w\n\n@\n\n@ Sulphur\n\n@\n\nbe\n\nAtoka\n\nKINX - REF 0.5\u00b0 - May 20, 3:09 PM CDT - Hooke\n\nWARNINGS Severe Thunderstorm Warning \u2014 OUN \u00ab Tornado Wwarnine wl OUN \u00ab Tornado Warning\u2014OUN e Severe Thunderstorm Warnii\n\neel\n\nPaducah\n\nElectra \\~\n\n@\n\nDurant\n\nHugo\n\n@\n\nWichita Falls\n\na\n\n=\n\nIdabel\n"
+   ]
+  },
+  {
+   "at": 1287,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1292,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1297,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1302,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1307,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1312,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1317,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1322,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1327,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1332,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1337,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1342,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1347,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1352,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1357,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1362,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1367,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1372,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1377,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1382,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1387,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1392,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1397,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1402,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1407,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1412,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1417,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1422,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1427,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1432,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1437,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1442,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1447,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1452,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1457,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1462,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1467,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1472,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1477,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1482,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1487,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1492,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1497,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1502,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1507,
+   "scene": null,
+   "problems": null,
+   "unread": [
+    "strap"
+   ],
+   "text": [
+    "Barnsdall\n\nWynona\n\nREF dBZ\n\nRamona\n\nChelsea\n\nKetchugg\n\nAvant\n\n@\n\nVera\n\n3:04 PM CDT\n\n60\n\nHominy...\u00bb\n\nckburn\n\n\\S\n\nSkiatook Collinsville\n\nKTLX - May 20, 2013\n\n\u00bb\n\nClaremore\n\n50\n\npaeclevciand 4 wes\n\nSperry\n\nSalina\n\na\n\nwe\n\nDy\n\n\u2014_\n",
+    "vi\n\nLi\n\nSay\n\nNS\n\nMaysville\n\nDodson\n\nBlair\n\nElgin\n\nS\n\nRush sping\n\nSS\n\noh\n\nPauls Vi\n\nMedicine Park\n\nserra\n\nrs\n\nNy\n\n\u2018\n\nsoe.\n\nCache\n\n@\n\nMarlow py,\n\n2Y8 TOR \u2014\n\n=\n\nWyn\n\nEknore City\n\n\u00b0 | Moore SC@eNne\u00e9\u20ac easrice\n\nLawton \\e\n\ntee\n\naa\n\nww\n\nManitou\n\nTipton\n\npee\n\nXS Duncan\n\nTatums\n\nEldorado\n\nFaxon\n\nVelma\n\n@\n\n&\n\n87\n\nBm anda\n\nSVI\n\n-\n\nRi\n\n&\n\nKTLX * REF 0.5\u00b0 - May 20, 3:04 PM CDT - HookEcho\n\nina _ ou\n\nN\n\ne\n\nSevere Thunderstorm Warni\n\n| WARNINGS Severe Thunderstorm Warning \u2014 OUN \u00ab Tornado Warning\u2014OUN \u00ab Tornado Wa\n\n\u2014\u2014\n\nChillicothe\n\n.\n\n\u00ae OpenMapTiles \u00a9 OpenStreetMap\n\nDavidson\n\nHealdton\n\nDevol\n\nee ee\n\n>\n\nHastings\n\neS ee\n"
+   ]
+  },
+  {
+   "at": 1512,
+   "scene": null,
+   "problems": null,
+   "unread": [
+    "strap"
+   ],
+   "text": [
+    "Barnsdall\n\nWynona\n\nREF dBZ\n\nRamona\n\nChelsea\n\nKetchugg\n\nAvant\n\n@\n\nVera\n\n3:04 PM CDT\n\n60\n\nHominy...\u00bb\n\nckburn\n\n\\S\n\nSkiatook Collinsville\n\nKTLX - May 20, 2013\n\n\u00bb\n\nClaremore\n\n50\n\npaeclevciand 4 wes\n\nSperry\n\nSalina\n\na\n\nwe\n\nDy\n\n\u2014_\n",
+    "vi\n\nLi\n\nSay\n\nNS\n\nMaysville\n\nDodson\n\nBlair\n\nElgin\n\nS\n\nRush sping\n\nSS\n\noh\n\nPauls Vi\n\nMedicine Park\n\nserra\n\nrs\n\nNy\n\n\u2018\n\nsoe.\n\nCache\n\n@\n\nMarlow py,\n\n2Y8 TOR \u2014\n\n=\n\nWyn\n\nEknore City\n\n\u00b0 | Moore SC@eNne\u00e9\u20ac easrice\n\nLawton \\e\n\ntee\n\naa\n\nww\n\nManitou\n\nTipton\n\npee\n\nXS Duncan\n\nTatums\n\nEldorado\n\nFaxon\n\nVelma\n\n@\n\n&\n\n87\n\nBm anda\n\nSVI\n\n-\n\nRi\n\n&\n\nKTLX * REF 0.5\u00b0 - May 20, 3:04 PM CDT - HookEcho\n\nina _ ou\n\nN\n\ne\n\nSevere Thunderstorm Warni\n\n| WARNINGS Severe Thunderstorm Warning \u2014 OUN \u00ab Tornado Warning\u2014OUN \u00ab Tornado Wa\n\n\u2014\u2014\n\nChillicothe\n\n.\n\n\u00ae OpenMapTiles \u00a9 OpenStreetMap\n\nDavidson\n\nHealdton\n\nDevol\n\nee ee\n\n>\n\nHastings\n\neS ee\n"
+   ]
+  },
+  {
+   "at": 1517,
+   "scene": null,
+   "problems": null,
+   "unread": [
+    "strap"
+   ],
+   "text": [
+    "Barnsdall\n\nWynona\n\nREF dBZ\n\nRamona\n\nChelsea\n\nKetchugg\n\nAvant\n\n@\n\nVera\n\n3:04 PM CDT\n\n60\n\nHominy...\u00bb\n\nckburn\n\n\\S\n\nSkiatook Collinsville\n\nKTLX - May 20, 2013\n\n\u00bb\n\nClaremore\n\n50\n\npaeclevciand 4 wes\n\nSperry\n\nSalina\n\na\n\nwe\n\nDy\n\n\u2014_\n",
+    "vi\n\nLi\n\nSay\n\nNS\n\nMaysville\n\nDodson\n\nBlair\n\nElgin\n\nS\n\nRush sping\n\nSS\n\noh\n\nPauls Vi\n\nMedicine Park\n\nserra\n\nrs\n\nNy\n\n\u2018\n\nsoe.\n\nCache\n\n@\n\nMarlow py,\n\n2Y8 TOR \u2014\n\n=\n\nWyn\n\nEknore City\n\n\u00b0 | Moore SC@eNne\u00e9\u20ac easrice\n\nLawton \\e\n\ntee\n\naa\n\nww\n\nManitou\n\nTipton\n\npee\n\nXS Duncan\n\nTatums\n\nEldorado\n\nFaxon\n\nVelma\n\n@\n\n&\n\n87\n\nBm anda\n\nSVI\n\n-\n\nRi\n\n&\n\nKTLX * REF 0.5\u00b0 - May 20, 3:04 PM CDT - HookEcho\n\nina _ ou\n\nN\n\ne\n\nSevere Thunderstorm Warni\n\n| WARNINGS Severe Thunderstorm Warning \u2014 OUN \u00ab Tornado Warning\u2014OUN \u00ab Tornado Wa\n\n\u2014\u2014\n\nChillicothe\n\n.\n\n\u00ae OpenMapTiles \u00a9 OpenStreetMap\n\nDavidson\n\nHealdton\n\nDevol\n\nee ee\n\n>\n\nHastings\n\neS ee\n"
+   ]
+  },
+  {
+   "at": 1522,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1527,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1532,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1537,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1542,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1547,
+   "scene": "Live scene",
+   "problems": null,
+   "unread": [
+    "caption",
+    "clock"
+   ],
+   "text": [
+    "o\n\nHarrisonville\n\nTipton\n\ney\n\nSaint L\n\nWindsor\n\n17)\n\nJefferson City \u00a9\n\nA\n\nClinton\n\nEldon\n\n13)\n\nButler\n\nWarsaw\n\nSullivan\n\nLake Ozark\n\n\u00a9\n\n\u00a9\n\n\u00ae\n\nRolla\n\n@\n\nEl Dorado Springs\n\nFE\n\nEarminatonn\n",
+    "132)\n\nNocona\n\n@\n\n@\n\nLevelland Lubbock\n\nCrosbyton\n\n@\n\nSeymour\n\nBowie\n\nSherman\n\n1277)\n\n@\n\nOlney\n\n@\n\n@\n\nLive scene\n\nTahoka Post\n\nHaskell\n\ncraham Jacksboro [81] Gew\n\nFrisco\n\nG\n\n@\n\nStamford\n\n@\u00ae\n\nArtesia\n\n@\n\nAnson\n\nDallas\n\n@ Hobbs\n\n1180] Lamesa\n\nSnyder\n\nAlbany Breckenridge &\n\n&\n\nBurleson\n\nSweetwater\n\n@\n\nCisco\n\nKTLX - REF - HookEcho\n\nAndrews\n\n[377] @ Cleburne Waxahachie\n\n@\n\nJal\n\n23]\n\nDe Leon\n\n@\n\nee\n\nL225\n\n= \u00ae\n\nFarce\n\nWinters\n\nPamancrho\n\n6)\n"
+   ]
+  },
+  {
+   "at": 1552,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1557,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1562,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1567,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1572,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1577,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1582,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1587,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1592,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1597,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1602,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1607,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1612,
+   "scene": "Moore scene",
+   "problems": null,
+   "unread": [
+    "clock"
+   ],
+   "text": [
+    "Vera\n\nOologah\n\nBushyhead\n\nAdair\n\nLangley per gez\n\nHominy\n\nStrang\n\nburn\n\n\\S\n\n7\n\n\u201c4\n\na\n\n\\\n\nSkiatook Collinsville 3 04 PM CDT\n\n60\n\n-** Cleveland\n\nSperry\n\n=\n\n*\n\nKTLX - May 20, 2013\n\nTurley\n\nWestport\n\n50\n\nChouteau\n\nLocust Grove\n\nnings\n\nInala\n\neT\n",
+    "OO\n\nMartha\n\nMedicine Park\n\nSalles\n\nras\n\nPauls Vall\n\n\\\n\nHollis\n\nGould\n\nEast Duke\n\nA\n\n@\n\nSnyder\n\nCache\n\n@\n\nMarlow pray\n\nWynne\n\nHeadrick\n\n\u2014\u2014\n\nTOR \u2014 43\n\n\u201cElmore City\n\nLawton eo\n\nbam\n\na\n\nae.\n\nTipton\n\nManitou\n\n~~ Duncan\n\n| Moore scene\n\nGeronimo\n\na\n\nVelma\n\nTatums\n\n\u00ae (\n\nFaxon\n\nOA\n\npee\n\nFrederick\n\nPm\u00bb \u00bb\n\naS\n\n@\n\n=\n\nSs\n\nfalters &\n\n=e\n\n\u2014\n\nem\n\na\n\n~~. Loco\n\nKTLX - REF 0.5\u00b0\n\nMay 20, 3:04 PM CDT - HookEcho\n\nSprin\n\n| WARNINGS Severe Thunderstorm Warning \u2014 OUN \u00ab\u00a2 Tornado Warning\u2014OUN \u00ab Tornado Warning \u2014OUN \u00ab Severe Thunderstorm Warnii\n\n1\n\nVernon\n\nWaurika\n\nCornish\n\nWilson\n\nArd\n\n\u00ae OpenMapTiles \u00a9 OpenStreetMap\n\nOklaunion\n\nsvi\n\nwy\n\nPONS\n\nee\n\n~~\n"
+   ]
+  },
+  {
+   "at": 1617,
+   "scene": "Moore scene",
+   "problems": null,
+   "unread": [
+    "clock"
+   ],
+   "text": [
+    "Vera\n\nOologah\n\nBushyhead\n\nAdair\n\nLangley per gez\n\nHominy\n\nStrang\n\nburn\n\n\\S\n\n7\n\n\u201c4\n\na\n\n\\\n\nSkiatook Collinsville 3 04 PM CDT\n\n60\n\n-** Cleveland\n\nSperry\n\n=\n\n*\n\nKTLX - May 20, 2013\n\nTurley\n\nWestport\n\n50\n\nChouteau\n\nLocust Grove\n\nnings\n\nInala\n\neT\n",
+    "OO\n\nMartha\n\nMedicine Park\n\nSalles\n\nras\n\nPauls Vall\n\n\\\n\nHollis\n\nGould\n\nEast Duke\n\nA\n\n@\n\nSnyder\n\nCache\n\n@\n\nMarlow pray\n\nWynne\n\nHeadrick\n\n\u2014\u2014\n\nTOR \u2014 43\n\n\u201cElmore City\n\nLawton eo\n\nbam\n\na\n\nae.\n\nTipton\n\nManitou\n\n~~ Duncan\n\n| Moore scene\n\nGeronimo\n\na\n\nVelma\n\nTatums\n\n\u00ae (\n\nFaxon\n\nOA\n\npee\n\nFrederick\n\nPm\u00bb \u00bb\n\naS\n\n@\n\n=\n\nSs\n\nfalters &\n\n=e\n\n\u2014\n\nem\n\na\n\n~~. Loco\n\nKTLX - REF 0.5\u00b0\n\nMay 20, 3:04 PM CDT - HookEcho\n\nSprin\n\n| WARNINGS Severe Thunderstorm Warning \u2014 OUN \u00ab\u00a2 Tornado Warning\u2014OUN \u00ab Tornado Warning \u2014OUN \u00ab Severe Thunderstorm Warnii\n\n1\n\nVernon\n\nWaurika\n\nCornish\n\nWilson\n\nArd\n\n\u00ae OpenMapTiles \u00a9 OpenStreetMap\n\nOklaunion\n\nsvi\n\nwy\n\nPONS\n\nee\n\n~~\n"
+   ]
+  },
+  {
+   "at": 1622,
+   "scene": "Moore scene",
+   "problems": null,
+   "unread": [
+    "clock"
+   ],
+   "text": [
+    "Vera\n\nOologah\n\nBushyhead\n\nAdair\n\nLangley per gez\n\nHominy\n\nStrang\n\nburn\n\n\\S\n\n7\n\n\u201c4\n\na\n\n\\\n\nSkiatook Collinsville 3 04 PM CDT\n\n60\n\n-** Cleveland\n\nSperry\n\n=\n\n*\n\nKTLX - May 20, 2013\n\nTurley\n\nWestport\n\n50\n\nChouteau\n\nLocust Grove\n\nnings\n\nInala\n\neT\n",
+    "OO\n\nMartha\n\nMedicine Park\n\nSalles\n\nras\n\nPauls Vall\n\n\\\n\nHollis\n\nGould\n\nEast Duke\n\nA\n\n@\n\nSnyder\n\nCache\n\n@\n\nMarlow pray\n\nWynne\n\nHeadrick\n\n\u2014\u2014\n\nTOR \u2014 43\n\n\u201cElmore City\n\nLawton eo\n\nbam\n\na\n\nae.\n\nTipton\n\nManitou\n\n~~ Duncan\n\n| Moore scene\n\nGeronimo\n\na\n\nVelma\n\nTatums\n\n\u00ae (\n\nFaxon\n\nOA\n\npee\n\nFrederick\n\nPm\u00bb \u00bb\n\naS\n\n@\n\n=\n\nSs\n\nfalters &\n\n=e\n\n\u2014\n\nem\n\na\n\n~~. Loco\n\nKTLX - REF 0.5\u00b0\n\nMay 20, 3:04 PM CDT - HookEcho\n\nSprin\n\n| WARNINGS Severe Thunderstorm Warning \u2014 OUN \u00ab\u00a2 Tornado Warning\u2014OUN \u00ab Tornado Warning \u2014OUN \u00ab Severe Thunderstorm Warnii\n\n1\n\nVernon\n\nWaurika\n\nCornish\n\nWilson\n\nArd\n\n\u00ae OpenMapTiles \u00a9 OpenStreetMap\n\nOklaunion\n\nsvi\n\nwy\n\nPONS\n\nee\n\n~~\n"
+   ]
+  },
+  {
+   "at": 1627,
+   "scene": "Moore scene",
+   "problems": null,
+   "unread": [
+    "clock"
+   ],
+   "text": [
+    "Vera\n\nOologah\n\nBushyhead\n\nAdair\n\nLangley per gez\n\nHominy\n\nStrang\n\nburn\n\n\\S\n\na\n\n~\n\na\n\n\\\n\nSkiatook Collinsville 3 04 PM CDT\n\n60\n\n-* Cleveland\n\nSperry\n\n=\n\n*\n\nKTLX - May 20, 2013\n\nTurley\n\nWestport\n\n50\n\nChouteau\n\nLocust Grove\n\nnings\n\nInala\n\neT\n",
+    "OE\n\nMartha\n\nMedicine Park\n\nSalles\n\na\n\nPauls Vall\n\n\\\n\nHollis\n\nGould\n\nEast Duke\n\nAS\n\n@\n\nSnyder\n\nCache\n\n@\n\nMarlow pra\n\nWynne\n\nHeadrick\n\n\u2014\u2014\n\nTOR \u2014 403\n\n\u201cElmore City\n\nLawton <e\n\nSaree\n\nTipton\n\nManitou\n\n~~ Duncan\n\n| Moore scene\n\nGeronimo\n\na\n\nVelma\n\nTatums\n\n@\u00ae (\n\nFaxon\n\n&\n\npee\n\nFrederick\n\nPm\u00bb \u00bb\n\nSS,\n\n@\n\nalters ~\n\n=\n\nSs\n\n=\n\n~~\n\nie\n\nal\n\n~~. Loco\n\nKTLX - REF 0.5\u00b0\n\nMay 20, 3:04 PM CDT - HookEcho\n\n\u201c\n\nSprin\n\n| WARNINGS Severe Thunderstorm Warning \u2014 OUN \u00ab\u00a2 Tornado Warning\u2014OUN \u00ab Tornado Warning \u2014OUN \u00ab Severe Thunderstorm Warnii\n\n1\n\n~\n\nVernon\n\nWaurika\n\nCornish\n\nWilson\n\nArd\n\n\u00ae OpenMapTiles \u00a9 OpenStreetMap\n\nOklaunion\n\nSVI\n\nwy\n\nPw\n\nese\n\n~~\n"
+   ]
+  },
+  {
+   "at": 1632,
+   "scene": "Moore scene",
+   "problems": null,
+   "unread": [
+    "clock"
+   ],
+   "text": [
+    "Vera\n\nOologah\n\nBushyhead\n\nAdair\n\nLangley per gez\n\nHominy\n\nStrang\n\nburn\n\n\\S\n\na\n\n~\n\na\n\n\\\n\nSkiatook Collinsville 3 04 PM CDT\n\n60\n\n-* Cleveland\n\nSperry\n\n=\n\n*\n\nKTLX - May 20, 2013\n\nTurley\n\nWestport\n\n50\n\nChouteau\n\nLocust Grove\n\nnings\n\nInala\n\neT\n",
+    "OE\n\nMartha\n\nMedicine Park\n\nSalles\n\na\n\nPauls Vall\n\n\\\n\nHollis\n\nGould\n\nEast Duke\n\nAS\n\n@\n\nSnyder\n\nCache\n\n@\n\nMarlow pra\n\nWynne\n\nHeadrick\n\n\u2014\u2014\n\nTOR \u2014 403\n\n\u201cElmore City\n\nLawton <e\n\nSaree\n\nTipton\n\nManitou\n\n~~ Duncan\n\n| Moore scene\n\nGeronimo\n\na\n\nVelma\n\nTatums\n\n@\u00ae (\n\nFaxon\n\n&\n\npee\n\nFrederick\n\nPm\u00bb \u00bb\n\nSS,\n\n@\n\nalters ~\n\n=\n\nSs\n\n=\n\n~~\n\nie\n\nal\n\n~~. Loco\n\nKTLX - REF 0.5\u00b0\n\nMay 20, 3:04 PM CDT - HookEcho\n\n\u201c\n\nSprin\n\n| WARNINGS Severe Thunderstorm Warning \u2014 OUN \u00ab\u00a2 Tornado Warning\u2014OUN \u00ab Tornado Warning \u2014OUN \u00ab Severe Thunderstorm Warnii\n\n1\n\n~\n\nVernon\n\nWaurika\n\nCornish\n\nWilson\n\nArd\n\n\u00ae OpenMapTiles \u00a9 OpenStreetMap\n\nOklaunion\n\nSVI\n\nwy\n\nPw\n\nese\n\n~~\n"
+   ]
+  },
+  {
+   "at": 1637,
+   "scene": "Moore scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1642,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1647,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1652,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1657,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1662,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1667,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1672,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1677,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1682,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1687,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1692,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1697,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1702,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1707,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1712,
+   "scene": "Tulsa scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1717,
+   "scene": "Tulsa scene",
+   "problems": null,
+   "unread": [
+    "clock"
+   ],
+   "text": [
+    "&\n\nEldon\n\n\u00a363)\n\nREF dBZ\n\nTAY\n\n\u201d @ 0\n\nLake Ozark\n\n3:09 PM CDT\n\n60\n\n6\n\nKINX - May 20, 202\n\nRolla\n\nChestei50\n\nSt. Robert\n\nie ee\n\n\u2014\u2122\n",
+    "MmVvvall\n\n1377]\n\nMcAlester\n\nWilburton\n\nMangum\n\nwu\n\nWalc\n\n@\n\nAda\n\nHollis\n\nTOR\n\ny Pauls Valley\n\nt3)\n\nMena\n\nTulsa scene\n\n@ Sulphur\n\n@\n\n[SVRE\n\n=D\n\nAtoka\n\nQuanah\n\n\u00a9\n\nAntlers\n\n- HookEcho\n\nArdmore\n\nKINX - REF 0.5\u00b0 - May 20, 3:09 PM C\n\n4\n\n5\n\nWARNINGS Severe Thunderstorm Warning \u2014 OUN \u00ab Tornado Warning \u2014 OUN \u00ab\u00a2 Tornado Warning\u2014OUN \u00ab Severe Thunderstorm Warni\n\n7\n\n@\n\nHenrietta\n\nNocona\n\n@\n\nDenison\n\n_\n\n1259)\n\nBek ad\n"
+   ]
+  },
+  {
+   "at": 1722,
+   "scene": "Tulsa scene",
+   "problems": null,
+   "unread": [
+    "clock"
+   ],
+   "text": [
+    "&\n\nEldon\n\n\u00a363)\n\nREF dBZ\n\nTAY\n\n\u201d @ 0\n\nLake Ozark\n\n3:09 PM CDT\n\n60\n\n6\n\nKINX - May 20, 202\n\nRolla\n\nChestei50\n\nSt. Robert\n\nie ee\n\n\u2014\u2122\n",
+    "MmVvvall\n\n1377]\n\nMcAlester\n\nWilburton\n\nMangum\n\nwu\n\nWalc\n\n@\n\nAda\n\nHollis\n\nTOR\n\ny Pauls Valley\n\nt3)\n\nMena\n\nTulsa scene\n\n@ Sulphur\n\n@\n\n[SVRE\n\n=D\n\nAtoka\n\nQuanah\n\n\u00a9\n\nAntlers\n\n- HookEcho\n\nArdmore\n\nKINX - REF 0.5\u00b0 - May 20, 3:09 PM C\n\n4\n\n5\n\nWARNINGS Severe Thunderstorm Warning \u2014 OUN \u00ab Tornado Warning \u2014 OUN \u00ab\u00a2 Tornado Warning\u2014OUN \u00ab Severe Thunderstorm Warni\n\n7\n\n@\n\nHenrietta\n\nNocona\n\n@\n\nDenison\n\n_\n\n1259)\n\nBek ad\n"
+   ]
+  },
+  {
+   "at": 1727,
+   "scene": "Tulsa scene",
+   "problems": null,
+   "unread": [
+    "clock"
+   ],
+   "text": [
+    "&\n\nEldon\n\n\u00a363)\n\nREF dBZ\n\nTAY\n\n\u201d @ 0\n\nLake Ozark\n\n3:09 PM CDT\n\n60\n\n6\n\nKINX - May 20, 202\n\nRolla\n\nChestei50\n\nSt. Robert\n\nie ee\n\n| oo\n",
+    "MVvall\n\n1377]\n\nMcAlester\n\nWilburton\n\nMangum\n\n3.\n\nWalc\n\n@\n\nAda\n\nHollis\n\nTOR\n\n> Pauls Valley\n\nb3)\n\nMena\n\nTulsa scene\n\n@ Sulphur\n\n@\n\n(SvRip\n\n=D\n\nAtoka\n\nQuanah\n\n69\n\nAntlers\n\n- HookEcho\n\nArdmore\n\nKINX - REF 0.5\u00b0 - May 20, 3:09 PM C\n\n4\n\n+05\n\n@\n\nWARNINGS Severe Thunderstorm Warning \u2014 OUN\n\ne\n\nTornado Warning \u2014 OUN \u00ab Tornado Warning\u2014OUN \u00ab Severe Thunderstorm Warnii\n\n@\n\nHenrietta\n\nNocona\n\n@\n\nDenison\n\n_\n\n1259)\n\nBek ad\n"
+   ]
+  },
+  {
+   "at": 1732,
+   "scene": "Tulsa scene",
+   "problems": null,
+   "unread": [
+    "caption"
+   ],
+   "text": [
+    "Sullivan\n\nLake Ozark\n\n6\n\n63\n\nRolla\n\n3:09 PM\n\ncord\n\nSt. Robert\n\nKINX May 20, 2013 ~~\n\n. @\n\nPel vil\n\nSalem\n\neT\n",
+    "wees esgueres\n\nw\n\n~\n\nAda\n\n\u00a5 Pauls Valley\n\nTOR\n\nt3)\n\n@ =\n\nLawton\n\nMe!\n\n@ Sulphur\n\n@\n\n287)\n\nTulsa scene\n\nbe\n\nAtoka\n\n69\n\nAntlers\n\nVernon\n\nArdmore\n\n105;\n\n@\n\nKINX - REF 0.5\u00b0\n\nT - HookEcho\n\nDurant\n\nHugo\n\nMay 20, 3:09 P\n\nWARNINGS Severe Thunderstorm Warning \u2014 OUN\n\ne\n\nTornado Warning \u2014 OUN\n\ne\n\nTornado Warning \u2014 OUN\n\ne\n\nSevere Thunderstorm Warni\n\nParis\n\nei\n\nsetM\n\n1227]\n\n@\n\nGainesville\n\nSherman\n\n@\n\n1259)\n\n@\n\n977]\n\nP 7\n\nSeymour\n\nBowie\n\nBonham\n"
+   ]
+  },
+  {
+   "at": 1737,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1742,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1747,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1752,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1757,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1762,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1767,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1772,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1777,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1782,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1787,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1792,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  },
+  {
+   "at": 1797,
+   "scene": "Live scene",
+   "problems": [],
+   "unread": []
+  }
+ ]
+}

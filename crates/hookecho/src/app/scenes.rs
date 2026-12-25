@@ -29,7 +29,24 @@ pub(crate) fn takes_held_camera(
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Readiness {
     pub blocking: Vec<String>,
+    /// Parts of the picture that would not be there. They stop Take too, until the operator says
+    /// to go without them.
+    pub missing: Vec<String>,
     pub notes: Vec<String>,
+}
+
+impl Readiness {
+    /// Why Take must not put the scene on, or `None` when it may.
+    pub(crate) fn refusal(&self, without_missing: bool) -> Option<String> {
+        let missing = self.missing.iter().filter(|_| !without_missing);
+        let why: Vec<&str> = self
+            .blocking
+            .iter()
+            .chain(missing)
+            .map(String::as_str)
+            .collect();
+        (!why.is_empty()).then(|| why.join("; "))
+    }
 }
 
 /// Check a scene against this build and session before it goes on air: where it would go, layer
@@ -112,7 +129,7 @@ pub(crate) fn scene_readiness(
     }
     if let Some(SceneTime::Fixed { utc }) = scene.time {
         r.notes.push(format!(
-            "archive scene: Take loads {} UTC",
+            "archive scene: {} UTC goes on once its scan is loaded",
             utc.format("%Y-%m-%d %H:%M")
         ));
     }
@@ -128,12 +145,19 @@ pub(crate) fn scene_readiness(
         ));
     }
     if let Some(gis) = &scene.gis {
-        let missing = settings.clone().apply_gis_snapshot(gis);
-        if !missing.is_empty() {
-            r.notes.push(format!(
-                "GIS layers no longer imported: {}",
-                missing.join(", ")
-            ));
+        // One the scene hides changes nothing in the picture.
+        let shown = crate::settings::GisSnapshot {
+            layers: gis
+                .layers
+                .iter()
+                .filter(|l| gis.shown && l.visible)
+                .cloned()
+                .collect(),
+            ..gis.clone()
+        };
+        for layer in settings.clone().apply_gis_snapshot(&shown) {
+            r.missing
+                .push(format!("GIS layer no longer imported: {layer}"));
         }
     }
     if !scene.size.is_empty() && OutputSize::from_label(&scene.size).is_none() {
@@ -444,30 +468,49 @@ impl HookEchoApp {
         }
     }
 
+    /// [`scene_readiness`] here and now, with the GIS layers whose files could not be read.
+    pub(crate) fn readiness(&self, scene: &Scene) -> Readiness {
+        let mut r = scene_readiness(scene, &self.settings, self.scene_target());
+        let shown = scene.gis.iter().filter(|g| g.shown).flat_map(|g| &g.layers);
+        for layer in shown.filter(|l| l.visible) {
+            let loaded = self.gis.iter().find(|l| l.id == layer.id);
+            if let Some(why) = loaded.and_then(|l| l.error.as_ref()) {
+                r.missing
+                    .push(format!("GIS layer \u{201c}{}\u{201d}: {why}", layer.name));
+            }
+        }
+        r
+    }
+
     /// Take a scene: checked first, then applied whole, or not at all — a scene that cannot go on
-    /// leaves program as it was and says why. The one path for the Take button and Alt+1..9.
+    /// leaves program as it was and says why. An archive scene goes on when its scan is here
+    /// (`output_window::take`). The one path for the Take button and Alt+1..9.
     pub(crate) fn take_scene(&mut self, scene: &Scene) {
-        let ready = scene_readiness(scene, &self.settings, self.scene_target());
-        if !ready.blocking.is_empty() {
+        self.take_scene_as(scene, false);
+    }
+
+    /// [`Self::take_scene`], going without what is missing when the operator has said to.
+    pub(crate) fn take_scene_as(&mut self, scene: &Scene, without_missing: bool) {
+        if let Some(why) = self.readiness(scene).refusal(without_missing) {
             self.toast(
                 ToastKind::Error,
-                format!(
-                    "Scene \u{201c}{}\u{201d} not taken: {}",
-                    scene.name,
-                    ready.blocking.join("; ")
-                ),
+                format!("Scene \u{201c}{}\u{201d} not taken: {why}", scene.name),
             );
             return;
         }
-        if let Ok(target) = self.scene_target() {
+        self.output.taking = None;
+        self.output.cued = None;
+        let Ok(target) = self.scene_target() else {
+            return;
+        };
+        if !self.start_pending_take(target, scene) {
             self.apply_scene_to(target, scene);
         }
-        self.output.cued = None;
     }
 
     /// Put a scene on pane `target`: camera (flown to), product and time, layers, colour scale,
     /// colour tables, annotations, dressing, strap, output size, GIS layers.
-    fn apply_scene_to(&mut self, target: usize, scene: &Scene) {
+    pub(super) fn apply_scene_to(&mut self, target: usize, scene: &Scene) {
         let camera = crate::render::mercator::Camera {
             center: crate::render::mercator::lonlat_to_world(scene.lon, scene.lat),
             zoom: scene.zoom,
@@ -496,6 +539,14 @@ impl HookEchoApp {
             apply_scene_view3d(v3, v);
         }
         if let Some(t) = scene.time {
+            if t == SceneTime::Live && !v.timeline.following {
+                // The archived scan is not this scene. An empty map says so until the first
+                // live one is here, as it does for a linked pane sent back to live.
+                v.timeline.follow_day(Utc::now().date_naive());
+                v.volume = None;
+                v.loading = false;
+                v.last_poll = None;
+            }
             apply_scene_time(t, v);
             if self.link_times {
                 let time = match t {
@@ -594,7 +645,7 @@ impl HookEchoApp {
 
     /// Alt+1..9 applies the scene saved in that place, unless a text field has the keyboard.
     pub(crate) fn scene_hotkeys(&mut self, ctx: &egui::Context) {
-        if self.settings.scenes.is_empty() || ctx.memory(|m| m.focused().is_some()) {
+        if self.settings.scenes.is_empty() || ctx.text_edit_focused() {
             return;
         }
         if let Some(scene) = scene_key(ctx).and_then(|n| self.settings.scenes.get(n).cloned()) {
@@ -679,9 +730,17 @@ impl HookEchoApp {
             if let Some(i) = go {
                 self.output.cued = Some(self.settings.scenes[i].clone());
             }
+            if let Some(line) = self.output.taking.as_ref().map(|t| t.line()) {
+                ui.horizontal(|ui| {
+                    ui.weak(line);
+                    if ui.small_button("Cancel").clicked() {
+                        self.output.taking = None;
+                    }
+                });
+            }
             // Preview: the cued scene, what Take would do with it, and Take.
             if let Some(scene) = self.output.cued.clone() {
-                let ready = scene_readiness(&scene, &self.settings, self.scene_target());
+                let ready = self.readiness(&scene);
                 ui.separator();
                 ui.label(egui::RichText::new(format!("Preview: {}", scene.name)).strong());
                 ui.weak(format!(
@@ -711,16 +770,28 @@ impl HookEchoApp {
                 for b in &ready.blocking {
                     ui.colored_label(egui::Color32::from_rgb(230, 100, 70), b);
                 }
+                for m in &ready.missing {
+                    ui.colored_label(ui.visuals().warn_fg_color, m);
+                }
                 for n in &ready.notes {
                     ui.weak(n);
                 }
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(ready.blocking.is_empty(), egui::Button::new("Take"))
+                        .add_enabled(ready.refusal(false).is_none(), egui::Button::new("Take"))
                         .on_hover_text("Put the whole scene on at once")
                         .clicked()
                     {
                         self.take_scene(&scene);
+                    }
+                    if ready.refusal(true).is_none()
+                        && !ready.missing.is_empty()
+                        && ui
+                            .button("Take without them")
+                            .on_hover_text("Put it on with those layers left out")
+                            .clicked()
+                    {
+                        self.take_scene_as(&scene, true);
                     }
                     if ui.button("Clear preview").clicked() {
                         self.output.cued = None;
@@ -793,11 +864,21 @@ mod tests {
         let before = settings.clone();
         let r = scene_readiness(&with_gis, &settings, Ok(0));
         assert!(
-            r.notes.iter().any(|n| n.contains("sirens.geojson")),
-            "{:?}",
-            r.notes
+            r.missing.iter().any(|n| n.contains("sirens.geojson")),
+            "{r:?}"
         );
         assert_eq!(settings, before);
+        // Take refuses a picture with a hole in it, until told to go without.
+        assert!(r.refusal(false).unwrap().contains("sirens.geojson"));
+        assert_eq!(r.refusal(true), None);
+        assert!(gone.refusal(true).is_some(), "but not without a pane");
+        // One the scene had hidden is no hole.
+        let mut hidden = with_gis.clone();
+        hidden.gis.as_mut().unwrap().layers[0].visible = false;
+        assert_eq!(
+            scene_readiness(&hidden, &settings, Ok(0)).refusal(false),
+            None
+        );
     }
 
     fn pane() -> MapView {
@@ -1241,6 +1322,9 @@ mod tests {
         let ctx = egui::Context::default();
         let mut got = None;
         let _ = ctx.run_ui(press(egui::Key::Num3, egui::Modifiers::ALT), |ui| {
+            // As in the app: the general shortcuts are read first.
+            let product = crate::hotkeys::poll(ui.ctx(), &crate::hotkeys::defaults());
+            assert_eq!(product.len(), 0, "the product on 3 took it");
             got = scene_key(ui.ctx());
         });
         assert_eq!(got, Some(2));

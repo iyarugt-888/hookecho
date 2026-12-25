@@ -105,7 +105,7 @@ impl HookEchoApp {
         book(&self.archive_loads).release(idx);
     }
 
-    fn show_archive_volume(&mut self, idx: usize, id: &Identifier, scan: Arc<Scan>) {
+    pub(super) fn show_archive_volume(&mut self, idx: usize, id: &Identifier, scan: Arc<Scan>) {
         let time = volume_time(id, &scan);
         let v = &mut self.views[idx];
         v.show_volume(scan, id.name().to_string(), time);

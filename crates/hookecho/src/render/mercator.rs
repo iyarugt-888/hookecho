@@ -128,6 +128,16 @@ pub struct Camera {
 }
 
 impl Camera {
+    /// What a view of `size` shows, as `(west, south, east, north)` degrees of its corners.
+    pub(crate) fn bounds(&self, size: (f32, f32)) -> (f64, f64, f64, f64) {
+        let corner = |at| {
+            let w = self.screen_to_world(at, size);
+            world_to_lonlat(w.0, w.1)
+        };
+        let (a, b) = (corner((0.0, 0.0)), corner(size));
+        (a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1))
+    }
+
     pub fn at_lonlat(lon: f64, lat: f64, zoom: f64) -> Self {
         Self {
             center: lonlat_to_world(lon, lat),

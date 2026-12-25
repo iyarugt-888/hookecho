@@ -233,7 +233,8 @@ pub fn encode_mp4_files_at(
     let list = concat_list(files, delays_ms, fps);
     let list_path = path.with_extension("frames.txt");
     std::fs::write(&list_path, list)?;
-    let result = run_ffmpeg(&list_path, path, fps);
+    let pictures = cfr_counts(delays_ms, fps).iter().sum();
+    let result = run_ffmpeg(&list_path, path, fps, pictures);
     let _ = std::fs::remove_file(&list_path);
     result
 }
@@ -270,7 +271,7 @@ fn concat_entry(name: &str, secs: f64) -> String {
     format!("file '{name}'\nduration {secs:.6}\n")
 }
 
-fn run_ffmpeg(list: &Path, out: &Path, fps: u32) -> anyhow::Result<()> {
+fn run_ffmpeg(list: &Path, out: &Path, fps: u32, pictures: u32) -> anyhow::Result<()> {
     let mut ffmpeg = std::process::Command::new("ffmpeg");
     crate::platform::no_window(&mut ffmpeg);
     let status = ffmpeg
@@ -286,6 +287,10 @@ fn run_ffmpeg(list: &Path, out: &Path, fps: u32) -> anyhow::Result<()> {
             "libx264",
             "-pix_fmt",
             "yuv420p",
+            // The last file is listed twice, and ffmpeg shows the second for as long as it
+            // showed some other one.
+            "-frames:v",
+            &pictures.to_string(),
             "-movflags",
             "+faststart",
         ])
@@ -298,6 +303,51 @@ fn run_ffmpeg(list: &Path, out: &Path, fps: u32) -> anyhow::Result<()> {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => anyhow::bail!("ffmpeg exited {s}"),
         Err(e) => anyhow::bail!("ffmpeg not available ({e}); GIF export works without it"),
+    }
+}
+
+/// How many pictures an MP4 holds, from its own sample table (`stsz`), or `None` for a file that is
+/// not one. What was asked of the encoder is not evidence of what it wrote.
+pub fn mp4_frames(path: &Path) -> Option<u64> {
+    let data = std::fs::read(path).ok()?;
+    /// The body of the first box `kind` directly inside `data`.
+    fn child<'a>(mut data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+        while data.len() >= 8 {
+            let short = u32::from_be_bytes(data[..4].try_into().ok()?);
+            let (head, len) = match short {
+                0 => (8, data.len()),
+                1 => (
+                    16,
+                    usize::try_from(u64::from_be_bytes(data.get(8..16)?.try_into().ok()?)).ok()?,
+                ),
+                n => (8, n as usize),
+            };
+            let body = data.get(head..len)?;
+            if &data[4..8] == kind {
+                return Some(body);
+            }
+            data = &data[len..];
+        }
+        None
+    }
+    let mut at = data.as_slice();
+    for kind in [b"moov", b"trak", b"mdia", b"minf", b"stbl", b"stsz"] {
+        at = child(at, kind)?;
+    }
+    Some(u64::from(u32::from_be_bytes(
+        at.get(8..12)?.try_into().ok()?,
+    )))
+}
+
+/// Whose data a radar's picture is, as a sidecar credits it.
+pub fn credit(site: Option<&str>) -> &'static str {
+    use wxdata::sites::Network;
+    match site.map(wxdata::sites::network) {
+        None | Some(Network::Nexrad) => "NOAA NEXRAD Level II",
+        Some(Network::Tdwr) => "NOAA TDWR Level III",
+        Some(Network::Dwd) => "Deutscher Wetterdienst (DWD) open data",
+        Some(Network::Opera) => "EUMETNET OPERA open radar data",
+        Some(Network::Local) => "A radar file opened on this computer",
     }
 }
 
@@ -606,6 +656,10 @@ mod tests {
                 bytes.windows(4).take(64).any(|w| w == b"ftyp"),
                 "looks like an MP4"
             );
+            // Two frames of 200 ms, the last dwelling as asked: 12 pictures at 30 fps.
+            assert_eq!(mp4_frames(&path), Some(12));
+            std::fs::write(&path, &bytes[..bytes.len() / 3]).unwrap();
+            assert_eq!(mp4_frames(&path), None, "half a file has no count");
         }
     }
 }

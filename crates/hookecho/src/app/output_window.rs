@@ -10,6 +10,12 @@
 
 use super::*;
 
+#[path = "scene_take.rs"]
+pub(crate) mod take;
+
+#[path = "program_overlays.rs"]
+pub(crate) mod overlays;
+
 /// What size the output is made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum OutputSize {
@@ -106,15 +112,35 @@ pub(crate) struct OutputWindow {
     pub fullscreen: bool,
     /// A title strap (a lower third, bottom left above the crawl), when not empty.
     pub strap: String,
-    /// True while program's pane is being drawn into this window, so the map is dressed as
+    /// Program's pane, while it is being drawn into this window, so the map is dressed as
     /// streaming mode dresses it (the scale's switch and side).
-    pub painting: bool,
+    pub painting: Option<usize>,
+    /// Its own warnings and other dated overlays, while it is at another time.
+    pub overlays: overlays::ProgramOverlays,
     /// Scene thumbnails decoded for the scene list, by a hash of their stored PNG.
     pub thumbs: std::collections::HashMap<u64, egui::TextureHandle>,
     /// The size the window was last asked to be, so a change is sent once.
     sent: Option<(OutputSize, bool)>,
+    /// The scene taken but not on air yet: program stays as it is until its scan is here.
+    pub taking: Option<take::PendingTake>,
+    /// The size of the picture as it was last drawn, physical pixels, and of its monitor.
+    pub drawn: Option<[u32; 2]>,
+    monitor: Option<[i32; 2]>,
+    /// Where to move the window to, once.
+    bring: Option<[i32; 2]>,
+    /// How many more times to ask for the size after its monitor changed.
+    retries: u8,
+    /// Its own label placer. With the operator's, a label in one window took the same spot from
+    /// the other, so what the operator looked at decided which warning tags were on air.
+    labels: crate::labelplace::Placer,
+    /// Where the clock, caption, crawl and strap were last written: labels stay out of there.
+    dressed: Vec<egui::Rect>,
     /// Where the window's outer top-left was last seen on the desktop, in points.
     pub position: Option<[i32; 2]>,
+    /// Where it was asked to be when it opened, while it is open. egui moves a window whenever
+    /// what it is built with changes, and a frame round it means the place reported is not quite
+    /// the place asked for: following [`Self::position`] had it jump between two places for ever.
+    opened_at: Option<Option<[i32; 2]>>,
 }
 
 impl OutputWindow {
@@ -153,16 +179,42 @@ pub(crate) fn points_for(px: [f32; 2], ppp: f32) -> [f32; 2] {
     [px[0] / ppp, px[1] / ppp]
 }
 
+/// How many times the size is asked for again after the window's monitor changed. A window manager
+/// that cannot fit it keeps saying no, and is not argued with for ever.
+const SIZE_RETRIES: u8 = 3;
+
+/// Whether the picture is not the size asked for: a smaller monitor, or a window manager that
+/// would not make it. Fullscreen is the monitor's size, whatever that is, and free is any.
+pub(crate) fn wrong_size(
+    size: OutputSize,
+    fullscreen: bool,
+    drawn: Option<[u32; 2]>,
+) -> Option<String> {
+    let asked = size.pixels()?.map(|v| v as u32);
+    let drawn = drawn.filter(|d| *d != asked)?;
+    let why = if fullscreen {
+        "fullscreen takes the monitor's size"
+    } else {
+        "this monitor or window manager gave it another size"
+    };
+    Some(format!(
+        "The output is {} \u{d7} {}, not {} \u{d7} {}: {why}",
+        drawn[0], drawn[1], asked[0], asked[1]
+    ))
+}
+
 impl HookEchoApp {
     /// Draw the output window, while it is open.
     pub(crate) fn output_window(&mut self, ctx: &egui::Context) {
         self.scene_hotkeys(ctx);
+        self.drive_pending_take(ctx);
         // Kept in settings as it changes, so a restart reopens it as it was.
         let prefs = self.output.prefs();
         if prefs != self.settings.output_window {
             self.settings.output_window = prefs;
         }
         if !self.output.open || cfg!(target_arch = "wasm32") {
+            self.output.opened_at = None;
             return;
         }
         // Program is pinned to the pane active when the window opened, unless chosen otherwise:
@@ -179,7 +231,8 @@ impl HookEchoApp {
         }
         // Where it was: the same place on the same monitor, which is the one fullscreen fills
         // (1008.md F3, monitor selection by where the window is put).
-        if let Some([x, y]) = self.output.position {
+        let place = self.output.position;
+        if let Some([x, y]) = *self.output.opened_at.get_or_insert(place) {
             builder = builder.with_position([x as f32, y as f32]);
         }
         let want = (self.output.size, self.output.fullscreen);
@@ -190,6 +243,11 @@ impl HookEchoApp {
             egui::ViewportId::from_hash_of("hookecho-output"),
             builder,
             |vctx, _class| {
+                if let Some([x, y]) = self.output.bring.take() {
+                    vctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+                        x as f32, y as f32,
+                    )));
+                }
                 if resend {
                     // A size or fullscreen change after the window exists.
                     vctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(want.1));
@@ -225,20 +283,48 @@ impl HookEchoApp {
                             let cam = *self.output.held.get_or_insert(self.views[idx].camera);
                             std::mem::replace(&mut self.views[idx].camera, cam)
                         });
-                        self.output.painting = true;
-                        self.render_pane(ui, &octx, idx, rect, false, false, false, false, &[]);
-                        self.output.painting = false;
-                        if let Some(pane_cam) = held {
-                            self.output.held =
-                                Some(std::mem::replace(&mut self.views[idx].camera, pane_cam));
+                        let active = self.active;
+                        self.output.painting = Some(idx);
+                        let apart = self.begin_program_overlays(&octx, idx);
+                        std::mem::swap(&mut self.labels, &mut self.output.labels);
+                        self.labels.begin();
+                        for spot in &self.output.dressed {
+                            self.labels.keep_clear(*spot);
                         }
+                        self.render_pane(ui, &octx, idx, rect, false, false, false, false, &[]);
+                        std::mem::swap(&mut self.labels, &mut self.output.labels);
+                        // A click on the output is not the operator choosing a pane.
+                        self.active = active;
                         let painter = octx.layer_painter(egui::LayerId::new(
                             egui::Order::Foreground,
                             egui::Id::new("output_dressing"),
                         ));
-                        self.paint_broadcast(&octx, &painter, rect);
-                        paint_strap(&painter, rect, &self.output.strap, &self.settings.broadcast);
+                        self.output.dressed = self.paint_broadcast(&octx, &painter, rect, idx);
+                        if apart {
+                            self.end_program_overlays();
+                        }
+                        self.output.painting = None;
+                        if let Some(pane_cam) = held {
+                            self.output.held =
+                                Some(std::mem::replace(&mut self.views[idx].camera, pane_cam));
+                        }
+                        let strap = &self.output.strap;
+                        let strap = paint_strap(&painter, rect, strap, &self.settings.broadcast);
+                        self.output.dressed.extend(strap);
                     });
+                let (px, monitor) = vctx.input(|i| {
+                    let px = i.content_rect().size() * i.pixels_per_point();
+                    let monitor = i.viewport().monitor_size;
+                    let monitor = monitor.map(|m| [m.x.round() as i32, m.y.round() as i32]);
+                    (px, monitor)
+                });
+                self.output.drawn = Some([px.x.round() as u32, px.y.round() as u32]);
+                if monitor.is_some() && monitor != self.output.monitor {
+                    // Its monitor went, came back or changed mode, and the system may have
+                    // resized the window on the way.
+                    self.output.monitor = monitor;
+                    self.output.retries = SIZE_RETRIES;
+                }
                 if vctx.input(|i| i.key_pressed(egui::Key::Escape)) && want.1 {
                     self.output.fullscreen = false;
                 }
@@ -256,9 +342,17 @@ impl HookEchoApp {
             },
         );
         self.output.sent = Some(want);
+        if self.output.retries > 0 {
+            self.output.retries -= 1;
+            if wrong_size(want.0, want.1, self.output.drawn).is_some() && !want.1 {
+                self.output.sent = None;
+                ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            }
+        }
         if close {
             self.output.open = false;
             self.output.sent = None;
+            self.output.drawn = None;
         }
     }
 
@@ -374,6 +468,25 @@ impl HookEchoApp {
                 .on_hover_text("Physical pixels, whatever the display scaling");
             toggle(ui, &mut o.fullscreen, "Fullscreen")
                 .on_hover_text("On the monitor the window is on; Esc there leaves it");
+            let warn = ui.visuals().warn_fg_color;
+            if o.open {
+                if let Some(why) = wrong_size(o.size, o.fullscreen, o.drawn) {
+                    ui.colored_label(warn, why);
+                }
+                if ui
+                    .button("Bring the output here")
+                    .on_hover_text(
+                        "Move the output window to where this window is, windowed: for one left \
+                         on a monitor that is no longer there",
+                    )
+                    .clicked()
+                {
+                    let here = ui.ctx().input(|i| i.viewport().outer_rect);
+                    o.fullscreen = false;
+                    o.bring =
+                        Some(here.map_or([40, 40], |r| [r.min.x as i32 + 40, r.min.y as i32 + 40]));
+                }
+            }
             ui.horizontal(|ui| {
                 ui.label("Title strap");
                 ui.add(
@@ -392,10 +505,10 @@ fn paint_strap(
     rect: egui::Rect,
     text: &str,
     style: &crate::broadcast::Broadcast,
-) {
+) -> Option<egui::Rect> {
     let text = text.trim();
     if text.is_empty() {
-        return;
+        return None;
     }
     let inner = rect.shrink(style.margin_px(rect.width(), rect.height()).max(12.0));
     let size = (rect.height() * 0.035).clamp(16.0, 64.0);
@@ -423,6 +536,7 @@ fn paint_strap(
         galley,
         egui::Color32::WHITE,
     );
+    Some(band)
 }
 
 #[cfg(test)]
@@ -491,5 +605,20 @@ mod tests {
             "a bad scale is 1"
         );
         assert_eq!(OutputSize::Free.pixels(), None);
+    }
+
+    #[test]
+    fn a_picture_of_another_size_is_said() {
+        use OutputSize::*;
+        assert_eq!(wrong_size(Hd1080, false, Some([1920, 1080])), None);
+        assert_eq!(wrong_size(Hd1080, false, None), None, "not drawn yet");
+        assert_eq!(wrong_size(Free, false, Some([800, 611])), None);
+        let small = wrong_size(Uhd2160, false, Some([1920, 1040])).unwrap();
+        assert!(
+            small.contains("1920 \u{d7} 1040, not 3840 \u{d7} 2160"),
+            "{small}"
+        );
+        let full = wrong_size(Hd1080, true, Some([2560, 1440])).unwrap();
+        assert!(full.contains("monitor's size"), "{full}");
     }
 }

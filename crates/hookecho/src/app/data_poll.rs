@@ -85,10 +85,7 @@ impl HookEchoApp {
                     // volume's start would lose to the partial copy of the same volume that a
                     // dead stream left on screen.
                     let source_end = wxdata::live::newest_radial_clock(&scan, time).unwrap_or(time);
-                    if live_poll
-                        && v.timeline.following
-                        && !v.live_scan.accept_volume(&name, source_end, Utc::now())
-                    {
+                    if live_poll && v.timeline.following && !v.accept_live(&name, source_end) {
                         v.loading = false;
                         continue;
                     }
@@ -195,7 +192,7 @@ impl HookEchoApp {
                     if v.timeline.playing {
                         continue; // looping pane owns its displayed frame (cf. Volume above)
                     }
-                    if !v.live_scan.accept_volume(&name, time, Utc::now()) {
+                    if !v.accept_live(&name, time) {
                         continue; // late chunk from an older volume cannot reverse display time
                     }
                     let source_clock =

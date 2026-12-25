@@ -1019,6 +1019,9 @@ pub struct MapCallback {
     /// `Some` only when the overlay geometry changed (else the last upload is reused).
     pub overlay_upload: Option<OverlayUpload>,
     pub draw_overlay: bool,
+    /// Upload to and draw the program output's own overlay instead of the shared one: that pane
+    /// is at another time than the operator's.
+    pub program_overlay: bool,
     /// Drop all cached GPU tiles before uploading (basemap style changed).
     pub clear_tiles: bool,
     /// Individual tiles the tile manager evicted; freed before this frame's uploads. Eviction is
@@ -1363,6 +1366,7 @@ struct PaneGpu {
     frame_draw_radar: bool,
     frame_draw_observed: bool,
     frame_draw_overlay: bool,
+    frame_program_overlay: bool,
     /// Field layers this pane draws this frame. Per-pane, not shared: two panes are how you look
     /// at two fields at once.
     field_draws: Vec<FieldLayer>,
@@ -1400,6 +1404,8 @@ pub struct RenderResources {
     tiles: HashMap<TileKey, TileGpu>,
     vector_tiles: HashMap<TileId, OverlayGpu>,
     overlay: Option<OverlayGpu>,
+    /// The same for the program output, while it is at another time.
+    program_overlay: Option<OverlayGpu>,
     fields: HashMap<FieldLayer, MrmsGpu>,
     /// The per-layer texture each layer's latest upload replaced, kept for a crossfade.
     fields_replaced: HashMap<FieldLayer, MrmsGpu>,
@@ -1808,6 +1814,7 @@ impl RenderResources {
             tiles: HashMap::new(),
             vector_tiles: HashMap::new(),
             overlay: None,
+            program_overlay: None,
             fields: HashMap::new(),
             fields_replaced: HashMap::new(),
             model_fields: HashMap::new(),
@@ -1863,6 +1870,7 @@ impl RenderResources {
                 frame_draw_radar: false,
                 frame_draw_observed: false,
                 frame_draw_overlay: false,
+                frame_program_overlay: false,
                 field_draws: Vec::new(),
                 model_fields: HashMap::new(),
                 mrms_fields: HashMap::new(),
@@ -2493,7 +2501,7 @@ impl RenderResources {
             self.upload_tile(device, queue, t);
         }
         if let Some(o) = &cb.overlay_upload {
-            self.upload_overlay(device, o);
+            self.upload_overlay(device, o, cb.program_overlay);
         }
         // Grow to fit the frame before touching anything. A zoomed-out view can need more tiles
         // than the resting cap, and promoting a visible tile into a full cache evicts another
@@ -2606,7 +2614,7 @@ impl RenderResources {
             .then(|| self.tile_verts(cb));
         let visible_vector =
             vector_draw_tiles(&cb.visible_vector, self.vector_tiles.keys().copied());
-        let overlay_present = self.overlay.is_some();
+        let overlay_present = self.overlay_slot(cb.program_overlay).is_some();
 
         let pane = self.pane_mut(device, cb.pane);
         queue.write_buffer(
@@ -2653,6 +2661,7 @@ impl RenderResources {
         pane.frame_draw_radar = cb.draw_radar && pane.radar.is_some();
         pane.frame_draw_observed = cb.draw_observed && pane.observed.is_some();
         pane.frame_draw_overlay = cb.draw_overlay && overlay_present;
+        pane.frame_program_overlay = cb.program_overlay;
         pane.field_draws = field_draws;
         pane.model_fields = cb.model_fields.iter().copied().collect();
         pane.mrms_fields = cb.mrms_fields.iter().copied().collect();
@@ -2660,9 +2669,23 @@ impl RenderResources {
         pane.field_swipe = cb.field_swipe;
     }
 
-    fn upload_overlay(&mut self, device: &wgpu::Device, o: &OverlayUpload) {
+    fn overlay_slot(&self, program: bool) -> Option<&OverlayGpu> {
+        let slot = if program {
+            &self.program_overlay
+        } else {
+            &self.overlay
+        };
+        slot.as_ref()
+    }
+
+    fn upload_overlay(&mut self, device: &wgpu::Device, o: &OverlayUpload, program: bool) {
+        let slot = if program {
+            &mut self.program_overlay
+        } else {
+            &mut self.overlay
+        };
         if o.indices.is_empty() {
-            self.overlay = None;
+            *slot = None;
             return;
         }
         let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -2675,7 +2698,7 @@ impl RenderResources {
             contents: bytemuck::cast_slice(&o.indices),
             usage: wgpu::BufferUsages::INDEX,
         });
-        self.overlay = Some(OverlayGpu {
+        *slot = Some(OverlayGpu {
             vbuf,
             ibuf,
             index_count: o.indices.len() as u32,
@@ -2944,7 +2967,7 @@ impl RenderResources {
             wind.draw(id, pass);
         }
         if pane.frame_draw_overlay {
-            if let Some(overlay) = &self.overlay {
+            if let Some(overlay) = self.overlay_slot(pane.frame_program_overlay) {
                 pass.set_pipeline(&self.overlay_pipeline);
                 pass.set_bind_group(0, cam, &[]);
                 pass.set_vertex_buffer(0, overlay.vbuf.slice(..));

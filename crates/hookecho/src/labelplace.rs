@@ -77,6 +77,11 @@ impl Placer {
         self.last_priority = None;
     }
 
+    /// Keep every label out of `rect`: something else is drawn there, over the map.
+    pub fn keep_clear(&mut self, rect: egui::Rect) {
+        self.taken.push(rect);
+    }
+
     /// Was this label drawn on the previous frame? Layers sort their candidates by this first, so
     /// a label that is already on screen gets its slot back before a newcomer takes it.
     pub fn was_shown(&self, key: LabelKey) -> bool {
@@ -118,6 +123,16 @@ mod tests {
         // The second pane's warnings follow the first pane's town names: allowed after next_pane.
         p.next_pane();
         assert!(p.place(key("w2"), r(100.0, 0.0), Priority::Warning));
+    }
+
+    #[test]
+    fn nothing_is_placed_where_it_has_to_be_clear() {
+        let mut p = Placer::default();
+        p.begin();
+        p.keep_clear(r(0.0, 0.0));
+        assert!(!p.place(key("a"), r(5.0, 5.0), Priority::Warning));
+        p.begin();
+        assert!(p.place(key("a"), r(5.0, 5.0), Priority::Warning));
     }
 
     #[test]

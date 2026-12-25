@@ -406,7 +406,10 @@ fn job_meta(job: &Job) -> serde_json::Value {
         "center": job.center.map(|(lon, lat)| serde_json::json!({ "lon": lon, "lat": lat })),
         "rendered_utc": Utc::now().to_rfc3339(),
         "gates": if job.nearest { "nearest" } else { "smoothed" },
-        "source": "NOAA NEXRAD Level II, rendered by HookEcho",
+        "source": format!(
+            "{}, rendered by HookEcho",
+            crate::loopexport::credit(Some(&job.site))
+        ),
         "broadcast": job.dress.as_ref().map(|d| serde_json::json!({
             "style": d.style,
             "transparent": d.transparent,

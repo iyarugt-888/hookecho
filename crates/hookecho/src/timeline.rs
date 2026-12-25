@@ -486,6 +486,16 @@ impl Timeline {
         self.playhead = 0;
     }
 
+    /// Park on observed frame `i`, at its newest visit: what a loop export captures, one picture a
+    /// volume however often that volume returned to the shown tilt.
+    pub(crate) fn park_on(&mut self, i: usize) {
+        self.following = false;
+        self.playing = false;
+        self.replay = None;
+        self.playhead = i;
+        self.visit = None;
+    }
+
     /// How long until the next playback frame is due, or `None` when not playing. The UI turns
     /// this into a repaint deadline — without it, playback advances only as fast as frames
     /// happen to be drawn, which the idle heartbeat caps at 4/s on Android and 10/s on desktop

@@ -4108,11 +4108,9 @@ impl HookEchoApp {
     /// The 5-min UTC bucket (Unix secs / 300) of the active pane's displayed frame, or `None` when
     /// following live (archive warnings only apply to scrubbed archive views).
     fn archive_bucket(&self) -> Option<i64> {
-        let v = &self.views[self.active];
-        if v.timeline.following {
-            return None;
-        }
-        Some(v.volume.as_ref()?.time.timestamp() / 300)
+        // While the program output is drawn, of the pane it shows.
+        let idx = self.output.painting.unwrap_or(self.active);
+        chrome::broadcast::warning_bucket(&self.views[idx])
     }
 
     /// The storm reports to display right now: the live trailing window, or the archived set
@@ -5163,7 +5161,7 @@ impl HookEchoApp {
 
         // Per-pane product picker (multi-pane only): set THIS pane's moment directly, without
         // clicking to activate it first. Single-pane keeps using the product pill.
-        if self.views.len() > 1 && !self.obs_mode {
+        if self.views.len() > 1 && !self.obs_mode && self.output.painting.is_none() {
             let cur = self.views[idx].moment;
             // Same union as the sidebar uses, so this picker doesn't blink either.
             let have = self.views[idx].moments();

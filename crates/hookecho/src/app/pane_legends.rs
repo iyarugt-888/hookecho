@@ -67,7 +67,7 @@ impl HookEchoApp {
     /// mode and the output window dress the picture: there the scale can be taken off it
     /// (`Broadcast::legend`) or stand at the left edge (`Broadcast::legend_side`).
     pub(crate) fn pane_scale(&self, idx: usize) -> (crate::broadcast::LegendSide, bool) {
-        let dressed = self.obs_mode || self.output.painting;
+        let dressed = self.obs_mode || self.output.painting.is_some();
         let side = if dressed {
             self.settings.broadcast.legend_side
         } else {
@@ -96,7 +96,7 @@ impl HookEchoApp {
 
     /// The moment's scale, floating over the pane's right edge (or its left, when dressed so).
     pub(crate) fn paint_legend(&self, painter: &egui::Painter, prect: egui::Rect, idx: usize) {
-        let dressed = self.obs_mode || self.output.painting;
+        let dressed = self.obs_mode || self.output.painting.is_some();
         let legend_allowed = !(dressed && !self.settings.broadcast.legend);
         let (side, scale_drawn) = self.pane_scale(idx);
         let scale_rect = ui::legend::vertical_rect(prect, side);

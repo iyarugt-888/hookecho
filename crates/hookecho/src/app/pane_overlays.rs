@@ -387,8 +387,8 @@ impl HookEchoApp {
     /// both; this covers every pane, in every mode. Fresh panes stay clean.
     pub(crate) fn paint_stale_badge(&self, painter: &egui::Painter, prect: egui::Rect, idx: usize) {
         let view = &self.views[idx];
-        let newest = view.timeline.newest().and_then(|id| id.date_time());
-        let age = newest.map(|t| (Utc::now() - t).num_seconds());
+        let listed = view.timeline.newest().and_then(|id| id.date_time());
+        let age = newest_scan_age(listed, view.displayed_radar_time(), Utc::now());
         let Some((freshness, text)) =
             stale_badge(view.timeline.following, age, self.radar_fresh_secs())
         else {
@@ -515,6 +515,17 @@ impl HookEchoApp {
             }
         }
     }
+}
+
+/// Seconds since the newest scan a pane has: the last one listed, which is dated by its start and
+/// only once it is whole, or the one on screen, which a live feed brings while it is being made.
+/// Without the second the badge called a picture "14m old" beside its own three-minute-old clock.
+fn newest_scan_age(
+    listed: Option<DateTime<Utc>>,
+    shown: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> Option<i64> {
+    listed.max(shown).map(|t| (now - t).num_seconds())
 }
 
 /// The badge a live pane shows for its newest scan's age: Aging from 80% of the stale threshold
@@ -671,8 +682,18 @@ mod isoline_label_tests {
 
 #[cfg(test)]
 mod stale_badge_tests {
-    use super::stale_badge;
+    use super::{newest_scan_age, stale_badge};
     use crate::ui::freshness::Freshness;
+
+    #[test]
+    fn the_badge_goes_by_the_scan_on_screen_when_it_is_the_newer_one() {
+        let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let ago = |m| Some(now - chrono::Duration::minutes(m));
+        assert_eq!(newest_scan_age(ago(14), ago(3), now), Some(180));
+        assert_eq!(newest_scan_age(ago(14), ago(40), now), Some(840));
+        assert_eq!(newest_scan_age(ago(14), None, now), Some(840));
+        assert_eq!(newest_scan_age(None, None, now), None);
+    }
 
     #[test]
     fn a_live_pane_marks_an_old_scan_and_an_archive_frame_does_not() {

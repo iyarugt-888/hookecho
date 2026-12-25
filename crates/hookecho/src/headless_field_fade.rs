@@ -42,6 +42,7 @@ fn mrms_panes_callback_at(key: MrmsTextureKey, size: u32, zoom: f64) -> MapCallb
         draw_observed: false,
         overlay_upload: None,
         draw_overlay: false,
+        program_overlay: false,
         field_uploads: Vec::new(),
         mrms_uploads: Vec::new(),
         mrms_fields: vec![(FieldLayer::Mesh, key)],

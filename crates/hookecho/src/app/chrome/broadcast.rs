@@ -12,6 +12,14 @@ const BAND_PX: f32 = 15.0;
 /// Room the clock leaves at the map's right edge for the vertical colour scale and its labels.
 const LEGEND_CLEAR: f32 = crate::ui::legend::VERTICAL_CLEAR;
 
+/// The five-minute bucket of archived warnings that belong to what `v` shows, or `None` for the
+/// live ones: `HookEchoApp::archive_bucket` for any pane.
+pub(crate) fn warning_bucket(v: &MapView) -> Option<i64> {
+    let archived = !v.timeline.following;
+    let shown = v.volume.as_ref().filter(|_| archived)?;
+    Some(shown.time.timestamp() / 300)
+}
+
 impl HookEchoApp {
     /// Draw the dressing over the map while streaming mode is on.
     pub(crate) fn broadcast_dressing(&mut self, ctx: &egui::Context) {
@@ -23,32 +31,37 @@ impl HookEchoApp {
             egui::Id::new("broadcast_dressing"),
         ));
         let rect = self.chrome_rect;
-        self.paint_broadcast(ctx, &painter, rect);
+        self.paint_broadcast(ctx, &painter, rect, self.active);
     }
 
-    /// The dressing over `rect`, with `painter`: streaming mode's over the main map, the output
-    /// window's over its own (`app::output_window`).
+    /// Pane `idx`'s dressing over `rect`, with `painter`: streaming mode's over the main map, the
+    /// output window's over its own (`app::output_window`). Everything it says is about that pane,
+    /// which on the output is program's and not the one the operator is working in. Returns the
+    /// places it wrote in, so labels on the map can stay out of them.
     pub(crate) fn paint_broadcast(
         &mut self,
         ctx: &egui::Context,
         painter: &egui::Painter,
         rect: Rect,
-    ) {
+        idx: usize,
+    ) -> Vec<Rect> {
+        let mut wrote = Vec::new();
         let style = self.settings.broadcast.clone();
         let inner = rect.shrink(style.margin_px(rect.width(), rect.height()).max(12.0));
-        let v = &self.views[self.active];
+        let v = &self.views[idx];
         let valid = v.displayed_radar_time();
         let site = v.site.clone().unwrap_or_default();
-        let tz = self.active_tz();
+        let tz = self.settings.tz_for(v.site.as_deref());
 
         let mut bottom = inner.bottom();
         if style.crawl {
-            if let Some(line) = valid.and_then(|t| self.crawl_line(t)) {
+            if let Some(line) = valid.and_then(|t| self.crawl_line(idx, rect, t)) {
                 let band = Rect::from_min_max(
                     Pos2::new(inner.left(), inner.bottom() - BAND_H),
                     inner.right_bottom(),
                 );
                 crawl_band(painter, band, &line);
+                wrote.push(band);
                 bottom = band.top() - 6.0;
             }
         }
@@ -66,14 +79,14 @@ impl HookEchoApp {
                 "{site} \u{b7} {}{tilt}{when} \u{b7} HookEcho",
                 v.moment.short_name()
             );
-            shadowed(
+            wrote.push(shadowed(
                 painter,
                 Pos2::new(inner.left(), bottom),
                 Align2::LEFT_BOTTOM,
                 &caption,
                 16.0,
                 Color32::from_rgb(240, 240, 245),
-            );
+            ));
         }
         // The map draws the colour scale down its right edge (`ui::legend::draw_vertical`), or
         // its left (`Broadcast::legend_side`); the clock and the logo stand clear of it.
@@ -95,14 +108,15 @@ impl HookEchoApp {
                     34.0,
                     Color32::WHITE,
                 );
-                shadowed(
+                wrote.push(big);
+                wrote.push(shadowed(
                     painter,
                     Pos2::new(clock_right, big.bottom() + 2.0),
                     Align2::RIGHT_TOP,
                     &sub,
                     15.0,
                     Color32::from_rgb(215, 215, 222),
-                );
+                ));
             }
         }
         if let Some(path) = style.logo.as_deref() {
@@ -123,15 +137,29 @@ impl HookEchoApp {
                     Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                     Color32::WHITE,
                 );
+                wrote.push(r);
             }
         }
+        wrote
     }
 
-    /// The crawl's line for a frame valid at `t`: the warnings in force then that touch the view.
-    fn crawl_line(&self, t: chrono::DateTime<chrono::Utc>) -> Option<String> {
-        let (x0, y0, x1, y1) = self.view_bounds();
-        let in_view: Vec<_> = self
-            .active_alert_features()
+    /// The crawl's line for pane `idx` over `rect`, valid at `t`: the warnings in force then that
+    /// touch its view. An archived pane whose warnings have not been fetched gets none.
+    fn crawl_line(
+        &self,
+        idx: usize,
+        rect: Rect,
+        t: chrono::DateTime<chrono::Utc>,
+    ) -> Option<String> {
+        let view = &self.views[idx];
+        let (x0, y0, x1, y1) = view.camera.bounds((rect.width(), rect.height()));
+        let bucket = warning_bucket(view);
+        let warnings = alerts_watch::archived_or_live(
+            bucket,
+            |b| self.arch_warns.peek(&b).map(Vec::as_slice),
+            &self.alert_features,
+        );
+        let in_view: Vec<_> = warnings
             .iter()
             .filter(|f| {
                 f.bbox()

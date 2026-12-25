@@ -262,10 +262,12 @@ pub(crate) fn poll(ctx: &egui::Context, bindings: &[Binding]) -> Vec<BindableAct
                 *last = what;
             }
         }
+        let alt = i.modifiers.alt;
         let mut out: Vec<BindableAction> = bindings
             .iter()
             .filter(|b| !(typing && (steals_typing(b.shortcut) || is_navigation_key(b.shortcut))))
             .filter(|b| !(navigation && is_navigation_key(b.shortcut)))
+            .filter(|b| !(alt && is_bare_digit(b.shortcut)))
             .filter(|b| i.consume_shortcut(&b.shortcut))
             .map(|b| b.action)
             .collect();
@@ -280,6 +282,13 @@ pub(crate) fn poll(ctx: &egui::Context, bindings: &[Binding]) -> Vec<BindableAct
 /// Focus comparison makes the reservation expire as soon as the operator leaves the list.
 pub(crate) fn reserve_navigation(ctx: &egui::Context, id: egui::Id) {
     ctx.data_mut(|data| data.insert_temp(egui::Id::new("local_navigation"), id));
+}
+
+/// Alt and a digit is a scene (`app::scenes`), which is read after these. egui matches a shortcut
+/// whatever Alt is doing, so the product on the bare digit would take the key first.
+fn is_bare_digit(shortcut: egui::KeyboardShortcut) -> bool {
+    let name = shortcut.logical_key.symbol_or_name();
+    !shortcut.modifiers.alt && name.len() == 1 && name.as_bytes()[0].is_ascii_digit()
 }
 
 fn is_navigation_key(shortcut: egui::KeyboardShortcut) -> bool {

@@ -28,6 +28,7 @@ fn callback(pane: u32, key: MrmsTextureKey, opacity: f32) -> MapCallback {
         draw_observed: false,
         overlay_upload: None,
         draw_overlay: false,
+        program_overlay: false,
         field_uploads: Vec::new(),
         mrms_uploads: Vec::new(),
         mrms_fields: vec![(FieldLayer::Mesh, key)],

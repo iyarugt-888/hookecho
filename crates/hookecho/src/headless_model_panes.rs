@@ -27,6 +27,7 @@ fn callback(pane: u32, key: ModelTextureKey, opacity: f32) -> MapCallback {
         draw_observed: false,
         overlay_upload: None,
         draw_overlay: false,
+        program_overlay: false,
         field_uploads: Vec::new(),
         model_uploads: Vec::new(),
         model_fields: vec![(FieldLayer::GlobalTemp2m, key)],

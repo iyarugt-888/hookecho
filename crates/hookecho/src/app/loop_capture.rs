@@ -3,9 +3,43 @@
 
 use super::*;
 
-/// In-progress loop export (GIF or MP4): steps the active timeline, grabbing one screenshot per
-/// frame.
+/// What a loop is a loop of. A frame of something else is not part of it.
+#[derive(Debug, Clone, PartialEq)]
+struct Subject {
+    site: Option<String>,
+    moment: Moment,
+    tilt: usize,
+    srv: bool,
+    user_product: Option<String>,
+    column_product: Option<String>,
+}
+
+impl Subject {
+    fn of(v: &MapView) -> Self {
+        Self {
+            site: v.site.clone(),
+            moment: v.moment,
+            tilt: v.tilt,
+            srv: v.srv,
+            user_product: v.user_product.clone(),
+            column_product: v.column_product.clone(),
+        }
+    }
+}
+
+/// In-progress loop export (GIF or MP4): walks one pane through the scans its timeline listed at
+/// the start, grabbing one screenshot of each.
 pub(crate) struct LoopExport {
+    /// The pane being exported, whichever one the operator works in meanwhile.
+    pane: usize,
+    /// The scans of the loop, in order. The timeline can move or be listed again under it.
+    plan: Vec<String>,
+    subject: Subject,
+    /// The camera of the first frame, and the frames where the map had moved from it.
+    camera: Option<[u64; 5]>,
+    moved: Vec<usize>,
+    /// The scan and revision on screen when the screenshot was asked for.
+    requested: Option<(String, u64)>,
     dest: std::path::PathBuf,
     format: crate::loopexport::LoopFormat,
     frames: Vec<image::RgbaImage>,
@@ -51,10 +85,19 @@ impl HookEchoApp {
             LoopFormat::Gif => ("hookecho-loop.gif", "gif"),
             LoopFormat::Mp4 => ("hookecho-loop.mp4", "mp4"),
         };
-        let Some(path) = crate::dialog::save_path(name, ext) else {
-            return;
-        };
-        let v = &mut self.views[self.active];
+        if let Some(path) = crate::dialog::save_path(name, ext) {
+            self.start_loop_export_to(format, path);
+        }
+    }
+
+    /// [`Self::start_loop_export`] to a file already chosen.
+    pub(crate) fn start_loop_export_to(
+        &mut self,
+        format: crate::loopexport::LoopFormat,
+        path: std::path::PathBuf,
+    ) {
+        let pane = self.active;
+        let v = &mut self.views[pane];
         let slots = v.timeline.frames.len(); // observed frames only (skip forecast tail)
         if slots == 0 {
             log::warn!("loop export: no timeline frames");
@@ -66,7 +109,14 @@ impl HookEchoApp {
         }
         let speed = v.timeline.speed;
         v.timeline.go_begin();
+        let plan = v.timeline.frames.iter().map(|id| id.name().to_string());
         self.loop_export = Some(LoopExport {
+            pane,
+            plan: plan.collect(),
+            subject: Subject::of(v),
+            camera: None,
+            moved: Vec::new(),
+            requested: None,
             dest: path,
             format,
             frames: Vec::with_capacity(slots),
@@ -102,8 +152,33 @@ impl HookEchoApp {
         // run, for the paint itself. A scan that never arrives is captured as whatever is shown
         // after LOOP_FRAME_TIMEOUT, and recorded as that (`record_loop_frame`), never as the
         // frame that was asked for.
-        let v = &self.views[self.active];
-        let wanted = v.timeline.current().map(|id| id.name().to_string());
+        let changed = match self.views.get(le.pane) {
+            None => Some("its pane was closed"),
+            Some(v) if Subject::of(v) != le.subject => Some("the radar or product was changed"),
+            Some(_) => None,
+        };
+        if let Some(why) = changed {
+            // The rest would be another loop. What was captured is whole, and is kept.
+            self.stop_loop_export(why);
+            return;
+        }
+        let v = &mut self.views[le.pane];
+        let wanted = le.plan.get(le.total - le.remaining).cloned();
+        // The loop's own list says which scan is next, not one step from wherever the playhead
+        // is: a step goes through a SAILS volume's repeated low tilts one at a time, which would
+        // take the same scan several times and never reach the newest ones.
+        let at = v.timeline.current().map(|id| id.name());
+        if at != wanted.as_deref() || v.timeline.visit().is_some() || v.timeline.playing {
+            let i = v
+                .timeline
+                .frames
+                .iter()
+                .position(|id| Some(id.name()) == wanted.as_deref());
+            if let Some(i) = i {
+                v.timeline.park_on(i);
+                le.settle = LOOP_SETTLE_FRAMES;
+            }
+        }
         let shown = v.volume.as_ref().map(|x| x.name.as_str());
         if !frame_on_screen(shown, wanted.as_deref(), v.loading) {
             if le.step_at.elapsed() < LOOP_FRAME_TIMEOUT {
@@ -148,6 +223,19 @@ impl HookEchoApp {
             ctx.request_repaint();
             return;
         }
+        let v = &self.views[le.pane];
+        let c = &v.camera;
+        let camera = [
+            c.center.0.to_bits(),
+            c.center.1.to_bits(),
+            c.zoom.to_bits(),
+            f64::from(c.pitch).to_bits(),
+            f64::from(c.bearing).to_bits(),
+        ];
+        if *le.camera.get_or_insert(camera) != camera {
+            le.moved.push(le.frames.len());
+        }
+        le.requested = v.volume.as_ref().map(|x| (x.name.clone(), x.revision()));
         le.capturing = true;
         le.asked = wanted;
         self.screenshot_pending = Some(ShotDest::Loop);
@@ -160,6 +248,23 @@ impl HookEchoApp {
             return;
         };
         let (w, h) = (image.size[0] as u32, image.size[1] as u32);
+        if le.frames.first().is_some_and(|f| f.dimensions() != (w, h)) {
+            // One file has one frame size; scaling this one would pass it off as the same view.
+            self.stop_loop_export("the window was resized");
+            return;
+        }
+        let v = self.views.get(le.pane);
+        let now = v.and_then(|v| v.volume.as_ref());
+        if now.map(|x| (x.name.clone(), x.revision())) != le.requested {
+            // The pane moved on between asking for the picture and getting it, so which scan it
+            // shows is not known. Take it again.
+            le.capturing = false;
+            le.asked = None;
+            le.moved.retain(|i| *i < le.frames.len());
+            le.settle = LOOP_SETTLE_FRAMES;
+            le.step_at = Instant::now();
+            return;
+        }
         let mut buf = Vec::with_capacity((w * h * 4) as usize);
         for px in &image.pixels {
             buf.extend_from_slice(&[px.r(), px.g(), px.b(), px.a()]);
@@ -168,10 +273,15 @@ impl HookEchoApp {
         if let Some(img) = image::RgbaImage::from_raw(w, h, buf) {
             le.frames.push(img);
             // What is on screen, not what the cursor names: the label must match the picture.
-            let shown = self.views[self.active]
-                .volume
-                .as_ref()
-                .map(|v| (v.name.clone(), v.time));
+            // The time is the one on the map's clock: the shown sweep's, not the volume's start.
+            let shown = v.and_then(|v| {
+                let vol = v.volume.as_ref()?;
+                Some((
+                    vol.name.clone(),
+                    v.displayed_radar_time().unwrap_or(vol.time),
+                ))
+            });
+            let pane = le.pane;
             le.volumes.push(shown.clone());
             let record = crate::capture_manifest::FrameRecord {
                 asked: le.asked.take(),
@@ -181,7 +291,7 @@ impl HookEchoApp {
                 sources: Vec::new(),
                 sha256,
             };
-            let sources = self.capture_sources(record.shown.as_ref().map(|(_, t)| *t));
+            let sources = self.capture_sources(pane, record.shown.as_ref().map(|(_, t)| *t));
             if let Some(le) = &mut self.loop_export {
                 le.records
                     .push(crate::capture_manifest::FrameRecord { sources, ..record });
@@ -194,15 +304,29 @@ impl HookEchoApp {
         le.take_shown = false;
         le.remaining -= 1;
         if le.remaining > 0 {
-            self.views[self.active].timeline.step(1);
-            if let Some(le) = &mut self.loop_export {
-                le.settle = LOOP_SETTLE_FRAMES;
-                le.step_at = Instant::now();
-            }
+            le.settle = LOOP_SETTLE_FRAMES;
+            le.step_at = Instant::now();
         } else {
             let le = self.loop_export.take().unwrap();
             self.finish_loop_export(le, "complete");
         }
+    }
+
+    /// End an export that cannot go on, keeping what it has.
+    fn stop_loop_export(&mut self, why: &str) {
+        let Some(le) = self.loop_export.take() else {
+            return;
+        };
+        let (done, total) = (le.frames.len(), le.total);
+        log::warn!("loop export stopped after {done} of {total} frames: {why}");
+        self.finish_loop_export(
+            le,
+            &format!("stopped after {done} of {total} frames: {why}"),
+        );
+        self.toast(
+            ToastKind::Error,
+            format!("Loop export stopped after {done} of {total} frames: {why}"),
+        );
     }
 
     /// Encode the captured frames and write the sidecar manifest; `status` says whether every
@@ -252,9 +376,24 @@ impl HookEchoApp {
                 LoopFormat::Gif => vec![1; delays.len()],
                 LoopFormat::Mp4 => crate::loopexport::cfr_counts(&delays, le.mp4_fps),
             };
-            let problems = crate::capture_manifest::problems(&le.records);
+            let mut problems = crate::capture_manifest::problems(&le.records);
+            for i in &le.moved {
+                problems.push(format!("frame {}: the map had been moved", i + 1));
+            }
+            let planned: u64 = encoded.iter().map(|n| u64::from(*n)).sum();
+            // Read back from the file, not taken from what was asked of the encoder.
+            let written = match (&res, le.format) {
+                (Ok(()), LoopFormat::Mp4) => crate::loopexport::mp4_frames(&le.dest),
+                (Ok(()), LoopFormat::Gif) => Some(le.frames.len() as u64),
+                (Err(_), _) => None,
+            };
+            if res.is_ok() && written != Some(planned) {
+                problems.push(match written {
+                    Some(n) => format!("the file has {n} pictures, not {planned}"),
+                    None => "the pictures in the file could not be counted".into(),
+                });
+            }
             if res.is_ok() {
-                let v = &self.views[self.active];
                 let (interval, fps) = crate::loopexport::timing_words(timing);
                 let meta = serde_json::json!({
                     "schema": crate::capture_manifest::MANIFEST_SCHEMA,
@@ -269,16 +408,22 @@ impl HookEchoApp {
                     "skipped_frames": le.skipped.iter().map(|(i, s)| serde_json::json!({
                         "index": i, "asked": s,
                     })).collect::<Vec<_>>(),
-                    "site": v.site,
-                    "product": v.moment.short_name(),
-                    "tilt_index": v.tilt,
+                    "site": le.subject.site,
+                    "product": le.subject.user_product.as_deref()
+                        .or(le.subject.column_product.as_deref())
+                        .unwrap_or(le.subject.moment.short_name()),
+                    "tilt_index": le.subject.tilt,
+                    "encoded_frames": written,
                     "format": match le.format { LoopFormat::Gif => "gif", LoopFormat::Mp4 => "mp4" },
                     "frame_px": le.frames.first().map(|f| [f.width(), f.height()]),
                     "interval": interval,
                     "fps": fps,
                     "duration_ms": delays.iter().map(|d| u64::from(*d)).sum::<u64>(),
                     "frames": frames,
-                    "source": "NOAA NEXRAD Level II, rendered by HookEcho",
+                    "source": format!(
+                        "{}, rendered by HookEcho",
+                        crate::loopexport::credit(le.subject.site.as_deref())
+                    ),
                 });
                 if let Ok(text) = serde_json::to_string_pretty(&meta) {
                     let _ = std::fs::write(le.dest.with_extension("json"), text);
@@ -446,10 +591,10 @@ impl HookEchoApp {
             PauseChoice::WaitAgain => le.step_at = Instant::now(),
             PauseChoice::CaptureShown => le.take_shown = true,
             PauseChoice::Skip => {
-                if le.skip_current(waiting) {
-                    self.views[self.active].timeline.step(1);
-                } else if let Some(le) = self.loop_export.take() {
-                    self.finish_loop_export(le, "complete");
+                if !le.skip_current(waiting) {
+                    if let Some(le) = self.loop_export.take() {
+                        self.finish_loop_export(le, "complete");
+                    }
                 }
             }
             PauseChoice::Finish => {
@@ -460,13 +605,14 @@ impl HookEchoApp {
         }
     }
 
-    /// Every field layer on the active pane as a capture sees it: ready for the pane's selected
+    /// Every field layer on pane `idx` as a capture sees it: ready for the pane's selected
     /// time or not, and its data's valid time.
     fn capture_sources(
         &self,
+        idx: usize,
         radar_time: Option<DateTime<Utc>>,
     ) -> Vec<crate::capture_manifest::SourceStamp> {
-        let v = &self.views[self.active];
+        let v = &self.views[idx];
         // The archive-backed overlays the frame shows: its own bucket's set, empty until fetched
         // (`alerts_watch::archived_or_live`), so a frame captured before it arrived is listed.
         let overlays = [
@@ -493,14 +639,10 @@ impl HookEchoApp {
                 .filter(|l| v.fields_on.contains(l))
                 .map(|l| {
                     let valid = self
-                        .field_state_for(self.active, *l)
+                        .field_state_for(idx, *l)
                         .and_then(|s| s.stamp.as_ref())
                         .map(|s| s.valid_time);
-                    (
-                        l.slug().to_string(),
-                        self.mrms_ready_for(self.active, *l),
-                        valid,
-                    )
+                    (l.slug().to_string(), self.mrms_ready_for(idx, *l), valid)
                 })
                 .chain(overlays.into_iter().filter(|(on, ..)| *on).filter_map(
                     |(_, slug, stamp)| {
@@ -566,6 +708,15 @@ mod tests {
 
     fn export(total: usize) -> LoopExport {
         LoopExport {
+            pane: 0,
+            plan: (0..total).map(|i| format!("scan {i}")).collect(),
+            subject: Subject::of(&MapView::new(
+                Some("KTLX".into()),
+                crate::render::mercator::Camera::at_lonlat(-97.3, 35.3, 8.0),
+            )),
+            camera: None,
+            moved: Vec::new(),
+            requested: None,
             dest: std::path::PathBuf::from("loop.mp4"),
             format: crate::loopexport::LoopFormat::Mp4,
             frames: Vec::new(),
