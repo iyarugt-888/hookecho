@@ -71,6 +71,21 @@ pub fn reduced() -> bool {
 /// a tile decode, not a slow machine, and averaging in the startup frames would brake every cold
 /// start. Sustained badness is the thing worth reacting to.
 pub fn frame(ctx: &egui::Context, user_reduce: bool) {
+    // Asked of the system every quarter minute: it can change behind the app.
+    #[cfg(target_os = "android")]
+    let user_reduce = user_reduce || {
+        let id = egui::Id::new("system_motion_off");
+        let slot = (ctx.input(|i| i.time) / 15.0) as i64;
+        let held: Option<(i64, bool)> = ctx.data(|d| d.get_temp(id));
+        match held {
+            Some((at, off)) if at == slot => off,
+            _ => {
+                let off = crate::platform::system_motion_off();
+                ctx.data_mut(|d| d.insert_temp(id, (slot, off)));
+                off
+            }
+        }
+    };
     USER_OFF.store(user_reduce, Ordering::Relaxed);
     // `stable_dt` substitutes the predicted frame interval after reactive-mode sleep. The raw
     // delta counts an idle 100 ms heartbeat as a slow frame and degrades a perfectly idle app.

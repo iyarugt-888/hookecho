@@ -194,6 +194,9 @@ ksni = { version = "0.3", default-features = false, features = ["blocking", "asy
 eframe = { version = "0.35", default-features = false, features = ["android-game-activity"] }
 winit = { version = "0.30", features = ["android-game-activity"] }
 android_logger = "0.14"
+# TalkBack and Switch Access (`ui::reader`): eframe's accessibility tree goes nowhere on Android
+# without an adapter. The one egui 0.35's accesskit goes with; it carries its own small Java class.
+accesskit_android = { version = "0.7.5", features = ["embedded-dex"] }
 # System clipboard bridge (paste into egui text fields); the soft-keyboard calls go through
 # android-activity's built-in helpers instead.
 jni = "0.21"

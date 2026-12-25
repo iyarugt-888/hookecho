@@ -37,7 +37,9 @@ fn provider_notice(toasts: &[&Toast]) -> String {
 impl HookEchoApp {
     /// Persistent, session-only notice while the automatic performance guard is active.
     pub(crate) fn quality_chip(&self, ctx: &egui::Context) {
-        if !crate::ui::motion::degraded() {
+        // On a phone both have the one corner, and a notice says more.
+        let taken = crate::platform::phone_layout() && !self.toasts.is_empty();
+        if !crate::ui::motion::degraded() || taken {
             return;
         }
         egui::Area::new(egui::Id::new("quality_chip"))
@@ -164,12 +166,12 @@ impl HookEchoApp {
                                 320.0
                             });
                             ui.horizontal_top(|ui| {
-                                ui.label(
+                                let icon = ui.label(
                                     egui::RichText::new(glyph)
                                         .size(crate::ui::style::FONT_BASE)
                                         .color(stripe.gamma_multiply(alpha)),
                                 );
-                                ui.add(
+                                let words = ui.add(
                                     egui::Label::new(
                                         egui::RichText::new(label)
                                             .size(crate::ui::style::FONT_BASE)
@@ -179,10 +181,21 @@ impl HookEchoApp {
                                     )
                                     .wrap(),
                                 );
+                                crate::ui::reader::unread(ctx, icon.id);
+                                crate::ui::reader::unread(ctx, words.id);
                             });
                         })
                         .response;
-                    if resp.interact(egui::Sense::click()).clicked() {
+                    // Its own id: the frame, which nothing can focus, gives up the focus its id has.
+                    let press = resp.id.with("press");
+                    let resp = ui.interact(resp.rect, press, egui::Sense::click());
+                    let what = if grouped { "" } else { ". Activate to dismiss" };
+                    resp.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label)
+                    });
+                    // Read once, when it appears: its words do not change while it is up.
+                    crate::ui::reader::announce(ctx, resp.id, &format!("{label}{what}"), false);
+                    if resp.clicked() {
                         if grouped {
                             ctx.copy_text(
                                 failures
@@ -214,6 +227,12 @@ impl HookEchoApp {
         if self.warning_banners.is_empty() {
             return;
         }
+        // Below the phone's pill: the bell in it is the way to the warning itself.
+        let pill = if self.phone_station() {
+            crate::app::chrome::PHONE_PILL_CLEAR
+        } else {
+            0.0
+        };
         egui::Area::new(egui::Id::new("warning_banners"))
             .constrain_to(self.chrome_rect)
             // Read-only banner that self-expires in 45 s. Interactable layers occlude the map's
@@ -222,13 +241,13 @@ impl HookEchoApp {
             .interactable(false)
             .anchor(
                 egui::Align2::CENTER_TOP,
-                egui::vec2(0.0, crate::ui::style::LANE_TOP_BANNER),
+                egui::vec2(0.0, crate::ui::style::LANE_TOP_BANNER + pill),
             )
             .show(ctx, |ui| {
                 for (event, area, at) in &self.warning_banners {
                     // Fade out over the last two seconds instead of vanishing mid-read.
                     let a = ((45.0 - at.elapsed().as_secs_f32()) / 2.0).clamp(0.0, 1.0);
-                    egui::Frame::new()
+                    let card = egui::Frame::new()
                         .fill(egui::Color32::from_rgb(150, 20, 20).gamma_multiply(a))
                         .stroke(egui::Stroke::new(
                             1.0,
@@ -244,19 +263,30 @@ impl HookEchoApp {
                                         .color(egui::Color32::WHITE.gamma_multiply(a)),
                                 );
                                 ui.vertical(|ui| {
-                                    ui.label(
+                                    let new = ui.label(
                                         egui::RichText::new(format!("New {event}"))
                                             .strong()
                                             .color(egui::Color32::WHITE.gamma_multiply(a)),
                                     );
+                                    crate::ui::reader::unread(ctx, new.id);
                                     if !area.is_empty() {
-                                        ui.label(egui::RichText::new(area).small().color(
+                                        let at = ui.label(egui::RichText::new(area).small().color(
                                             egui::Color32::from_gray(230).gamma_multiply(a),
                                         ));
+                                        crate::ui::reader::unread(ctx, at.id);
                                     }
                                 });
                             });
                         });
+                    // A new warning cuts in; the same one seen again has the same words, and is
+                    // not read again.
+                    let words = format!("New {event}. {area}");
+                    let id = card.response.id.with("said");
+                    let card = ui.interact(card.response.rect, id, egui::Sense::hover());
+                    card.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &words)
+                    });
+                    crate::ui::reader::announce(ctx, id, &words, true);
                     ui.add_space(4.0);
                 }
             });

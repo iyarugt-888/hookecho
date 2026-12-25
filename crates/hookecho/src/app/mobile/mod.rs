@@ -252,10 +252,11 @@ impl super::HookEchoApp {
         // runs the same dismissal chain.
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack))
             || crate::platform::take_back_pressed()
+            || self.phone_escape(ctx)
         {
             if self.phone_station() && egui::Popup::is_any_open(ctx) {
                 egui::Popup::close_all(ctx);
-            } else {
+            } else if !(self.phone_station() && self.close_phone_tools(ctx)) {
                 self.mobile_back();
             }
         }
@@ -263,8 +264,25 @@ impl super::HookEchoApp {
         // is disabled and the OS gets to draw its live home-screen preview as the user drags.
         crate::platform::set_back_consumed(
             self.mobile_has_dismissable()
-                || (self.phone_station() && egui::Popup::is_any_open(ctx)),
+                || (self.phone_station()
+                    && (egui::Popup::is_any_open(ctx)
+                        || crate::app::chrome::phone_tools_open(ctx))),
         );
+    }
+
+    /// Escape on a phone's keyboard is Back, where there is something to leave.
+    fn phone_escape(&self, ctx: &egui::Context) -> bool {
+        self.phone_station()
+            && !ctx.text_edit_focused()
+            && !egui::Popup::is_any_open(ctx)
+            && self.tool == crate::app::MapTool::Interrogate
+            && (self.mobile_has_dismissable() || crate::app::chrome::phone_tools_open(ctx))
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    }
+
+    /// The map tools go before the panel under them, but after a window over them.
+    fn close_phone_tools(&self, ctx: &egui::Context) -> bool {
+        !self.mobile_has_dismissable() && crate::app::chrome::close_phone_tools(ctx)
     }
 
     pub(crate) fn mobile_chrome(&mut self, ctx: &egui::Context) -> bool {

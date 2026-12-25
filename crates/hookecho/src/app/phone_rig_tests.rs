@@ -16,6 +16,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::sync::Mutex;
 use std::time::Duration;
 
+#[path = "phone_a11y_tests.rs"]
+mod a11y;
 #[path = "forecast_phone_tests.rs"]
 mod forecast;
 #[path = "run_compare_tests.rs"]
@@ -260,6 +262,8 @@ impl Phone {
         }
         let rig = Rig::bare(false);
         rig.ctx.enable_accesskit();
+        // As the app does with the context it is given; the rig draws in its own.
+        rig.ctx.add_plugin(crate::ui::reader::Reader::default());
         let mut me = Phone {
             rig,
             size: egui::vec2(w, h),
@@ -560,6 +564,10 @@ impl Phone {
 
 fn walk(id: NodeId, nodes: &std::collections::HashMap<NodeId, &Node>, out: &mut Vec<Item>) {
     let Some(node) = nodes.get(&id) else { return };
+    // A reader is not shown it, nor what is in it.
+    if node.is_hidden() {
+        return;
+    }
     let name = node.label().or(node.value()).unwrap_or_default();
     if !name.is_empty() || node.supports_action(egui::accesskit::Action::Click) {
         let r = node.bounds().unwrap_or_default();

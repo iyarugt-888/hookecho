@@ -29,6 +29,7 @@ mod order;
 mod phone;
 mod phone_transport;
 pub(crate) use phone::PHONE_PILL_CLEAR;
+pub(crate) use phone::{close_tools as close_phone_tools, tools_open as phone_tools_open};
 mod prefs;
 mod rail;
 mod region;

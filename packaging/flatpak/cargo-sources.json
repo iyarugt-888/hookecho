@@ -41,6 +41,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/accesskit_android/accesskit_android-0.7.5.crate",
+        "sha256": "8e27dedd5e1932e1f52fedcde681bc2ae4213df53bad5b295103aa36b1d0ffb6",
+        "dest": "cargo/vendor/accesskit_android-0.7.5"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"8e27dedd5e1932e1f52fedcde681bc2ae4213df53bad5b295103aa36b1d0ffb6\", \"files\": {}}",
+        "dest": "cargo/vendor/accesskit_android-0.7.5",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/accesskit_atspi_common/accesskit_atspi_common-0.18.1.crate",
         "sha256": "1e8c61bee90b42a772d39d06a740207dc71a4e780004ace1db8d99fb1baaa954",
         "dest": "cargo/vendor/accesskit_atspi_common-0.18.1"

@@ -24,7 +24,7 @@ use egui_phosphor::regular as ph;
 use wxdata::level2::Moment;
 
 /// The sheet's drag handle strip.
-const HANDLE_H: f32 = 18.0;
+const HANDLE_H: f32 = 24.0;
 /// A round map button's diameter.
 const RAIL_BTN: f32 = 46.0;
 /// The floating pill's height.
@@ -122,9 +122,17 @@ fn compact_product(name: &str) -> String {
     }
 }
 
+/// A menu's width: `w`, or what a narrow screen (or a large text size) has, its words folded.
+fn menu_width(ui: &mut egui::Ui, map: Rect, w: f32) {
+    let w = w.min(map.width() - 20.0);
+    ui.set_min_width(w);
+    ui.set_max_width(w.max(map.width().min(320.0) - 20.0));
+}
+
 /// The view chip's width on a map this wide: what the pill leaves beside the colour scale.
 fn chip_width(map_w: f32) -> f32 {
-    (map_w - 20.0 - 52.0 - 2.0 * 40.0 - 24.0 - LEGEND_W).clamp(112.0, 210.0)
+    let least = (map_w - 176.0).clamp(56.0, 112.0);
+    (map_w - 20.0 - 52.0 - 2.0 * 40.0 - 24.0 - LEGEND_W).clamp(least, 210.0)
 }
 
 /// The sheet's heights for the room between the control row and the timeline: folded to its
@@ -247,6 +255,15 @@ fn bar_icon(ui: &mut egui::Ui, t: &ws::Tokens, glyph: &str, on: bool) -> egui::R
     resp
 }
 
+/// The bell in words: how many, and whether one is an emergency (the badge is red for any).
+fn alerts_said(count: usize, worst: u8) -> String {
+    match (count, worst) {
+        (0, _) => "Alerts in view: none".into(),
+        (n, 2..) => format!("Alerts in view: {n}, one or more the most severe"),
+        (n, _) => format!("Alerts in view: {n}"),
+    }
+}
+
 /// The pill's menu button: the logo and a caret.
 fn logo_button(ui: &mut egui::Ui, t: &ws::Tokens) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(egui::vec2(52.0, 40.0), Sense::click());
@@ -306,6 +323,60 @@ fn rail_button(ui: &mut egui::Ui, t: &ws::Tokens, glyph: &str, on: bool) -> egui
         if on { Color32::WHITE } else { t.text },
     );
     resp
+}
+
+/// A step of the map for whoever does not drag or pinch it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Nudge {
+    Zoom(f64),
+    /// Screens to the right and down, in thirds.
+    Pan(f32, f32),
+}
+
+/// The map's own gestures as buttons. The map itself answers a press by reader or key as a tap
+/// on its middle, so with these any place on it can be read.
+fn move_rows(ui: &mut egui::Ui) -> Option<Nudge> {
+    let mut hit = None;
+    egui::CollapsingHeader::new("Move or zoom the map").show_unindented(ui, |ui| {
+        for row in [
+            [
+                ("Zoom in", Nudge::Zoom(1.0)),
+                ("Zoom out", Nudge::Zoom(-1.0)),
+            ],
+            [
+                ("North", Nudge::Pan(0.0, -1.0)),
+                ("South", Nudge::Pan(0.0, 1.0)),
+            ],
+            [
+                ("West", Nudge::Pan(-1.0, 0.0)),
+                ("East", Nudge::Pan(1.0, 0.0)),
+            ],
+        ] {
+            ui.horizontal(|ui| {
+                let w = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+                for (name, n) in row {
+                    if ui.add_sized([w, 44.0], egui::Button::new(name)).clicked() {
+                        hit = Some(n);
+                    }
+                }
+            });
+        }
+    });
+    hit
+}
+
+/// Whether the map tools are out.
+fn tools_open_id() -> egui::Id {
+    egui::Id::new("phone_tools_open")
+}
+
+/// Put the map tools away, if they are out: Back does.
+pub(crate) fn close_tools(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default::<bool>(tools_open_id())))
+}
+
+pub(crate) fn tools_open(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(tools_open_id())).unwrap_or(false)
 }
 
 /// The menu behind the logo: settings, tools, forecasts, share and help.
@@ -392,7 +463,7 @@ impl HookEchoApp {
         let t = self.ws_tokens();
         let map = self.chrome_rect;
         self.phone_pill(ctx, &t, map);
-        let open_id = egui::Id::new("phone_tools_open");
+        let open_id = tools_open_id();
         let mut open: bool = ctx.data(|d| d.get_temp(open_id)).unwrap_or(false);
         // The tools' places, and each column's height in buttons (the first column also holds
         // the two buttons that always show); shorter columns are padded at the top so every
@@ -412,6 +483,7 @@ impl HookEchoApp {
         let map_3d = self.views[self.active].map_3d.enabled;
         let mut hit = None;
         let mut tool_pick = None;
+        let mut nudge = None;
         let mut locate = false;
         egui::Area::new(egui::Id::new("phone_rail"))
             .order(egui::Order::Middle)
@@ -458,8 +530,21 @@ impl HookEchoApp {
                                     .add_enabled_ui(what != Rail::Center || has_site, |ui| {
                                         rail_button(ui, &t, glyph, on)
                                     })
-                                    .inner
-                                    .named_toggle(name, on);
+                                    .inner;
+                                let resp = if what == Rail::Tools {
+                                    let tool = super::rail::GROUPS.iter().flat_map(|g| g.iter());
+                                    let mut tool = tool.filter(|(t, ..)| *t == armed).map(|t| t.2);
+                                    let tool = tool.next().unwrap_or(name);
+                                    let said = format!("What a press on the map does: {tool}");
+                                    resp.named(&said)
+                                } else if matches!(
+                                    what,
+                                    Rail::Display | Rail::Center | Rail::FullScreen
+                                ) {
+                                    resp.named(name)
+                                } else {
+                                    resp.named_toggle(name, on)
+                                };
                                 match what {
                                     Rail::Display => {
                                         egui::Popup::menu(&resp)
@@ -469,8 +554,9 @@ impl HookEchoApp {
                                             )
                                             .show(|ui| {
                                                 ws::menu_scope(ui, &t);
-                                                ui.set_min_width(250.0);
-                                                ui.spacing_mut().item_spacing.y = 6.0;
+                                                menu_width(ui, map, 250.0);
+                                                ui.spacing_mut().item_spacing.y = 2.0;
+                                                ui.spacing_mut().interact_size.y = 40.0;
                                                 ui.spacing_mut().button_padding =
                                                     egui::vec2(10.0, 7.0);
                                                 egui::ScrollArea::vertical()
@@ -483,29 +569,42 @@ impl HookEchoApp {
                                     Rail::Tools => {
                                         egui::Popup::menu(&resp)
                                             .align(egui::RectAlign::RIGHT_END)
+                                            // Open while the map is moved from it.
+                                            .close_behavior(
+                                                egui::PopupCloseBehavior::CloseOnClickOutside,
+                                            )
                                             .show(|ui| {
                                                 ws::menu_scope(ui, &t);
-                                                ui.set_min_width(240.0);
+                                                menu_width(ui, map, 240.0);
                                                 ui.style_mut().spacing.button_padding =
                                                     egui::vec2(10.0, 9.0);
-                                                for (gi, group) in
-                                                    super::rail::GROUPS.iter().enumerate()
-                                                {
-                                                    if gi > 0 {
+                                                let room = map.height().max(260.0);
+                                                egui::ScrollArea::vertical().max_height(room).show(
+                                                    ui,
+                                                    |ui| {
+                                                        nudge = move_rows(ui);
                                                         ui.separator();
-                                                    }
-                                                    for &(tool, g, name) in group.iter() {
-                                                        if ui
-                                                            .selectable_label(
-                                                                armed == tool,
-                                                                format!("{g}   {name}"),
-                                                            )
-                                                            .clicked()
+                                                        for (gi, group) in
+                                                            super::rail::GROUPS.iter().enumerate()
                                                         {
-                                                            tool_pick = Some(tool);
+                                                            if gi > 0 {
+                                                                ui.separator();
+                                                            }
+                                                            for &(tool, g, name) in group.iter() {
+                                                                if ui
+                                                                    .selectable_label(
+                                                                        armed == tool,
+                                                                        format!("{g}   {name}"),
+                                                                    )
+                                                                    .clicked()
+                                                                {
+                                                                    tool_pick = Some(tool);
+                                                                    ui.close();
+                                                                }
+                                                            }
                                                         }
-                                                    }
-                                                }
+                                                    },
+                                                );
                                             });
                                     }
                                     _ => {
@@ -521,7 +620,14 @@ impl HookEchoApp {
                                     .clicked();
                                 let toggle =
                                     rail_button(ui, &t, if open { ph::X } else { ph::LIST }, open)
-                                        .named_toggle("Map tools", open);
+                                        .named_toggle(
+                                            if open {
+                                                "Hide the map tools"
+                                            } else {
+                                                "Show the map tools"
+                                            },
+                                            open,
+                                        );
                                 if toggle.clicked() {
                                     open = !open;
                                 }
@@ -532,6 +638,17 @@ impl HookEchoApp {
             });
         if locate {
             self.locate_me();
+        }
+        if let Some(n) = nudge {
+            let v = &mut self.views[self.active];
+            let vp = (map.width(), map.height());
+            match n {
+                Nudge::Zoom(by) => v.camera.zoom_at(by, (vp.0 / 2.0, vp.1 / 2.0), vp),
+                Nudge::Pan(x, y) => {
+                    v.camera.pan_pixels(-x * vp.0 / 3.0, -y * vp.1 / 3.0, vp);
+                    self.follow_cell = None;
+                }
+            }
         }
         match hit {
             Some(Rail::Center) => self.dock_center_on_radar(),
@@ -677,7 +794,7 @@ impl HookEchoApp {
     /// bell, and the view chip that picks the radar, product, tilt and 2D / 3D.
     fn phone_pill(&mut self, ctx: &egui::Context, t: &ws::Tokens, map: Rect) {
         use crate::app::PaletteAction as A;
-        let (alerts, _) = self.alert_badge();
+        let (alerts, worst) = self.alert_badge();
         let alerts_on = self.dock.shown(DockWin::Alerts);
         let workspaces: Vec<String> = self
             .settings
@@ -753,7 +870,7 @@ impl HookEchoApp {
                             let menu = logo_button(ui, t).named("Settings, tools, share and help");
                             egui::Popup::menu(&menu).show(|ui| {
                                 ws::menu_scope(ui, t);
-                                ui.set_min_width(260.0);
+                                menu_width(ui, map, 260.0);
                                 ui.style_mut().spacing.button_padding = egui::vec2(10.0, 8.0);
                                 egui::ScrollArea::vertical()
                                     .max_height(menu_h)
@@ -768,7 +885,7 @@ impl HookEchoApp {
                                 .named("Search layers, sites, places and tools")
                                 .clicked();
                             let b = bar_icon(ui, t, ph::BELL, alerts_on)
-                                .named_toggle(&format!("Alerts in view: {alerts}"), alerts_on);
+                                .named_toggle(&alerts_said(alerts, worst), alerts_on);
                             if alerts > 0 {
                                 let at = b.rect.center() + egui::vec2(9.0, -10.0);
                                 let text = if alerts > 99 {
@@ -794,7 +911,7 @@ impl HookEchoApp {
                             let chip = view_chip(ui, t, &top, &product, chip_w);
                             egui::Popup::menu(&chip).show(|ui| {
                                 ws::menu_scope(ui, t);
-                                ui.set_min_width(240.0);
+                                menu_width(ui, map, 240.0);
                                 ui.style_mut().spacing.button_padding = egui::vec2(10.0, 8.0);
                                 egui::ScrollArea::vertical()
                                     .max_height(menu_h)
@@ -964,9 +1081,13 @@ impl HookEchoApp {
                         t.text_faint
                     },
                 );
-                let handle = handle.named(match self.dock.sheet {
-                    Sheet::Peek => "Pull up the panel",
-                    _ => "Fold the panel down",
+                // Every height a drag reaches, a press reaches; the header's close button and the
+                // row below fold it.
+                let taller = self.dock.sheet != Sheet::Full;
+                let handle = handle.named(if taller {
+                    "Make the panel taller"
+                } else {
+                    "Make the panel shorter"
                 });
                 if handle.dragged() {
                     // Up the screen is a taller sheet.
@@ -976,10 +1097,10 @@ impl HookEchoApp {
                     snap = Some(nearest_snap(h, heights));
                     new_drag = 0.0;
                 } else if handle.clicked() {
-                    snap = Some(if self.dock.sheet == Sheet::Peek {
-                        Sheet::Half
+                    snap = Some(if self.dock.sheet == Sheet::Half {
+                        Sheet::Full
                     } else {
-                        Sheet::Peek
+                        Sheet::Half
                     });
                 }
                 ws::set_header_tabs(ctx, Some(tabs));
@@ -1303,6 +1424,8 @@ mod tests {
             w >= 140.0 && 10.0 + 52.0 + 80.0 + 24.0 + w + LEGEND_W <= 390.0,
             "{w}"
         );
-        assert_eq!(chip_width(200.0), 112.0);
+        assert_eq!(chip_width(300.0), 112.0);
+        // The largest text on that phone leaves 244: the chip gives way, not the screen's edge.
+        assert!(10.0 + 155.0 + chip_width(244.0) + 8.0 <= 244.0);
     }
 }

@@ -9,18 +9,41 @@ const ROW: f32 = 48.0;
 const HOLD: f64 = 3.0;
 
 fn control(ui: &mut egui::Ui, width: f32, text: &str, name: &str) -> egui::Response {
-    ui.add_sized(
+    let resp = ui.add_sized(
         [width, ROW],
         egui::Button::new(text)
             .truncate()
             .frame(false)
             .sense(egui::Sense::click_and_drag()),
-    )
-    .named(name)
+    );
+    // Unnamed: the caller names it, with its state.
+    if name.is_empty() {
+        return resp;
+    }
+    resp.named(name)
+}
+
+/// The clock as words: "Live · 3m" is "Live, newest scan 3 minutes old". It changes no more often
+/// than the clock does, and is read when reached, never by itself.
+fn spoken_status(time: &str) -> String {
+    let words = match time.split_once(" \u{b7} ") {
+        Some((status, age)) if age.ends_with('m') => {
+            let n = age.trim_end_matches('m');
+            let s = if n == "1" { "" } else { "s" };
+            format!("{status}, newest scan {n} minute{s} old")
+        }
+        _ => time.to_string(),
+    };
+    format!("{words}, timeline controls")
 }
 
 fn stamp_width(width: f32) -> f32 {
-    (width - 3.0 * ROW - 66.0).max(ROW)
+    (width - 3.0 * ROW - models_width(width)).max(ROW)
+}
+
+/// The word's own width, until the text is so large that the row would run off the side.
+fn models_width(width: f32) -> f32 {
+    (width - 4.0 * ROW).clamp(ROW, 66.0)
 }
 
 pub(super) fn scan_status(seconds: i64) -> &'static str {
@@ -57,7 +80,9 @@ impl HookEchoApp {
         let now = ctx.input(|i| i.time);
         let busy = ctx.input(|i| i.pointer.any_down())
             || egui::Popup::is_any_open(ctx)
-            || ctx.text_edit_focused();
+            || ctx.text_edit_focused()
+            // A switch or a screen reader can take longer than this row stays to reach its end.
+            || crate::ui::reader::in_use();
         if let Some(until) = self.dock.phone_transport_until {
             if busy || self.dock.phone_transport_pinned {
                 self.dock.phone_transport_until = Some(now + HOLD);
@@ -113,6 +138,7 @@ impl HookEchoApp {
         } else {
             "No scan".to_string()
         };
+        let said = spoken_status(&time);
         let t = self.ws_tokens();
         egui::Panel::bottom("station_transport")
             .resizable(false)
@@ -137,8 +163,7 @@ impl HookEchoApp {
                         }
                     }
                     let time_width = stamp_width(width);
-                    let stamp =
-                        control(ui, time_width, &time, &format!("{time}, timeline controls"));
+                    let stamp = control(ui, time_width, &time, "").named_toggle(&said, expanded);
                     if stamp.clicked() {
                         self.dock.phone_transport_until = (!expanded).then_some(now + HOLD);
                         self.dock.phone_transport_full = false;
@@ -168,7 +193,14 @@ impl HookEchoApp {
                     } else if control(ui, ROW, "Live", "Return to live radar").clicked() {
                         self.views[self.active].timeline.go_head();
                     }
-                    if control(ui, 66.0, "Models", "Forecast models and products").clicked() {
+                    if control(
+                        ui,
+                        models_width(width),
+                        "Models",
+                        "Forecast models and products",
+                    )
+                    .clicked()
+                    {
                         if !model {
                             let choice = self.views[self.active].models.model_sel;
                             self.commit_model_selection(choice, false);
@@ -239,17 +271,27 @@ impl HookEchoApp {
                         let tl = &self.views[self.active].timeline;
                         (tl.playhead, tl.slot_count())
                     };
-                    let mut fraction = pos as f32 / count.saturating_sub(1).max(1) as f32;
+                    let last = count.saturating_sub(1);
+                    let mut at = pos.min(last);
                     ui.spacing_mut().slider_width = w;
-                    if ui
-                        .add_sized(
-                            [w, ROW],
-                            egui::Slider::new(&mut fraction, 0.0..=1.0).show_value(false),
-                        )
-                        .named("Scrub timeline")
-                        .changed()
-                    {
-                        self.phone_seek(fraction);
+                    let slider = ui
+                        .add_enabled_ui(count > 1, |ui| {
+                            ui.add_sized(
+                                [w, ROW],
+                                egui::Slider::new(&mut at, 0..=last.max(1)).show_value(false),
+                            )
+                        })
+                        .inner;
+                    // One step of it, by key or by reader, is one frame.
+                    let value = if count == 0 {
+                        "No frames".to_string()
+                    } else {
+                        format!("{time}, frame {} of {count}", pos.min(last) + 1)
+                    };
+                    let role = egui::accesskit::Role::Slider;
+                    crate::ui::reader::describe(ctx, slider.id, role, "Timeline", &value);
+                    if slider.changed() {
+                        self.phone_seek(at as f32 / last.max(1) as f32);
                     }
                     if control(
                         ui,
@@ -259,8 +301,9 @@ impl HookEchoApp {
                         } else {
                             "Pin"
                         },
-                        "Pin or release timeline",
+                        "",
                     )
+                    .named_toggle("Keep the timeline open", self.dock.phone_transport_pinned)
                     .clicked()
                     {
                         self.dock.phone_transport_pinned ^= true;
@@ -273,7 +316,11 @@ impl HookEchoApp {
                         } else {
                             "More"
                         },
+                        "",
+                    )
+                    .named_toggle(
                         "Archive, speed and model controls",
+                        self.dock.phone_transport_full,
                     )
                     .clicked()
                     {
@@ -329,6 +376,15 @@ mod tests {
                 assert!((root.available_rect_before_wrap().height() - 592.0).abs() < 0.1);
             });
         }
+    }
+
+    #[test]
+    fn the_clock_is_read_as_words() {
+        let say = |s| spoken_status(s).replace(", timeline controls", "");
+        assert_eq!(say("Live \u{b7} 1m"), "Live, newest scan 1 minute old");
+        assert_eq!(say("Stale \u{b7} 42m"), "Stale, newest scan 42 minutes old");
+        assert_eq!(say("Archive 8:12 PM"), "Archive 8:12 PM");
+        assert_eq!(say("Check time"), "Check time");
     }
 
     #[test]
