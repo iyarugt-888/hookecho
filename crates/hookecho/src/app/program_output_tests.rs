@@ -130,8 +130,8 @@ impl Program {
         egui::Context::set_immediate_viewport_renderer(move |ctx, vp| {
             // As eframe does: a window is moved when what it is built with changes.
             let at = vp.builder.position.map(|p| [p.x, p.y]);
-            if at.is_some() && asked.replace(at) != at {
-                place.set(at.unwrap());
+            if let Some(spot) = at.filter(|_| asked.replace(at) != at) {
+                place.set(spot);
             }
             let monitor = display.get().size;
             let fit = |s: [f32; 2]| [s[0].min(monitor[0]), s[1].min(monitor[1])];
