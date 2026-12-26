@@ -12,7 +12,8 @@
 //!   neighbour, whichever pane's listing it is in, for as long as that set is being prepared.
 //! - **Then its neighbours**, in the direction the playhead last moved ([`neighbours`]), at most
 //!   [`NEIGHBOURS`] of them and [`MAX_PREFETCH_INFLIGHT`] at once. They are neighbours in the
-//!   listing: a gap in the day is a gap, and the scan on its far side is the next one.
+//!   listing: a gap in the day is a gap, and the scan on its far side is the next one. Panes of a
+//!   strict set take turns: each one's next scan before any one's scan after next.
 //! - **What no pane wants any more is dropped**, while it is still downloading. Decoding cannot be
 //!   interrupted, so a volume that got that far keeps its slot until it is done; that is what
 //!   bounds the work a fast scrub can pile up.
@@ -163,6 +164,21 @@ pub(super) struct ArchiveLoads {
     /// The last download seen was a fast one ([`OPEN_LINK`]).
     open_link: bool,
     last_token: u64,
+    journal: Journal,
+}
+
+/// When each volume was started, received, decoded or dropped, for the timing test. Nothing is
+/// kept outside a test build.
+#[derive(Default)]
+pub(super) struct Journal(#[cfg(test)] pub Vec<(Instant, String, &'static str)>);
+
+impl Journal {
+    fn note(&mut self, name: &str, what: &'static str) {
+        #[cfg(not(test))]
+        let _ = (name, what);
+        #[cfg(test)]
+        self.0.push((Instant::now(), name.into(), what));
+    }
 }
 
 impl ArchiveLoads {
@@ -252,6 +268,7 @@ impl ArchiveLoads {
 
     fn drop_unwanted(&mut self) {
         let (panes, reserved) = (&self.panes, &self.reserved);
+        let journal = &mut self.journal;
         self.jobs.retain(|name, job| {
             let keep = job.background
                 || reserved.contains(name)
@@ -260,6 +277,7 @@ impl ArchiveLoads {
                     .values()
                     .any(|p| p.want.as_deref() == Some(name) || p.near.contains(name));
             if !keep {
+                journal.note(name, "dropped");
                 job.abort.abort();
             }
             keep
@@ -341,10 +359,13 @@ impl ArchiveLoads {
             .filter(|(name, _)| !self.selected_somewhere(name))
             .max_by_key(|(name, _)| (far(name), *name))
             .map(|(name, _)| name.clone());
-        let Some(job) = last.and_then(|name| self.jobs.remove(&name)) else {
+        let Some(job) = last.as_ref().and_then(|name| self.jobs.remove(name)) else {
             return false;
         };
         job.abort.abort();
+        if let Some(name) = last {
+            self.journal.note(&name, "dropped");
+        }
         true
     }
 
@@ -363,26 +384,56 @@ impl ArchiveLoads {
     }
 
     /// The neighbour of pane `view` to load next, when there is a slot for it. `held` says what
-    /// is in the scan cache.
+    /// is in the scan cache. `as_set`: nothing is shown until every pane has its scan (strict
+    /// playback), so the panes' nearest neighbours take turns.
     pub(super) fn next_neighbour(
         &self,
         view: usize,
+        as_set: bool,
         now: Instant,
         held: impl Fn(&str) -> bool,
     ) -> Option<String> {
-        if self.is_full() {
+        if self.is_full() || (as_set && self.another_pane_first(view, now, &held)) {
             return None;
         }
         let pane = self.panes.get(&view)?;
         pane.near
             .iter()
-            .filter(|name| **name != pane.at && !self.jobs.contains_key(*name) && !held(name))
-            .find(|name| {
-                self.failures
-                    .get(*name)
-                    .is_none_or(|f| f.tries < PREFETCH_TRIES && f.left(now).is_zero())
-            })
+            .find(|name| self.can_start(pane, name, now, &held))
             .cloned()
+    }
+
+    /// Whether `name` near `pane` is still to be loaded, and may be tried now.
+    fn can_start(
+        &self,
+        pane: &Pane,
+        name: &str,
+        now: Instant,
+        held: impl Fn(&str) -> bool,
+    ) -> bool {
+        name != pane.at
+            && !self.jobs.contains_key(name)
+            && !held(name)
+            && self
+                .failures
+                .get(name)
+                .is_none_or(|f| f.tries < PREFETCH_TRIES && f.left(now).is_zero())
+    }
+
+    /// Whether another pane misses a nearer neighbour than pane `view` does. A strict set
+    /// steps together, and the step waits for the later of them: a slot spent on one radar's scan
+    /// after next, with the other radar's next one not begun, shortens nothing.
+    fn another_pane_first(&self, view: usize, now: Instant, held: impl Fn(&str) -> bool) -> bool {
+        let nearest = |p: &Pane| {
+            p.near
+                .iter()
+                .position(|name| self.can_start(p, name, now, &held))
+        };
+        let mine = self.panes.get(&view).and_then(nearest);
+        let others = self.panes.iter().filter(|(v, _)| **v != view);
+        others
+            .filter_map(|(_, p)| nearest(p))
+            .any(|rank| mine.is_none_or(|mine| rank < mine))
     }
 
     /// Book a load that is starting. The caller has checked it is not [`contains_key`](Self::contains_key).
@@ -393,6 +444,7 @@ impl ArchiveLoads {
         now: Instant,
     ) -> (u64, AbortRegistration) {
         self.last_token += 1;
+        self.journal.note(name, "started");
         let (abort, registration) = AbortHandle::new_pair();
         let job = Job {
             token: self.last_token,
@@ -424,8 +476,9 @@ impl ArchiveLoads {
         let Some(job) = self.job(name, token) else {
             return false;
         };
-        (job.stage, job.since) = (Stage::Decoding, now);
         let quick = now.saturating_duration_since(job.started) <= OPEN_LINK;
+        (job.stage, job.since) = (Stage::Decoding, now);
+        self.journal.note(name, "received");
         if downloaded && quick && !OPEN_LINK.is_zero() {
             self.open_link = true;
         }
@@ -437,6 +490,7 @@ impl ArchiveLoads {
     pub(super) fn landed(&mut self, name: &str, token: u64, now: Instant) {
         if let Some(job) = self.job(name, token) {
             (job.stage, job.since) = (Stage::Landed, now);
+            self.journal.note(name, "decoded");
         }
         self.failures.remove(name);
     }
@@ -487,6 +541,11 @@ impl ArchiveLoads {
 
     pub(super) fn contains_key(&self, name: &str) -> bool {
         self.jobs.contains_key(name)
+    }
+
+    #[cfg(test)]
+    pub(super) fn take_journal(&mut self) -> Vec<(Instant, String, &'static str)> {
+        std::mem::take(&mut self.journal.0)
     }
 
     /// Volumes still on the link, for the tests that count what a scrub leaves behind.
