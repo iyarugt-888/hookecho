@@ -2688,6 +2688,7 @@ dependencies = [
  "winit",
  "winresource",
  "wxdata",
+ "x11rb",
 ]
 
 [[package]]

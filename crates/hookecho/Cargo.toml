@@ -176,6 +176,12 @@ radar-ingest = { path = "../radar-ingest" }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 axum = "0.8"
 
+# Tests only: reading the X server's screen back, to see which frame it holds. Both are already in
+# the graph through eframe.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+winit = { version = "0.30", default-features = false }
+x11rb = "0.13"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 eframe = { version = "0.35", default-features = false, features = ["wayland", "x11"] }
 ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
