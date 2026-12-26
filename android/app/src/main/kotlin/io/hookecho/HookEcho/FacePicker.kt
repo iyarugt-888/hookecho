@@ -50,6 +50,7 @@ class FacePicker : Activity() {
         }
         body.addView(container, LinearLayout.LayoutParams(-1, -2))
         panel = WatchPanel(this, container)
+        ComplicationStudio.entry(this, body)
         label("Watch faces", 21f).setTypeface(null, Typeface.BOLD)
         status = label("Choose a face, then approve setup on your watch. Requires HookEcho on Wear OS 5 or newer.", 16f)
         for (face in FaceCatalog.values()) {

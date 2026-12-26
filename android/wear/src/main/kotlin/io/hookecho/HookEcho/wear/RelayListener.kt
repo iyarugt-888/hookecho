@@ -24,6 +24,10 @@ import java.time.Instant
  */
 class RelayListener : WearableListenerService() {
     override fun onRequest(node: String, path: String, data: ByteArray): com.google.android.gms.tasks.Task<ByteArray> {
+        if (path == io.hookecho.HookEcho.RuleLink.REQUEST) {
+            val app = applicationContext
+            return com.google.android.gms.tasks.Tasks.call(rules) { RuleStore.answer(app, data) }
+        }
         val reply = when (path) {
             io.hookecho.HookEcho.RadarOffer.PATH -> io.hookecho.HookEcho.RadarOffer.receive(this, node, data)
             io.hookecho.HookEcho.RadarOffer.STATUS -> watchStatus(this, node)
@@ -85,6 +89,8 @@ class RelayListener : WearableListenerService() {
 
     companion object {
         const val PATH = "/hookecho/detections"
+        /** One at a time, in order, off the thread the other messages arrive on. */
+        private val rules = java.util.concurrent.Executors.newSingleThreadExecutor()
     }
 }
 

@@ -82,6 +82,7 @@ internal fun ruleTimelineRows(slots: List<FaceSlot>, select: (Long) -> Unit) = b
 private fun Rules(c: RuleEditor) {
     var index by rememberSaveable { mutableIntStateOf(0) }
     var page by rememberSaveable { mutableStateOf("Slots") }
+    var baseRevision by rememberSaveable { mutableLongStateOf(-1L) }
     var draft by rememberSaveable { mutableStateOf(WeatherRule().json()) }
     var source by rememberSaveable { mutableStateOf(RuleSource.Today) }
     var join by rememberSaveable { mutableStateOf(RuleJoin.And) }
@@ -136,7 +137,7 @@ private fun Rules(c: RuleEditor) {
     fun navigate(next: String) {
         when (next) {
             "Save" -> {
-                RuleStore.write(c, index, rule)
+                RuleStore.write(c, index, rule, baseRevision)
                 go("Slots")
             }
             "Cancel" -> go("Slots")
@@ -168,9 +169,15 @@ private fun Rules(c: RuleEditor) {
         when (page) {
             "Slots" -> {
                 for (i in RuleStore.providers.indices) {
-                    val saved = RuleStore.read(c, i)
+                    val slot = RuleStore.slot(c, i)
+                    if (!slot.known) {
+                        info("${RuleStore.name(i)} · Update HookEcho to edit this rule")
+                        continue
+                    }
+                    val saved = slot.rule?.let { WeatherRule.parse(it) }
                     pick(RuleStore.name(i), saved?.let { "${it.title} · ${it.metric.label}" } ?: "Create a rule") {
                         index = i
+                        baseRevision = slot.rev
                         draft = (saved ?: WeatherRule()).json()
                         go("Edit")
                     }
@@ -192,7 +199,7 @@ private fun Rules(c: RuleEditor) {
                 else for (m in ruleMetrics.values.filter { it.source == source }) pick(m.label, pin ?: m.unit.ifEmpty { "HRRR tile" }) {
                     if (m == rule.metric && pin == null) go("Edit")
                     else change(WeatherRule(m.id, pin?.take(7) ?: m.label.take(7).trim(),
-                        digits = if (m.id in listOf("trend", "stage") || m.id.startsWith("spread") || m.id.startsWith("delta3")) 1 else 0, gauge = pin.orEmpty()))
+                        digits = m.defaultDigits, gauge = pin.orEmpty()))
                 }
                 if (source == RuleSource.Model) info("Enable products under Watch tiles. Only downloaded HRRR lines can be evaluated.")
             }
@@ -273,7 +280,7 @@ private fun Rules(c: RuleEditor) {
                 pick("Value + unit", "{v}{u}") { set("{v}{u}") }
                 pick("Number", "{v}") { set("{v}") }
                 pick("Local time", "{t}") { set("{t}") }
-                if (rule.field in listOf("storm", "dir", "windDir")) pick("Direction", "{d}") { set("{d}") }
+                if (rule.metric.supportsDirection) pick("Direction", "{d}") { set("{d}") }
                 for (label in listOf("High", "Low", "Wet", "Dry", "Cold", "Hot", "Windy", "Bring ☂")) pick(label, "Fixed text") { set(label) }
                 info("Use {v} for value, {u} for unit or {t} for time. Short slots fit 7 characters.")
             }
@@ -310,7 +317,7 @@ private fun Rules(c: RuleEditor) {
             }
             "Clear" -> {
                 pick("Keep rule", "Cancel", ::back)
-                pick("Clear ${RuleStore.name(index)}", "Cannot undo") { RuleStore.write(c, index, null); go("Slots") }
+                pick("Clear ${RuleStore.name(index)}", "Cannot undo") { RuleStore.write(c, index, null, baseRevision); go("Slots") }
             }
         }
         if (page != "Edit") pick("Back", if (page == "Slots") "Settings" else "Return", ::back)

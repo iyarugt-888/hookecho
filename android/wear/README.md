@@ -180,6 +180,8 @@ time in that branch.
   temperature at most 40°F together within six hours. This is a user
   threshold example and does not determine precipitation type.
 
+The phone editor and its protocol are in [Custom complications from the phone](../COMPLICATION_STUDIO.md).
+
 For a paired editor, use the canonical JSON from WeatherRule.json().
 Unchanged simple rules remain v1. A First6 or First12 window or a second
 condition requires v2. The optional second object has field, test, limit

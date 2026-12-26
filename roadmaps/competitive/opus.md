@@ -1,10 +1,14 @@
 # HookEcho implementation prompts for Opus 5.6
 
-Use the common instructions and one numbered assignment per session. Start 5, 6, 7 and 8 independently. Start 9 after 5, 10 after 6, 11 after 7 and 12 after 8. Assignments 13–15 can run independently on the forecast integration. Start 16 after 10. Assignments 17–20 build on 5–12. Coordinate changes to shared files before merging.
+Run one assignment per branch. Assignments 5–20 are historical. Start 21–24 together, then start 25–28 from the updated redesign after the first group is integrated. Each brief below is a product implementation. Use the common instructions with each one.
 
 ## Common instructions
 
-Work on iyarugt-888/hookecho in a separate branch based on integration/station-watch (or its merged successor). Record the base SHA. Inspect roadmaps and current implementations first. Preserve existing scientific products, saved data, public account-free operation, legacy themes and platform fallbacks. Implement the requested changes, add focused tests and return a commit with a short list of files, before/after evidence, exact test commands and unverified claims. Keep evidence in a dedicated report under docs/certification. Leave shared indexes, release workflows and unrelated interfaces alone. Do not publish releases, purchase data or claim hardware or competitor results you could not measure. Nuxrad cannot be benchmarked here.
+Work in iyarugt-888/hookecho on a new branch from feat/wsv3-redesign. Record the base SHA. Read the current implementation and extend existing tools instead of building duplicate screens. If an earlier part already exists, complete the remaining user journey and improve it. Deliver production code in a commit on your branch. Do not publish a release or push directly to the redesign branch.
+
+Build the user-facing controls, real data path, state transitions, cancellation, loading, unavailable and recovery behavior. Persist user choices locally where relevant. Keep normal use free, public and account-free. No paid dependency, new central service or analytics. Preserve existing saved files, explicit runs, scientific units, source times, independent official warnings and legacy layouts. Station is the priority. Its resting Android playback row stays 48 logical points tall with one-tap Models. Preserve desktop, web and watch fallbacks. Never put synthetic data into a production path.
+
+A successful handoff includes a working feature reachable in the app. A report, benchmark, prototype, test harness or unconnected library alone is incomplete. Run focused regression tests and include a short path through the UI, the commit SHA, changed files, exact test results and remaining limitations. Show before and after when possible. Keep tests and documentation proportional to the code. Do not claim device or competitor results you did not obtain. Avoid unrelated refactors and shared roadmap edits. If another assignment owns a shared file, keep necessary integration edits small and list them in your handoff.
 
 ## 5. Android warning delivery and diagnostics
 
@@ -70,18 +74,66 @@ Read docs/certification/live-fault-matrix/README.md. Extend live latency evidenc
 
 Use docs/certification/web-payload and scripts/web. Keep all three size budgets intact. Verify the pinned production build after the integration changes, with a throttled network and a service worker upgrading from the previous build. Cover a missing, corrupted, interrupted, stale or mismatched second wasm file and a first click on an unloaded feature. Confirm initially available radar and official warnings survive and retry restores tools without losing the open case. Record every resource, cold and warm time to first useful radar, time to interactive, and feature readiness separately. Keep any fixes isolated to web bootstrap, bundling and tests.
 
-## 21. Reduce mobile point forecast downloads
+## 21. Android point forecasts with on-demand model guidance
 
-Start with docs/certification/forecast-phone/README.md and the measured 123.9 MB partial comparison. Trace every request for the selected point, run, variable and valid time. Separate user-visible hours from later hours. Implement demand loading, reuse and cancellation so a user can compare the next six hours without fetching two days. Retain an explicit full-range action and show what remains unloaded. Preserve zero model downloads on ordinary open and no new requests after Back. Test partial provider failure, metered mode, rapid location changes, stale results and crossing midnight. Report request counts, transferred bytes and time to first usable comparison under identical conditions. Own point forecast and point model files only.
+Build a usable forecast comparison drawer from Station's forecast button. Work in ui/forecast_window.rs, app/point_forecast.rs, app/point_models.rs and the point provider modules. Keep the official forecast, observation age, local hours and next useful weather change visible without starting any model downloads. The old optional comparison transferred 123.9 MB with one missing provider.
 
-## 22. Prove HRRR run comparison with public data
+Implement a model picker with a six-hour quick view, extend-to-24-hour and full-range actions. Let users choose models and a variable, remember those choices, see a transfer estimate or an honest unknown and start or cancel loading. Draw model curves with a shared time cursor, readable values and source run times. Add a compact table alternative. Mark gaps, stale data and unavailable models individually. Keep official guidance separate. Let the user retry just one provider.
 
-Follow docs/certification/model-runs/README.md. Exercise two public HRRR cycles at one shared valid time. Test native 15-minute and hourly leads, midnight, unavailable leads, unavailable products, swapped arrival order and a run publishing during comparison. Cross-check coordinates, units and signed differences at several points against an independent GRIB reader. Include one accumulation that must be refused. Record source URL, byte ranges and hashes, plus a small reproducible offline fixture where permitted. Fix defects in run_compare and its tests. Keep point forecast, Android bridge and shared model picker unchanged. If public files are inaccessible, provide the replay command and mark real-file results unverified.
+Implement prioritized requests for visible hours, a bounded cache keyed by point, model, cycle, variable and lead, and reuse completed work when extending. Cancel outstanding work on point change, close or Back. Ignore old responses after reopening. Show cached data offline with its age. Keep metered operation opt-in. The quick view must actually transfer less data than a full comparison. Report counts and bytes for ordinary open, quick view, extension, retry and cancellation. Leave map run comparison to 22.
 
-## 23. Cold smooth-volume performance
+## 22. HRRR run history, change maps and saved comparisons
 
-Use docs/certification/volume-throughput/README.md. Isolate the cold smooth-volume bottleneck, including grid creation, upload, first use and allocations. Target lower median and p95 at the same resolution. Preserve the scan, elevation policy, missing data, palette, memory caps and strict linkage. Compare cold forward, reverse and jump paths, then warm playback, on the same machine and twelve Moore volumes. Verify field values before and after. Report regressions and variation with raw measurements. Own smooth-volume preparation and its dedicated tests only. Leave archive scheduling and live presentation untouched.
+Turn the existing two-run comparison into a complete run browser in Station Models. Own model_browser.rs, ui/model_panel.rs, app/run_compare.rs, model pane state and narrowly scoped workspace serialization. Preserve the one-tap HRRR entry. Give the user a chronological run strip with UTC cycle, local valid time, publication state and available forecast horizon for the selected product. Show partial cycles and missing leads without pretending a scheduled cycle has published.
 
-## 24. Station accessibility on Android
+Add a valid-time lock, previous and next available run buttons, swipe and accessible button equivalents. Implement a pinned reference cycle, a fast A/B toggle and a signed change view with an unobtrusive legend outside the sampled point. Tapping a point shows both values, signed change, units and both source times. Support saving and reopening the exact comparison in a workspace, including an unavailable reference after restart. End comparison restores the original pane. Keep other panes independent.
 
-Read docs/certification/phone-a11y/README.md and inspect the latest retry handling in ui/reader.rs. Verify Android startup, delayed view attachment, background and resume, activity recreation and a missing or disabled accessibility service. Keep the app usable on adapter failure. Address modal focus escaping into the map and return focus to the opening control when dismissed. Test keyboard and switch traversal, compact 320-point layout, large text, one-tap Models and the 48-point resting dock. Separate desktop tree tests, Android compilation and actual TalkBack results. Do not claim device verification without a device. Own reader, focus and accessibility tests only.
+Use actual inventory and data requests, deduplicate and bound adjacent prefetch, cancel stale selections and handle midnight, sub-hourly leads and different cycle lengths. Refuse incompatible grids, accumulation windows and mismatched valid times. Exercise a public HRRR pair and a deterministic offline fixture. If the network fails, still ship the complete working feature and document the untested source path. Do not change point-forecast comparison.
+
+## 23. Interactive 3D volume exploration and faster first render
+
+Build a working volume inspection mode in the existing 3D view. Start in app/view3d_state.rs, loop3d.rs, render3d.rs and the volume builders. Add a draggable altitude range, an adjustable clipping plane and a linked cross-section cursor that reads height, units, scan time and sampled value. Provide numeric controls, reset, quick camera presets and touch-friendly controls that collapse while the map is in use. Persist the chosen camera and clipping settings per pane. Distinguish missing radar coverage from a measured zero.
+
+Make the first smooth volume useful sooner. Reuse prepared tilt data, prioritize the visible selection, cancel superseded builds and bound CPU and GPU memory. If using a progressive preview, label it clearly, preserve scan identity and replace it with the full-resolution volume atomically. Never let another scan appear under the selected timestamp. Keep the existing low-capability fallback usable.
+
+Deliver the renderer, data sampling, controls and cache integration together. Recheck the Moore forward, reverse and scrub paths with clipping on and off, including full-resolution value parity, first usable render, warm playback and memory. Leave archive download scheduling unchanged.
+
+## 24. Station controls that adapt to the map and the user's input
+
+Implement an adaptive Station control layout in the ImGui dock. Work in app/chrome/dock/phone.rs, phone_transport.rs, ui/reader.rs and relevant mobile navigation code. Preserve the 48-point resting playback row, always-visible Play and one-tap Models. Add a user-editable quick tools tray with reorder, pin, reset and overflow. Allow common operations such as changing tilt, changing site, stepping scans, switching products and returning to live without opening a full window. Keep expanded controls transient unless explicitly pinned. Never cover an active warning, radar picker, forecast handle, system inset or keyboard.
+
+Use measured available space. When the map becomes too short for floating buttons, move their actions to a reachable overflow surface. Retain selection and playback through rotation. Implement modal focus containment, Back behavior, focus restoration, large text reflow, keyboard actions and discrete equivalents to gestures. Integrate the existing Android reader startup retries, announcement deduplication and reduced motion. Keep the tools and windows controls distinct.
+
+Ship working customization and accessible navigation with local persistence. Exercise 320×480 split screen, regular portrait, landscape, keyboard and alert arrival during a drag. Keep changes to the forecast and Models panels limited to their existing open and close hooks.
+
+## 25. Archive event browser and synchronized replay
+
+Build an archive event browser reachable directly from Station and desktop. Extend the existing archive controls and strict playback code. Let the user search by site, place and local or UTC date, inspect a timeline of actual available volumes, select an interval and add a second radar. Show scan density, unavailable spans and the nearest synchronized set before downloading the full window. Add recent events, named local bookmarks and one-tap resume at the selected scan.
+
+Implement real inventory fetching and caching, a cancellable queue, bounded lookahead in the current direction and jump priority over stale work. Preserve the requested time when one site is missing. Distinguish exact, nearest and unavailable frames. Include configurable synchronization tolerance, frame stepping, looping, speed and a single action that restores the pre-replay live view. Handle midnight, daylight saving changes, local files, network loss and reentry. Keep archives unmistakably separate from live warnings.
+
+Use the Moore linked fixture to show an actual event opening, a reversal, a gap, bookmark restore and return to live. Report first usable frame and bytes on a constrained link. Keep portable case packaging in 28.
+
+## 26. Storm inspection with scan history and a linked evidence panel
+
+Implement a storm inspector opened by selecting a cell or dropping a point on radar. Extend the existing storm card, history and track tools. Show a selected storm across successive scans with actual source timestamps, reflectivity, available velocity and dual-polarization measurements, motion and trend sparklines. Selecting a sample should move the linked radar view to the corresponding scan and location. Add a local watchlist with multiple storms, a compact comparison view and a direct path back to live.
+
+Keep official alert polygons, measured radar values and experimental detector output visually and semantically separate. Display age, uncertainty, missing products and beam-height limitations. Handle cell splits, merges and temporary disappearance without silently assigning a different storm. Do not infer safety from missing signatures or describe a radar marker as confirmed ground truth. Use existing scientific algorithms. Do not change frozen detection thresholds.
+
+Ship interactive map selection, the history store, the inspector, comparison and navigation. Demonstrate an archived multi-scan event, a missing partner product and track loss. Use existing archive navigation APIs without editing the scheduler or packaging code.
+
+## 27. Standalone Wear OS model workspace and run-change chart
+
+Build a watch-native model workspace reachable from the existing model and chart screens. Keep Level III radar and current manual run selection available without the phone. Let the user save named combinations of location, model, product and preferred lead, reopen one from a compact favorites screen and browse actually available runs. Show cycle time, valid time, local time and source age clearly on a round display.
+
+Add a pinned comparison run with aligned hourly samples, signed change and a crown-controlled cursor. Give users a touch equivalent, a jump to the biggest supported change and one action to return to radar. Skip or mark missing times rather than interpolating across gaps. Reject incompatible units, different accumulation windows and unavailable cycles. Keep pinned runs fixed across background refresh. Preserve state across recreation and bound storage, downloads and battery use. Make the last complete chart available offline with explicit age and a refresh control.
+
+Implement actual data acquisition and reuse, persistence, circular layout, rotary input and navigation in the watch code. Preserve the paired complication editor and its revision protocol. Exercise a moving latest run, a disconnected phone, both input methods, missing samples and a small display. Keep phone model code independent.
+
+## 28. Downloadable offline radar cases with a local library
+
+Extend the current case file and library so users can take an event offline. Implement a Save offline flow that selects actual scans, companion sites and products in a time range, estimates size, shows progress and supports pause, resume, cancel and retry. Add a storage manager listing saved cases, coverage gaps, age and bytes. Allow explicit removal of one case without invalidating a second case that shares its data.
+
+Build a versioned manifest referencing immutable payloads, include source times and provenance, verify file integrity and commit completed downloads atomically. Use a bounded local store and recover after interruption. Add portable export and import with size limits, safe relative paths and clear handling of unsupported or damaged entries. Continue opening old metadata-only case files. Keep credentials, private locations outside the selected case and unrelated preferences out of exports.
+
+Wire the library to real offline playback and linked panes via the existing local-file path. Never substitute live data for a missing archive frame. Demonstrate download, restart in airplane mode, playback, export, import, a corrupted file and safe removal. Leave event browsing and live archive scheduling to 25.

@@ -2,6 +2,7 @@ package io.hookecho.HookEcho.wear
 
 import android.content.Context
 import java.time.Instant
+import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.math.pow
 
@@ -90,7 +91,7 @@ internal data class RuleData(
         }
     }
 
-    fun evaluate(rule: WeatherRule, now: Long): List<FaceSlot> {
+    fun evaluate(rule: WeatherRule, now: Long, zone: ZoneId = ZoneId.systemDefault()): List<FaceSlot> {
         fun empty(reason: String, stale: Boolean = false) = FaceSlot(
             FaceReading(if (stale) ReadingState.Stale else ReadingState.Missing,
                 if (stale) "Stale" else "No data", rule.title, reason, rule.title,
@@ -124,14 +125,14 @@ internal data class RuleData(
                 }.orEmpty()
                 return reading.copy(description = "${reading.description}. $branch · $primary$extra")
             }
-            if (!output.startsWith("@field:")) return explain(rule.display(sample, passed = passed))
+            if (!output.startsWith("@field:")) return explain(rule.display(sample, zone, passed))
             val metric = ruleMetrics.getValue(output.removePrefix("@field:"))
             val other = WeatherRule(metric.id, rule.title, digits = rule.digits)
             val alternate = if (metric.source == RuleSource.Model) {
                 val l = line(other)?.takeIf { it.run == line(rule)?.run }
                 l?.values?.getOrNull(l.times.indexOf(sample.at))?.let { sample.copy(value = it, unit = l.unit) }
             } else value(metric, sample.at)?.let { sample.copy(value = it, unit = metric.unit) }
-            return if (alternate != null && alternate.value.isFinite()) explain(other.display(alternate))
+            return if (alternate != null && alternate.value.isFinite()) explain(other.display(alternate, zone))
                 else empty("${metric.label} unavailable").reading
         }
         fun slot(sample: RuleSample, expires: Long): List<FaceSlot> {
@@ -186,7 +187,7 @@ internal data class RuleData(
                 val run = l.run ?: return missing("Missing model run")
                 if (!f.done || f.generated.epochSecond > now) return missing("HRRR incomplete")
                 if (rule.test != RuleTest.Always && rule.modelUnit != l.unit) return missing("Units changed · edit rule")
-                val source = "HRRR ${WatchTime.day(run)} · ${formatPoint(f.lat, f.lon)}"
+                val source = "HRRR ${WatchTime.day(run, zone)} · ${formatPoint(f.lat, f.lon)}"
                 val samples = l.times.indices.mapNotNull { i ->
                     l.values.getOrNull(i)?.let { RuleSample(it, l.unit, l.times[i], source) }
                 }

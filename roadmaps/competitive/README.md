@@ -1,8 +1,10 @@
 # Competitive implementation and evidence checklist
 
-Integration starts at `838a07d`. Preserve account-free public use, local preferences, real watch radar and explicit model runs. The Station dock is the phone target. Keep the other layouts compatible. [Next Opus assignments](opus.md) identify independent changes and dependencies.
+The integration target is `feat/wsv3-redesign`. Preserve account-free public use, local preferences, real watch radar and explicit model runs. The Station dock is the phone target. Keep the other layouts compatible. [Next Opus assignments](opus.md) identify independent changes and dependencies.
 
 [Integration checks for assignments 5–12](../../docs/certification/station-integration/galileo.md)
+
+[Integration checks for assignments 13–20](../../docs/certification/station-integration/opus20.md) and [paired complication editor](../../android/COMPLICATION_STUDIO.md).
 
 ## What to try first
 

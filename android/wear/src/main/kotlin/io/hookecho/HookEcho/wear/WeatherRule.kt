@@ -10,6 +10,8 @@ internal enum class RuleSource(val label: String, val screen: String) {
 }
 
 internal data class RuleMetric(val id: String, val label: String, val unit: String, val source: RuleSource) {
+    val supportsDirection get() = id == "storm" || id == "dir" || id == "windDir"
+    val defaultDigits get() = if (id == "trend" || id == "stage" || id.startsWith("spread") || id.startsWith("delta3")) 1 else 0
     val hourly get() = source == RuleSource.Today || source == RuleSource.Model
 }
 
@@ -165,7 +167,7 @@ internal fun WeatherRule.display(sample: RuleSample, zone: ZoneId = ZoneId.syste
     val detail = "$text ${sample.unit} ${sample.direction} · ${WatchTime.day(Instant.ofEpochSecond(sample.at), zone)}"
     val long = if (template.contains("{t}")) message else "$message · $time"
     return FaceReading(ReadingState.Reading, short, title, long, "$title · ${sample.source}",
-        "$context. $detail. $message")
+        "$context. $detail. $message", sampleAt = sample.at)
 }
 
 internal fun RuleWindow.select(start: Long, samples: List<RuleSample>): RuleSample? {
