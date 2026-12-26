@@ -121,17 +121,13 @@ pub async fn fetch_range(
         &key(url, range),
         |b| is_complete(b, range),
         async {
-            Ok(http
-                .get(crate::net::fetch_url(url))
-                .timeout(crate::net::FEED_TIMEOUT)
-                .header("User-Agent", user_agent)
-                .header("Range", range_header(range))
-                .send()
-                .await?
-                .error_for_status()?
-                .bytes()
-                .await?
-                .to_vec())
+            crate::net::feed_body(
+                http.get(crate::net::fetch_url(url))
+                    .timeout(crate::net::FEED_TIMEOUT)
+                    .header("User-Agent", user_agent)
+                    .header("Range", range_header(range)),
+            )
+            .await
         },
     )
     .await

@@ -20,10 +20,6 @@ fn pending<T>(rx: Receiver<T>) -> (Pending<T>, AbortRegistration) {
     (Pending { rx, handle }, registration)
 }
 
-fn defer_guidance(phone: bool, battery_saver: bool) -> bool {
-    phone || battery_saver
-}
-
 const TTL: u64 = 900;
 
 /// What a forecast request sends: at most one early part, then how it ended.
@@ -129,16 +125,14 @@ impl HookEchoApp {
         let key = point_key(lon, lat);
         let fresh_point =
             !self.forecast_open || self.forecast_at.map(|(x, y)| point_key(x, y)) != Some(key);
-        let defer = defer_guidance(crate::platform::phone_layout(), self.settings.battery_saver);
+        // Guidance is never read with the page: the user asks for it.
         if fresh_point {
-            self.point_models.enabled = !defer;
-            if defer {
-                self.point_models.stop();
-                self.plume_rx = None;
-                self.plume_state = ui::forecast_window::PlumeState::Idle;
-            }
+            self.point_models.stop();
+            self.plume_rx = None;
+            self.plume_state = ui::forecast_window::PlumeState::Idle;
         }
-        self.point_models.renews = !defer;
+        self.point_models.metered = crate::platform::is_metered();
+        self.point_models.renews = !crate::platform::phone_layout() && !self.settings.battery_saver;
         self.forecast_at = Some((lon, lat));
         self.forecast_open = true;
         if fresh_point {
@@ -147,7 +141,7 @@ impl HookEchoApp {
         }
         let place = self.place_lookup(lon, lat);
         self.fetch_point_obs(key, place.clone());
-        if !defer || !matches!(self.plume_state, ui::forecast_window::PlumeState::Idle) {
+        if !matches!(self.plume_state, ui::forecast_window::PlumeState::Idle) {
             self.fetch_plume(lon, lat);
         }
         select(&mut self.forecast_rx, key);
@@ -380,9 +374,7 @@ impl HookEchoApp {
                 };
             }
         }
-        if self.point_models.enabled {
-            self.sync_point_models(ctx);
-        }
+        self.sync_point_models(ctx);
         let at = self.forecast_at.unwrap_or((0.0, 0.0));
         let local = self.settings.time_display == crate::settings::TimeDisplay::SiteLocal;
         let zone = match &self.forecast_state {
@@ -416,21 +408,7 @@ impl HookEchoApp {
             &self.forecast_state,
             &point,
             &mut self.drawer,
-            &mut |ui: &mut egui::Ui| {
-                if point_models.enabled {
-                    point_models.section(ui, at, tz, temp_unit);
-                    return;
-                }
-                // Measured: docs/certification/forecast-phone.
-                ui.weak(
-                    "Comparing models reads every hour of each model's files: over 100 MB for \
-                     four models over two days.",
-                );
-                if ui::forecast_window::button(ui, "Compare forecast models") {
-                    point_models.enabled = true;
-                    ui.ctx().request_repaint();
-                }
-            },
+            &mut |ui: &mut egui::Ui| point_models.section(ui, at, tz, temp_unit),
             &mut self.plume_ui,
             &self.plume_state,
         );
@@ -519,12 +497,6 @@ mod tests {
         let mut pending = Some(((1, 2, "wind"), pending(rx).0));
         select(&mut pending, (1, 2, "temperature"));
         assert!(pending.is_none());
-    }
-    #[test]
-    fn guidance_waits_for_intent_on_phone_or_battery_saver() {
-        assert!(defer_guidance(true, false));
-        assert!(defer_guidance(false, true));
-        assert!(!defer_guidance(false, false));
     }
     #[test]
     fn disconnected_request_leaves_loading_state() {

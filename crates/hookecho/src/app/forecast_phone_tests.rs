@@ -217,6 +217,17 @@ fn read_through(p: &mut Phone, shot: &str) -> Vec<String> {
     seen
 }
 
+/// The control whose name begins so: some end in a size.
+fn named(p: &Phone, start: &str) -> String {
+    let item = p
+        .items
+        .iter()
+        .find(|i| i.clickable() && i.name.starts_with(start));
+    item.unwrap_or_else(|| panic!("no {start:?} among {:#?}", p.names()))
+        .name
+        .clone()
+}
+
 fn has(texts: &[String], what: &str) -> bool {
     texts.iter().any(|t| t.contains(what))
 }
@@ -284,7 +295,7 @@ fn gpu_forecast_fits_three_screens() {
                 } else {
                     "21°C · dew 14°C"
                 },
-                "Compare forecast models",
+                "No model is downloaded until you ask.",
                 "Load GEFS ensemble guidance",
             ] {
                 assert!(has(&seen, want), "{name}: no {want:?} in {seen:#?}");
@@ -692,7 +703,8 @@ fn gpu_forecast_by_ear_and_back() {
         feeds.rule(m, 503, "", Duration::from_millis(40), false);
     }
     feeds.take();
-    p.activate("Compare forecast models");
+    let load = named(&p, "Show next 6 hours");
+    p.activate(&load);
     p.until("model requests", |_| {
         models(&feeds.0.lock().unwrap().log) >= 4
     });
@@ -711,9 +723,10 @@ fn gpu_forecast_by_ear_and_back() {
     p.activate(OPEN);
     p.until("the forecast again", whole);
     assert_eq!(point(&feeds.take()), Vec::<String>::new());
-    assert!(!p.rig.app.point_models.enabled);
+    assert!(!p.rig.app.point_models.reading());
+    assert_eq!(models(&feeds.take()), 0);
     // A model that fails says why, and is asked again on request.
-    p.rig.app.point_models.enabled = true;
+    p.activate(&load);
     let at = middle(&p);
     for _ in 0..8 {
         p.scroll(at, -300.0);
@@ -787,10 +800,25 @@ fn gpu_forecast_requests_with_real_models() {
     measure(&mut p, "ensemble guidance", &|p| {
         p.rig.app.plume_rx.is_none()
     });
-    p.activate("Compare forecast models");
-    measure(&mut p, "model comparison", &|p| {
-        p.rig.app.point_models.settled()
-    });
+    for (what, name) in [
+        ("quick view", "Show next 6 hours"),
+        ("extended to a day", "24 hours \u{b7}"),
+        ("extended to two days", "48 hours \u{b7}"),
+        ("full range", "Full range \u{b7}"),
+    ] {
+        let name = named(&p, name);
+        println!("{name}");
+        p.activate(&name);
+        measure(&mut p, what, &|p| p.rig.app.point_models.settled());
+        println!("  counted by the app: {:?}", p.rig.app.point_models.spent());
+        for t in p
+            .texts
+            .iter()
+            .filter(|t| t.contains("ago") || t.contains("missing"))
+        {
+            println!("  {t}");
+        }
+    }
     let at = middle(&p);
     for _ in 0..12 {
         p.scroll(at, -300.0);
@@ -799,5 +827,233 @@ fn gpu_forecast_requests_with_real_models() {
         }
     }
     p.shot("models-real");
+    println!("cut: {:?}", p.cut);
+}
+
+/// Scroll the page until `what` is about the middle of it.
+fn bring(p: &mut Phone, what: &str) {
+    for _ in 0..40 {
+        let found = p.items.iter().find(|i| i.name.starts_with(what));
+        let (at, mid) = (found.map(|i| i.rect.center().y), middle(p));
+        match at {
+            Some(y) if (y - mid.y).abs() > 90.0 => {
+                let was = p.names();
+                p.scroll(mid, (mid.y - y).clamp(-250.0, 250.0));
+                if p.names() == was {
+                    return;
+                }
+            }
+            Some(_) => return,
+            None => p.scroll(mid, -250.0),
+        }
+    }
+}
+
+/// A model file made here: `lead` of the run at `run`, 60 °F warming a degree an hour.
+fn put_model(f: &Feeds, name: &str, run: DateTime<Utc>, lead: u32) {
+    let body = super::runs::grib(run, lead * 60, |_, _| 288.0 + f64::from(lead) * 0.5);
+    let d = run.format("%Y%m%d%H");
+    f.on(name, 200, body.clone());
+    f.on(
+        &format!("{name}.idx"),
+        200,
+        format!(
+            "1:0:d={d}:TMP:2 m above ground:{lead} hour fcst:\n\
+             2:{}:d={d}:GUST:surface:{lead} hour fcst:\n",
+            body.len()
+        ),
+    );
+}
+
+/// The comparison from end to end on files made here: nothing until asked for, a quick view, more
+/// of the same run without reading any of it twice, one model asked again, stopping, another
+/// place, Back, and what is left of it without a signal.
+#[test]
+#[ignore = "GPU + HOOKECHO_PHONE: run in its own process"]
+fn gpu_forecast_compares_models_on_request() {
+    let feeds = Feeds::start();
+    // The model readers go by the real clock.
+    let now = Utc::now();
+    let run = Utc
+        .timestamp_opt(now.timestamp().div_euclid(3600) * 3600 - 3600, 0)
+        .unwrap();
+    let (day, z) = (run.format("%Y%m%d"), run.format("%H"));
+    let rap = |l: u32| format!("rap.{day}/rap.t{z}z.awp130pgrbf{l:02}.grib2");
+    for lead in 0..=28 {
+        put_model(
+            &feeds,
+            &format!("hrrr.{day}/conus/hrrr.t{z}z.wrfsfcf{lead:02}.grib2"),
+            run,
+            lead,
+        );
+        if lead != 4 {
+            put_model(&feeds, &rap(lead), run, lead);
+        }
+    }
+    let t0 = Utc
+        .timestamp_opt(now.timestamp().div_euclid(3600) * 3600, 0)
+        .unwrap();
+    let place = |at, grid| Nws {
+        at,
+        grid,
+        zone: "America/Chicago",
+        temp: 70,
+        t0,
+    };
+    place(A, "OUN").put(&feeds);
+    place(B, "ICT").put(&feeds);
+    let mut p = Phone::new(390.0, 844.0);
+    p.rig
+        .app
+        .point_models
+        .restore(&["hrrr".into(), "rap".into(), "gfs".into()], "t2m");
+    p.rig.app.dock.sheet = crate::app::chrome::Sheet::Full;
+    open(&mut p, A);
+    p.until("the forecast", whole);
+    p.rest(30);
+    assert_eq!(models(&feeds.take()), 0, "nothing until asked for");
+    bring(&mut p, "Show next 6 hours");
+    p.shot("compare-ask");
+    assert!(
+        p.hears("No model is downloaded until you ask."),
+        "{:#?}",
+        p.names()
+    );
+
+    // The quick view.
+    let quick = named(&p, "Show next 6 hours");
+    p.activate(&quick);
+    p.until("the quick view", |p| p.rig.app.point_models.settled());
+    p.rest(5);
+    bring(&mut p, "RAP");
+    let log = feeds.take();
+    let six = p.rig.app.point_models.spent();
+    println!("quick view: {six:?}, {} requests seen", models(&log));
+    assert_eq!(six.0, models(&log) as u64, "every request is counted");
+    assert!(
+        p.hears("1 hour missing") && p.hears("failed: "),
+        "{:#?}",
+        p.texts
+    );
+    // The two hours from the run to now and the six ahead: no file beyond them but the inventory.
+    let beyond = |log: &[String], lead: u32| {
+        log.iter()
+            .filter(|l| l.contains(&format!("f{lead:02}.grib2")) && !l.ends_with(".idx"))
+            .count()
+    };
+    assert!((9..=18).all(|l| beyond(&log, l) == 0), "{log:?}");
+    p.shot("compare-quick");
+    let clock = |p: &Phone| p.items.iter().filter(|t| t.name.contains(" run, ")).count();
+    assert!(clock(&p) >= 2, "each run says when it is from");
+    // The cursor by a button, and what the hour says.
+    let first = p.names();
+    p.activate("Later hour");
+    assert_ne!(first, p.names());
+    p.activate("Now");
+
+    // A day: the same run, and only the hours not held.
+    let more = named(&p, "24 hours \u{b7}");
+    println!("{more}");
+    assert!(more.contains("GFS") || more.contains("MB"), "{more}");
+    p.activate(&more);
+    p.until("a day", |p| p.rig.app.point_models.settled());
+    let log = feeds.take();
+    println!(
+        "extension: {:?}, {} requests",
+        p.rig.app.point_models.spent(),
+        models(&log)
+    );
+    for l in [2, 3, 5, 6] {
+        assert_eq!(beyond(&log, l), 0, "F+{l} was held: {log:?}");
+    }
+    assert!((9..=18).all(|l| beyond(&log, l) == 2), "{log:?}");
+    assert!(
+        p.hears("ends "),
+        "the run is over before the day is: {:#?}",
+        p.texts
+    );
+
+    // One model again, once its missing file is there.
+    put_model(&feeds, &rap(4), run, 4);
+    p.activate("Retry RAP");
+    p.until("the gap", |p| p.rig.app.point_models.settled());
+    p.rest(5);
+    let log = feeds.take();
+    println!("retry: {} requests", models(&log));
+    assert!(
+        models(&log) == 2 && log.iter().all(|l| !l.contains("hrrr")),
+        "{log:?}"
+    );
+    assert!(!p.hears("hour missing"), "{:#?}", p.names());
+
+    // As a table, and it stays one.
+    bring(&mut p, "Table");
+    p.activate("Table");
+    p.rest(5);
+    assert!(p.rig.app.settings.point_table);
+    p.shot("compare-table");
+    p.activate("Graph");
+
+    // On a metered link another model waits for its own tap.
+    p.rig.app.point_models.metered = true;
+    bring(&mut p, "Models: ");
+    let which = named(&p, "Models: ");
+    p.activate(&which);
+    p.activate("NAM 3 km nest");
+    p.rest(20);
+    assert_eq!(models(&feeds.take()), 0);
+    bring(&mut p, "Load NAM");
+    let _ = named(&p, "Load NAM 3 km nest on mobile data");
+    bring(&mut p, "Models: ");
+    p.activate("NAM 3 km nest");
+    p.activate(&which);
+    p.rig.app.point_models.metered = false;
+
+    // Stopping: what came stays, and nothing more is asked for.
+    feeds.rule("rap.", 503, "", Duration::from_millis(60), false);
+    feeds.rule("hrrr.", 503, "", Duration::from_millis(60), false);
+    feeds.rule("gfs", 503, "", Duration::from_millis(60), false);
+    let more = named(&p, "48 hours \u{b7}");
+    p.activate(&more);
+    p.activate("Cancel");
+    p.rest(5);
+    feeds.take();
+    std::thread::sleep(Duration::from_millis(400));
+    p.rest(5);
+    println!(
+        "after Cancel: {} requests, {:?} spent",
+        models(&feeds.take()),
+        p.rig.app.point_models.spent()
+    );
+    assert!(
+        !p.rig.app.point_models.reading() && p.hears("Stopped after"),
+        "{:#?}",
+        p.texts
+    );
+    assert!(p.hears(" run, "), "what was read stays: {:#?}", p.names());
+
+    // Another place has none of it; the first one, after Back and a restart without a signal, all.
+    open(&mut p, B);
+    p.until("B", whole);
+    assert!(!p.hears(" run, ") && models(&feeds.take()) == 0);
+    p.back();
+    p.rig.app.point_models.reopen_from_disk();
+    open(&mut p, A);
+    p.until("A", whole);
+    p.rest(5);
+    assert!(
+        p.hears("Kept on this device, read ") && p.hears(" run, "),
+        "{:#?}",
+        p.texts
+    );
+    assert_eq!(models(&feeds.take()), 0);
+    let update = named(&p, "Update next 6 hours");
+    p.activate(&update);
+    p.until("the failures", |p| p.rig.app.point_models.settled());
+    p.rest(5);
+    bring(&mut p, "Later hour");
+    p.shot("compare-offline");
+    // The runs were found minutes ago, so what is held of them is the whole quick view.
+    assert!(p.hears(" run, "), "{:#?}", p.names());
     println!("cut: {:?}", p.cut);
 }

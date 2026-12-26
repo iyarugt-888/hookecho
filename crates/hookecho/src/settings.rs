@@ -886,6 +886,13 @@ pub struct Settings {
     /// Its common product's slug; empty for 2 m temperature.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub point_product: String,
+    /// The comparison is read as a table rather than a graph.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub point_table: bool,
+    /// Bytes for one hour of a model's product, as last read (`model/product`): what the next
+    /// transfer is estimated from.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub point_sizes: std::collections::BTreeMap<String, u32>,
     /// Post alerts to the platform's own notification centre, so they arrive with the window
     /// behind something else. Ignored on Android, where the alert service posts its own.
     #[serde(default)]
@@ -2232,6 +2239,8 @@ impl Default for Settings {
             whats_new_seen: String::new(),
             point_models: Vec::new(),
             point_product: String::new(),
+            point_table: false,
+            point_sizes: Default::default(),
             desktop_notify: false,
             chase_log: false,
             route_engine: Default::default(),
@@ -3731,6 +3740,8 @@ mod tests {
             whats_new_seen: String::new(),
             point_models: Vec::new(),
             point_product: String::new(),
+            point_table: false,
+            point_sizes: Default::default(),
             desktop_notify: false,
             chase_log: false,
             route_engine: Default::default(),

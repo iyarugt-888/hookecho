@@ -106,6 +106,78 @@ pub fn fetch_url(url: &str) -> String {
     }
 }
 
+/// What one job has asked of the network so far. Bytes count as they arrive, so a job stopped half
+/// way still tells what it cost.
+#[derive(Debug, Default)]
+pub struct Tally {
+    requests: std::sync::atomic::AtomicU64,
+    bytes: std::sync::atomic::AtomicU64,
+}
+
+impl Tally {
+    pub fn requests(&self) -> u64 {
+        self.requests.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.bytes.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+thread_local! {
+    static TALLY: std::cell::RefCell<Option<std::sync::Arc<Tally>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `job` with its [`feed_body`] reads counted in `tally`. Only the model readers count so far.
+pub async fn tallied<F: std::future::Future>(tally: std::sync::Arc<Tally>, job: F) -> F::Output {
+    /// Puts back what the thread was counting for, also when the job panics.
+    struct Back(Option<std::sync::Arc<Tally>>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let was = self.0.take();
+            let _ = TALLY.try_with(|t| *t.borrow_mut() = was);
+        }
+    }
+    let mut job = std::pin::pin!(job);
+    std::future::poll_fn(move |cx| {
+        let _back = Back(TALLY.with(|t| t.borrow_mut().replace(tally.clone())));
+        job.as_mut().poll(cx)
+    })
+    .await
+}
+
+/// Send a request and read its whole answer, counted for the job it is part of ([`tallied`]).
+pub(crate) async fn feed_body(request: reqwest::RequestBuilder) -> anyhow::Result<Vec<u8>> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let tally = TALLY.with(|t| t.borrow().clone());
+    if let Some(t) = &tally {
+        t.requests.fetch_add(1, Relaxed);
+    }
+    let count = |n: usize| {
+        if let Some(t) = &tally {
+            t.bytes.fetch_add(n as u64, Relaxed);
+        }
+    };
+    let answer = request.send().await?.error_for_status()?;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut answer = answer;
+        let mut body =
+            Vec::with_capacity(answer.content_length().unwrap_or(0).min(1 << 24) as usize);
+        while let Some(part) = answer.chunk().await? {
+            count(part.len());
+            body.extend_from_slice(&part);
+        }
+        Ok(body)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let body = answer.bytes().await?;
+        count(body.len());
+        Ok(body.to_vec())
+    }
+}
+
 /// Route nexrad-data's S3 fetches through [`fetch_url`] as well.
 ///
 /// That crate builds its own bucket URLs and hands them straight to reqwest, so it was the one

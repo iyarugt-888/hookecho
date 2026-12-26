@@ -1,5 +1,6 @@
 //! The Android activity and its view can become available on different frames.
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use wxdata::clock::Instant;
 
 #[derive(Default)]
 pub(super) struct Startup {

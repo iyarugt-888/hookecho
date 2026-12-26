@@ -342,7 +342,7 @@ fn temp_label(f: f32, unit: TempUnit) -> String {
     }
 }
 
-fn card_time(t: DateTime<Utc>, tz: Option<wxdata::tz::Tz>) -> String {
+pub(crate) fn card_time(t: DateTime<Utc>, tz: Option<wxdata::tz::Tz>) -> String {
     tz.map_or_else(
         || clock(t, None),
         |z| t.with_timezone(&z).format("%-I:%M %p %Z").to_string(),
@@ -390,6 +390,33 @@ fn precip_summary(
     }
 }
 
+/// The next hour the weather is told in other words than it is now: "Cloudy until Tue 6 PM, then
+/// Light Rain". Nothing where an hour before it is missing.
+fn next_change(
+    hours: &[wxdata::forecast::Period],
+    now: DateTime<Utc>,
+    tz: Option<wxdata::tz::Tz>,
+) -> Option<String> {
+    let first = hours
+        .first()
+        .filter(|p| p.start <= now && !p.short.is_empty())?;
+    let i = hours.iter().position(|p| p.short != first.short)?;
+    let whole = hours[..=i]
+        .windows(2)
+        .all(|p| p[1].start - p[0].start == chrono::Duration::hours(1));
+    let next = &hours[i];
+    (whole && !next.short.is_empty()).then(|| {
+        let at = next.start.with_timezone(&tz.unwrap_or(wxdata::tz::Tz::UTC));
+        format!(
+            "{} until {} {}, then {}",
+            first.short,
+            at.format("%a"),
+            card_time(next.start, tz),
+            next.short
+        )
+    })
+}
+
 fn body(ui: &mut egui::Ui, f: &PointForecast, point: &Point) {
     let Point { now, tz, unit, .. } = *point;
     let start = f
@@ -414,6 +441,9 @@ fn body(ui: &mut egui::Ui, f: &PointForecast, point: &Point) {
         });
     } else {
         ui.strong(precip_summary(hours, now, tz));
+        if let Some(change) = next_change(hours, now, tz) {
+            ui.label(change);
+        }
         let first = &hours[..hours.len().min(24)];
         let values = first.iter().map(|p| p.temp_f).filter(|v| v.is_finite());
         if let (Some(low), Some(high)) = (
@@ -513,7 +543,7 @@ fn body(ui: &mut egui::Ui, f: &PointForecast, point: &Point) {
 
 /// A row that scrolls sideways takes every drag that begins on it. One that goes up or down was
 /// meant for the page.
-fn pass_on_vertical(ui: &egui::Ui, row: egui::Rect) {
+pub(crate) fn pass_on_vertical(ui: &egui::Ui, row: egui::Rect) {
     // Where the drag began decides, not where the row has moved to since.
     let id = ui.id().with("drag_began_here");
     if let Some(at) = ui.input(|i| i.pointer.any_pressed().then(|| i.pointer.press_origin())) {
@@ -986,15 +1016,14 @@ pub(crate) fn paint_series(
 
 /// One line for [`paint_lines`], its values already in display units.
 pub(crate) struct ChartLine<'a> {
-    /// Values may still come.
-    pub loading: bool,
     pub label: &'static str,
     pub color: Color32,
     pub points: &'a [(DateTime<Utc>, Option<f32>)],
 }
 
 /// Several lines on one time axis (the models at a point): a gap breaks a line rather than being
-/// bridged, "now" is marked, and the pointer reads every line's value at the nearest time.
+/// bridged and ticked at the foot, "now" is marked, and `cursor` is the hour the caller reads out.
+/// Returns the time a pointer is over, and the time a tap or a sideways drag set.
 pub(crate) fn paint_lines(
     ui: &mut egui::Ui,
     lines: &[ChartLine],
@@ -1002,10 +1031,12 @@ pub(crate) fn paint_lines(
     decimals: usize,
     tz: Option<wxdata::tz::Tz>,
     now: DateTime<Utc>,
-) {
+    cursor: DateTime<Utc>,
+) -> (Option<DateTime<Utc>>, Option<DateTime<Utc>>) {
     let w = ui.available_width().max(220.0);
-    // A finger has no hover: a tap reads the values there.
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 160.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 160.0), Sense::click_and_drag());
+    // A drag up or down is the page's.
+    pass_on_vertical(ui, rect);
     resp.widget_info(|| {
         let mut words = "Model graph".to_owned();
         for l in lines {
@@ -1036,26 +1067,17 @@ pub(crate) fn paint_lines(
             .iter()
             .flat_map(|l| l.points.iter().filter_map(|(t, v)| v.map(|v| (*t, v))))
     };
-    let (Some(t0), Some(t1)) = (
-        present().map(|(t, _)| t).min(),
-        present().map(|(t, _)| t).max(),
-    ) else {
-        let text = if lines.is_empty() {
-            "Tick a model to graph it"
-        } else {
-            match lines.iter().any(|l| l.loading) {
-                true => "Waiting for the first values\u{2026}",
-                false => "No values from the ticked models",
-            }
-        };
+    let times = || lines.iter().flat_map(|l| l.points.iter().map(|(t, _)| *t));
+    let (Some(t0), Some(t1), true) = (times().min(), times().max(), present().next().is_some())
+    else {
         p.text(
             rect.center(),
             Align2::CENTER_CENTER,
-            text,
+            "No values from these models",
             FontId::proportional(11.0),
             gray,
         );
-        return;
+        return (None, None);
     };
     let span_s = (t1 - t0).num_seconds().max(3600) as f32;
     let (lo, hi) = present().fold((f32::MAX, f32::MIN), |(a, b), (_, v)| (a.min(v), b.max(v)));
@@ -1145,7 +1167,7 @@ pub(crate) fn paint_lines(
             gray,
         );
     }
-    for l in lines {
+    for (i, l) in lines.iter().enumerate() {
         let stroke = Stroke::new(1.6, l.color);
         let mut run: Vec<egui::Pos2> = Vec::new();
         let flush = |run: &mut Vec<egui::Pos2>| {
@@ -1163,67 +1185,51 @@ pub(crate) fn paint_lines(
         for (t, v) in l.points {
             match v {
                 Some(v) => run.push(egui::pos2(x_of(*t), y_of(*v))),
-                None => flush(&mut run),
+                None => {
+                    flush(&mut run);
+                    let y = plot.bottom() - 3.0 * i as f32;
+                    let x = x_of(*t);
+                    p.line_segment(
+                        [egui::pos2(x - 2.5, y - 2.0), egui::pos2(x + 2.5, y - 2.0)],
+                        Stroke::new(2.0, l.color),
+                    );
+                }
             }
         }
         flush(&mut run);
     }
-    // The pointer's time: each line's value at its nearest point within a few hours.
-    let tapped = resp.id.with("tapped");
-    if resp.clicked() {
-        // From the graph's corner, so it stays on the same hour as the page scrolls.
-        let at = resp.interact_pointer_pos().map(|at| at - rect.min);
-        ui.data_mut(|d| d.insert_temp(tapped, at));
-    }
-    let kept: Option<Vec2> = ui.data(|d| d.get_temp(tapped)).flatten();
-    let kept = kept
-        .filter(|_| crate::platform::phone_layout())
-        .map(|at| rect.min + at);
-    let Some(pos) = resp
-        .hover_pos()
-        .or(kept)
-        .filter(|pos| plot.x_range().contains(pos.x))
-    else {
-        return;
+    let time_at = |pos: egui::Pos2| {
+        let x = ((pos.x - plot.left()) / plot.width()).clamp(0.0, 1.0);
+        t0 + chrono::Duration::seconds((x * span_s) as i64)
     };
-    let at = t0 + chrono::Duration::seconds(((pos.x - plot.left()) / plot.width() * span_s) as i64);
-    let mut rows = Vec::new();
+    let sideways = ui.input(|i| {
+        let went = i.pointer.press_origin().zip(i.pointer.latest_pos());
+        went.is_some_and(|(a, b)| (b - a).x.abs() > (b - a).y.abs())
+    });
+    let set = resp
+        .interact_pointer_pos()
+        .filter(|_| resp.clicked() || (resp.dragged() && sideways))
+        .map(time_at);
+    let over = resp
+        .hover_pos()
+        .filter(|_| !crate::platform::phone_layout())
+        .map(time_at);
+    let at = set.or(over).unwrap_or(cursor).clamp(t0, t1);
+    // On the hour that is read out.
+    let at = times()
+        .min_by_key(|t| (*t - at).num_seconds().abs())
+        .unwrap_or(at);
+    let x = x_of(at);
+    p.line_segment(
+        [egui::pos2(x, plot.top()), egui::pos2(x, plot.bottom())],
+        Stroke::new(1.0, Color32::from_white_alpha(140)),
+    );
     for l in lines {
-        let nearest = l
-            .points
-            .iter()
-            .filter_map(|(t, v)| v.map(|v| (*t, v)))
-            .min_by_key(|(t, _)| (*t - at).num_seconds().abs());
-        if let Some((t, v)) = nearest.filter(|(t, _)| (*t - at).num_seconds().abs() <= 4 * 3600) {
-            p.circle_filled(egui::pos2(x_of(t), y_of(v)), 3.0, l.color);
-            rows.push((l.label, l.color, v));
+        if let Some((_, Some(v))) = l.points.iter().find(|(t, _)| *t == at) {
+            p.circle_filled(egui::pos2(x, y_of(*v)), 3.0, l.color);
         }
     }
-    p.line_segment(
-        [
-            egui::pos2(pos.x, plot.top()),
-            egui::pos2(pos.x, plot.bottom()),
-        ],
-        Stroke::new(1.0, Color32::from_white_alpha(110)),
-    );
-    let when = match tz {
-        Some(tz) => at.with_timezone(&tz).format("%a %-I %p").to_string(),
-        None => at.format("%a %HZ").to_string(),
-    };
-    let mut text = when;
-    for (label, _, v) in &rows {
-        text.push_str(&format!("\n{label}  {v:.decimals$} {unit}"));
-    }
-    let galley = p.layout_no_wrap(text, FontId::proportional(10.0), Color32::from_gray(235));
-    let size = galley.size() + Vec2::splat(8.0);
-    let x = if pos.x + 12.0 + size.x < plot.right() {
-        pos.x + 12.0
-    } else {
-        pos.x - 12.0 - size.x
-    };
-    let card = egui::Rect::from_min_size(egui::pos2(x, plot.top()), size);
-    p.rect_filled(card, 3.0, Color32::from_black_alpha(200));
-    p.galley(card.min + Vec2::splat(4.0), galley, Color32::from_gray(235));
+    (over, set)
 }
 
 /// Minute-by-minute rain over the point for the next hour, advected from the current radar scan.

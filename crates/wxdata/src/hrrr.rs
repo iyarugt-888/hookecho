@@ -954,15 +954,13 @@ pub async fn fetch_idx(
 ) -> anyhow::Result<String> {
     let date = format!("{:04}{:02}{:02}", run.year(), run.month(), run.day());
     let base = model.url(&date, run.hour(), fh);
-    Ok(http
-        .get(crate::net::fetch_url(&format!("{base}.idx")))
-        .timeout(crate::net::FEED_TIMEOUT)
-        .header("User-Agent", USER_AGENT)
-        .send()
-        .await?
-        .error_for_status()?
-        .text()
-        .await?)
+    let body = crate::net::feed_body(
+        http.get(crate::net::fetch_url(&format!("{base}.idx")))
+            .timeout(crate::net::FEED_TIMEOUT)
+            .header("User-Agent", USER_AGENT),
+    )
+    .await?;
+    Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
 async fn fetch_run_field(

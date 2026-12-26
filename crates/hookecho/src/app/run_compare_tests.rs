@@ -8,7 +8,7 @@ use chrono::{Datelike, TimeZone, Timelike};
 
 /// A GRIB2 message on a piece of the HRRR's own Lambert grid (3 km cells), `value(lon, lat)` over
 /// central Oklahoma.
-fn grib(run: DateTime<Utc>, lead_min: u32, value: impl Fn(f64, f64) -> f64) -> Vec<u8> {
+pub(super) fn grib(run: DateTime<Utc>, lead_min: u32, value: impl Fn(f64, f64) -> f64) -> Vec<u8> {
     const STEP: f64 = 3000.0;
     const R: f64 = 6_371_229.0;
     let (nx, ny) = (190usize, 150usize);

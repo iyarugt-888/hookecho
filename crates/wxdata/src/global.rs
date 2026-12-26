@@ -834,15 +834,13 @@ fn strip_ext(url: &str) -> &str {
 }
 
 async fn get_text(http: &reqwest::Client, url: &str) -> anyhow::Result<String> {
-    Ok(http
-        .get(crate::net::fetch_url(url))
-        .timeout(crate::net::FEED_TIMEOUT)
-        .header("User-Agent", USER_AGENT)
-        .send()
-        .await?
-        .error_for_status()?
-        .text()
-        .await?)
+    let body = crate::net::feed_body(
+        http.get(crate::net::fetch_url(url))
+            .timeout(crate::net::FEED_TIMEOUT)
+            .header("User-Agent", USER_AGENT),
+    )
+    .await?;
+    Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
 /// Byte range for a field in an ECMWF JSON-lines `.index`.

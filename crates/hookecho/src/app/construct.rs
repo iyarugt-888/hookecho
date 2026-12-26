@@ -119,6 +119,8 @@ impl HookEchoApp {
         let mut settings = Settings::load();
         let mut point_models = point_models::PointModels::default();
         point_models.restore(&settings.point_models, &settings.point_product);
+        point_models.restore_view(settings.point_table, &settings.point_sizes);
+        point_models.load_cache();
         let compare_view = settings.compare_view;
         // The starter arrangements worth having before you have built any of your own. Once
         // only: the flag is what makes deleting them stick.

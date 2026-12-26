@@ -219,12 +219,12 @@ mod android {
 
     impl Bridge {
         pub fn requests(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
-            let now = std::time::Instant::now();
+            let now = wxdata::clock::Instant::now();
             if self.startup.due(now) {
                 let result = attach(&self.shared, ctx);
                 let retry = self
                     .startup
-                    .finish(std::time::Instant::now(), matches!(&result, Ok(None)));
+                    .finish(wxdata::clock::Instant::now(), matches!(&result, Ok(None)));
                 match result {
                     Ok(Some(a)) => self.adapter = Some(a),
                     Ok(None) => match retry {

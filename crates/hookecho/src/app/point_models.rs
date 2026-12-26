@@ -3,6 +3,10 @@
 //! file inventory), tick the models, and each ticked model's run is read at its own leads over
 //! the chosen span and graphed beside the others on one time axis.
 //!
+//! Nothing is read until it is asked for: first the next six hours, then further. What was read is
+//! kept by point, model, run, product and lead (`cache`), so going further reads only the rest.
+//! `section` draws the controls, the graph, the table and each model's own state.
+//!
 //! Each model's line is one run, pinned when its inventory is read: the newest run with lead 12
 //! posted. A product is matched in each model's own inventory (the same quantity, level and timing
 //! kind), so a model without it says so instead of standing in another field. A lead a run has not
@@ -12,9 +16,14 @@
 //! speed in knots from both components, temperatures in the user's unit.
 
 use super::*;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use wxdata::global::{GlobalField, GlobalModel};
 use wxdata::hrrr::Model as Regional;
 use wxdata::model_inventory::{Field, Level, Stat, TimingKind};
+
+mod cache;
+mod section;
+use cache::{Cache, SetKey};
 
 /// Leads fetched at once for one model.
 const AT_ONCE: usize = 4;
@@ -22,7 +31,7 @@ const AT_ONCE: usize = 4;
 /// and late enough that a total since the run began is told from a first bucket (the GEFS's
 /// 0–6 h precipitation is both at lead 6, and only 6 h buckets after).
 const REF_LEAD: u16 = 12;
-/// How long a finished line is reused for the same point, product and span.
+/// How long a run counts as the newest before its model is asked again.
 const CACHE_SECS: u64 = 900;
 /// How far before now the graph starts.
 pub(super) const BACK_H: i64 = 3;
@@ -61,7 +70,7 @@ pub(crate) const ALL: [PointModel; 16] = [
 /// Ticked until the user picks their own.
 const DEFAULT_MODELS: [PointModel; 4] = [
     PointModel::Regional(Regional::Hrrr),
-    PointModel::Regional(Regional::NamNest),
+    PointModel::Regional(Regional::Rap),
     PointModel::Global(GlobalModel::Gfs),
     PointModel::Global(GlobalModel::Ecmwf),
 ];
@@ -133,6 +142,14 @@ impl PointModel {
             PointModel::Global(GlobalModel::Ecmwf) => 144,
             PointModel::Global(GlobalModel::Gdps) => 240,
         }
+    }
+
+    /// Whether a run already in hand is read further rather than another looked for: a day on, even
+    /// where it ends sooner, so that what is held is not read twice. Beyond that a run that ends
+    /// within the first hours is no use.
+    fn reaches(self, run: DateTime<Utc>, (first, to): (DateTime<Utc>, DateTime<Utc>)) -> bool {
+        let ends = run + chrono::Duration::hours(i64::from(self.max_lead(run)));
+        to - first <= chrono::Duration::hours(24 + 1) || ends >= to
     }
 
     /// Whether the model publishes a file for `lead` (before its run's end).
@@ -449,29 +466,37 @@ pub(crate) fn resolve(product: &Product, fields: &[Field]) -> Option<Resolved> {
 }
 
 /// How far ahead the graph reaches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
 pub(crate) enum Span {
-    H24,
     #[default]
+    H6,
+    H24,
     H48,
     D5,
     D10,
 }
 
 impl Span {
-    pub(crate) const ALL: [Span; 4] = [Span::H24, Span::H48, Span::D5, Span::D10];
+    pub(crate) const ALL: [Span; 5] = [Span::H6, Span::H24, Span::H48, Span::D5, Span::D10];
+
+    /// The first hour asked for: the present one in the quick view, a little before it otherwise.
+    pub(super) fn from(self, now: DateTime<Utc>) -> DateTime<Utc> {
+        now - chrono::Duration::hours(if self == Span::H6 { 1 } else { BACK_H })
+    }
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Span::H24 => "24 h",
-            Span::H48 => "48 h",
+            Span::H6 => "6 hours",
+            Span::H24 => "24 hours",
+            Span::H48 => "48 hours",
             Span::D5 => "5 days",
-            Span::D10 => "10 days",
+            Span::D10 => "Full range",
         }
     }
 
     pub(crate) fn hours(self) -> i64 {
         match self {
+            Span::H6 => 6,
             Span::H24 => 24,
             Span::H48 => 48,
             Span::D5 => 120,
@@ -482,7 +507,7 @@ impl Span {
     /// Hours between points: hourly over two days, then coarser so a line stays a few dozen reads.
     pub(crate) fn step(self) -> u16 {
         match self {
-            Span::H24 | Span::H48 => 1,
+            Span::H6 | Span::H24 | Span::H48 => 1,
             Span::D5 => 3,
             Span::D10 => 6,
         }
@@ -494,6 +519,8 @@ pub(super) type Series = Vec<(DateTime<Utc>, Option<f32>)>;
 
 /// A fetch's progress, as it sends it.
 pub(super) enum LineMsg {
+    /// How the run's files name the product, and the size of one lead's values where it is told.
+    Named(Option<Resolved>, Option<u64>),
     Run(DateTime<Utc>, usize),
     Points(Series),
     /// The model has no such product (or does not cover the point).
@@ -517,6 +544,13 @@ pub(crate) struct Line {
     pub expected: usize,
     pub points: Series,
     pub status: LineStatus,
+    /// The run was looked for, rather than taken from what is held.
+    found: bool,
+    named: Option<Resolved>,
+    lead_bytes: Option<u64>,
+    /// Leads answered so far, and what they cost.
+    got: usize,
+    tally: Arc<wxdata::net::Tally>,
     rx: Option<std::sync::mpsc::Receiver<LineMsg>>,
     _stop: Stop,
 }
@@ -540,17 +574,11 @@ impl Line {
             expected: 0,
             points: Vec::new(),
             status,
-            rx: None,
-            _stop: Stop::default(),
-        }
-    }
-
-    fn copy(&self) -> Self {
-        Line {
-            run: self.run,
-            expected: self.expected,
-            points: self.points.clone(),
-            status: self.status.clone(),
+            found: false,
+            named: None,
+            lead_bytes: None,
+            got: 0,
+            tally: Arc::default(),
             rx: None,
             _stop: Stop::default(),
         }
@@ -575,11 +603,15 @@ impl Line {
         let Some(rx) = &self.rx else { return };
         loop {
             match rx.try_recv() {
+                Ok(LineMsg::Named(names, bytes)) => {
+                    (self.found, self.named, self.lead_bytes) = (true, names, bytes);
+                }
                 Ok(LineMsg::Run(run, n)) => {
                     self.run = Some(run);
                     self.expected = n;
                 }
                 Ok(LineMsg::Points(p)) => {
+                    self.got += p.len();
                     self.points.extend(p);
                     self.points.sort_by_key(|(t, _)| *t);
                 }
@@ -603,9 +635,6 @@ impl Line {
     }
 }
 
-/// What a set of lines is for: the point key, the product and the span.
-type LinesKey = ((i32, i32), Product, Span);
-
 /// The "Any field" picker: one model's whole inventory, searchable.
 #[derive(Default)]
 pub(crate) struct FieldPicker {
@@ -617,20 +646,34 @@ pub(crate) struct FieldPicker {
 }
 
 pub(crate) struct PointModels {
-    pub(super) enabled: bool,
-    /// Lines older than [`CACHE_SECS`] are read again by themselves while the page is open. Off
-    /// on a phone and in battery saver, where that is hundreds of requests nobody asked for: the
-    /// section says how old they are and offers it.
+    /// How far the user asked to read. `None` until they do: what is held is shown, and nothing
+    /// is asked of the network.
+    wanted: Option<Span>,
+    /// How far the graph shows.
+    pub span: Span,
+    /// Runs older than [`CACHE_SECS`] are looked for again by themselves while the page is open.
+    /// Off on a phone, in battery saver and on a metered link: the section says how old they are.
     pub(super) renews: bool,
+    /// Reading more costs the user's data: every change of model or product waits for a tap.
+    pub(super) metered: bool,
     started: Instant,
     pub product: Product,
-    pub span: Span,
     /// Ticked models, in [`ALL`]'s order.
     pub models: Vec<PointModel>,
     pub picker: FieldPicker,
-    key: Option<LinesKey>,
-    lines: std::collections::HashMap<PointModel, Line>,
-    cache: std::collections::HashMap<(LinesKey, PointModel), (Instant, Line)>,
+    key: Option<((i32, i32), Product)>,
+    /// What each model's reading is doing. The values themselves are in `cache`.
+    lines: HashMap<PointModel, Line>,
+    /// Ticked on a metered link, and not asked for yet.
+    waiting: BTreeSet<&'static str>,
+    cache: Cache,
+    /// What the last thing asked for has cost, stopped readings included.
+    tallies: Vec<Arc<wxdata::net::Tally>>,
+    /// Bytes for one lead, by model and product, as last read here.
+    sizes: BTreeMap<String, u32>,
+    /// The hour every model is read out at; `None` follows the present.
+    cursor: Option<DateTime<Utc>>,
+    pub table: bool,
     /// The choice changed this frame (for saving).
     pub changed: bool,
 }
@@ -638,43 +681,267 @@ pub(crate) struct PointModels {
 impl Default for PointModels {
     fn default() -> Self {
         PointModels {
-            enabled: false,
-            renews: true,
+            wanted: None,
+            span: Span::default(),
+            renews: false,
+            metered: false,
             started: Instant::now(),
             product: Product::default(),
-            span: Span::default(),
             models: DEFAULT_MODELS.to_vec(),
             picker: FieldPicker::default(),
             key: None,
-            lines: std::collections::HashMap::new(),
-            cache: std::collections::HashMap::new(),
+            lines: HashMap::new(),
+            waiting: BTreeSet::new(),
+            cache: Cache::default(),
+            tallies: Vec::new(),
+            sizes: BTreeMap::new(),
+            cursor: None,
+            table: false,
             changed: false,
         }
     }
 }
 
+/// What reading would transfer.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct Estimate {
+    pub bytes: u64,
+    /// Models whose files' size is not known.
+    pub unknown: Vec<&'static str>,
+    /// Hours to read, over all models.
+    pub leads: usize,
+}
+
 impl PointModels {
+    /// The page closed, or moved to another place: whatever is out is stopped, and what came
+    /// stays.
     pub(super) fn stop(&mut self) {
         self.picker.open = false;
-        self.store_completed();
+        self.halt();
+        self.span = Span::default();
+        self.cursor = None;
+        self.tallies.clear();
+    }
+
+    /// Stop reading.
+    fn halt(&mut self) {
+        self.absorb();
+        self.wanted = None;
+        self.lines.clear();
+        self.waiting.clear();
+        self.cache.save();
+    }
+
+    /// Read as far as `span`, or again.
+    pub(super) fn load(&mut self, span: Span) {
+        self.absorb();
+        (self.wanted, self.span) = (Some(span), span);
+        self.lines.clear();
+        self.waiting.clear();
+        self.started = Instant::now();
+        self.tallies.clear();
+        for m in self.models.clone() {
+            self.forget_gaps(m);
+        }
+    }
+
+    /// Read one model again, leaving the others alone.
+    fn retry(&mut self, m: PointModel) {
+        self.absorb();
+        self.lines.remove(&m);
+        self.waiting.remove(m.id());
+        self.forget_gaps(m);
+        self.wanted = self.wanted.or(Some(self.span));
+    }
+
+    fn forget_gaps(&mut self, m: PointModel) {
+        if let Some(key) = self.shown_key(m) {
+            self.cache.forget_gaps(&key);
+        }
     }
 
     #[cfg(test)]
     pub(super) fn settled(&self) -> bool {
-        self.lines.len() == self.models.len()
+        self.wanted.is_some()
+            && self.lines.len() == self.models.len()
             && self.lines.values().all(|l| l.status != LineStatus::Loading)
     }
 
-    fn store_completed(&mut self) {
-        if let Some(old) = self.key.take() {
-            for (m, line) in self.lines.drain() {
-                if line.status == LineStatus::Done {
-                    self.cache.insert((old.clone(), m), (self.started, line));
+    #[cfg(test)]
+    pub(super) fn reading(&self) -> bool {
+        self.wanted.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn spent(&self) -> (u64, u64) {
+        self.cost()
+    }
+
+    /// As if the app had been closed and opened with only its files left.
+    #[cfg(test)]
+    pub(super) fn reopen_from_disk(&mut self) {
+        self.cache = Cache::from_json(&self.cache.to_json(), super::point_forecast::clock());
+    }
+
+    pub(super) fn load_cache(&mut self) {
+        self.cache = Cache::load();
+    }
+
+    /// Requests and bytes of the last thing asked for.
+    fn cost(&self) -> (u64, u64) {
+        self.tallies
+            .iter()
+            .fold((0, 0), |(r, b), t| (r + t.requests(), b + t.bytes()))
+    }
+
+    /// Take what the readings sent into the cache.
+    fn absorb(&mut self) {
+        let Some((cell, product)) = &self.key else {
+            return;
+        };
+        for (m, line) in &mut self.lines {
+            let had = line.run;
+            line.drain();
+            let Some(run) = line.run else { continue };
+            let key = SetKey {
+                cell: *cell,
+                model: *m,
+                product: product.clone(),
+                run,
+            };
+            if had.is_none() && line.found {
+                self.cache.seen(
+                    key.clone(),
+                    line.named.clone(),
+                    super::point_forecast::clock(),
+                );
+            }
+            for (t, v) in std::mem::take(&mut line.points) {
+                if let Ok(lead) = u16::try_from((t - run).num_hours()) {
+                    self.cache.put(&key, lead, v);
+                }
+            }
+            if line.status == LineStatus::Done && line.got > 0 {
+                // The larger of what the file says and what came: part may have been on disk.
+                let came = line.tally.bytes() / line.got as u64;
+                let size = came.max(line.lead_bytes.unwrap_or(0));
+                line.got = 0;
+                if let Ok(size @ 1..) = u32::try_from(size) {
+                    let name = size_name(*m, product);
+                    if self.sizes.get(&name) != Some(&size) && self.sizes.len() < 200 {
+                        self.sizes.insert(name, size);
+                        self.changed = true;
+                    }
                 }
             }
         }
-        self.cache
-            .retain(|_, (when, _)| when.elapsed().as_secs() < CACHE_SECS);
+    }
+
+    /// The run on show for a model: the one being read once it has values, or the newest held.
+    fn shown_key(&self, m: PointModel) -> Option<SetKey> {
+        let (cell, product) = self.key.as_ref()?;
+        let runs = self.cache.runs(*cell, m, product);
+        let some = |s: &cache::Set| s.leads.values().any(Option::is_some);
+        let reading = self.lines.get(&m).and_then(|l| l.run);
+        let run = runs
+            .iter()
+            .find(|(run, s)| Some(*run) == reading && some(s))
+            .or_else(|| runs.iter().find(|(_, s)| some(s)))
+            .or_else(|| runs.first())?
+            .0;
+        Some(SetKey {
+            cell: *cell,
+            model: m,
+            product: product.clone(),
+            run,
+        })
+    }
+
+    /// The newest run known, while it can still be taken for the newest.
+    fn known(
+        &self,
+        m: PointModel,
+        now: DateTime<Utc>,
+    ) -> Option<(DateTime<Utc>, Option<Resolved>)> {
+        let (cell, product) = self.key.as_ref()?;
+        let (run, set) = *self
+            .cache
+            .runs(*cell, m, product)
+            .iter()
+            .max_by_key(|(_, s)| s.read)?;
+        let fresh = now - set.read < chrono::Duration::seconds(CACHE_SECS as i64);
+        fresh.then(|| (run, set.resolved.clone()))
+    }
+
+    /// A model's values within the graph, in display units as fetched.
+    fn series(&self, m: PointModel, now: DateTime<Utc>) -> Series {
+        let Some(key) = self.shown_key(m) else {
+            return Vec::new();
+        };
+        let (from, to) = (
+            self.span.from(now),
+            now + chrono::Duration::hours(self.span.hours()),
+        );
+        let set = self.cache.get(&key);
+        set.into_iter()
+            .flat_map(|s| &s.leads)
+            .map(|(lead, v)| (key.run + chrono::Duration::hours(i64::from(*lead)), *v))
+            .filter(|(t, _)| (from..=to).contains(t))
+            .collect()
+    }
+
+    /// What reading as far as `span` would take, from sizes read here before or measured for the
+    /// app; what is known of neither is named instead of guessed.
+    pub(super) fn estimate(&self, at: (f64, f64), span: Span, now: DateTime<Utc>) -> Estimate {
+        let mut e = Estimate::default();
+        let (from, to) = (span.from(now), now + chrono::Duration::hours(span.hours()));
+        for m in self.models.iter().copied() {
+            if !m.covers(at.0, at.1) || m.unreadable_here().is_some() {
+                continue;
+            }
+            let known = self.known(m, now);
+            // About the newest main run a model has out.
+            let day = chrono::Duration::hours(6);
+            let guess =
+                DateTime::from_timestamp((now - day).timestamp().div_euclid(21_600) * 21_600, 0);
+            let Some(run) = known.as_ref().map(|k| k.0).or(guess) else {
+                continue;
+            };
+            let run = match m {
+                PointModel::Regional(r)
+                    if !m.reaches(run, (now - chrono::Duration::hours(1), to)) =>
+                {
+                    longer_run(r, run).unwrap_or(run)
+                }
+                _ => run,
+            };
+            let have = known.and_then(|_| {
+                let (cell, product) = self.key.clone()?;
+                self.cache.get(&SetKey {
+                    cell,
+                    model: m,
+                    product,
+                    run,
+                })
+            });
+            let n = m
+                .leads(run, from, to, span.step())
+                .into_iter()
+                .filter(|l| !have.is_some_and(|s| s.leads.get(l).is_some_and(Option::is_some)))
+                .count();
+            e.leads += n;
+            let size = self
+                .sizes
+                .get(&size_name(m, &self.product))
+                .copied()
+                .or_else(|| section::measured(m, &self.product));
+            match size {
+                _ if n == 0 => {}
+                Some(size) => e.bytes += n as u64 * u64::from(size),
+                None => e.unknown.push(m.label()),
+            }
+        }
+        e
     }
 
     /// The saved choice of models and common product, where one was saved.
@@ -693,122 +960,231 @@ impl PointModels {
             self.product = Product::Quick(q);
         }
     }
+
+    pub(crate) fn restore_view(&mut self, table: bool, sizes: &BTreeMap<String, u32>) {
+        (self.table, self.sizes) = (table, sizes.clone());
+    }
 }
 
-/// Read one model's run at the point: its inventory, the product in it, then each lead.
+/// The name a model's size for a product is kept under.
+fn size_name(m: PointModel, p: &Product) -> String {
+    match p {
+        Product::Quick(q) => format!("{}/{}", m.id(), q.slug()),
+        Product::Field { var, level, .. } => format!("{}/{var}:{level}", m.id()),
+    }
+}
+
+/// What to read of one model.
+pub(super) struct Ask {
+    pub model: PointModel,
+    pub product: Product,
+    pub at: (f64, f64),
+    pub window: (DateTime<Utc>, DateTime<Utc>),
+    pub step: u16,
+    /// Hours from here on are read first: what is on show before what is over.
+    pub first: DateTime<Utc>,
+    /// The newest run, where it was found lately.
+    pub known: Option<(DateTime<Utc>, Option<Resolved>)>,
+    /// Leads held already, by run.
+    pub have: HashMap<DateTime<Utc>, BTreeSet<u16>>,
+}
+
+/// Read one model's whole window, holding nothing of it yet (the watch link's).
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn fetch_line(
     http: reqwest::Client,
     model: PointModel,
     product: Product,
-    (lon, lat): (f64, f64),
-    (from, to): (DateTime<Utc>, DateTime<Utc>),
+    at: (f64, f64),
+    window: (DateTime<Utc>, DateTime<Utc>),
     step: u16,
     tx: std::sync::mpsc::Sender<LineMsg>,
     ctx: egui::Context,
 ) {
-    let send = |m: LineMsg| {
-        if tx.send(m).is_ok() {
-            ctx.request_repaint();
-        }
+    let ask = Ask {
+        model,
+        product,
+        at,
+        window,
+        step,
+        first: window.0,
+        known: None,
+        have: HashMap::new(),
     };
+    read_line(http, ask, tx, ctx).await;
+}
+
+/// The newest run that has the product, how its files name it, and one lead's size.
+enum Found {
+    Run(DateTime<Utc>, Option<Resolved>, Option<u64>),
+    NotOffered(&'static str),
+}
+
+async fn find_run(http: &reqwest::Client, ask: &Ask) -> anyhow::Result<Found> {
+    let Ask {
+        model,
+        product,
+        window: (_, to),
+        ..
+    } = ask;
     // The GDPS: the common products it publishes, one file each.
     if let PointModel::Global(GlobalModel::Gdps) = model {
-        let Product::Quick(q) = &product else {
-            return send(LineMsg::NotOffered(
-                "fields picked from an inventory are not on the GDPS".into(),
+        let Product::Quick(q) = product else {
+            return Ok(Found::NotOffered(
+                "fields picked from an inventory are not on the GDPS",
             ));
         };
         let Some(gf) = q.spec().gdps else {
-            return send(LineMsg::NotOffered("not among the GDPS's fields".into()));
+            return Ok(Found::NotOffered("not among the GDPS's fields"));
         };
-        let g = GlobalModel::Gdps;
-        let first = match wxdata::global::fetch(&http, g, gf, REF_LEAD).await {
-            Ok(f) => f,
-            Err(e) => return send(LineMsg::Failed(wxdata::forecast::reason(&e))),
-        };
-        let run = first.run;
-        let leads = model.leads(run, from, to, step);
-        if tx.send(LineMsg::Run(run, leads.len())).is_err() {
-            return;
-        }
-        ctx.request_repaint();
-        for group in leads.chunks(at_once(model)) {
-            let jobs = group.iter().map(|&lead| {
-                let http = http.clone();
-                async move {
-                    let valid = run + chrono::Duration::hours(i64::from(lead));
-                    let value = wxdata::global::fetch_at_run(&http, g, gf, run, lead)
-                        .await
-                        .ok()
-                        .and_then(|f| f.field.sample_bilinear(lon, lat))
-                        .map(|v| gdps_display(gf, v));
-                    (valid, value)
-                }
-            });
-            if tx
-                .send(LineMsg::Points(futures_util::future::join_all(jobs).await))
-                .is_err()
-            {
-                return;
-            }
-            ctx.request_repaint();
-        }
-        return send(LineMsg::Done);
+        let first = wxdata::global::fetch(http, GlobalModel::Gdps, gf, REF_LEAD).await?;
+        return Ok(Found::Run(first.run, None, None));
     }
-    let inventory = match model {
-        PointModel::Regional(m) => wxdata::hrrr::fetch_inventory(&http, m, None, REF_LEAD as u8)
+    let (mut run, mut fields) = match *model {
+        PointModel::Regional(m) => wxdata::hrrr::fetch_inventory(http, m, None, REF_LEAD as u8)
             .await
             .map(|(run, _, fields)| (run, fields)),
         PointModel::Global(g) => {
-            wxdata::global::fetch_global_inventory(&http, g, None, REF_LEAD).await
+            wxdata::global::fetch_global_inventory(http, g, None, REF_LEAD).await
         }
-    };
-    let (mut run, mut fields) = match inventory {
-        Ok(got) => got,
-        Err(e) => return send(LineMsg::Failed(wxdata::forecast::reason(&e))),
-    };
+    }?;
     // The HRRR's and RAP's newest run is often a short one: when it ends before the span does,
     // the newest long run reads further.
-    if let PointModel::Regional(m) = model {
-        if run + chrono::Duration::hours(i64::from(model.max_lead(run))) < to {
+    if let PointModel::Regional(m) = *model {
+        if run + chrono::Duration::hours(i64::from(model.max_lead(run))) < *to {
             if let Some(long) = longer_run(m, run) {
                 if let Ok((r, _, f)) =
-                    wxdata::hrrr::fetch_inventory(&http, m, Some(long), REF_LEAD as u8).await
+                    wxdata::hrrr::fetch_inventory(http, m, Some(long), REF_LEAD as u8).await
                 {
                     (run, fields) = (r, f);
                 }
             }
         }
     }
-    let Some(r) = resolve(&product, &fields) else {
-        return send(LineMsg::NotOffered("not in this model's file".into()));
+    let Some(r) = resolve(product, &fields) else {
+        return Ok(Found::NotOffered("not in this model's file"));
     };
-    let leads = model.leads(run, from, to, step);
-    if tx.send(LineMsg::Run(run, leads.len())).is_err() {
-        return;
+    let bytes = lead_bytes(&r, &fields);
+    Ok(Found::Run(run, Some(r), bytes))
+}
+
+/// What one lead's message, or both of a wind's, take in the file.
+fn lead_bytes(r: &Resolved, fields: &[Field]) -> Option<u64> {
+    let size = |var: &str| {
+        let e = &fields
+            .iter()
+            .find(|f| {
+                f.entry.var == var
+                    && f.entry.level_text == r.level
+                    && f.entry.timing.kind() == Some(r.kind)
+            })?
+            .entry;
+        Some((e.offset, e.end?.checked_sub(e.offset)?))
+    };
+    if !r.vector {
+        return size(&r.var).map(|(_, n)| n);
     }
-    ctx.request_repaint();
-    for group in leads.chunks(at_once(model)) {
-        let jobs = group.iter().map(|&lead| {
-            let (http, r) = (http.clone(), &r);
-            async move {
-                let valid = run + chrono::Duration::hours(i64::from(lead));
-                (
-                    valid,
-                    read_lead(&http, model, run, lead, r, (lon, lat)).await,
-                )
+    let (u, v) = (size("UGRD")?, size("VGRD")?);
+    Some(if u.0 == v.0 { u.1 } else { u.1 + v.1 })
+}
+
+/// Read one model's run at the point: its inventory, the product in it, then each lead not held.
+pub(super) async fn read_line(
+    http: reqwest::Client,
+    mut ask: Ask,
+    tx: std::sync::mpsc::Sender<LineMsg>,
+    ctx: egui::Context,
+) {
+    use futures_util::StreamExt;
+    let send = |m: LineMsg| {
+        let sent = tx.send(m).is_ok();
+        if sent {
+            ctx.request_repaint();
+        }
+        sent
+    };
+    let (from, to) = ask.window;
+    let model = ask.model;
+    let found = match ask.known.take() {
+        Some((run, names)) if model.reaches(run, (ask.first, to)) => Found::Run(run, names, None),
+        _ => match find_run(&http, &ask).await {
+            Ok(found) => {
+                if let Found::Run(_, names, bytes) = &found {
+                    if !send(LineMsg::Named(names.clone(), *bytes)) {
+                        return;
+                    }
+                }
+                found
             }
-        });
-        if tx
-            .send(LineMsg::Points(futures_util::future::join_all(jobs).await))
-            .is_err()
-        {
+            Err(e) => {
+                send(LineMsg::Failed(wxdata::forecast::reason(&e)));
+                return;
+            }
+        },
+    };
+    let (run, names) = match found {
+        Found::Run(run, names, _) => (run, names),
+        Found::NotOffered(why) => {
+            send(LineMsg::NotOffered(why.into()));
             return;
         }
-        ctx.request_repaint();
+    };
+    let have = ask.have.remove(&run).unwrap_or_default();
+    let mut leads = model.leads(run, from, to, ask.step);
+    leads.retain(|l| !have.contains(l));
+    let valid = |lead: u16| run + chrono::Duration::hours(i64::from(lead));
+    leads.sort_by_key(|l| (valid(*l) < ask.first, *l));
+    if !send(LineMsg::Run(run, leads.len())) {
+        return;
     }
-    send(LineMsg::Done);
+    let count = leads.len();
+    let gdps = match &ask.product {
+        Product::Quick(q) => q.spec().gdps,
+        Product::Field { .. } => None,
+    };
+    let jobs = leads.into_iter().map(|lead| {
+        let (http, names, at) = (&http, names.as_ref(), ask.at);
+        async move {
+            let value = match (names, gdps) {
+                (Some(r), _) => read_lead(http, model, run, lead, r, at).await,
+                (None, Some(gf)) => {
+                    wxdata::global::fetch_at_run(http, GlobalModel::Gdps, gf, run, lead)
+                        .await
+                        .map(|f| {
+                            f.field
+                                .sample_bilinear(at.0, at.1)
+                                .map(|v| gdps_display(gf, v))
+                        })
+                }
+                (None, None) => Err(anyhow::anyhow!("no product named")),
+            };
+            (valid(lead), value)
+        }
+    });
+    let mut jobs = futures_util::stream::iter(jobs).buffered(at_once(model));
+    // Told as gaps only once something was read: with nothing at all there is a reason instead.
+    let (mut gaps, mut why) = (Vec::new(), None);
+    while let Some((t, value)) = jobs.next().await {
+        match value {
+            Ok(v) if !send(LineMsg::Points(vec![(t, v)])) => return,
+            Ok(_) => {}
+            Err(e) => {
+                gaps.push((t, None));
+                why = Some(e);
+            }
+        }
+    }
+    match why {
+        Some(e) if gaps.len() == count && have.is_empty() => {
+            send(LineMsg::Failed(wxdata::forecast::reason(&e)));
+        }
+        _ => {
+            if !gaps.is_empty() {
+                send(LineMsg::Points(gaps));
+            }
+            send(LineMsg::Done);
+        }
+    }
 }
 
 /// The newest run before `run` that runs longer than it, for a model with extended cycles.
@@ -828,23 +1204,22 @@ async fn read_lead(
     lead: u16,
     r: &Resolved,
     (lon, lat): (f64, f64),
-) -> Option<f32> {
+) -> anyhow::Result<Option<f32>> {
     let speed = |u: &wxdata::mrms::MrmsField, v: &wxdata::mrms::MrmsField| {
         let (u, v) = (u.sample_bilinear(lon, lat)?, v.sample_bilinear(lon, lat)?);
         Some(u.hypot(v) * MS_TO_KT)
     };
-    match (model, r.vector) {
+    Ok(match (model, r.vector) {
         (PointModel::Regional(m), false) => wxdata::hrrr::fetch_inventory_field(
             http,
             m,
             Some(run),
-            u8::try_from(lead).ok()?,
+            u8::try_from(lead)?,
             &r.var,
             &r.level,
             r.kind,
         )
-        .await
-        .ok()?
+        .await?
         .field
         .sample_bilinear(lon, lat),
         (PointModel::Regional(m), true) => {
@@ -852,12 +1227,11 @@ async fn read_lead(
                 http,
                 m,
                 Some(run),
-                u8::try_from(lead).ok()?,
+                u8::try_from(lead)?,
                 &r.level,
                 r.kind,
             )
-            .await
-            .ok()?;
+            .await?;
             speed(&u, &v)
         }
         (PointModel::Global(g), false) => wxdata::global::fetch_global_inventory_field(
@@ -869,8 +1243,7 @@ async fn read_lead(
             &r.level,
             r.kind,
         )
-        .await
-        .ok()?
+        .await?
         .field
         .sample_bilinear(lon, lat),
         (PointModel::Global(g), true) => {
@@ -882,11 +1255,10 @@ async fn read_lead(
                 &r.level,
                 r.kind,
             )
-            .await
-            .ok()?;
+            .await?;
             speed(&u, &v)
         }
-    }
+    })
 }
 
 /// A GDPS value in the unit the inventory's vetted quantity shows it in.
@@ -901,11 +1273,11 @@ fn gdps_display(field: GlobalField, raw: f32) -> f32 {
 }
 
 impl HookEchoApp {
-    /// Keep the point forecast's model lines current while the forecast window is open: drain
-    /// what arrived, and start a fetch for each ticked model without a line for this point,
-    /// product and span.
+    /// Drain what the models' readings sent, and while the user has asked for them start one for
+    /// each ticked model without one.
     pub(crate) fn sync_point_models(&mut self, ctx: &egui::Context) {
         let pm = &mut self.point_models;
+        pm.absorb();
         if pm.changed {
             pm.changed = false;
             self.settings.point_models = pm.models.iter().map(|m| m.id().to_string()).collect();
@@ -913,6 +1285,8 @@ impl HookEchoApp {
                 Product::Quick(q) => q.slug().to_string(),
                 Product::Field { .. } => String::new(),
             };
+            self.settings.point_table = pm.table;
+            self.settings.point_sizes = pm.sizes.clone();
             self.settings.save();
         }
         self.sync_field_picker(ctx);
@@ -920,64 +1294,75 @@ impl HookEchoApp {
             return;
         };
         let pm = &mut self.point_models;
-        for line in pm.lines.values_mut() {
-            line.drain();
-        }
-        let cell = super::point_forecast::point_key(lon, lat);
-        let key = (cell, pm.product.clone(), pm.span);
-        let renew = pm.renews && pm.started.elapsed().as_secs() >= CACHE_SECS;
-        if pm.key.as_ref() != Some(&key) || renew {
-            pm.store_completed();
-            pm.started = Instant::now();
+        let key = (
+            super::point_forecast::point_key(lon, lat),
+            pm.product.clone(),
+        );
+        if pm.key.as_ref() != Some(&key) {
+            pm.lines.clear();
+            // Another product is more to read: on a metered link that is asked for again.
+            if pm.metered || pm.key.as_ref().is_some_and(|k| k.0 != key.0) {
+                pm.wanted = None;
+            }
             pm.key = Some(key.clone());
+            pm.tallies.clear();
         }
         pm.lines.retain(|m, _| pm.models.contains(m));
+        let Some(wanted) = pm.wanted else {
+            return;
+        };
+        let loading = pm.lines.values().any(|l| l.status == LineStatus::Loading);
+        if !loading {
+            pm.cache.save();
+            if pm.renews && !pm.metered && pm.started.elapsed().as_secs() >= CACHE_SECS {
+                pm.load(wanted);
+            }
+        }
         let now = super::point_forecast::clock();
-        let from = now - chrono::Duration::hours(BACK_H);
-        let to = now + chrono::Duration::hours(pm.span.hours());
+        let window = (
+            wanted.from(now),
+            now + chrono::Duration::hours(wanted.hours()),
+        );
         for m in pm.models.clone() {
-            if pm.lines.contains_key(&m) {
+            if pm.lines.contains_key(&m) || pm.waiting.contains(m.id()) {
                 continue;
             }
-            if !m.covers(lon, lat) {
-                pm.lines.insert(
-                    m,
-                    Line::settled(LineStatus::NotOffered("outside its grid".into())),
-                );
-                continue;
-            }
-            if let Some(why) = m.unreadable_here() {
+            let why = (!m.covers(lon, lat))
+                .then_some("outside its grid")
+                .or_else(|| m.unreadable_here());
+            if let Some(why) = why {
                 pm.lines
                     .insert(m, Line::settled(LineStatus::NotOffered(why.into())));
                 continue;
             }
-            if let Some((when, line)) = pm.cache.get(&(key.clone(), m)) {
-                if when.elapsed().as_secs() < CACHE_SECS {
-                    pm.started = pm.started.min(*when);
-                    pm.lines.insert(m, line.copy());
-                    continue;
-                }
-            }
             let (tx, rx) = std::sync::mpsc::channel();
             let (stop, registration) = futures_util::future::AbortHandle::new_pair();
-            pm.lines.insert(
-                m,
-                Line {
-                    rx: Some(rx),
-                    _stop: Stop(Some(stop)),
-                    ..Line::settled(LineStatus::Loading)
-                },
+            let line = Line {
+                rx: Some(rx),
+                _stop: Stop(Some(stop)),
+                ..Line::settled(LineStatus::Loading)
+            };
+            let ask = Ask {
+                model: m,
+                product: key.1.clone(),
+                at: (lon, lat),
+                window,
+                step: wanted.step(),
+                first: now - chrono::Duration::hours(1),
+                known: pm.known(m, now),
+                have: pm
+                    .cache
+                    .runs(key.0, m, &key.1)
+                    .into_iter()
+                    .map(|(run, s)| (run, s.leads.keys().copied().collect()))
+                    .collect(),
+            };
+            pm.tallies.push(line.tally.clone());
+            let fetch = wxdata::net::tallied(
+                line.tally.clone(),
+                read_line(self.http.clone(), ask, tx, ctx.clone()),
             );
-            let fetch = fetch_line(
-                self.http.clone(),
-                m,
-                pm.product.clone(),
-                (lon, lat),
-                (from, to),
-                pm.span.step(),
-                tx,
-                ctx.clone(),
-            );
+            pm.lines.insert(m, line);
             self.spawner.spawn(async move {
                 let _ = futures_util::future::Abortable::new(fetch, registration).await;
             });
@@ -1055,304 +1440,6 @@ pub(crate) fn model_color(m: PointModel) -> egui::Color32 {
     let i = ALL.iter().position(|x| *x == m).unwrap_or(0);
     let [r, g, b] = COLORS[i % COLORS.len()];
     egui::Color32::from_rgb(r, g, b)
-}
-
-impl PointModels {
-    /// The section in the forecast window: product, span and model pickers, the graph and each
-    /// model's line in words.
-    pub(crate) fn section(
-        &mut self,
-        ui: &mut egui::Ui,
-        at: (f64, f64),
-        tz: Option<wxdata::tz::Tz>,
-        temp: crate::settings::TempUnit,
-    ) {
-        use egui::RichText;
-        ui.label(RichText::new("Models at this point").strong());
-        let rows = crate::ui::forecast_window::touch_rows;
-        ui.horizontal_wrapped(|ui| {
-            rows(ui);
-            ui.label("Product");
-            let mut product = self.product.clone();
-            egui::ComboBox::from_id_salt("point_models_product")
-                .selected_text(product.label())
-                .width(220.0)
-                .show_ui(ui, |ui| {
-                    for q in Quick::ALL {
-                        ui.selectable_value(&mut product, Product::Quick(q), q.label());
-                    }
-                });
-            if product != self.product {
-                self.product = product;
-                self.changed = true;
-            }
-            if ui
-                .selectable_label(self.picker.open, "Any field\u{2026}")
-                .on_hover_text("Pick any field from one model's own file inventory")
-                .clicked()
-            {
-                self.picker.open = !self.picker.open;
-                if self.picker.model.is_none() {
-                    self.picker.model = self.models.iter().copied().find(|m| m.has_inventory());
-                }
-            }
-        });
-        if self.picker.open {
-            self.field_picker(ui);
-        }
-        ui.horizontal_wrapped(|ui| {
-            rows(ui);
-            for s in Span::ALL {
-                if ui.selectable_value(&mut self.span, s, s.label()).changed() {
-                    self.changed = true;
-                }
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            rows(ui);
-            ui.spacing_mut().item_spacing.x = 4.0;
-            for m in ALL {
-                let on = self.models.contains(&m);
-                let covers = m.covers(at.0, at.1);
-                let text = RichText::new(m.label()).color(if on {
-                    model_color(m)
-                } else {
-                    ui.visuals().weak_text_color()
-                });
-                let mut resp = ui.selectable_label(on, text);
-                if !covers {
-                    resp = resp.on_hover_text("This point is outside its grid");
-                } else if let Some(why) = m.unreadable_here() {
-                    resp = resp.on_hover_text(format!("Not here: {why}"));
-                }
-                if resp.clicked() {
-                    if on {
-                        self.models.retain(|x| *x != m);
-                    } else if self.models.len() < MAX_MODELS {
-                        self.models.push(m);
-                        self.models.sort_by_key(|x| ALL.iter().position(|y| y == x));
-                    }
-                    self.changed = true;
-                }
-            }
-        });
-        if self.models.len() >= MAX_MODELS {
-            ui.weak(format!("Up to {MAX_MODELS} models at once"));
-        }
-        let unit = self.product.unit();
-        let to_f = unit == "°C" && temp == crate::settings::TempUnit::Fahrenheit;
-        let shown_unit = if to_f { "°F" } else { unit };
-        let convert = |v: f32| if to_f { temp.from_c(v) } else { v };
-        let lines: Vec<(PointModel, Series)> = self
-            .models
-            .iter()
-            .filter_map(|m| {
-                let line = self.lines.get(m)?;
-                Some((
-                    *m,
-                    line.points
-                        .iter()
-                        .map(|(t, v)| (*t, v.map(convert)))
-                        .collect(),
-                ))
-            })
-            .collect();
-        let chart: Vec<crate::ui::forecast_window::ChartLine> = lines
-            .iter()
-            .map(|(m, points)| crate::ui::forecast_window::ChartLine {
-                loading: self
-                    .lines
-                    .get(m)
-                    .is_some_and(|l| l.status == LineStatus::Loading),
-                label: m.label(),
-                color: model_color(*m),
-                points,
-            })
-            .collect();
-        let decimals = decimals(shown_unit);
-        let now = super::point_forecast::clock();
-        crate::ui::forecast_window::paint_lines(ui, &chart, shown_unit, decimals, tz, now);
-        let (mut again, mut all) = (Vec::new(), false);
-        let minutes = self.started.elapsed().as_secs() / 60;
-        if !self.renews && minutes * 60 >= CACHE_SECS && !self.lines.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                ui.weak(format!("Read {minutes} min ago"));
-                if crate::ui::forecast_window::button(ui, "Read the newest runs") {
-                    (again, all) = (self.models.clone(), true);
-                }
-            });
-        }
-        for (m, points) in &lines {
-            let Some(line) = self.lines.get(m) else {
-                continue;
-            };
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("\u{25cf}").color(model_color(*m)));
-                ui.label(m.label());
-                if let Some(run) = line.run {
-                    ui.weak(run.format("%d %HZ run").to_string());
-                }
-                let values: Vec<f32> = points.iter().filter_map(|(_, v)| *v).collect();
-                match &line.status {
-                    LineStatus::Loading => {
-                        ui.spinner();
-                        if line.expected > 0 {
-                            ui.weak(format!("{}/{} leads", line.points.len(), line.expected));
-                        }
-                    }
-                    LineStatus::NotOffered(why) => {
-                        ui.weak(format!("\u{2014} {why}"));
-                    }
-                    LineStatus::Failed(e) => {
-                        ui.colored_label(
-                            egui::Color32::from_rgb(230, 120, 120),
-                            format!("failed: {e}"),
-                        );
-                        if crate::ui::forecast_window::button(ui, &format!("Retry {}", m.label())) {
-                            again.push(*m);
-                        }
-                    }
-                    LineStatus::Done if values.is_empty() => {
-                        ui.weak("\u{2014} no values for this span");
-                    }
-                    LineStatus::Done => {}
-                }
-                if !values.is_empty() {
-                    let (lo, hi) = values
-                        .iter()
-                        .fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
-                    ui.weak(format!(
-                        "{lo:.decimals$}\u{2013}{hi:.decimals$} {shown_unit}"
-                    ));
-                    let gaps = points.iter().filter(|(_, v)| v.is_none()).count();
-                    if gaps > 0 && line.status != LineStatus::Loading {
-                        ui.weak(if gaps == 1 {
-                            "(1 lead missing)".to_string()
-                        } else {
-                            format!("({gaps} leads missing)")
-                        });
-                    }
-                }
-            });
-        }
-        if all {
-            self.started = Instant::now();
-        }
-        for m in again {
-            if let Some(key) = &self.key {
-                self.cache.remove(&(key.clone(), m));
-            }
-            self.lines.remove(&m);
-            ui.ctx().request_repaint();
-        }
-        ui.weak(
-            "Each line is one model run read at this point, hourly over two days and every 3 or \
-             6 hours beyond. A model without this product says so rather than showing another.",
-        );
-    }
-
-    /// One model's whole inventory, searchable; a click graphs that field for every ticked model.
-    fn field_picker(&mut self, ui: &mut egui::Ui) {
-        use super::model_field::InventoryState;
-        let p = &mut self.picker;
-        ui.group(|ui| {
-            crate::ui::forecast_window::touch_rows(ui);
-            ui.horizontal_wrapped(|ui| {
-                ui.label("From");
-                let current = p.model.map_or("a model", |m| m.label());
-                egui::ComboBox::from_id_salt("point_models_picker_model")
-                    .selected_text(current)
-                    .show_ui(ui, |ui| {
-                        for m in ALL.into_iter().filter(|m| m.has_inventory()) {
-                            ui.selectable_value(&mut p.model, Some(m), m.label());
-                        }
-                    });
-            });
-            ui.add(
-                egui::TextEdit::singleline(&mut p.search)
-                    .hint_text("Search: temperature, 700, helicity\u{2026}"),
-            );
-            let fields = match (&p.state, p.model) {
-                (Some((m, InventoryState::Ready { fields, run, .. })), Some(want))
-                    if *m == want =>
-                {
-                    ui.weak(format!(
-                        "{} {} run: {} fields with vetted units",
-                        m.label(),
-                        run.format("%d %HZ"),
-                        fields.iter().filter(|f| f.supported()).count()
-                    ));
-                    fields
-                }
-                (Some((_, InventoryState::Failed(e))), _) => {
-                    ui.colored_label(egui::Color32::from_rgb(230, 120, 80), e);
-                    return;
-                }
-                _ => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.weak("Reading the inventory\u{2026}");
-                    });
-                    return;
-                }
-            };
-            let needle = p.search.trim().to_lowercase();
-            let mut chosen = None;
-            egui::ScrollArea::vertical()
-                .id_salt("point_models_picker")
-                .max_height(200.0)
-                .show(ui, |ui| {
-                    let winds = wxdata::model_inventory::vector_pairs(fields);
-                    for (u, _) in winds {
-                        let Some(kind) = u.entry.timing.kind() else {
-                            continue;
-                        };
-                        let product = Product::Field {
-                            var: u.entry.var.clone(),
-                            level: u.entry.level_text.clone(),
-                            kind,
-                            vector: true,
-                        };
-                        let label = product.label();
-                        if (needle.is_empty() || label.to_lowercase().contains(&needle))
-                            && ui
-                                .selectable_label(self.product == product, &label)
-                                .clicked()
-                        {
-                            chosen = Some(product);
-                        }
-                    }
-                    for f in fields.iter().filter(|f| f.supported()) {
-                        let Some(kind) = f.entry.timing.kind() else {
-                            continue;
-                        };
-                        if f.quantity.and_then(|q| q.component).is_some() {
-                            continue;
-                        }
-                        let label = f.label();
-                        if !needle.is_empty() && !label.to_lowercase().contains(&needle) {
-                            continue;
-                        }
-                        let product = Product::Field {
-                            var: f.entry.var.clone(),
-                            level: f.entry.level_text.clone(),
-                            kind,
-                            vector: false,
-                        };
-                        if ui
-                            .selectable_label(self.product == product, label)
-                            .clicked()
-                        {
-                            chosen = Some(product);
-                        }
-                    }
-                });
-            if let Some(product) = chosen {
-                self.product = product;
-                self.changed = true;
-            }
-        });
-    }
 }
 
 /// Decimals a value in `unit` is shown with.
@@ -1444,24 +1531,6 @@ mod tests {
     }
 
     #[test]
-    fn closing_drops_pending_and_failed_lines_and_preserves_original_age() {
-        let mut pm = PointModels::default();
-        let key = ((1, 2), pm.product.clone(), pm.span);
-        pm.key = Some(key.clone());
-        pm.lines
-            .insert(DEFAULT_MODELS[0], Line::settled(LineStatus::Done));
-        pm.lines
-            .insert(DEFAULT_MODELS[1], Line::settled(LineStatus::Loading));
-        pm.lines.insert(
-            DEFAULT_MODELS[2],
-            Line::settled(LineStatus::Failed("offline".into())),
-        );
-        pm.stop();
-        assert_eq!(pm.cache.len(), 1);
-        assert_eq!(pm.cache[&(key, DEFAULT_MODELS[0])].0, pm.started);
-        assert!(pm.key.is_none() && pm.lines.is_empty());
-    }
-    #[test]
     fn a_saved_choice_comes_back() {
         let mut pm = PointModels::default();
         pm.restore(
@@ -1478,6 +1547,43 @@ mod tests {
         assert_eq!(pm.product, Product::Quick(Quick::Gust));
         for m in ALL {
             assert_eq!(PointModel::from_id(m.id()), Some(m), "{}", m.label());
+        }
+    }
+
+    /// What one lead of each common product weighs in each model's newest files, live: the table
+    /// in `section::measured`.
+    /// `cargo test -p hookecho sizes_live -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "network"]
+    async fn sizes_live() {
+        let http = reqwest::Client::new();
+        for m in ALL.into_iter().filter(|m| m.has_inventory()) {
+            let tally = Arc::new(wxdata::net::Tally::default());
+            let ask = Ask {
+                model: m,
+                product: Product::default(),
+                at: (0.0, 0.0),
+                window: (Utc::now(), Utc::now()),
+                step: 1,
+                first: Utc::now(),
+                known: None,
+                have: HashMap::new(),
+            };
+            let mut row = Vec::new();
+            for q in Quick::ALL {
+                let ask = Ask {
+                    product: Product::Quick(q),
+                    have: HashMap::new(),
+                    known: None,
+                    ..ask
+                };
+                let found = wxdata::net::tallied(tally.clone(), find_run(&http, &ask)).await;
+                let index = tally.bytes() / tally.requests().max(1);
+                if let Ok(Found::Run(_, _, Some(n))) = found {
+                    row.push(format!("(\"{}\", {})", q.slug(), (n + index) / 1000));
+                }
+            }
+            println!("(\"{}\", &[{}]),", m.id(), row.join(", "));
         }
     }
 
