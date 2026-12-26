@@ -118,6 +118,7 @@ impl HookEchoApp {
             ),
             range: scrub_range(&self.views[self.active], now),
             compare: self.compare_input(self.active),
+            strip: self.run_strip(self.active),
         }
     }
 

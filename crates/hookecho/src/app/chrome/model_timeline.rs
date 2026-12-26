@@ -334,6 +334,7 @@ mod tests {
         let run = Utc.with_ymd_and_hms(2026, 10, 4, 12, 0, 0).unwrap();
         crate::ui::model_panel::Input {
             compare: Default::default(),
+            strip: Default::default(),
             sel: crate::model_browser::Selection {
                 model,
                 product: model.default_product(),

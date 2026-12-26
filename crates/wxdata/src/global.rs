@@ -487,11 +487,7 @@ async fn fetch_run(
         // is simply the whole thing.
         GlobalModel::Gdps => {
             let (var, level) = field.gdps_key();
-            let base = format!(
-                "{GDPS_BASE}/{:02}/{fh:03}/{date}T{:02}Z_MSC_GDPS_{var}_{level}_LatLon0.15_PT{fh:03}H.grib2",
-                run.hour(),
-                run.hour()
-            );
+            let base = gdps_url(run, fh, var, level);
             (base, (0, None))
         }
     };
@@ -551,6 +547,33 @@ fn ecmwf_base(run: DateTime<Utc>, fh: u16) -> String {
         "{root}/{date}/{:02}z/ifs/0p25/oper/{date}{:02}0000-{fh}h-oper-fc.grib2",
         run.hour(),
         run.hour()
+    )
+}
+
+/// What says that lead `fh` of `run` is out: the file's index. The GDPS has none, so one of its
+/// fields; the ECMWF's is looked for on its mirror, which can be listed.
+pub(crate) fn index_url(model: GlobalModel, run: DateTime<Utc>, fh: u16) -> String {
+    match model {
+        GlobalModel::Gfs => format!("{}.idx", gfs_base(run, fh)),
+        GlobalModel::Gefs => format!("{}.idx", gefs_mean_base(run, fh)),
+        GlobalModel::Ecmwf => {
+            let day = run.format("%Y%m%d");
+            let h = run.hour();
+            format!(
+                "{ECMWF_ARCHIVE}/{day}/{h:02}z/ifs/0p25/oper/{day}{h:02}0000-{fh}h-oper-fc.index"
+            )
+        }
+        GlobalModel::Gdps => {
+            let (var, level) = GlobalField::Temp2m.gdps_key();
+            gdps_url(run, fh, var, level)
+        }
+    }
+}
+
+fn gdps_url(run: DateTime<Utc>, fh: u16, var: &str, level: &str) -> String {
+    let (h, date) = (run.hour(), run.format("%Y%m%d"));
+    format!(
+        "{GDPS_BASE}/{h:02}/{fh:03}/{date}T{h:02}Z_MSC_GDPS_{var}_{level}_LatLon0.15_PT{fh:03}H.grib2"
     )
 }
 

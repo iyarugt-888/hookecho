@@ -883,6 +883,9 @@ pub struct Settings {
     /// empty for its default set.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub point_models: Vec<String>,
+    /// Another run of a model is shown at the same valid time rather than at the same lead.
+    #[serde(default = "default_true", skip_serializing_if = "Clone::clone")]
+    pub model_keep_valid: bool,
     /// Its common product's slug; empty for 2 m temperature.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub point_product: String,
@@ -2237,6 +2240,7 @@ impl Default for Settings {
             hints_seen: Vec::new(),
             setup_done: false,
             whats_new_seen: String::new(),
+            model_keep_valid: true,
             point_models: Vec::new(),
             point_product: String::new(),
             point_table: false,
@@ -3738,6 +3742,7 @@ mod tests {
             rain_sound: AlertSound::Ding,
             setup_done: true,
             whats_new_seen: String::new(),
+            model_keep_valid: true,
             point_models: Vec::new(),
             point_product: String::new(),
             point_table: false,

@@ -17,7 +17,8 @@ pub(crate) enum RunView {
 
 /// A pane's comparison. It holds only while the model and the run picked are still the ones it
 /// was started with; product and lead may change under it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct RunCompare {
     model: BModel,
     /// The run menu's own choice, `None` for "Latest".
@@ -26,6 +27,53 @@ pub(crate) struct RunCompare {
     pub run: DateTime<Utc>,
     pub other: DateTime<Utc>,
     pub view: RunView,
+}
+
+/// A pane's comparison in a saved workspace: the runs by name, so it opens as it was even when
+/// one of them has gone since. What is gone is then said to be.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SavedRunCompare {
+    schema: u8,
+    reference: DateTime<Utc>,
+    compare: Option<RunCompare>,
+    before: Option<crate::model_pane::ModelControls>,
+}
+
+impl SavedRunCompare {
+    pub fn of(v: &crate::view::MapView) -> Option<Self> {
+        Some(Self {
+            schema: 1,
+            reference: v.run_reference?,
+            compare: v.run_compare,
+            before: v.run_before.as_deref().cloned(),
+        })
+    }
+
+    /// Put it back on a pane whose model controls are already in place.
+    pub fn restore(self, v: &mut crate::view::MapView) {
+        let model = v.models.model_sel.model;
+        if self.schema != 1
+            || self.before.as_ref().is_some_and(|b| !b.valid())
+            || self
+                .compare
+                .is_some_and(|c| c.other != self.reference || c.model != model || c.run == c.other)
+        {
+            return;
+        }
+        v.run_reference = Some(self.reference);
+        v.run_before = self.before.map(Box::new);
+        // "Latest" would be another run by now.
+        v.run_compare = self.compare.map(|c| RunCompare {
+            picked: Some(c.run),
+            ..c
+        });
+        if let Some(c) = self.compare {
+            let lead = v.models.lead_min();
+            v.models.model_run = Some(c.run);
+            v.models.set_lead(lead, Utc::now());
+        }
+    }
 }
 
 /// Exactly what is compared.
@@ -66,22 +114,7 @@ impl RunPair {
 
     /// The lead at which `run` reaches this valid time, or why it does not.
     pub fn lead_of(self, run: DateTime<Utc>) -> Result<u16, String> {
-        let minutes = (self.valid() - run).num_minutes();
-        let range = self.sel.model.leads_for(Some(run), run);
-        if minutes < 0 {
-            return Err("starts after this time".into());
-        }
-        if minutes < i64::from(range.min) {
-            return Err(format!("begins at {}", format_lead(range.min)));
-        }
-        if minutes > i64::from(range.max) {
-            return Err(format!("ends at {}", format_lead(range.max)));
-        }
-        let lead = minutes as u16;
-        if range.clamp(lead) != lead {
-            return Err(format!("has nothing at {}", format_lead(lead)));
-        }
-        Ok(lead)
+        super::run_browser::lead_at(self.sel.model, run, self.valid())
     }
 
     /// The ordinary request for one side: the same one its own run would make by itself.
@@ -198,6 +231,21 @@ impl RunPair {
     }
 }
 
+/// The strip on the map was tapped: the pane it is on.
+const FLIP: &str = "flip_compared_runs";
+
+/// Where pane `idx`'s strip was drawn, and when.
+fn strip_id(idx: usize) -> egui::Id {
+    egui::Id::new(("compared_runs_strip", idx))
+}
+
+/// Whether `at` is on a pane's comparison strip: a tap there is not a tap on the map.
+pub(super) fn on_strip(ctx: &egui::Context, idx: usize, at: egui::Pos2) -> bool {
+    let now = ctx.input(|i| i.time);
+    ctx.data(|d| d.get_temp::<(f64, egui::Rect)>(strip_id(idx)))
+        .is_some_and(|(t, r)| now - t < 0.5 && r.contains(at))
+}
+
 /// A difference being worked out off the UI thread.
 pub(super) type Working = (RunPair, std::sync::mpsc::Receiver<MrmsField>);
 
@@ -215,7 +263,7 @@ fn subtract(a: &MrmsField, b: &MrmsField) -> MrmsField {
 }
 
 /// A failure without the address it asked.
-fn brief(e: &str) -> String {
+pub(super) fn brief(e: &str) -> String {
     if e.contains("404") {
         return "not published (HTTP 404)".into();
     }
@@ -373,13 +421,15 @@ impl HookEchoApp {
         let idx = self.active;
         let now = self.run_compare(idx);
         let Some(other) = other else {
-            self.views[idx].run_compare = None;
+            self.end_run_compare(idx);
             return;
         };
         let Some(run) = self.compare_base(idx).filter(|r| *r != other) else {
             return;
         };
         let pair = self.run_pair(idx, run, other);
+        self.keep_controls(idx);
+        self.views[idx].run_reference = Some(other);
         let picked = self.views[idx].models.model_run;
         if now.is_none() && picked.is_none() {
             self.adopt_latest(idx, pair);
@@ -397,6 +447,101 @@ impl HookEchoApp {
         });
     }
 
+    fn keep_controls(&mut self, idx: usize) {
+        let v = &mut self.views[idx];
+        if v.run_before.is_none() {
+            v.run_before = Some(Box::new(v.models.clone()));
+        }
+    }
+
+    /// Back to the pane as it was before a run was kept beside it.
+    fn end_run_compare(&mut self, idx: usize) {
+        let v = &mut self.views[idx];
+        v.run_compare = None;
+        v.run_reference = None;
+        if let Some(before) = v.run_before.take() {
+            if before.model_sel.model == v.models.model_sel.model {
+                let layer = v.models.model_sel.layer();
+                if before.model_sel.layer() != layer && v.fields_on.remove(&layer) {
+                    v.fields_on.insert(before.model_sel.layer());
+                }
+                v.models = *before;
+            }
+        }
+    }
+
+    /// Keep `run` as the reference; the next run picked is compared with it.
+    pub(super) fn pin_run(&mut self, run: DateTime<Utc>) {
+        let idx = self.active;
+        self.keep_controls(idx);
+        let v = &mut self.views[idx];
+        v.run_compare = None;
+        v.run_reference = Some(run);
+        v.models.model_run = Some(run);
+    }
+
+    /// Pick the active pane's run. A reference stays where it is and is compared with the new
+    /// one.
+    pub(super) fn set_model_run(&mut self, next: Option<DateTime<Utc>>) {
+        let idx = self.active;
+        let view = self.run_compare(idx).map(|(c, _)| c.view);
+        let lead = self.model_lead_min();
+        let shown = self.compare_base(idx);
+        let lead = if self.settings.model_keep_valid || self.views[idx].run_reference.is_some() {
+            super::palette_apply::aligned_lead(shown, None, lead, next)
+        } else {
+            lead
+        };
+        let v = &mut self.views[idx];
+        v.models.model_run = next;
+        v.run_compare = None;
+        self.set_model_lead_min(lead);
+        self.resume_run_compare(idx, view);
+    }
+
+    /// With a reference kept and another run on the map, the two are compared.
+    fn resume_run_compare(&mut self, idx: usize, view: Option<RunView>) {
+        let v = &self.views[idx];
+        let (Some(other), None) = (v.run_reference, v.run_compare) else {
+            return;
+        };
+        let Some(run) = self.compare_base(idx).filter(|r| *r != other) else {
+            return;
+        };
+        let pair = self.run_pair(idx, run, other);
+        self.views[idx].run_compare = Some(RunCompare {
+            model: pair.sel.model,
+            picked: self.views[idx].models.model_run,
+            run,
+            other,
+            view: match view {
+                Some(view) => view,
+                None if pair.refused().is_some() => RunView::Other,
+                None => RunView::Difference,
+            },
+        });
+    }
+
+    /// The two runs in turn, without the difference between them.
+    pub(crate) fn flip_run(&mut self) {
+        let Some((c, _)) = self.run_compare(self.active) else {
+            return;
+        };
+        self.set_run_view(match c.view {
+            RunView::Other => RunView::Selected,
+            _ => RunView::Other,
+        });
+    }
+
+    /// The runs a step may turn to next, at the time on the map.
+    pub(super) fn neighbour_requests(&self) -> Vec<ModelRequest> {
+        let idx = self.active;
+        self.neighbour_runs()
+            .into_iter()
+            .filter_map(|r| self.run_pair(idx, self.compare_base(idx)?, r).side(r).ok())
+            .collect()
+    }
+
     pub(crate) fn set_run_view(&mut self, view: RunView) {
         if let Some(c) = &mut self.views[self.active].run_compare {
             c.view = view;
@@ -404,7 +549,7 @@ impl HookEchoApp {
     }
 
     /// The run the pane shows: the one picked, or the one "Latest" brought.
-    fn compare_base(&self, idx: usize) -> Option<DateTime<Utc>> {
+    pub(super) fn compare_base(&self, idx: usize) -> Option<DateTime<Utc>> {
         if let Some((c, _)) = self.run_compare(idx) {
             return Some(c.run);
         }
@@ -451,9 +596,27 @@ impl HookEchoApp {
 
     /// Work out the differences panes show, off the UI thread, one at a time.
     pub(super) fn sync_run_differences(&mut self, ctx: &egui::Context) {
+        self.poll_run_inventory(ctx);
+        if let Some(idx) = ctx.data_mut(|d| d.remove_temp::<usize>(egui::Id::new(FLIP))) {
+            self.active = idx.min(self.views.len() - 1);
+            self.flip_run();
+        }
         for idx in 0..self.views.len() {
+            let v = &self.views[idx];
+            // Another model, or the layer off: nothing is left to compare.
+            let model = v.models.model_sel.model;
+            if v.run_before
+                .as_ref()
+                .is_some_and(|b| b.model_sel.model != model)
+                || !v.fields_on.contains(&v.models.model_sel.layer())
+            {
+                let v = &mut self.views[idx];
+                v.run_reference = None;
+                v.run_before = None;
+            }
             if self.run_compare(idx).is_none() {
                 self.views[idx].run_compare = None;
+                self.resume_run_compare(idx, None);
             }
         }
         if let Some((pair, rx)) = &self.run_difference_rx {
@@ -566,10 +729,7 @@ impl HookEchoApp {
         prect: egui::Rect,
         idx: usize,
     ) -> bool {
-        let Some((c, pair)) = self
-            .run_compare(idx)
-            .filter(|(c, _)| c.view != RunView::Selected)
-        else {
+        let Some((c, pair)) = self.run_compare(idx) else {
             return false;
         };
         let (a, b) = pair.names();
@@ -585,14 +745,22 @@ impl HookEchoApp {
             (CompareState::Unavailable(why), true) => format!("NO COMPARISON — {why}"),
             (CompareState::Unavailable(why), false) => format!("NOTHING SHOWN — {why}"),
             (CompareState::Loading, true) => format!("Comparing {a} and {b}…"),
-            (CompareState::Loading, false) => format!("Loading the {b} run…"),
+            (CompareState::Loading, false) => {
+                let run = if c.view == RunView::Other { &b } else { &a };
+                format!("Loading the {run} run…")
+            }
             (CompareState::Ready, true) => {
                 format!("DIFFERENCE {a} − {b} — {what} forecast — valid {valid}")
             }
             (CompareState::Ready, false) => {
-                format!("OTHER RUN {b} — {what} forecast, NOT OBSERVED — valid {valid}")
+                let (name, run) = match c.view {
+                    RunView::Other => ("REFERENCE RUN", &b),
+                    _ => ("RUN", &a),
+                };
+                format!("{name} {run} — {what} forecast, NOT OBSERVED — valid {valid}")
             }
         };
+        let for_reader = format!("{text}. Turns to the other run");
         let font = egui::FontId::proportional(13.0);
         let pad = egui::vec2(10.0, 4.0);
         let (wrap, center_x, top) = self.forecast_strip(ui, prect);
@@ -611,7 +779,36 @@ impl HookEchoApp {
         // Beside a control column in a narrow pane there is less room than the scale needs.
         let edge = prect.right() - 4.0 - size.x;
         let left = (center_x - size.x / 2.0).min(edge).max(prect.left() + 4.0);
-        let rect = egui::Rect::from_min_size(egui::pos2(left, top), size);
+        let mut rect = egui::Rect::from_min_size(egui::pos2(left, top), size);
+        // Never over the point being read.
+        if let Some((_, lon, lat)) = self.layer_probe_pin.filter(|(pane, ..)| *pane == idx) {
+            let world = crate::render::mercator::lonlat_to_world(lon, lat);
+            let (x, y) = self.views[idx]
+                .camera
+                .world_to_screen(world, (prect.width(), prect.height()));
+            let point = prect.left_top() + egui::vec2(x, y);
+            if rect.expand(16.0).contains(point) {
+                let up = if crate::platform::phone_layout() {
+                    160.0
+                } else {
+                    70.0
+                };
+                rect = rect.translate(egui::vec2(0.0, prect.bottom() - up - rect.bottom()));
+            }
+        }
+        // A tap turns to the other run: quicker than the panel's own buttons.
+        let hit = rect.expand2(egui::vec2(0.0, ((48.0 - rect.height()) / 2.0).max(0.0)));
+        let id = ui.id().with(("compared runs", idx));
+        let now = ui.input(|i| i.time);
+        ui.data_mut(|d| d.insert_temp(strip_id(idx), (now, hit)));
+        use crate::ui::a11y::Named as _;
+        if ui
+            .interact(hit, id, egui::Sense::click())
+            .named(&for_reader)
+            .clicked()
+        {
+            ui.data_mut(|d| d.insert_temp(egui::Id::new(FLIP), idx));
+        }
         let fill = match state {
             CompareState::Unavailable(_) => egui::Color32::from_rgb(255, 150, 110),
             _ => egui::Color32::from_rgb(160, 215, 255),
@@ -674,6 +871,49 @@ impl HookEchoApp {
                 self.compared_request(idx, layer),
                 Some(ModelRequest::RunPair(_))
             )
+    }
+
+    /// Both runs at a point, whichever of them is on the map: each value with its run and lead,
+    /// the change where there is one, and the time they share.
+    pub(super) fn run_compare_reading(
+        &self,
+        idx: usize,
+        layer: crate::render::FieldLayer,
+        lon: f64,
+        lat: f64,
+    ) -> Option<String> {
+        let (_, pair) = self.run_compare(idx).filter(|(_, p)| p.layer() == layer)?;
+        let (a, b) = pair.names();
+        let raw = |run| {
+            self.side_field(pair, run)?
+                .1
+                .sample_bilinear(lon, lat)
+                .filter(|v| v.is_finite())
+        };
+        let one = |name: &str, run| {
+            let lead = pair.lead_of(run).map(format_lead).unwrap_or_else(|why| why);
+            let value = match self.side_state(pair, run) {
+                CompareState::Ready => raw(run)
+                    .and_then(|v| self.probe_field_value(layer, v))
+                    .unwrap_or_else(|| "no value here".into()),
+                CompareState::Loading => "loading".into(),
+                CompareState::Unavailable(_) => "not available".into(),
+            };
+            format!("{name} {lead}: {value}")
+        };
+        let (scale, unit, ..) = pair.scale(self.settings.temp_unit);
+        let change = match (raw(pair.run), raw(pair.other)) {
+            _ if pair.refused().is_some() => "no change: different hours".into(),
+            (Some(x), Some(y)) => format!("change {:+.1} {unit}", (x - y) * scale),
+            _ => "no change to give".into(),
+        };
+        Some(format!(
+            "{}\n{}\n{change} ({a} − {b})\nboth valid {}, {}",
+            one(&a, pair.run),
+            one(&b, pair.other),
+            crate::timefmt::fmt_date_clock(pair.valid(), self.active_tz()),
+            pair.valid().format("%H:%MZ"),
+        ))
     }
 
     /// The probe's reading of a pane that shows a difference or nothing: never a plain value.

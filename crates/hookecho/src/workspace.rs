@@ -539,6 +539,13 @@ impl PaneSnap {
                     serde_json::Value::from(v.time_group),
                 )
             }))
+            // Two runs beside each other (`app::run_compare`), only while there are.
+            .chain(crate::app::SavedRunCompare::of(v).map(|saved| {
+                (
+                    "run-compare".to_string(),
+                    serde_json::to_value(saved).expect("Runs are serializable"),
+                )
+            }))
             // The pane's column user product, by name (`MapView::column_product`); the saved
             // definition itself lives with the products in Settings. Absent when none is shown,
             // so a file that never had one stays byte-identical.
@@ -583,6 +590,17 @@ impl PaneSnap {
                 v.model_restore_raw = Some(value.clone());
                 v.model_group = None;
             }
+        }
+        v.run_reference = None;
+        v.run_before = None;
+        v.run_compare = None;
+        if let Some(saved) = self
+            .extra
+            .get("run-compare")
+            .filter(|_| v.model_restore_raw.is_none())
+            .and_then(|s| serde_json::from_value::<crate::app::SavedRunCompare>(s.clone()).ok())
+        {
+            saved.restore(v);
         }
         v.model_link_snapshot = v.models.clone();
         // A missing or out-of-range group (a workspace from before groups, or a newer layout)

@@ -187,9 +187,11 @@ mod mrms_context;
 pub(crate) use field_state::{FieldState, MrmsRequest};
 use goes_timeline::nearest_goes;
 pub(crate) use model_context::ModelRequest;
+mod run_browser;
 mod run_compare;
 pub(crate) use mrms_context::MrmsContext;
-pub(crate) use run_compare::{CompareInput, CompareState, RunCompare, RunView};
+pub(crate) use run_browser::{note_drawn, RunRow, RunState, RunStrip};
+pub(crate) use run_compare::{CompareInput, CompareState, RunCompare, RunView, SavedRunCompare};
 mod mobile;
 
 use crate::colormap::{ColorTable, Palettes};
@@ -2299,6 +2301,8 @@ pub struct HookEchoApp {
     model_isotherms: Option<(i64, ModelIsotherms)>,
     /// A difference of two runs being worked out (`app::run_compare`).
     run_difference_rx: Option<run_compare::Working>,
+    run_inventory: run_browser::RunInventory,
+    run_strip_open: bool,
     model_isotherms_rx: Option<(i64, std::sync::mpsc::Receiver<ModelIsotherms>)>,
     cloud_top_rx: Option<(
         (i64, bool),
@@ -6465,20 +6469,9 @@ impl HookEchoApp {
             if self.xsection_pts.len() == 2 {
                 let (a, b) = (screen(self.xsection_pts[0]), screen(self.xsection_pts[1]));
                 painter.line_segment([a, b], egui::Stroke::new(2.0, col));
-                painter.text(
-                    a,
-                    egui::Align2::RIGHT_BOTTOM,
-                    "A",
-                    egui::FontId::proportional(12.0),
-                    col,
-                );
-                painter.text(
-                    b,
-                    egui::Align2::LEFT_BOTTOM,
-                    "B",
-                    egui::FontId::proportional(12.0),
-                    col,
-                );
+                let font = egui::FontId::proportional(12.0);
+                painter.text(a, egui::Align2::RIGHT_BOTTOM, "A", font.clone(), col);
+                painter.text(b, egui::Align2::LEFT_BOTTOM, "B", font, col);
             }
             self.paint_xsection_handles(&painter, screen);
         }

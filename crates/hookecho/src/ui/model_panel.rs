@@ -28,6 +28,8 @@ pub struct Input {
     pub range: crate::model_browser::LeadRange,
     /// This run beside another (`app::run_compare`).
     pub(crate) compare: crate::app::CompareInput,
+    /// The model's runs in order, and how much of each is published.
+    pub(crate) strip: crate::app::RunStrip,
 }
 
 /// "3 min ago", "2 h ago" — coarse on purpose; a forecast's age is not a to-the-second matter.
@@ -67,6 +69,7 @@ fn compare_ui(
     ui: &mut egui::Ui,
     sel: Selection,
     input: &CompareInput,
+    strip: &crate::app::RunStrip,
     compact: bool,
     tz: Option<wxdata::tz::Tz>,
     actions: &mut UiActions,
@@ -82,6 +85,8 @@ fn compare_ui(
         ui.weak(format!("Compare runs: {why}"));
         return;
     }
+    // What the listings say a run does not have.
+    let lacking = |run| strip.row(run).and_then(|row| row.refused());
     let menu = |ui: &mut egui::Ui, text: String, actions: &mut UiActions| {
         ui.spacing_mut().interact_size.y = tall;
         egui::ComboBox::from_id_salt("model_run_compare")
@@ -90,13 +95,14 @@ fn compare_ui(
             .show_ui(ui, |ui| {
                 for (run, lead) in &input.choices {
                     let name = run.format("%HZ %a %d %b");
-                    let text = match lead {
-                        Ok(lead) => format!("{name} · {}", format_lead(*lead)),
-                        Err(why) => format!("{name} · {why}"),
+                    let why = lead.as_ref().err().cloned().or_else(|| lacking(*run));
+                    let text = match (lead, &why) {
+                        (Ok(lead), None) => format!("{name} · {}", format_lead(*lead)),
+                        (_, why) => format!("{name} · {}", why.as_deref().unwrap_or_default()),
                     };
                     let on = input.on.as_ref().is_some_and(|(c, ..)| c.other == *run);
                     if ui
-                        .add_enabled(lead.is_ok(), egui::Button::selectable(on, text))
+                        .add_enabled(why.is_none(), egui::Button::selectable(on, text))
                         .clicked()
                     {
                         actions.palette = Some(PaletteAction::CompareRun(Some(run.timestamp())));
@@ -107,8 +113,24 @@ fn compare_ui(
             .named("Run to compare with");
     };
     let Some((c, pair, state)) = &input.on else {
+        if let Some(reference) = strip.reference {
+            ui.label(format!(
+                "Reference: {}. Pick another run above to compare with it.",
+                reference.format("%HZ %a %-d %b")
+            ));
+            if button(ui, "Unpin".into())
+                .named("Unpin the reference run")
+                .clicked()
+            {
+                actions.palette = Some(PaletteAction::CompareRun(None));
+            }
+            return;
+        }
         ui.horizontal(|ui| {
-            let near = input.choices.iter().find(|(_, lead)| lead.is_ok());
+            let near = input
+                .choices
+                .iter()
+                .find(|(run, lead)| lead.is_ok() && lacking(*run).is_none());
             match near {
                 Some((run, _)) => {
                     if button(ui, format!("Compare with {}", run.format("%HZ")))
@@ -124,10 +146,24 @@ fn compare_ui(
             }
             menu(ui, "Other run".into(), actions);
         });
+        if let Some(run) = strip.run {
+            if button(ui, format!("Pin {} as reference", run.format("%HZ")))
+                .on_hover_text("Then pick any other run to see the two beside each other")
+                .clicked()
+            {
+                actions.palette = Some(PaletteAction::PinRun(run.timestamp()));
+            }
+        }
         return;
     };
     let (a, b) = pair.names();
     ui.horizontal_wrapped(|ui| {
+        if button(ui, "A / B".into())
+            .named(&format!("Flip between the {a} and the {b} run"))
+            .clicked()
+        {
+            actions.palette = Some(PaletteAction::FlipRun);
+        }
         for (view, text, name) in [
             (RunView::Selected, a.clone(), format!("Show the {a} run")),
             (RunView::Other, b.clone(), format!("Show the {b} run")),
@@ -147,7 +183,7 @@ fn compare_ui(
                 actions.palette = Some(PaletteAction::ShowRun(view));
             }
         }
-        if button(ui, "Done".into())
+        if button(ui, "End comparison".into())
             .named(&format!("Stop comparing, back to the {a} run"))
             .clicked()
         {
@@ -215,6 +251,7 @@ pub(crate) fn show(
         runs,
         range,
         compare,
+        strip,
     } = input;
     let range = *range;
     let mut changed = false;
@@ -315,6 +352,9 @@ pub(crate) fn show(
         });
     }
 
+    crate::ui::run_strip::show(ui, strip, *sel, compact, tz, actions);
+    compare_ui(ui, *sel, compare, strip, compact, tz, actions);
+
     // Which cycle of the model to read. "Latest" walks back to the newest one that has posted;
     // naming a run pins it, so two people looking at "the 12Z HRRR" see the same thing.
     ui.horizontal(|ui| {
@@ -373,7 +413,7 @@ pub(crate) fn show(
             );
     });
 
-    compare_ui(ui, *sel, compare, compact, tz, actions);
+    crate::ui::run_strip::hold(ui, strip, if compact { 48.0 } else { 22.0 }, actions);
 
     if sel.model.has_lead() {
         // Lead: the model's own range and step, shown as a time from the run.
@@ -449,11 +489,7 @@ pub(crate) fn show(
     // One click to see how this model differs from its natural counterpart.
     if let Some((_, other)) = crate::model_browser::compare_field(*sel) {
         if ui
-            .button(format!(
-                "Swipe {} \u{21c4} {}",
-                sel.model.label(),
-                other.label()
-            ))
+            .button(format!("Swipe {} / {}", sel.model.label(), other.label()))
             .on_hover_text(
                 "Split the map between the two models at this lead, with a draggable divider",
             )

@@ -856,6 +856,8 @@ impl HookEchoApp {
             cloud_top: None,
             model_isotherms: None,
             run_difference_rx: None,
+            run_inventory: Default::default(),
+            run_strip_open: false,
             model_isotherms_rx: None,
             cloud_top_rx: None,
             smooth_vol_info: std::array::from_fn(|_| None),

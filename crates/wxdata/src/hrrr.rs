@@ -126,6 +126,12 @@ impl Model {
         }
     }
 
+    /// The index of the file for `run` and lead `fh`.
+    pub(crate) fn idx_url(self, run: DateTime<Utc>, fh: u8) -> String {
+        let date = run.format("%Y%m%d").to_string();
+        format!("{}.idx", self.url(&date, run.hour(), fh))
+    }
+
     /// Hours between cycles. Walking back an hour at a time past a model that runs every six only
     /// ever finds 404s.
     fn cycle_hours(self) -> u32 {
@@ -246,6 +252,13 @@ pub async fn fetch_forecast_subhourly(
 /// `wrfsubhf{ff}` for one cycle.
 fn subhourly_url(date: &str, cycle_hour: u32, ff: u8) -> String {
     format!("{BUCKET}/hrrr.{date}/conus/hrrr.t{cycle_hour:02}z.wrfsubhf{ff:02}.grib2")
+}
+
+/// The index of the sub-hourly file that holds `minutes` of `run`.
+pub(crate) fn subhourly_idx_url(run: DateTime<Utc>, minutes: u16) -> String {
+    let date = run.format("%Y%m%d").to_string();
+    let ff = subhourly_file_index(minutes);
+    format!("{}.idx", subhourly_url(&date, run.hour(), ff))
 }
 
 /// Which `wrfsubhf{FF}` file carries the `minutes`-lead step. Each file holds the four steps

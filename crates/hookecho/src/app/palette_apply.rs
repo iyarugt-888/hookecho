@@ -129,19 +129,20 @@ impl HookEchoApp {
                 self.set_run_compare(other.and_then(|secs| DateTime::from_timestamp(secs, 0)));
             }
             PaletteAction::ShowRun(view) => self.set_run_view(view),
+            PaletteAction::PinRun(secs) => {
+                if let Some(run) = DateTime::from_timestamp(secs, 0) {
+                    self.pin_run(run);
+                }
+            }
+            PaletteAction::FlipRun => self.flip_run(),
+            PaletteAction::KeepValidTime(on) => {
+                self.settings.model_keep_valid = on;
+                self.settings.save();
+            }
+            PaletteAction::RetryRuns => self.run_inventory.retry(),
             PaletteAction::SetModelRun(run) => {
                 let next = run.and_then(|secs| DateTime::from_timestamp(secs, 0));
-                let input = self.model_panel_input();
-                // Keep the verification time when comparing two explicit runs. A
-                // floating latest run cannot be inferred from the client clock.
-                let lead = aligned_lead(
-                    input.run,
-                    input.stamp.map(|x| x.valid_time),
-                    input.lead_min,
-                    next,
-                );
-                self.views[self.active].models.model_run = next;
-                self.set_model_lead_min(lead);
+                self.set_model_run(next);
             }
             PaletteAction::ToggleField(layer) => {
                 // The active pane's choice, not the app's: that is what makes two panes able to
@@ -842,7 +843,7 @@ impl HookEchoApp {
     }
 }
 
-fn aligned_lead(
+pub(super) fn aligned_lead(
     run: Option<DateTime<Utc>>,
     loaded: Option<DateTime<Utc>>,
     lead: u16,

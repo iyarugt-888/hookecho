@@ -576,7 +576,6 @@ impl HookEchoApp {
             || !crate::platform::activity::is_active()
             || self.views.get(self.active).is_none()
             || !self.model_timeline_active()
-            || self.run_compare(self.active).is_some()
         {
             return Vec::new();
         }
@@ -589,13 +588,19 @@ impl HookEchoApp {
         let layer = v.models.model_sel.layer();
         let target = self.model_target_time(self.active);
         let mut controls = v.models.clone();
-        prefetch_leads(range, controls.lead_min())
-            .into_iter()
-            .filter_map(|lead| {
-                controls.set_lead(lead, now);
-                request_for(&controls, layer, target, now)
-            })
-            .collect()
+        let mut out = self.neighbour_requests();
+        // Two runs side by side are load enough: only the next run to turn to is read ahead.
+        if v.run_reference.is_none() {
+            out.extend(
+                prefetch_leads(range, controls.lead_min())
+                    .into_iter()
+                    .filter_map(|lead| {
+                        controls.set_lead(lead, now);
+                        request_for(&controls, layer, target, now)
+                    }),
+            );
+        }
+        out
     }
 
     pub(super) fn schedule_model_fields(&mut self, ctx: &egui::Context) {

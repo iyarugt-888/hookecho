@@ -78,6 +78,9 @@ pub(super) fn show(
                         header.body(|ui| {
                             graph |= show_source(ui, line, analysis_time, tolerance);
                         });
+                        if let Some(both) = line.detail.as_ref().filter(|_| line.compared) {
+                            ui.label(egui::RichText::new(both).size(12.5));
+                        }
                     });
                 } else {
                     ui.horizontal_wrapped(|ui| {
@@ -103,7 +106,7 @@ fn show_source(
     analysis_time: Option<chrono::DateTime<chrono::Utc>>,
     tolerance: chrono::Duration,
 ) -> bool {
-    if let Some(detail) = &line.detail {
+    if let Some(detail) = line.detail.as_ref().filter(|_| !line.compared) {
         ui.label(detail);
     }
     let graph = line.field == Some(crate::render::FieldLayer::ModelField)

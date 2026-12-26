@@ -30,6 +30,8 @@ pub(crate) struct ProbeLine {
     pub detail: Option<String>,
     pub stamp: Option<wxdata::field::DataStamp>,
     pub field: Option<crate::render::FieldLayer>,
+    /// Its detail is two runs beside each other, shown without opening the line.
+    pub compared: bool,
 }
 
 impl ProbeLine {
@@ -44,6 +46,7 @@ impl ProbeLine {
             detail,
             stamp: None,
             field: None,
+            compared: false,
         }
     }
 }
@@ -274,6 +277,10 @@ impl HookEchoApp {
                 ));
             }
             line.field = Some(layer);
+            if let Some(both) = self.run_compare_reading(idx, layer, lon, lat) {
+                line.detail = Some(both);
+                line.compared = true;
+            }
             out.push(line);
         }
 
@@ -462,13 +469,24 @@ impl HookEchoApp {
     /// While the layer probe is on: a card of [`Self::layer_probe_lines`] beside the pointer on
     /// the pane under it, or at the pinned point. A click on the map pins it there.
     pub(crate) fn paint_layer_probe(&mut self, ui: &egui::Ui, rects: &[egui::Rect]) {
-        if !self.settings.layer_probe {
+        // Two runs beside each other read a point without the probe: a tap, no hover.
+        let compared = self
+            .run_compare(self.active)
+            .filter(|_| !self.settings.layer_probe)
+            .map(|(_, pair)| pair.layer());
+        if !self.settings.layer_probe && compared.is_none() {
             self.layer_probe_pin = None;
             return;
         }
         let ctx = ui.ctx().clone();
-        let (hover, clicked) = ctx.input(|i| (i.pointer.hover_pos(), i.pointer.primary_clicked()));
+        // A lifted finger hovers nowhere: its tap is where it last was.
+        let (hover, clicked) = ctx.input(|i| {
+            let clicked = i.pointer.primary_clicked();
+            let last = i.pointer.interact_pos().filter(|_| clicked);
+            (i.pointer.hover_pos().or(last), clicked)
+        });
         // Only the map itself: a window or card over it keeps its clicks.
+        use super::run_compare::on_strip;
         let on_map = |p: egui::Pos2| {
             ctx.layer_id_at(p)
                 .is_none_or(|l| l.order == egui::Order::Background)
@@ -486,14 +504,14 @@ impl HookEchoApp {
                 .position(|r| r.contains(p))
                 .map(|idx| (idx, to_lonlat(idx, &rects[idx], p)))
         });
-        if clicked {
+        if clicked && !hover.is_some_and(|p| (0..rects.len()).any(|i| on_strip(&ctx, i, p))) {
             if let Some((idx, (lon, lat))) = hovered {
                 self.layer_probe_pin = Some((idx, lon, lat));
             }
         }
         let (idx, (lon, lat), pinned) = match (self.layer_probe_pin, hovered) {
             (Some((idx, lon, lat)), _) if idx < rects.len() => (idx, (lon, lat), true),
-            (_, Some((idx, at))) => (idx, at, false),
+            (_, Some((idx, at))) if compared.is_none() => (idx, at, false),
             _ => return,
         };
         let rect = rects[idx];
@@ -509,7 +527,10 @@ impl HookEchoApp {
             painter.circle_stroke(at, 7.0, egui::Stroke::new(1.5, accent));
             painter.circle_filled(at, 2.0, accent);
         }
-        let lines = self.layer_probe_lines(idx, lon, lat);
+        let mut lines = self.layer_probe_lines(idx, lon, lat);
+        if compared.is_some() {
+            lines.retain(|l| l.field == compared);
+        }
         let (mut unpin, mut graph) = (false, false);
         // Beside the point, on whichever side has room: left of it near the right edge, above it
         // in the lower half (where the timeline sits).

@@ -1102,6 +1102,9 @@ pub struct MapView {
     pub(crate) model_group: Option<u8>,
     /// Two runs of the selected model at one time (`app::run_compare`); session state.
     pub(crate) run_compare: Option<crate::app::RunCompare>,
+    /// The run kept to compare others with, and the controls as they were before it was.
+    pub(crate) run_reference: Option<chrono::DateTime<chrono::Utc>>,
+    pub(crate) run_before: Option<Box<crate::model_pane::ModelControls>>,
     /// The analysis-time group (1..=MAX_PANES) whose linked clock this pane follows while time
     /// linking is on (`app::pane_time`, M5.1). Every pane starts in group 1.
     pub(crate) time_group: u8,
@@ -1335,6 +1338,8 @@ impl MapView {
             model_restore_raw: None,
             model_link_snapshot: crate::model_pane::ModelControls::default(),
             run_compare: None,
+            run_reference: None,
+            run_before: None,
             last_model_fields: Default::default(),
             smooth: true,
             srv: false,

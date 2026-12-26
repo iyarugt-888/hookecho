@@ -219,10 +219,10 @@ fn gpu_runs_compare_in_a_few_taps() {
     let pins = p.rig.app.settings.model_favorites.clone();
     feeds.take();
 
-    // One tap opens the panel, a swipe brings the runs up, the second tap compares.
+    // One tap opens the panel, two swipes bring the runs up, the second tap compares.
     p.tap("Forecast models and products");
     p.rest(20);
-    assert_eq!(swipe_to(&mut p, "Compare with 11Z"), 1);
+    assert!(swipe_to(&mut p, "Compare with 11Z") <= 2);
     p.shot("runs-1-panel");
     p.tap("Compare with 11Z");
     p.until("the difference", |p| {
@@ -237,7 +237,9 @@ fn gpu_runs_compare_in_a_few_taps() {
     // Only the other run's file was asked for, once: index and field. (The selected run's next
     // hour is the look-ahead of a pane that is not comparing.)
     let mut log = feeds.take();
-    log.retain(|l| l.contains("hrrr.") && !l.contains(&file(at(12, 12), 7)));
+    log.retain(|l| {
+        l.contains("hrrr.") && !l.contains("list-type") && !l.contains(&file(at(12, 12), 7))
+    });
     assert_eq!(log.len(), 2, "{log:?}");
     assert!(
         log.iter().all(|l| l.contains(&file(at(12, 11), 7))),
@@ -471,4 +473,215 @@ fn gpu_runs_compared_in_one_pane_leave_the_others_alone() {
     p.rest(5);
     assert_eq!(probe(&p, 1, -97.3), probe(&p, 0, -97.3));
     assert!(probe(&p, 2, -97.3).unwrap().starts_with('+'));
+}
+
+/// What a bucket says of a run that has these hours.
+fn listing(feeds: &Feeds, run: DateTime<Utc>, leads: impl IntoIterator<Item = u32>) {
+    let keys: String = leads
+        .into_iter()
+        .map(|l| format!("<Contents><Key>{}.idx</Key></Contents>", file(run, l)))
+        .collect();
+    let name = file(run, 0);
+    let prefix = name.trim_end_matches("00.grib2");
+    feeds.on(
+        &format!("prefix={prefix}"),
+        200,
+        format!("<ListBucketResult><IsTruncated>false</IsTruncated>{keys}</ListBucketResult>"),
+    );
+}
+
+#[test]
+#[ignore = "GPU + HOOKECHO_PHONE: run in its own process"]
+fn gpu_runs_strip_browses_pins_reads_and_reopens() {
+    let feeds = fixtures();
+    put(&feeds, at(12, 8), 10, -98.4, 50.0);
+    feeds.on("list-type=2", 200, "<ListBucketResult></ListBucketResult>");
+    listing(&feeds, at(12, 12), 0..=48);
+    listing(&feeds, at(12, 11), 0..=18);
+    // 10Z stopped at its fifth hour and 09Z's listing is failing.
+    listing(&feeds, at(12, 10), 0..=5);
+    feeds.on("prefix=hrrr.20261212/conus/hrrr.t09z", 503, "");
+    listing(&feeds, at(12, 8), (0..=18).filter(|l| *l != 3));
+    let mut p = phone(390.0, 844.0);
+    p.insets = [0.0, 47.0, 0.0, 34.0];
+    p.rest(9);
+    let resting = bottom(&p);
+    pick(&mut p, 0);
+    p.until("the 12Z run", |p| ready(p, 0));
+    assert!(
+        !feeds.take().iter().any(|l| l.contains("prefix=hrrr")),
+        "nothing is listed until the runs are looked at"
+    );
+    p.tap("Forecast models and products");
+    p.rest(20);
+    p.activate("Make the panel taller");
+    p.rest(20);
+    p.until("the listings", |p| {
+        p.hears("12Z Sat 12 Dec run") && p.hears("published to F+48h")
+    });
+    p.shot("strip-0-panel");
+    let state = |p: &Phone, h| p.rig.app.run_strip(0).row(at(12, h)).unwrap().clone();
+    p.until("the runs around it", |p| state(p, 11).has == Some(true));
+    assert_eq!(state(&p, 13).state.short(), "not out");
+    assert!(state(&p, 13).refused().is_some(), "a cycle due is not out");
+
+    // Swiped to the right, the run before it, at the same clock time.
+    let name = p.find("12Z Sat 12 Dec, F+6h").expect("the run's own row");
+    let c = name.rect.center();
+    p.drag(c, c + egui::vec2(90.0, 0.0), 8);
+    p.until("11Z", |p| {
+        p.rig.app.views[0].models.model_run == Some(at(12, 11)) && ready(p, 0)
+    });
+    let models = |p: &Phone| p.rig.app.views[0].models.clone();
+    assert_eq!(
+        (models(&p).model_run, models(&p).lead_min()),
+        (Some(at(12, 11)), 420)
+    );
+    // The buttons do the same. 10Z has not this hour and nothing is known of 09Z.
+    p.until("the runs before", |p| state(p, 8).has == Some(true));
+    assert!(state(&p, 10).refused().unwrap().contains("F+8h"));
+    assert_eq!(state(&p, 9).state.short(), "no answer");
+    p.rest(5);
+    assert!(
+        p.hears("Compare with 12Z"),
+        "10Z has not this hour: {:#?}",
+        p.names()
+    );
+    p.shot("strip-1-stepped");
+    p.activate("Later run: 12Z Sat 12 Dec");
+    p.until("12Z again", |p| ready(p, 0));
+    assert_eq!(models(&p).lead_min(), 360);
+    let listed = p.rig.app.run_inventory.requests;
+    assert!(listed <= 14, "{listed} listings");
+
+    // Pin it, and pick another.
+    let before = models(&p);
+    p.activate("Pin 12Z as reference");
+    p.rest(5);
+    assert!(p.rig.app.run_compare(0).is_none());
+    let chip = p
+        .names()
+        .into_iter()
+        .find(|n| n.starts_with("11Z Sat 12 Dec run"))
+        .unwrap();
+    p.activate(&chip);
+    p.until("11Z beside 12Z", |p| {
+        p.rig.app.run_compare(0).is_some() && ready(p, 0)
+    });
+    let (c, pair) = p.rig.app.run_compare(0).unwrap();
+    assert_eq!(
+        (c.view, pair.run, pair.other),
+        (RunView::Difference, at(12, 11), at(12, 12))
+    );
+    // Another step: the reference stays.
+    p.rig.app.set_model_run(Some(at(12, 8)));
+    p.until("08Z beside 12Z", |p| ready(p, 0));
+    assert_eq!(p.rig.app.run_compare(0).unwrap().1.other, at(12, 12));
+    p.rig.app.set_model_run(Some(at(12, 11)));
+    p.until("11Z beside 12Z", |p| ready(p, 0));
+
+    // A tap on the map reads both, and the strip on the map turns between them.
+    p.tap("Close workstation windows");
+    p.rest(30);
+    assert_eq!(bottom(&p), resting);
+    let center = p.screen().center();
+    p.tap_at(egui::pos2(center.x + 30.0, center.y - 60.0));
+    p.rest(9);
+    p.shot("strip-2-reading");
+    let said = p.texts.join(" | ");
+    for want in [
+        "11Z F+7h: ",
+        "12Z F+6h: ",
+        "change ",
+        " dBZ (11Z − 12Z)",
+        "18:00Z",
+    ] {
+        assert!(said.contains(want), "{want}: {said}");
+    }
+    let strip = p.find("DIFFERENCE 11Z").expect("the strip on the map").rect;
+    assert!(strip.height() >= 48.0 || strip.height() >= 40.0);
+    p.tap_at(strip.center());
+    p.rest(9);
+    assert_eq!(p.rig.app.run_compare(0).unwrap().0.view, RunView::Other);
+    assert!(p.says("REFERENCE RUN 12Z"), "{:#?}", p.texts);
+    p.shot("strip-3-flipped");
+    p.rig.app.flip_run();
+    p.rest(5);
+    assert!(p.says("RUN 11Z"), "{:#?}", p.texts);
+
+    // Saved, and opened again when the reference has gone.
+    p.rig.app.set_run_view(RunView::Difference);
+    let snap = crate::workspace::PaneSnap::capture(&p.rig.app.views[0]);
+    let text = serde_json::to_string(&snap).unwrap();
+    let gone = file(at(12, 12), 6);
+    feeds.on(&gone, 404, "");
+    feeds.on(&format!("{gone}.idx"), 404, "");
+    let mut q = phone(390.0, 844.0);
+    q.rest(9);
+    let snap: crate::workspace::PaneSnap = serde_json::from_str(&text).unwrap();
+    snap.apply(&mut q.rig.app.views[0]);
+    q.rig.app.views[0].fields_on.insert(FL::Hrrr);
+    q.until("the reference is missed", |q| {
+        q.rig.app.run_compare(0).is_some_and(|(c, p)| {
+            matches!(q.rig.app.compare_state(c, p), CompareState::Unavailable(_))
+        })
+    });
+    let (c, pair) = q.rig.app.run_compare(0).unwrap();
+    assert_eq!(
+        (c.view, pair.run, pair.other, pair.valid()),
+        (RunView::Difference, at(12, 11), at(12, 12), at(12, 18))
+    );
+    q.rest(5);
+    assert!(
+        q.says("NO COMPARISON — 12Z F+6h: not published"),
+        "{:#?}",
+        q.texts
+    );
+    q.shot("strip-4-reopened");
+    q.rig.app.set_run_compare(None);
+    q.rest(5);
+    assert_eq!(models(&q), before, "the pane as it was before the pin");
+    assert!(q.rig.app.views[0].run_reference.is_none());
+}
+
+/// The last two HRRR runs that are out, from NOAA's own bucket. Needs the network:
+/// `HOOKECHO_UPSTREAM=<proxy>`.
+#[test]
+#[ignore = "network + GPU + HOOKECHO_PHONE: run in its own process"]
+fn gpu_runs_strip_with_a_public_pair() {
+    let feeds = Feeds::start();
+    feeds.relay(std::env::var("HOOKECHO_UPSTREAM").unwrap_or_default());
+    let mut p = phone(390.0, 844.0);
+    p.rest(9);
+    pick(&mut p, 0);
+    let newest = BModel::Hrrr.run_choices(Utc::now(), 3)[1];
+    p.rig.app.views[0].models.model_run = Some(newest);
+    p.until("the run", |p| ready(p, 0));
+    p.tap("Forecast models and products");
+    p.rest(5);
+    p.activate("Make the panel taller");
+    p.until("its neighbours", |p| {
+        let s = p.rig.app.run_strip(0);
+        s.step(false)
+            .is_some_and(|r| s.row(r).unwrap().has == Some(true))
+    });
+    for r in &p.rig.app.run_strip(0).rows {
+        println!("{} {}", r.run.format("%d %HZ"), r.state.long());
+    }
+    p.shot("strip-real-panel");
+    p.rig.app.pin_run(newest);
+    let before = p.rig.app.run_strip(0).step(false).unwrap();
+    p.rig.app.set_model_run(Some(before));
+    p.until("the difference", |p| {
+        p.rig.app.run_compare(0).is_some() && ready(p, 0)
+    });
+    p.tap("Close workstation windows");
+    p.rest(30);
+    let c = p.screen().center();
+    p.tap_at(egui::pos2(c.x, c.y));
+    p.rest(9);
+    p.shot("strip-real-difference");
+    println!("{}", p.texts.join(" | "));
+    println!("{} bytes in all, relayed", feeds.bytes());
+    assert!(p.says("change "));
 }

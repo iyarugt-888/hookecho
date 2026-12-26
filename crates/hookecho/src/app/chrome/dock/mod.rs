@@ -2774,6 +2774,7 @@ mod model_card_tests {
     fn input(stamp: Option<DataStamp>, run: Option<DateTime<Utc>>) -> Input {
         Input {
             compare: Default::default(),
+            strip: Default::default(),
             sel: Selection {
                 model: BModel::Hrrr,
                 product: Product::Reflectivity,

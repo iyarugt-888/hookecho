@@ -150,6 +150,14 @@ pub(crate) enum PaletteAction {
     /// Compare the run on the map with another (Unix seconds) at the same valid time; `None`
     /// goes back to the run picked.
     CompareRun(Option<i64>),
+    /// Keep this run (Unix seconds) as the one others are compared with.
+    PinRun(i64),
+    /// The other of the two runs compared, at once.
+    FlipRun,
+    /// Whether another run is shown at the same valid time, or at the same lead.
+    KeepValidTime(bool),
+    /// Ask again about runs whose listing gave no answer.
+    RetryRuns,
     /// Which side of that comparison the map shows.
     ShowRun(crate::app::RunView),
     /// Model browser: swipe the selected model against its natural counterpart at this lead.

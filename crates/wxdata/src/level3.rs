@@ -239,11 +239,17 @@ fn nst_cells(p: &Level3Product, time: Option<chrono::DateTime<chrono::Utc>>) -> 
     storms
 }
 
-/// Every `<Key>` in an S3 list-objects-v2 XML response, in the bucket's (ascending) order.
-fn all_keys(xml: &str) -> Vec<String> {
+pub(crate) fn keys_in_listing(xml: &str) -> Vec<&str> {
     xml.split("<Key>")
         .skip(1)
         .filter_map(|k| k.split("</Key>").next())
+        .collect()
+}
+
+/// Every `<Key>` in an S3 list-objects-v2 XML response, in the bucket's (ascending) order.
+fn all_keys(xml: &str) -> Vec<String> {
+    keys_in_listing(xml)
+        .into_iter()
         .map(str::to_string)
         .collect()
 }
