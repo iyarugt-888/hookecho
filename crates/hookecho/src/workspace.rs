@@ -546,6 +546,17 @@ impl PaneSnap {
                     serde_json::to_value(saved).expect("Runs are serializable"),
                 )
             }))
+            // The 3D camera and cut, only when they are not how a pane starts.
+            .chain(
+                Some(crate::app::SavedVolumeView::of(v))
+                    .filter(|saved| *saved != Default::default())
+                    .map(|saved| {
+                        (
+                            "volume-view".to_string(),
+                            serde_json::to_value(saved).expect("A view is serializable"),
+                        )
+                    }),
+            )
             // The pane's column user product, by name (`MapView::column_product`); the saved
             // definition itself lives with the products in Settings. Absent when none is shown,
             // so a file that never had one stays byte-identical.
@@ -590,6 +601,12 @@ impl PaneSnap {
                 v.model_restore_raw = Some(value.clone());
                 v.model_group = None;
             }
+        }
+        let volume_view = self.extra.get("volume-view");
+        if let Some(saved) = volume_view
+            .and_then(|s| serde_json::from_value::<crate::app::SavedVolumeView>(s.clone()).ok())
+        {
+            saved.apply(v);
         }
         v.run_reference = None;
         v.run_before = None;

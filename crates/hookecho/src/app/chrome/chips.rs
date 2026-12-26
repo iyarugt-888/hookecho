@@ -38,7 +38,9 @@ impl HookEchoApp {
     /// Persistent, session-only notice while the automatic performance guard is active.
     pub(crate) fn quality_chip(&self, ctx: &egui::Context) {
         // On a phone both have the one corner, and a notice says more.
-        let taken = crate::platform::phone_layout() && !self.toasts.is_empty();
+        let cut = &self.views[self.active].map_3d;
+        let taken = crate::platform::phone_layout()
+            && (!self.toasts.is_empty() || (cut.enabled && cut.inspect));
         if !crate::ui::motion::degraded() || taken {
             return;
         }

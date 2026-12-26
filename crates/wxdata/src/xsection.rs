@@ -184,6 +184,91 @@ pub(crate) fn column_samples(
     out.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
 }
 
+/// What a volume holds at one point of the air.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PointSample {
+    /// A measured value. `between` is true when two beams bracket the height, false when the
+    /// nearest beam's value was carried up to 1.5 km past it.
+    Value { value: f32, between: bool },
+    /// A beam passed here and measured nothing above the radar's threshold.
+    BelowThreshold,
+    /// A beam passed here but the echo could not be placed in range.
+    RangeFolded,
+    /// No beam passed here: not scanned, so nothing is known.
+    NotScanned,
+}
+
+/// The reading at a point, with the beam that decided it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointReading {
+    pub sample: PointSample,
+    /// Elevation, beam-centre height (km above the radar) and time (ms since 1970, `None` when
+    /// the sweep has no timing) of the nearest beam over the point, if one reaches it.
+    pub beam: Option<(f32, f64, Option<i64>)>,
+}
+
+/// Read the volume at `ground_km` out, compass `az`, `height_km` above the radar: the value a
+/// cross-section or the 3D grid shows there, and where they show nothing, why.
+pub fn read_point(sweeps: &[BinnedSweep], ground_km: f64, az: f64, height_km: f64) -> PointReading {
+    /// Half of a WSR-88D's half-power beamwidth, degrees.
+    const HALF_BEAM_DEG: f64 = 0.475;
+    // (height, half thickness, code, elevation, time) of every beam over the point. A row no
+    // radial was written to was not scanned.
+    let mut beams: Vec<(f64, f64, u8, f32, Option<i64>)> = sweeps
+        .iter()
+        .filter_map(|s| {
+            let (cell, slant) = gate_over_ground(s, ground_km, az)?;
+            let time = s.bin_time_ms.get(cell / s.gate_count).copied();
+            if time == Some(0) {
+                return None;
+            }
+            let height = beam_height_km(slant, s.elevation_deg as f64);
+            let half = slant * HALF_BEAM_DEG.to_radians().tan();
+            Some((height, half, s.data[cell], s.elevation_deg, time))
+        })
+        .collect();
+    beams.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let nearest = beams
+        .iter()
+        .min_by(|a, b| (a.0 - height_km).abs().total_cmp(&(b.0 - height_km).abs()));
+    let beam = nearest.map(|b| (b.3, b.0, b.4));
+    let mut values = Vec::with_capacity(sweeps.len());
+    column_samples(sweeps, ground_km, az, &mut values);
+    let sample = match sample_profile(&values, height_km) {
+        (Some(value), between) => PointSample::Value { value, between },
+        (None, _) => {
+            // The same reach a value has: inside a beam, or between two no more than 4 km apart.
+            let inside = nearest.is_some_and(|b| (b.0 - height_km).abs() <= b.1);
+            let bracketed = beams
+                .windows(2)
+                .any(|w| w[0].0 <= height_km && height_km <= w[1].0 && w[1].0 - w[0].0 <= 4.0);
+            match nearest {
+                Some(b) if inside || bracketed => {
+                    if b.2 == 1 {
+                        PointSample::RangeFolded
+                    } else {
+                        PointSample::BelowThreshold
+                    }
+                }
+                _ => PointSample::NotScanned,
+            }
+        }
+    };
+    PointReading { sample, beam }
+}
+
+/// [`read_point`] at a place, measured from the sweeps' own radar as [`build`] measures.
+pub fn read_at(sweeps: &[BinnedSweep], lon: f64, lat: f64, height_km: f64) -> PointReading {
+    let Some(s) = sweeps.first() else {
+        return PointReading {
+            sample: PointSample::NotScanned,
+            beam: None,
+        };
+    };
+    let (ground, az) = dist_bearing(s.radar_lon as f64, s.radar_lat as f64, lon, lat);
+    read_point(sweeps, ground, az, height_km)
+}
+
 /// Build a cross-section along the ground line A→B (both `(lon, lat)`), sampling all `sweeps`.
 /// Returns `None` if there are no sweeps.
 pub fn build(
@@ -313,6 +398,74 @@ mod tests {
             value_min: -30.0,
             value_max: 75.0,
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_point_says_zero_nothing_folded_or_not_scanned() {
+        let sweep = |elevation: f32, code: u8, time: i64| {
+            let mut s = fixture_sweep(elevation, -97.0, 35.0);
+            s.gate_count = 200;
+            s.data = vec![code; s.az_bins * s.gate_count];
+            s.bin_time_ms = vec![time; s.az_bins];
+            s
+        };
+        // 0 dBZ on this sweep's scale: a real measurement, not an absence.
+        let zero = 2 + (30.0f32 / 105.0 * 253.0).round() as u8;
+        let at = |sweeps: &[BinnedSweep], h: f64| read_point(sweeps, 60.0, 90.0, h);
+        let low = beam_height_km(slant_from_ground_km(60.0, 0.5), 0.5);
+        let high = beam_height_km(slant_from_ground_km(60.0, 2.4), 2.4);
+
+        let echo = [sweep(0.5, zero, 1_000), sweep(2.4, zero, 2_000)];
+        let mid = at(&echo, (low + high) / 2.0);
+        let PointSample::Value { value, between } = mid.sample else {
+            panic!("{mid:?}");
+        };
+        assert!(value.abs() < 0.3 && between, "{value}");
+        assert_eq!(at(&echo, high).beam.unwrap().2, Some(2_000));
+
+        let quiet = [sweep(0.5, 0, 1_000), sweep(2.4, 0, 2_000)];
+        let quiet_mid = at(&quiet, (low + high) / 2.0).sample;
+        assert_eq!(quiet_mid, PointSample::BelowThreshold);
+        assert_eq!(at(&quiet, 15.0).sample, PointSample::NotScanned);
+        assert_eq!(
+            at(&[sweep(0.5, 1, 1)], low).sample,
+            PointSample::RangeFolded
+        );
+        // A row no radial wrote, and ground past the last gate.
+        assert_eq!(at(&[sweep(0.5, 0, 0)], low).sample, PointSample::NotScanned);
+        let far = read_point(&quiet, 400.0, 90.0, 3.0);
+        assert_eq!((far.sample, far.beam), (PointSample::NotScanned, None));
+    }
+
+    #[test]
+    fn a_point_reads_what_the_section_draws() {
+        let mut low = fixture_sweep(0.5, -97.0, 35.0);
+        low.gate_count = 120;
+        low.data = (0..low.az_bins * 120).map(|i| (i % 251) as u8).collect();
+        let mut high = low.clone();
+        high.elevation_deg = 2.4;
+        let sweeps = [low, high];
+        let end =
+            |km: f64| crate::beam_geometry::destination_lonlat(-97.0, 35.0, 80.0, km * 1_000.0);
+        let xs = build(&sweeps, end(10.0), end(90.0), 40, 30, 6.0).unwrap();
+        for col in 0..40 {
+            let (a, b) = (end(10.0), end(90.0));
+            let t = col as f64 / 39.0;
+            let (g, az) = dist_bearing(
+                -97.0f32 as f64,
+                35.0,
+                a.0 + (b.0 - a.0) * t,
+                a.1 + (b.1 - a.1) * t,
+            );
+            for row in 0..30 {
+                let h = 6.0 * (1.0 - row as f64 / 29.0);
+                let got = match read_point(&sweeps, g, az, h).sample {
+                    PointSample::Value { value, .. } => Some(value),
+                    _ => None,
+                };
+                assert_eq!(got, xs.at(col, row), "col {col} row {row}");
+            }
         }
     }
 

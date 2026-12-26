@@ -44,6 +44,7 @@ impl HookEchoApp {
         }
         self.loop3d_jobs.drain(&mut self.loop3d);
         let built: usize = self.loop3d.iter().map(Loop3dCache::bytes).sum();
+        let built = built + self.loop3d_jobs.release();
         for cache in &mut self.loop3d {
             cache.clear();
         }

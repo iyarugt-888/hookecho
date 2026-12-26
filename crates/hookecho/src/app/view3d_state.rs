@@ -88,15 +88,18 @@ impl HookEchoApp {
             let sweeps = crate::loop3d::Sweeps::captured(Arc::clone(scan), source.acquisition());
             match &job {
                 JobKey::Smooth(_, key) => {
-                    let policy = key.source.policy;
                     let Some(spec) = self.smooth_spec(idx, loop_quality) else {
                         continue;
                     };
-                    self.loop3d_jobs.start(job, &self.spawner, ctx, move || {
-                        crate::loop3d::Built::Smooth(crate::stage_clock::timed("smooth", || {
-                            crate::loop3d::build_smooth_covered(sweeps, &spec, policy)
-                        }))
-                    });
+                    self.loop3d_jobs.start_smooth(
+                        idx,
+                        key.clone(),
+                        spec,
+                        sweeps,
+                        false,
+                        &self.spawner,
+                        ctx,
+                    );
                 }
                 JobKey::Iso(_, key) => {
                     let policy = key.source.policy;
@@ -283,10 +286,20 @@ impl HookEchoApp {
             &mut self.vol3d.strict,
             self.vol3d.strict_status.as_deref(),
         );
+        let inspect = self.views[idx].map_3d.inspect;
+        let label = if inspect {
+            "Close the volume cut"
+        } else {
+            "Cut into the volume and read it"
+        };
+        if ws::button(ui, &t, label, 0.0).clicked() {
+            self.set_volume_inspect(idx, !inspect);
+        }
         if out.retry {
             for key in &failed {
                 self.loop3d_jobs.retry(key);
             }
+            self.cut_panels[idx] = Default::default();
             // An accepted empty result must also be released before retrying.
             self.smooth_vol_key[idx] = None;
             ui.ctx().request_repaint();
@@ -512,6 +525,7 @@ pub(crate) fn map_3d_panel(
                     .fixed_decimals(1),
             )
             .on_hover_text("Vertical exaggeration: heights are drawn this many times taller");
+            volume_inspect::camera_views(ui, view);
         },
     );
 
@@ -1087,7 +1101,7 @@ pub(crate) fn map_3d_panel(
 
 /// The resampled volume of `moment`, the one representation the Volume segment chooses while
 /// the pane shows it; `None` for ΦDP, which has no volume.
-fn volume_representation(moment: Moment) -> Option<Map3dRepresentation> {
+pub(super) fn volume_representation(moment: Moment) -> Option<Map3dRepresentation> {
     Some(match moment {
         Moment::Reflectivity => Map3dRepresentation::SmoothVolume,
         Moment::CorrelationCoefficient => Map3dRepresentation::SmoothDebris,

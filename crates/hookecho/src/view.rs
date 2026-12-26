@@ -417,6 +417,16 @@ pub struct Map3dState {
     /// slab above can only cut along the box's own east-west/north-south faces. `None` disables
     /// it. Unused by `ObservedSweeps`, same as `clip`.
     pub plane: Option<crate::render3d::VerticalPlane>,
+    /// The cut is being inspected (`app::volume_inspect`): its panel and handles are on the map.
+    pub inspect: bool,
+    /// Its panel is folded to the reading.
+    pub inspect_small: bool,
+    /// The point read on the cut.
+    pub cut_point: Option<crate::app::CutPoint>,
+    /// What the pane drew before the inspection chose a volume.
+    pub before_inspect: Option<Map3dRepresentation>,
+    /// Pitch and bearing when 3D was last on, for when it is turned on again.
+    pub last_camera: Option<(f32, f32)>,
     /// Whether to draw a horizontal reference plane at the app's shared CAPPI altitude
     /// (`HookEchoApp::cappi_alt_km`) — Phase H4's last open item. Off by default, same as
     /// `plane`. Unused by `ObservedSweeps`, same as `clip`/`plane`.
@@ -486,6 +496,11 @@ impl Default for Map3dState {
             cc_anomaly: CcAnomaly::default(),
             clip: [0.0, 1.0, 0.0, 1.0, 0.0, 1.0],
             plane: None,
+            inspect: false,
+            inspect_small: false,
+            cut_point: None,
+            before_inspect: None,
+            last_camera: None,
             cappi_marker: false,
             quality_steps: if cfg!(target_os = "android") { 64 } else { 128 },
             smooth_full_range: false,
@@ -1252,8 +1267,12 @@ impl MapView {
         }
         self.map_3d.enabled = on;
         if on {
-            self.camera.pitch = 50.0;
+            // The view it was left in; flat was a choice in 3D, but not one to come back to.
+            let (pitch, bearing) = self.map_3d.last_camera.unwrap_or((50.0, 0.0));
+            self.camera.pitch = if pitch < 5.0 { 50.0 } else { pitch };
+            self.camera.bearing = bearing;
         } else {
+            self.map_3d.last_camera = Some((self.camera.pitch, self.camera.bearing));
             self.camera.pitch = 0.0;
             self.camera.bearing = 0.0;
         }

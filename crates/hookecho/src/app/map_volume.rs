@@ -18,6 +18,9 @@ impl HookEchoApp {
                 .map(|v| v.site.as_deref())
         });
         crate::loop3d::rebalance(&mut self.loop3d, &panes);
+        if panes.iter().all(Option::is_none) {
+            self.loop3d_jobs.release();
+        }
         for (idx, pane) in panes.iter().enumerate() {
             if pane.is_some() {
                 continue;
@@ -25,7 +28,9 @@ impl HookEchoApp {
             self.iso_mesh[idx] = None;
             self.smooth_vol_pending[idx] = None;
             self.smooth_vol_coverage[idx] = None;
-            if self.smooth_vol_key[idx].take().is_some() {
+            self.cut_panels[idx] = Default::default();
+            let preview = self.smooth_vol_preview[idx].take().is_some();
+            if self.smooth_vol_key[idx].take().is_some() || preview {
                 // The pane's GPU volume goes with it (see `pane_gpu`).
                 self.smooth_vol_release[idx] = true;
             }

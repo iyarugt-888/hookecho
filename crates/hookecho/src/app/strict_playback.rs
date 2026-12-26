@@ -755,6 +755,12 @@ impl HookEchoApp {
         }
     }
 
+    /// Whether a set being put together is waiting for `job`.
+    pub(crate) fn strict_asked(&self, job: &JobKey) -> bool {
+        let mut stages = self.strict.stages.values();
+        stages.any(|s| s.asked_3d.contains(job))
+    }
+
     /// Ask for the smooth volumes and isosurfaces the stage's panes will draw. True when each is
     /// in its pane's cache, came up empty, or was built and did not fit the cache.
     fn build_map_3d(&mut self, stage: &mut Stage, ctx: &egui::Context) -> bool {

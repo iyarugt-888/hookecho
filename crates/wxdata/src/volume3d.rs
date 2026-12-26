@@ -264,6 +264,20 @@ pub fn build_at(
     half_km: f32,
     top_km: f32,
 ) -> Option<Volume3d> {
+    build_at_while(sweeps, n, nz, center_km, half_km, top_km, &|| true)
+}
+
+/// [`build_at`], given up (`None`) as soon as `wanted` says no: it is asked before every row, so
+/// a build nobody waits for any more frees its worker within one.
+pub fn build_at_while(
+    sweeps: &[BinnedSweep],
+    n: usize,
+    nz: usize,
+    center_km: [f32; 2],
+    half_km: f32,
+    top_km: f32,
+    wanted: &(dyn Fn() -> bool + Sync),
+) -> Option<Volume3d> {
     let (cx, cy) = (center_km[0] as f64, center_km[1] as f64);
     let s0 = sweeps.first()?;
     let (value_min, value_max) = (s0.value_min, s0.value_max);
@@ -275,6 +289,9 @@ pub fn build_at(
     // x-spans that copy straight into the volume. Rows are independent, which is what lets the
     // native build spread them across threads.
     let row = |j: usize| -> Vec<u8> {
+        if !wanted() {
+            return Vec::new();
+        }
         let mut out = vec![0u8; n * nz];
         let y = cy - half_km as f64 + 2.0 * half_km as f64 * j as f64 / (n - 1) as f64;
         for i in 0..n {
@@ -328,6 +345,9 @@ pub fn build_at(
     };
     #[cfg(target_arch = "wasm32")]
     let rows: Vec<Vec<u8>> = (0..n).map(row).collect();
+    if rows.iter().any(Vec::is_empty) {
+        return None;
+    }
 
     let mut data = vec![0u8; n * n * nz];
     for (j, r) in rows.iter().enumerate() {

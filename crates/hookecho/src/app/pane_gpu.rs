@@ -118,6 +118,7 @@ impl HookEchoApp {
 
         // --- Radar (this pane's product, its own volume) ---
         self.map_3d_controls(idx, prect, ctx);
+        self.volume_inspect(idx, prect, vp, ctx);
         let (radar_upload, mut draw_radar) = self.pane_radar(idx, idx);
         // A timed live upload needs the next frame soon: that frame's prepare is where the GPU
         // completion of this one is registered (`render::LiveQueueTimings`).

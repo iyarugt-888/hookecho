@@ -10,6 +10,7 @@
 use crate::stage_clock::timed;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 
@@ -405,6 +406,17 @@ pub const SMOOTH_MAX_VOXELS: usize = if cfg!(target_os = "android") {
     40_000_000
 };
 
+/// Voxel cap of the quick volume shown, and labelled, while a selected scan's full one builds.
+pub const SMOOTH_PREVIEW_MAX_VOXELS: usize = 1_200_000;
+
+/// Memory kept in prepared tilts, so the preview, the full volume, a pause at full resolution
+/// and the cut panel read one preparation of a scan instead of binning it again.
+pub const TILT_CACHE_BYTES: usize = if cfg!(any(target_os = "android", target_arch = "wasm32")) {
+    48 << 20
+} else {
+    128 << 20
+};
+
 /// Isosurface grid: coarser than the smooth volume (a surface is read at a glance, and every
 /// triangle is drawn by the painter each frame), capped in voxels and triangles.
 pub const ISO_CELL_KM: f32 = 1.0;
@@ -621,12 +633,73 @@ pub fn build_smooth(sweeps: Sweeps, spec: &SmoothSpec) -> Option<Volume3dUpload>
     Arc::try_unwrap(frame.upload).ok()
 }
 
+/// A scan's tilts ready to resample: binned, dealiased, admitted by the sweep policy and with
+/// storm motion taken off, plus the reflectivity that masks them.
+pub struct Tilts {
+    pub sweeps: Vec<BinnedSweep>,
+    mask: Option<Vec<BinnedSweep>>,
+    coverage: TemporalCoverage,
+}
+
+impl Tilts {
+    fn bytes(&self) -> usize {
+        let of = |s: &BinnedSweep| {
+            s.data.capacity() + s.bin_time_ms.capacity() * 8 + std::mem::size_of::<BinnedSweep>()
+        };
+        self.sweeps.iter().map(of).sum::<usize>()
+            + self.mask.iter().flatten().map(of).sum::<usize>()
+            + coverage_bytes(&self.coverage)
+    }
+}
+
+/// What a [`Tilts`] was prepared from: every [`SmoothKey`] input that changes the tilts, and
+/// none that only changes the grid.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TiltKey {
+    source: SourceKey,
+    moment: Moment,
+    storm_uv: Option<(u32, u32)>,
+    product: Option<u64>,
+}
+
+impl TiltKey {
+    /// The tilts of `moment` as measured: no storm motion taken off, no product.
+    pub fn plain(source: SourceKey, moment: Moment) -> Self {
+        Self {
+            source,
+            moment,
+            storm_uv: None,
+            product: None,
+        }
+    }
+
+    pub(crate) fn acquisition(&self) -> Option<&crate::live_scan::AcquisitionSnapshot> {
+        self.source.acquisition()
+    }
+}
+
+impl SmoothKey {
+    pub fn tilts(&self) -> TiltKey {
+        TiltKey {
+            source: self.source.clone(),
+            moment: self.moment,
+            storm_uv: self.storm_uv,
+            product: self.product,
+        }
+    }
+}
+
 /// Prepare all contributing inputs before product evaluation, masking or interpolation.
 pub fn build_smooth_covered(
     sweeps: Sweeps,
     spec: &SmoothSpec,
     policy: TemporalPolicy,
 ) -> Option<SmoothFrame> {
+    resample(&prepare_tilts(sweeps, spec, policy)?, spec, &|| true)
+}
+
+/// The tilts `spec` resamples, prepared once for every grid built from them.
+pub fn prepare_tilts(sweeps: Sweeps, spec: &SmoothSpec, policy: TemporalPolicy) -> Option<Tilts> {
     let passes = sweeps.passes();
     let masked = masked_by_reflectivity(spec.moment) && spec.product.is_none();
     let (mut sweeps, mask, coverage) = match &spec.product {
@@ -656,9 +729,23 @@ pub fn build_smooth_covered(
     if spec.product.is_none() {
         apply_storm_motion(&mut sweeps, spec.moment, spec.storm_uv);
     }
+    Some(Tilts {
+        sweeps,
+        mask,
+        coverage,
+    })
+}
+
+/// Resample prepared tilts onto `spec`'s grid; `None` once `wanted` says nobody waits for it.
+pub fn resample(
+    tilts: &Tilts,
+    spec: &SmoothSpec,
+    wanted: &(dyn Fn() -> bool + Sync),
+) -> Option<SmoothFrame> {
+    let sweeps = &tilts.sweeps;
     // Derive the volume's horizontal extent from what this scan actually sampled instead of a
     // fixed radius that clipped far storms out of the volume.
-    let full_km = wxdata::volume3d::max_sample_range_km(&sweeps).max(50.0);
+    let full_km = wxdata::volume3d::max_sample_range_km(sweeps).max(50.0);
     // Crop the box to where the echo is (and say how much that leaves out) unless the user asked
     // for every gate.
     // A region of interest sets the box itself: nothing outside it is claimed to be in view, and
@@ -668,7 +755,7 @@ pub fn build_smooth_covered(
     } else if spec.full_range {
         (full_km, 0.0)
     } else {
-        let e = wxdata::volume3d::echo_extent_km(&sweeps, full_km);
+        let e = wxdata::volume3d::echo_extent_km(sweeps, full_km);
         (e.half_km, e.outside as f32)
     };
     let (n, nz) = wxdata::volume3d::plan_grid(
@@ -680,13 +767,19 @@ pub fn build_smooth_covered(
     );
     let center = spec.roi.map_or([0.0, 0.0], |r| r.center_km);
     let mut v3 = timed("smooth: cells", || {
-        wxdata::volume3d::build_at(&sweeps, n, nz, center, half_km, spec.top_km)
+        wxdata::volume3d::build_at_while(sweeps, n, nz, center, half_km, spec.top_km, wanted)
     })?;
     // ZDR and KDP are noise in weak echo, and a maximum-intensity raymarch finds the noise
     // first; they are masked by reflectivity on the same grid.
-    if let Some(mask) = mask.as_deref() {
-        if let Some(refl) = wxdata::volume3d::build_at(mask, n, nz, center, half_km, spec.top_km) {
-            wxdata::volume3d::mask_by(&mut v3, &refl, POLARIMETRIC_MASK_DBZ);
+    if let Some(mask) = tilts.mask.as_deref() {
+        let top = spec.top_km;
+        match wxdata::volume3d::build_at_while(mask, n, nz, center, half_km, top, wanted) {
+            Some(refl) => {
+                wxdata::volume3d::mask_by(&mut v3, &refl, POLARIMETRIC_MASK_DBZ);
+            }
+            // Unmasked noise is not this volume.
+            None if !wanted() => return None,
+            None => {}
         }
     }
     if spec.invert {
@@ -729,7 +822,7 @@ pub fn build_smooth_covered(
         }
     };
     Some(SmoothFrame {
-        coverage,
+        coverage: tilts.coverage.clone(),
         upload: Arc::new(Volume3dUpload {
             data: crate::render3d::pack_rg8(&v3.data),
             n: v3.n as u32,
@@ -872,16 +965,41 @@ pub struct Loop3dJobs {
     inflight: HashMap<JobKey, Instant>,
     /// Builds that produced nothing, so they are not started again every frame.
     empty: HashSet<JobKey>,
+    early_tx: Sender<Early>,
+    early_rx: Receiver<Early>,
+    /// What tells a running build to go on; false once nobody waits for it.
+    wanted: HashMap<JobKey, Arc<AtomicBool>>,
+    /// The latest preview per pane, until its full volume lands.
+    previews: HashMap<usize, (SmoothKey, Arc<SmoothFrame>)>,
+    tilts: ByteLru<TiltKey, Arc<Tilts>>,
+    preparing: HashSet<TiltKey>,
+    /// The last tilts asked for that this scan does not have.
+    no_tilts: Option<TiltKey>,
+}
+
+/// What a build says before, or instead of, its result.
+enum Early {
+    Preview(usize, SmoothKey, SmoothFrame),
+    Tilts(TiltKey, Option<Arc<Tilts>>),
+    GaveUp(JobKey),
 }
 
 impl Default for Loop3dJobs {
     fn default() -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
+        let (early_tx, early_rx) = std::sync::mpsc::channel();
         Self {
             tx,
             rx,
             inflight: HashMap::new(),
             empty: HashSet::new(),
+            early_tx,
+            early_rx,
+            wanted: HashMap::new(),
+            previews: HashMap::new(),
+            tilts: ByteLru::new(TILT_CACHE_BYTES),
+            preparing: HashSet::new(),
+            no_tilts: None,
         }
     }
 }
@@ -909,9 +1027,186 @@ impl Loop3dJobs {
         self.inflight.get(key).copied()
     }
 
-    /// Builds running for `pane`.
+    /// Builds running for `pane`, not counting those told to stop.
     pub fn running(&self, pane: usize) -> usize {
-        self.inflight.keys().filter(|k| k.pane() == pane).count()
+        let on = |k: &&JobKey| self.wanted.get(k).is_none_or(|w| w.load(Ordering::Relaxed));
+        self.inflight
+            .keys()
+            .filter(|k| k.pane() == pane)
+            .filter(on)
+            .count()
+    }
+
+    /// Whether the volume on screen needs starting. It may use one worker more than the frames
+    /// built ahead share, so it never waits behind them.
+    pub fn wants_shown(&self, key: &JobKey) -> bool {
+        !self.inflight.contains_key(key)
+            && !self.empty.contains(key)
+            && self.running(key.pane()) <= MAX_BUILDS_PER_PANE
+    }
+
+    /// Tell `pane`'s smooth builds that `keep` turns down to stop, and any it accepts to go on
+    /// after all. One already past stopping still delivers what it built.
+    pub fn keep_only(&self, pane: usize, keep: impl Fn(&JobKey) -> bool) {
+        for (key, wanted) in &self.wanted {
+            if key.pane() == pane {
+                wanted.store(keep(key), Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// The quick volume standing in for `key` while its full one builds.
+    pub fn preview(&self, pane: usize, key: &SmoothKey) -> Option<&Arc<SmoothFrame>> {
+        let (of, frame) = self.previews.get(&pane)?;
+        (of == key).then_some(frame)
+    }
+
+    /// The prepared tilts of `key`, if they are still held.
+    pub fn tilts(&mut self, key: &TiltKey) -> Option<Arc<Tilts>> {
+        self.tilts.get(key).cloned()
+    }
+
+    /// Let go of previews and prepared tilts; returns the bytes given back.
+    pub fn release(&mut self) -> usize {
+        let held = self.tilts.bytes()
+            + self
+                .previews
+                .values()
+                .map(|(_, f)| smooth_bytes(&f.upload))
+                .sum::<usize>();
+        self.previews.clear();
+        self.tilts.clear();
+        held
+    }
+
+    /// Prepare tilts nothing is resampling right now, for the cut panel.
+    pub fn prepare(
+        &mut self,
+        key: TiltKey,
+        spec: SmoothSpec,
+        sweeps: Sweeps,
+        spawner: &crate::rt::Spawner,
+        ctx: &egui::Context,
+    ) {
+        if self.preparing.len() >= 2 || !self.preparing.insert(key.clone()) {
+            return;
+        }
+        let (tx, ctx) = (self.early_tx.clone(), ctx.clone());
+        spawner.spawn(async move {
+            let policy = key.source.policy;
+            let made = wxdata::task::blocking(move || prepare_tilts(sweeps, &spec, policy)).await;
+            let made = made.ok().flatten().map(Arc::new);
+            let _ = tx.send(Early::Tilts(key, made));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Whether `key` was prepared and the scan had nothing of it.
+    pub fn unprepared(&self, key: &TiltKey) -> bool {
+        self.no_tilts.as_ref() == Some(key)
+    }
+
+    /// Whether the tilts of `key` are being prepared.
+    pub fn preparing(&self, key: &TiltKey) -> bool {
+        self.preparing.contains(key)
+    }
+
+    /// Build the volume of `key` from `sweeps`, or from its prepared tilts when they are held.
+    /// `shown` is the scan on screen: it goes ahead of frames built ahead and, when its full grid
+    /// is bigger than a preview's, delivers a preview first.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_smooth(
+        &mut self,
+        pane: usize,
+        key: SmoothKey,
+        spec: SmoothSpec,
+        sweeps: Sweeps,
+        shown: bool,
+        spawner: &crate::rt::Spawner,
+        ctx: &egui::Context,
+    ) {
+        let job = JobKey::Smooth(pane, key.clone());
+        let ok = if shown {
+            self.wants_shown(&job)
+        } else {
+            self.wants(&job)
+        };
+        if !ok {
+            return;
+        }
+        let wanted = Arc::new(AtomicBool::new(true));
+        self.inflight.insert(job.clone(), Instant::now());
+        self.wanted.insert(job.clone(), Arc::clone(&wanted));
+        let held = self.tilts(&key.tilts());
+        let (tx, early) = (self.tx.clone(), self.early_tx.clone());
+        let ctx = ctx.clone();
+        let policy = key.source.policy;
+        spawner.spawn(async move {
+            let go = || wanted.load(Ordering::Relaxed);
+            let tilts = match held {
+                Some(tilts) => Some(tilts),
+                None => {
+                    let of = SmoothSpec {
+                        table: spec.table.clone(),
+                        product: spec.product.clone(),
+                        ..spec
+                    };
+                    let made = wxdata::task::blocking(move || prepare_tilts(sweeps, &of, policy));
+                    let made = made.await.ok().flatten().map(Arc::new);
+                    if let Some(tilts) = &made {
+                        let _ = early.send(Early::Tilts(key.tilts(), Some(Arc::clone(tilts))));
+                        ctx.request_repaint();
+                    }
+                    made
+                }
+            };
+            if let Some(tilts) = tilts
+                .as_ref()
+                .filter(|_| shown && go() && spec.max_voxels > 2 * SMOOTH_PREVIEW_MAX_VOXELS)
+            {
+                let quick = SmoothSpec {
+                    max_voxels: SMOOTH_PREVIEW_MAX_VOXELS,
+                    table: spec.table.clone(),
+                    product: spec.product.clone(),
+                    ..spec
+                };
+                let (tilts, wanted) = (Arc::clone(tilts), Arc::clone(&wanted));
+                let made = wxdata::task::blocking(move || {
+                    timed("smooth: preview", || {
+                        resample(&tilts, &quick, &|| wanted.load(Ordering::Relaxed))
+                    })
+                });
+                if let Some(frame) = made.await.ok().flatten() {
+                    let _ = early.send(Early::Preview(pane, key.clone(), frame));
+                    ctx.request_repaint();
+                    // The web build has one thread: let the page draw the preview before the
+                    // full grid takes it.
+                    #[cfg(target_arch = "wasm32")]
+                    wxdata::task::sleep(std::time::Duration::from_millis(50)).await;
+                }
+            }
+            let built = match tilts {
+                Some(tilts) if go() => {
+                    let wanted = Arc::clone(&wanted);
+                    wxdata::task::blocking(move || {
+                        timed("smooth", || {
+                            resample(&tilts, &spec, &|| wanted.load(Ordering::Relaxed))
+                        })
+                    })
+                    .await
+                    .ok()
+                    .flatten()
+                }
+                _ => None,
+            };
+            // Stopped is not empty: the same scan may be asked for again.
+            if built.is_none() && !go() {
+                let _ = early.send(Early::GaveUp(job));
+            } else {
+                let _ = tx.send((job, Built::Smooth(built)));
+            }
+            ctx.request_repaint();
+        });
     }
 
     /// Run `job` off the UI thread and deliver what it builds under `key`.
@@ -943,8 +1238,35 @@ impl Loop3dJobs {
 
     /// Move finished builds into their panes' caches.
     pub fn drain(&mut self, caches: &mut [Loop3dCache]) {
+        while let Ok(early) = self.early_rx.try_recv() {
+            match early {
+                Early::Preview(pane, key, frame) => {
+                    self.previews.insert(pane, (key, Arc::new(frame)));
+                }
+                Early::Tilts(key, tilts) => {
+                    self.preparing.remove(&key);
+                    match tilts.filter(|t| !t.sweeps.is_empty()) {
+                        Some(tilts) => {
+                            let size = tilts.bytes() + key.source.acquisition_bytes();
+                            self.tilts.insert(key, tilts, size);
+                        }
+                        None => self.no_tilts = Some(key),
+                    }
+                }
+                Early::GaveUp(job) => {
+                    self.inflight.remove(&job);
+                    self.wanted.remove(&job);
+                }
+            }
+        }
         while let Ok((key, built)) = self.rx.try_recv() {
             let took = self.inflight.remove(&key).map(|t| t.elapsed());
+            self.wanted.remove(&key);
+            if let JobKey::Smooth(pane, k) = &key {
+                if self.previews.get(pane).is_some_and(|(of, _)| of == k) {
+                    self.previews.remove(pane);
+                }
+            }
             log::debug!(
                 "3d build {key:?}: {} in {took:?}",
                 match &built {
@@ -1545,6 +1867,81 @@ mod tests {
         assert!(weak.upgrade().is_none());
         assert_eq!(key.source.acquisition(), Some(&receipt));
         assert_eq!(iso.source.acquisition(), Some(&receipt));
+    }
+
+    /// Nothing runs until the test lets it, so what is stopped is stopped before it starts.
+    #[test]
+    fn a_superseded_build_delivers_nothing_and_a_preview_is_only_its_own_scans() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let spawner = crate::rt::Spawner::new(rt.handle().clone());
+        let ctx = egui::Context::default();
+        let (old, new) = (fixture_scan(), fixture_scan());
+        let key = |scan| smooth_key(scan, TemporalPolicy::Continuous);
+        let (left, shown) = (key(&old), key(&new));
+        let job = |k: &SmoothKey| JobKey::Smooth(0, k.clone());
+        let mut jobs = Loop3dJobs::default();
+        let mut caches = [Loop3dCache::default()];
+        for k in [&left, &shown] {
+            let sweeps = Sweeps::Binned {
+                sweeps: mixed_inputs(Moment::Reflectivity),
+                mask: None,
+            };
+            let spec = smooth_spec(Moment::Reflectivity);
+            let tilts = prepare_tilts(sweeps, &spec, TemporalPolicy::Continuous).unwrap();
+            let size = tilts.bytes();
+            jobs.tilts.insert(k.tilts(), Arc::new(tilts), size);
+            let spec = smooth_spec(Moment::Reflectivity);
+            let none = Sweeps::Binned {
+                sweeps: Vec::new(),
+                mask: None,
+            };
+            jobs.start_smooth(0, k.clone(), spec, none, true, &spawner, &ctx);
+        }
+        assert_eq!(jobs.running(0), 2);
+        jobs.keep_only(0, |j| *j == job(&shown));
+        assert_eq!(
+            jobs.running(0),
+            1,
+            "a build told to stop frees its place at once"
+        );
+        let end = Instant::now() + std::time::Duration::from_secs(20);
+        while !jobs.inflight.is_empty() && Instant::now() < end {
+            rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(5)).await });
+            jobs.drain(&mut caches);
+        }
+        assert!(caches[0].smooth.contains(&shown));
+        assert!(!caches[0].smooth.contains(&left));
+        assert!(!jobs.came_up_empty(&job(&left)), "stopped is not empty");
+        assert!(jobs.wants_shown(&job(&left)), "it can be asked for again");
+
+        let quick = || {
+            let sweeps = Sweeps::Binned {
+                sweeps: mixed_inputs(Moment::Reflectivity),
+                mask: None,
+            };
+            let spec = smooth_spec(Moment::Reflectivity);
+            build_smooth_covered(sweeps, &spec, TemporalPolicy::Continuous).unwrap()
+        };
+        jobs.early_tx
+            .send(Early::Preview(0, shown.clone(), quick()))
+            .unwrap();
+        jobs.drain(&mut caches);
+        assert!(jobs.preview(0, &shown).is_some());
+        assert!(jobs.preview(0, &left).is_none(), "never another scan's");
+        assert!(jobs.preview(1, &shown).is_none());
+        jobs.tx
+            .send((job(&shown), Built::Smooth(Some(quick()))))
+            .unwrap();
+        jobs.drain(&mut caches);
+        assert!(
+            jobs.preview(0, &shown).is_none(),
+            "gone once the whole volume is in"
+        );
+        assert!(jobs.release() > 0);
+        assert_eq!(jobs.tilts.bytes(), 0);
     }
 
     #[test]

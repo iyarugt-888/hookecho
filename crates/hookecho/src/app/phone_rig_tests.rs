@@ -22,6 +22,8 @@ mod a11y;
 mod forecast;
 #[path = "run_compare_tests.rs"]
 mod runs;
+#[path = "volume_inspect_tests.rs"]
+mod volume_cut;
 
 /// What the server answers to paths that contain `at`; the newest matching rule wins.
 #[derive(Clone)]

@@ -176,6 +176,9 @@ impl HookEchoApp {
             // A split inherits the displayed camera; its first site synchronization must not
             // recenter it and then pull an entire linked camera group away from that view.
             v.camera_placed = true;
+            if let Some(saved) = self.settings.volume_views.get(self.views.len()) {
+                saved.apply(&mut v);
+            }
             v.models = src.models.clone();
             v.model_restore_raw = src.model_restore_raw.clone();
             v.model_group = src.model_group;

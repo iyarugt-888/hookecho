@@ -164,6 +164,8 @@ mod terrain_cache;
 mod time_layers;
 mod touch_hover;
 mod view3d_state;
+mod volume_inspect;
+pub use volume_inspect::{CutPoint, SavedVolumeView};
 mod workspace_apply;
 pub(crate) use overlay_toggle::OverlayToggle;
 pub(crate) use pane_layout::placed_pane_rects;
@@ -2282,6 +2284,9 @@ pub struct HookEchoApp {
     /// geometry and contributor coverage are accepted together, and hidden on mismatch.
     /// Heavy samples stay shared with the byte-bounded playback cache.
     smooth_vol_key: [Option<SmoothKey>; crate::view::MAX_PANES],
+    /// Set instead of `smooth_vol_key` while a lighter grid of that very scan stands in.
+    smooth_vol_preview: [Option<SmoothKey>; crate::view::MAX_PANES],
+    cut_panels: [volume_inspect::CutPanel; crate::view::MAX_PANES],
     /// Panes whose GPU volume should be freed on their next paint (3D turned off).
     smooth_vol_release: [bool; crate::view::MAX_PANES],
     /// Per pane: the isosurface shells shown and the [`IsoKey`] they were built for
@@ -6479,28 +6484,8 @@ impl HookEchoApp {
         // The open native RHI's sweep on the map.
         self.paint_rhi_line(&painter, prect, cam, vp);
 
-        // The 3D map's own vertical clip plane (H4's "cross-section line visible in map pane"):
-        // ties the 3D view's cut back to geographic context instead of leaving it visible only
-        // from inside the 3D view itself. Only meaningful for the Smooth representations —
-        // ObservedSweeps raymarches real gate instances with no box for a plane to cut into.
-        let map3d = &self.views[idx].map_3d;
-        if map3d.enabled && map3d.representation != Map3dRepresentation::ObservedSweeps {
-            if let (Some(plane), Some((_, _, half_km, _, _))) =
-                (map3d.plane, self.smooth_vol_dims[idx])
-            {
-                // The plane cuts the box, which a region of interest centres off the radar.
-                if let Some(center) = self.smooth_box_center(idx) {
-                    let (a, b) = crate::render3d::plane_ground_track(plane, center, half_km);
-                    let col = egui::Color32::from_rgb(200, 130, 255);
-                    let screen = |ll: [f64; 2]| {
-                        let w = crate::render::mercator::lonlat_to_world(ll[0], ll[1]);
-                        let (sx, sy) = cam.world_to_screen(w, vp);
-                        egui::pos2(prect.left() + sx, prect.top() + sy)
-                    };
-                    painter.line_segment([screen(a), screen(b)], egui::Stroke::new(2.0, col));
-                }
-            }
-        }
+        // The 3D map's own vertical clip plane, on the ground.
+        self.paint_cut_line(&painter, prect, cam, vp, idx);
 
         // Historical tornado tracks from the last climatology query (magnitude-colored segments),
         // beside the surveys near the clicked spot.

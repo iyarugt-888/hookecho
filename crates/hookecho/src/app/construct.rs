@@ -268,6 +268,9 @@ impl HookEchoApp {
         };
         let mut view = MapView::new(Some(start.clone()), camera);
         view.smooth = settings.smooth_radar;
+        if let Some(saved) = settings.volume_views.first() {
+            saved.apply(&mut view);
+        }
         // Restore the persisted basemap (empty slug = keep the default; from_slug("") = None).
         if !settings.basemap.is_empty() {
             view.basemap = crate::tiles::BasemapStyle::from_slug(&settings.basemap);
@@ -848,6 +851,8 @@ impl HookEchoApp {
             // `[None; MAX_PANES]` needs `Option<T>: Copy`, which a
             // `Receiver`/`Volume3dUpload` inside it is not; `from_fn` avoids that requirement.
             smooth_vol_key: std::array::from_fn(|_| None),
+            smooth_vol_preview: std::array::from_fn(|_| None),
+            cut_panels: Default::default(),
             smooth_vol_release: [false; crate::view::MAX_PANES],
             smooth_vol_coverage: std::array::from_fn(|_| None),
             iso_mesh: std::array::from_fn(|_| None),

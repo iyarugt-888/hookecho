@@ -141,6 +141,85 @@ fn gpu_volume_throughput_smooth() {
     rig.report("throughput-smooth", runs);
 }
 
+/// Inspecting the smooth volume along every path, whole and cut: when something of the scan
+/// asked for is first drawn, when all of it is, and that all of it is what a build of its own
+/// gives, byte for byte, whatever stood in before.
+#[test]
+#[ignore = "GPU + HOOKECHO_MOORE_DIR + dead proxy: run in its own process"]
+fn gpu_volume_inspect_paths() {
+    let mut rig = Rig::new(false);
+    rig.app.views[0].map_3d.representation = Map3dRepresentation::SmoothVolume;
+    rig.app.set_volume_inspect(0, true);
+    let whole = rig.app.views[0].map_3d.plane.take();
+    let mut runs = Vec::new();
+    for cut in [false, true] {
+        let m = &mut rig.app.views[0].map_3d;
+        m.plane = whole.filter(|_| cut);
+        m.clip[5] = if cut { 0.5 } else { 1.0 };
+        for (name, path) in [("forward", FORWARD), ("reverse", REVERSE), ("scrub", SCRUB)] {
+            rig.app.loop3d[0].clear();
+            rig.app.loop3d_jobs.release();
+            for lap in ["cold", "warm"] {
+                let _ = std::fs::write("/proc/self/clear_refs", "5");
+                let (mut first, mut full, mut previews) = (Vec::new(), Vec::new(), 0);
+                for &i in &path {
+                    rig.app.views[0].timeline.playhead = i;
+                    let asked = wxdata::clock::Instant::now();
+                    let mut seen = None;
+                    rig.until(name, 60, |r| {
+                        let app = &r.app;
+                        let shown = app.smooth_vol_key[0]
+                            .as_ref()
+                            .or(app.smooth_vol_preview[0].as_ref())
+                            .filter(|_| app.current_smooth_key(0).is_some());
+                        let now = app.current_smooth_key(0);
+                        // What the pane drew: only ever the key it holds now.
+                        if now.is_some()
+                            && shown == now.as_ref()
+                            && now.unwrap().source.name == KTLX[i]
+                        {
+                            seen.get_or_insert(asked.elapsed().as_secs_f64() * 1e3);
+                            previews += usize::from(app.smooth_vol_preview[0].is_some());
+                        }
+                        app.smooth_vol_key[0].is_some()
+                            && app.smooth_vol_key[0] == app.current_smooth_key(0)
+                            && app.views[0]
+                                .volume
+                                .as_ref()
+                                .is_some_and(|v| v.name == KTLX[i])
+                    });
+                    first.push(seen.unwrap());
+                    full.push(asked.elapsed().as_secs_f64() * 1e3);
+                }
+                let round = |v: &Vec<f64>| v.iter().map(|v| v.round()).collect::<Vec<_>>();
+                runs.push(serde_json::json!({
+                    "path": name, "lap": lap, "cut": cut,
+                    "first_ms": round(&first), "first_median": quantile(&mut first.clone(), 0.5),
+                    "full_ms": round(&full), "full_median": quantile(&mut full.clone(), 0.5),
+                    "passes_showing_a_preview": previews,
+                    "cache_mib": rig.app.loop3d[0].bytes() >> 20,
+                    "peak_rss_mib": mem_mib("VmHWM"),
+                }));
+            }
+        }
+    }
+    let key = rig.app.current_smooth_key(0).unwrap();
+    let shown = rig.app.loop3d[0].smooth.get(&key).cloned().unwrap();
+    let scan = Arc::clone(&rig.app.views[0].volume.as_ref().unwrap().scan);
+    let spec = rig.app.smooth_spec(0, false).unwrap();
+    let sweeps = crate::loop3d::Sweeps::Scan(scan);
+    let alone = crate::loop3d::build_smooth_covered(sweeps, &spec, key.source.policy).unwrap();
+    assert_eq!(
+        (shown.upload.n, shown.upload.nz),
+        (alone.upload.n, alone.upload.nz)
+    );
+    assert!(
+        shown.upload.data == alone.upload.data,
+        "the full volume is the full volume"
+    );
+    rig.report("inspect-paths", runs);
+}
+
 /// What the views are built from is what it was when each tilt was binned on its own.
 #[test]
 #[ignore = "HOOKECHO_MOORE_DIR"]

@@ -346,15 +346,9 @@ impl HookEchoApp {
         let colors = state.color_stops[state.representation as usize].clone();
         if self.smooth_vol_key[idx].as_ref() != Some(&key) {
             let job = JobKey::Smooth(idx, key.clone());
-            if let Some(frame) = self.loop3d[idx].smooth.get(&key) {
-                let up = &with_colors(&frame.upload, colors.as_ref());
-                self.smooth_vol_colors[idx] = colors.clone();
-                self.smooth_vol_dims[idx] =
-                    Some((up.n, up.nz, up.half_km, up.top_km, up.center_km));
-                self.smooth_vol_info[idx] = Some((up.cell_km(), up.outside));
-                self.smooth_vol_range[idx] = up.value_range;
-                self.smooth_vol_coverage[idx] = Some(frame.coverage.clone());
-                self.smooth_vol_pending[idx] = Some(Arc::clone(up));
+            if let Some(frame) = self.loop3d[idx].smooth.get(&key).cloned() {
+                self.show_smooth(idx, &frame, colors.clone());
+                self.smooth_vol_preview[idx] = None;
                 self.smooth_vol_key[idx] = Some(key.clone());
                 ctx.request_repaint();
             } else if self.loop3d_jobs.came_up_empty(&job) {
@@ -363,24 +357,49 @@ impl HookEchoApp {
                 self.smooth_vol_range[idx] = None;
                 self.smooth_vol_coverage[idx] = None;
                 self.smooth_vol_pending[idx] = None;
+                self.smooth_vol_preview[idx] = None;
                 self.smooth_vol_key[idx] = Some(key.clone());
-            } else if self.loop3d_jobs.wants(&job) {
-                if let (Some(spec), Some(vol)) = (
-                    self.smooth_spec(idx, loop_quality),
-                    self.views[data].volume.as_ref(),
-                ) {
-                    let scan = Arc::clone(&vol.scan);
-                    let policy = key.source.policy;
-                    let inputs = crate::loop3d::Sweeps::captured(scan, key.source.acquisition());
-                    self.loop3d_jobs.start(job, &self.spawner, ctx, move || {
-                        crate::loop3d::Built::Smooth(crate::loop3d::build_smooth_covered(
-                            inputs, &spec, policy,
-                        ))
-                    });
+            } else {
+                self.drop_stale_smooth(idx, &job);
+                if self.smooth_vol_preview[idx].as_ref() != Some(&key) {
+                    // The same scan on another grid: the one its loop frame has, or the quick
+                    // one its build delivers first. Never another scan's.
+                    let other = SmoothKey {
+                        loop_quality: !key.loop_quality,
+                        ..key.clone()
+                    };
+                    let stand_in = self.loop3d[idx].smooth.get(&other).cloned();
+                    let quick = || self.loop3d_jobs.preview(idx, &key).cloned();
+                    if let Some(frame) = stand_in.or_else(quick) {
+                        self.show_smooth(idx, &frame, colors.clone());
+                        self.smooth_vol_key[idx] = None;
+                        self.smooth_vol_preview[idx] = Some(key.clone());
+                        ctx.request_repaint();
+                    }
+                }
+                if self.loop3d_jobs.wants_shown(&job) {
+                    if let (Some(spec), Some(vol)) = (
+                        self.smooth_spec(idx, loop_quality),
+                        self.views[data].volume.as_ref(),
+                    ) {
+                        let scan = Arc::clone(&vol.scan);
+                        let inputs =
+                            crate::loop3d::Sweeps::captured(scan, key.source.acquisition());
+                        self.loop3d_jobs.start_smooth(
+                            idx,
+                            key.clone(),
+                            spec,
+                            inputs,
+                            true,
+                            &self.spawner,
+                            ctx,
+                        );
+                    }
                 }
             }
         }
-        if self.smooth_vol_key[idx].as_ref() != Some(&key) {
+        let full = self.smooth_vol_key[idx].as_ref() == Some(&key);
+        if !full && self.smooth_vol_preview[idx].as_ref() != Some(&key) {
             return None;
         }
         // Colour stops edited on the accepted frame: its colour table again, not its grid.
@@ -502,6 +521,30 @@ impl HookEchoApp {
             state.opacity,
         );
         Some((self.smooth_vol_pending[idx].take(), uniform))
+    }
+
+    /// Hand `frame` to pane `idx`'s renderer, with its size, coverage and colours as one.
+    fn show_smooth(
+        &mut self,
+        idx: usize,
+        frame: &crate::loop3d::SmoothFrame,
+        colors: Option<crate::render3d::ColorStops>,
+    ) {
+        let up = with_colors(&frame.upload, colors.as_ref());
+        self.smooth_vol_colors[idx] = colors;
+        self.smooth_vol_dims[idx] = Some((up.n, up.nz, up.half_km, up.top_km, up.center_km));
+        self.smooth_vol_info[idx] = Some((up.cell_km(), up.outside));
+        self.smooth_vol_range[idx] = up.value_range;
+        self.smooth_vol_coverage[idx] = Some(frame.coverage.clone());
+        self.smooth_vol_pending[idx] = Some(up);
+    }
+
+    /// Stop the pane's builds of scans nobody is about to see, so the one on screen gets the
+    /// workers. A loop's frames ahead and a strict set's volumes are about to be seen.
+    fn drop_stale_smooth(&self, idx: usize, shown: &JobKey) {
+        let playing = self.views[idx].timeline.playing;
+        self.loop3d_jobs
+            .keep_only(idx, |job| playing || job == shown || self.strict_asked(job));
     }
 
     /// Build the static instance buffer for all real gates in a Level II volume. The cache key

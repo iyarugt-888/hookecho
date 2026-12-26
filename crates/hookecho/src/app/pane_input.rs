@@ -318,6 +318,13 @@ impl HookEchoApp {
                 .iter()
                 .any(|r| r.contains(p))
         });
+        // A tap on the 3D volume's cut reads it (`app::volume_inspect`).
+        if response.clicked() && quiet && !on_circulation {
+            let at = response.interact_pointer_pos();
+            if at.is_some_and(|at| self.tap_cut(idx, prect, vp, at)) {
+                return Some(response);
+            }
+        }
         // A click or long press on the map (`app::map_click`). It returns true where the code
         // used to leave `render_pane` early (a gauge or station card opened), so this does too.
         if (response.clicked() || long_press)
