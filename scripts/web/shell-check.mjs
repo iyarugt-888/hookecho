@@ -34,11 +34,13 @@ const ONLY = opt("--only")?.split(",");
 if (OUT) mkdirSync(OUT, { recursive: true });
 const RECORD = opt("--record");
 let instrumented = null;
+let recorded = null; // its name: the page checks a file against the digest there
 if (RECORD) {
   const file = path.join(OUT, "instrumented.wasm");
   execFileSync("wasm-split", ["--instrument", "-all", RECORD, "-o", file]);
   instrumented = readFileSync(file);
   rmSync(file);
+  recorded = `hookecho_bg-${createHash("sha256").update(instrumented).digest("hex").slice(0, 8)}.wasm`;
 }
 
 // One tornado warning around Norman, Oklahoma, valid now.
@@ -65,8 +67,21 @@ const TYPES = { ".html": "text/html", ".js": "text/javascript", ".wasm": "applic
 const zipped = new Map();
 
 /// The server: `web` is the folder it serves, `fault(pathname)` may name a way to break a response.
-const site = { web: NEW, down: false, fault: () => null, geo: null, dataDown: false, log: [] };
-const server = createServer((req, res) => {
+/// `link` holds everything to one line: { rate: bytes a second, delay: ms before each answer }.
+const site = { web: NEW, down: false, fault: () => null, geo: null, dataDown: false, log: [], link: null };
+let lineFree = 0;
+async function paced(res, body) {
+  for (let i = 0; i < body.length && !res.destroyed; i += 8192) {
+    const part = body.subarray(i, i + 8192);
+    lineFree = Math.max(lineFree, performance.now()) + (part.length / site.link.rate) * 1000;
+    await new Promise((r) => setTimeout(r, lineFree - performance.now()));
+    res.write(part);
+  }
+  res.end();
+}
+const send = (res, body) => (site.link ? paced(res, body) : res.end(body));
+const server = createServer(async (req, res) => {
+  if (site.link) await new Promise((r) => setTimeout(r, site.link.delay));
   const url = new URL(req.url, "http://x");
   if (site.down) return req.socket.destroy();
   if (url.pathname === "/geo.json") {
@@ -79,23 +94,41 @@ const server = createServer((req, res) => {
     if (site.dataDown) return url.pathname.length % 2 ? res.writeHead(503).end() : req.socket.destroy();
     if (!PROXY_TO) return res.writeHead(502).end();
     const up = request(PROXY_TO + req.url, { headers: { ...req.headers, host: new URL(PROXY_TO).host } }, (r) => {
-      res.writeHead(r.statusCode, r.headers);
-      r.pipe(res);
+      const start = Date.now();
+      const done = (bytes) => site.log.push({ name: req.url.slice(0, 160), bytes, data: true, start, end: Date.now() });
+      if (!site.link) {
+        let n = 0;
+        r.on("data", (d) => (n += d.length)).on("end", () => done(n));
+        res.writeHead(r.statusCode, r.headers);
+        return r.pipe(res);
+      }
+      const all = [];
+      r.on("data", (d) => all.push(d)).on("end", async () => {
+        const body = Buffer.concat(all);
+        res.writeHead(r.statusCode, r.headers);
+        await paced(res, body);
+        done(body.length);
+      });
     });
     up.on("error", () => res.writableEnded || res.destroy());
     return req.pipe(up);
   }
-  const name = url.pathname === "/" ? "/index.html" : url.pathname;
+  let name = url.pathname === "/" ? "/index.html" : url.pathname;
+  if (recorded && name.endsWith(recorded)) name = `/dist/${wasmOf(site.web)}`;
   const file = path.join(site.web, path.normalize(name));
   if (!file.startsWith(site.web) || !existsSync(file) || !statSync(file).isFile()) return res.writeHead(404).end();
   const ext = path.extname(file);
   let body = instrumented && /hookecho_bg-.*\.wasm$/.test(name) ? instrumented : readFileSync(file);
+  if (recorded && name === "/index.html") body = Buffer.from(body.toString().replaceAll(wasmOf(site.web), recorded));
   const headers = {
     "content-type": TYPES[ext] ?? "application/octet-stream",
     "cache-control": name.startsWith("/dist/") ? "public, max-age=31536000, immutable" : "no-cache",
   };
   const fault = site.fault(name);
   if (fault === "missing") return res.writeHead(404).end();
+  // What a host that answers everything with the page gives for a file it no longer has.
+  if (fault === "page") return res.writeHead(200, { "content-type": "text/html" }).end("<!doctype html><title>HookEcho</title>");
+  if (fault === "old") body = readFileSync(path.join(OLD, "dist", restOf(OLD)));
   if (fault === "flip") {
     body = Buffer.from(body);
     body[body.length >> 1] ^= 0xff;
@@ -117,7 +150,8 @@ const server = createServer((req, res) => {
     return res.write(body.subarray(0, body.length >> 1), () => setTimeout(() => res.destroy(), 50));
   }
   site.log.push({ name, bytes: body.length });
-  res.writeHead(200, headers).end(body);
+  res.writeHead(200, headers);
+  send(res, body);
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const ORIGIN = `http://127.0.0.1:${server.address().port}/`;
@@ -141,11 +175,13 @@ async function visitor({ webgpu = false } = {}) {
     v.version = v.context.browser()?.version() ?? v.version;
     if (!webgpu) await v.context.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
   };
+  const stamp = () => v.context.addInitScript(STAMPS);
   await open();
-  v.restart = async () => { await v.context.close(); await open(); };
+  await stamp();
+  v.restart = async () => { await v.context.close(); await open(); await stamp(); };
   v.close = async () => { await v.context.close(); rmSync(profile, { recursive: true, force: true }); };
   /// Open the page and wait until the app runs (index.html takes its #boot box away).
-  v.visit = async (query = "", { timeout = 90000 } = {}) => {
+  v.visit = async (query = "", { timeout = 45000 } = {}) => {
     const page = await v.context.newPage();
     v.log = [];
     page.on("console", (m) => v.log.push(m.text()));
@@ -159,19 +195,29 @@ async function visitor({ webgpu = false } = {}) {
   };
   return v;
 }
-const sum = (log) => log.reduce((n, r) => n + r.bytes, 0);
+// Live data is counted apart: how much there is depends on the weather.
+const sum = (log) => log.filter((r) => !r.data).reduce((n, r) => n + r.bytes, 0);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const panicked = (log) => log.filter((l) => /panicked at|unreachable|page error/.test(l));
 
+/// `waitForFunction` takes the promise of an async test for a yes, so those are asked from here.
+async function until(page, test, arg, what, timeout = 60000) {
+  for (const t0 = performance.now(); performance.now() - t0 < timeout; await sleep(250)) {
+    if (await page.evaluate(test, arg)) return;
+  }
+  throw new Error(`${what}: not within ${timeout / 1000} s`);
+}
 /// Wait for the service worker to hold a whole shell.
-const settled = (page, version = null) => page.waitForFunction(async (version) => {
+const settled = (page, version = null) => until(page, async (version) => {
   const reg = await navigator.serviceWorker.getRegistration();
   if (!reg?.active || reg.installing || reg.waiting) return false;
   const keys = (await caches.keys()).filter((k) => k.startsWith("shell-"));
   return keys.length === 1 && (!version || keys[0] === `shell-${version}`);
-}, version, { timeout: 60000, polling: 250 });
+}, version, "the offline copy");
+const waitingWorker = async () => !!(await navigator.serviceWorker.getRegistration())?.waiting;
 const versionOf = (web) => /"shell-" \+ "([^"]+)"/.exec(readFileSync(path.join(web, "sw.js"), "utf8"))[1];
 const wasmOf = (web) => /hookecho_bg-[0-9a-f]{8}\.wasm/.exec(readFileSync(path.join(web, "index.html"), "utf8"))[0];
+const restOf = (web) => /hookecho_rest-[0-9a-f]{8}\.wasm/.exec(readFileSync(path.join(web, "index.html"), "utf8"))[0];
 const shot = (page, name) => OUT && page.screenshot({ path: path.join(OUT, `${name}.png`) });
 /// Close the first-run dialog, which covers the map.
 const greet = (page) => page.mouse.click(751, 160);
@@ -221,6 +267,94 @@ async function record(target, name) {
   });
   writeFileSync(path.join(OUT, `${name}.prof`), Buffer.from(b64, "base64"));
 }
+/// Drop a file on the map, as someone opening a saved volume would.
+async function dropFile(page, file) {
+  const bytes = readFileSync(file).toString("base64");
+  await page.evaluate(({ bytes, name }) => {
+    const raw = Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0));
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([raw], name, { type: "application/gzip" }));
+    const canvas = document.querySelector("canvas");
+    for (const type of ["dragenter", "dragover", "drop"]) {
+      canvas.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX: 550, clientY: 350 }));
+    }
+  }, { bytes, name: path.basename(file) });
+}
+/// Run in the page before anything else: when the app runs, answers, has radar, and has its tools.
+const STAMPS = () => {
+  const t = (globalThis.__stamps = {});
+  const mark = (name) => (t[name] ??= Math.round(performance.now()));
+  // The bridge every volume and live chunk is decoded through.
+  let bridge;
+  Object.defineProperty(globalThis, "__decodeVolume", {
+    configurable: true,
+    get: () => bridge,
+    set: (f) => (bridge = async (...args) => {
+      mark("firstRadarReceivedMs");
+      const out = await f(...args);
+      // Drawn in one of the next frames.
+      requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => mark("firstRadarMs"))));
+      return out;
+    }),
+  });
+  let last = performance.now();
+  let calm = 0;
+  const tick = setInterval(() => {
+    const now = performance.now();
+    const late = now - last - 50;
+    last = now;
+    if (!t.runningMs && document.body && !document.getElementById("boot") && document.querySelector("canvas")) mark("runningMs");
+    if (globalThis.__wasmRest?.ready) mark("toolsReadyMs");
+    // Interactive: half a second in which nothing would have waited 100 ms for an answer.
+    calm = t.runningMs && late < 100 ? calm + 1 : 0;
+    if (calm === 10) t.interactiveMs ??= Math.round(now - 500);
+    if (t.interactiveMs && t.toolsReadyMs && t.firstRadarMs) clearInterval(tick);
+  }, 50);
+};
+
+/// Click a tool while the second file is broken in the way `fault` says. The app must hold, ask,
+/// and open the tool once the file is whole, in the same page with the same memory.
+async function brokenRest(fault) {
+  if (fault === "old" && !OLD) return "skipped: no --old build";
+  const v = await visitor();
+  site.fault = (n) => (isRest(n) ? fault : null);
+  site.geo = JSON.stringify([-97.5, 35.3]);
+  const { page } = await v.visit("#goto=35.3,-97.5,8");
+  await page.waitForFunction(() => globalThis.__stamps.firstRadarMs, null, { timeout: 30000 }).catch(() => null);
+  await sleep(2000);
+  await greet(page);
+  await sleep(1000);
+  need(!(await page.evaluate(() => globalThis.__wasmRest.ready)), "the broken file was accepted");
+  await page.evaluate(() => (globalThis.__same = globalThis.__wasmRest.exports.memory));
+  const asked = [];
+  page.on("dialog", async (d) => {
+    asked.push(d.message().split("\n")[0]);
+    // Still broken at the first question, whole at the second.
+    if (asked.length === 2) site.fault = () => null;
+    await d.accept();
+  });
+  if (LEVEL2) {
+    await dropFile(page, LEVEL2); // the open case
+    await sleep(9000);
+  }
+  const askedByImport = asked.length;
+  await shot(page, `rest-${fault}-before`);
+  for (const x of [232, 306, 460, 524]) { // Models, Satellite, Analysis, GIS
+    await page.mouse.click(x, 21);
+    await sleep(1200);
+    if (asked.length) break;
+  }
+  await sleep(3000);
+  await shot(page, `rest-${fault}-after`);
+  need(asked.length >= 2, `asked ${asked.length} times`);
+  const kept = await page.evaluate(() => globalThis.__wasmRest.ready && globalThis.__same === globalThis.__wasmRest.exports.memory && !document.getElementById("boot"));
+  need(kept, "the page did not carry on");
+  need(!panicked(v.log).length, panicked(v.log).join("; "));
+  const radar = await page.evaluate(() => globalThis.__stamps.firstRadarMs ?? null);
+  await v.close();
+  return { asked: asked.length, askedByImport, question: asked[0], radarMs: radar };
+}
+
 const isRest = (name) => name.includes("hookecho_rest");
 const early = (log) => log.filter((l) => /loading the rest/.test(l));
 const need = (ok, what) => { if (!ok) throw new Error(what); };
@@ -305,16 +439,7 @@ const checks = {
       await sleep(3000);
       await greet(later.page);
       await sleep(1000);
-      const bytes = readFileSync(LEVEL2).toString("base64");
-      await later.page.evaluate(({ bytes, name }) => {
-        const raw = Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0));
-        const dataTransfer = new DataTransfer();
-        dataTransfer.items.add(new File([raw], name, { type: "application/gzip" }));
-        const canvas = document.querySelector("canvas");
-        for (const type of ["dragenter", "dragover", "drop"]) {
-          canvas.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX: 550, clientY: 350 }));
-        }
-      }, { bytes, name: path.basename(LEVEL2) });
+      await dropFile(later.page, LEVEL2);
       await sleep(20000);
     }
     await shot(later.page, "offline-new-visit");
@@ -335,9 +460,9 @@ const checks = {
     site.web = NEW;
     const second = await v.visit();
     // The new worker waits while a page of the old one is open, then takes over.
-    await second.page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.waiting, null, { timeout: 60000 }).catch(() => null);
+    await until(second.page, waitingWorker, null, "the new version");
     const bytes = sum(site.log);
-    const fetched = site.log.map((r) => r.name);
+    const fetched = site.log.filter((r) => !r.data).map((r) => r.name);
     await second.page.close();
     await sleep(500);
     const third = await v.visit();
@@ -459,6 +584,60 @@ const checks = {
     return { log: early(v.log)[0] };
   },
 
+  async "a missing second file"() { return brokenRest("missing"); },
+  async "a page sent for the second file"() { return brokenRest("page"); },
+  async "a corrupted second file"() { return brokenRest("flip"); },
+  async "an interrupted second file"() { return brokenRest("cut"); },
+  async "the second file of an older build"() { return brokenRest("old"); },
+
+  /// 1.6 Mbit/s and 150 ms, what Lighthouse calls slow 4G; one line for everything.
+  async "a slow line"() {
+    const v = await visitor();
+    site.link = { rate: 200_000, delay: 150 };
+    site.geo = JSON.stringify([-97.5, 35.3]);
+    const out = {};
+    for (const name of ["cold", "warm"]) {
+      const { page } = await v.visit("", { timeout: 180000 });
+      const all = ["runningMs", "interactiveMs", "firstRadarMs", "toolsReadyMs"];
+      await page.waitForFunction((all) => all.every((k) => globalThis.__stamps[k]), all, { timeout: 180000, polling: 250 }).catch(() => null);
+      out[name] = await page.evaluate(() => globalThis.__stamps);
+      await shot(page, `slow-${name}`);
+      out[name].resources = await page.evaluate(() => performance.getEntriesByType("resource").map((r) => ({
+        name: r.name.replace(location.origin, "").slice(0, 120), bytes: r.transferSize, from: Math.round(r.startTime), to: Math.round(r.responseEnd) })));
+      if (name === "cold") await settled(page);
+      const data = site.log.filter((r) => r.data);
+      out[name].appBytes = sum(site.log);
+      out[name].dataBytes = data.reduce((n, r) => n + r.bytes, 0);
+      await page.close();
+    }
+    need(!panicked(v.log).length, panicked(v.log).join("; "));
+    await v.close();
+    return out;
+  },
+
+  /// The same line, and a deploy since the last visit.
+  async "an upgrade on a slow line"() {
+    if (!OLD) return "skipped: no --old build";
+    const v = await visitor();
+    site.web = OLD;
+    const first = await v.visit();
+    await settled(first.page, versionOf(OLD));
+    await first.page.close();
+    site.web = NEW;
+    site.link = { rate: 200_000, delay: 150 };
+    const during = await v.visit("", { timeout: 180000 });
+    await until(during.page, waitingWorker, null, "the new version", 180000);
+    const waiting = await during.page.evaluate(() => Math.round(performance.now()));
+    const bytes = sum(site.log);
+    await during.page.close();
+    await sleep(500);
+    const after = await v.visit("", { timeout: 180000 });
+    await settled(after.page, versionOf(NEW));
+    need(!panicked(v.log).length, panicked(v.log).join("; "));
+    await v.close();
+    return { firstVisitAfterDeployMs: during.bootMs, newVersionStoredMs: waiting, bytes, nextVisitMs: after.bootMs };
+  },
+
   async "webgl2 without webgpu"() {
     const v = await visitor();
     const { page, bootMs } = await v.visit("#goto=35.3,-97.5,8");
@@ -484,7 +663,7 @@ const report = { date: new Date().toISOString(), cpu: `${cpus().length} x ${cpus
 let failed = 0;
 for (const [name, run] of Object.entries(checks)) {
   if (ONLY && !ONLY.some((o) => name.includes(o))) continue;
-  Object.assign(site, { web: NEW, down: false, fault: () => null, geo: null, dataDown: false, log: [] });
+  Object.assign(site, { web: NEW, down: false, fault: () => null, geo: null, dataDown: false, log: [], link: null });
   try {
     const result = await run();
     report.checks[name] = result;

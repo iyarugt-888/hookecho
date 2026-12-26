@@ -1,6 +1,8 @@
 # Functions the browser build called from the start through live radar, warnings, playback and an
 # offline file. Written by `split.py --record`; those ESSENTIAL matches there are left out.
 <&&str as core::fmt::Display>::fmt
+<&<hookecho::app::HookEchoApp>::prefetch_frames::{closure#0} as core::ops::function::Fn>::call
+<&alloc::string::String as alloc::string::ToString>::to_string
 <&alloc::string::String as core::cmp::PartialEq>::eq
 <&alloc::string::String as core::fmt::Debug>::fmt
 <&alloc::string::String as core::fmt::Display>::fmt
@@ -161,7 +163,6 @@
 <[f32; 8usize] as core::ops::index::IndexMut>::index_mut
 <[f32; 8usize] as fearless_simd::traits::SimdInto>::simd_into
 <[f32]>::split_at_mut[1]
-<[f32]>::to_vec
 <[font_types::point::Point]>::get_mut
 <[font_types::raw::BigEndian]>::binary_search
 <[hookecho::app::chrome::dock::DockWin]>::to_vec
@@ -236,6 +237,7 @@
 <alloc::borrow::Cow as core::ops::deref::Deref>::deref
 <alloc::borrow::Cow>::into_owned
 <alloc::borrow::Cow>::into_owned[1]
+<alloc::boxed::Box as core::clone::Clone>::clone
 <alloc::boxed::Box as core::default::Default>::default
 <alloc::boxed::Box as core::fmt::Debug>::fmt
 <alloc::boxed::Box as core::ops::drop::Drop>::drop
@@ -250,6 +252,7 @@
 <alloc::collections::btree::map::BTreeMap as core::cmp::PartialEq>::eq
 <alloc::collections::btree::map::BTreeMap as core::convert::From>::from
 <alloc::collections::btree::map::BTreeMap as core::ops::drop::Drop>::drop
+<alloc::collections::btree::map::BTreeMap as core::ops::drop::Drop>::drop[1]
 <alloc::collections::btree::map::BTreeMap>::entry
 <alloc::collections::btree::map::BTreeMap>::get
 <alloc::collections::btree::map::BTreeMap>::insert
@@ -257,7 +260,9 @@
 <alloc::collections::btree::map::BTreeMap>::remove_entry
 <alloc::collections::btree::map::IntoIter as core::iter::traits::iterator::Iterator>::next
 <alloc::collections::btree::map::IntoIter as core::ops::drop::Drop>::drop
+<alloc::collections::btree::map::IntoIter as core::ops::drop::Drop>::drop[1]
 <alloc::collections::btree::map::IntoIter>::dying_next
+<alloc::collections::btree::map::IntoIter>::dying_next[1]
 <alloc::collections::btree::map::Iter as core::iter::traits::iterator::Iterator>::next
 <alloc::collections::btree::map::Keys as core::iter::traits::iterator::Iterator>::next
 <alloc::collections::btree::map::Values as core::iter::traits::iterator::Iterator>::next
@@ -378,6 +383,8 @@
 <alloc::vec::drain::Drain as core::ops::drop::Drop>::drop
 <alloc::vec::drain::Drain>::fill
 <alloc::vec::drain::Drain>::move_tail
+<alloc::vec::into_iter::IntoIter as core::iter::traits::iterator::Iterator>::fold
+<alloc::vec::into_iter::IntoIter as core::iter::traits::iterator::Iterator>::next
 <alloc::vec::into_iter::IntoIter as core::iter::traits::iterator::Iterator>::nth
 <alloc::vec::into_iter::IntoIter as core::ops::drop::Drop>::drop
 <alloc::vec::into_iter::IntoIter>::as_raw_mut_slice
@@ -564,6 +571,7 @@
 <dlmalloc::dlmalloc::Dlmalloc>::memalign
 <dlmalloc::dlmalloc::Dlmalloc>::unlink_chunk
 <euclid::vector::Vector2D>::angle_from_x_axis
+<f32 as <[_]>::to_vec_in::ConvertVec>::to_vec
 <f32 as core::any::Any>::type_id
 <f32 as core::fmt::Debug>::fmt
 <f32 as core::fmt::Display>::fmt
@@ -713,14 +721,12 @@
 <hashbrown::raw::RawTable>::remove
 <hashbrown::raw::RawTable>::remove_entry
 <hashbrown::raw::RawTable>::reserve
-<hashbrown::raw::RawTable>::reserve::[1]
 <hashbrown::raw::RawTable>::reserve_rehash
 <hashbrown::raw::RawTable>::reserve_rehash::::{closure#0}
 <hashbrown::raw::RawTable>::with_capacity_in
 <hashbrown::raw::RawTableInner>::clear_no_drop
 <hashbrown::raw::RawTableInner>::ctrl_slice
 <hashbrown::raw::RawTableInner>::drop_elements
-<hashbrown::raw::RawTableInner>::drop_elements::[1]
 <hashbrown::raw::RawTableInner>::drop_inner_table
 <hashbrown::raw::RawTableInner>::drop_inner_table::[1]
 <hashbrown::raw::RawTableInner>::erase
@@ -740,7 +746,7 @@
 <hashbrown::raw::RawTableInner>::free_buckets::[1]
 <hashbrown::raw::RawTableInner>::new_uninitialized
 <hashbrown::raw::RawTableInner>::new_uninitialized::[3]
-<hashbrown::raw::RawTableInner>::new_uninitialized::[4]
+<hashbrown::raw::RawTableInner>::new_uninitialized::[7]
 <hashbrown::raw::RawTableInner>::prepare_insert_index[1]
 <hashbrown::raw::RawTableInner>::prepare_insert_slot
 <hashbrown::raw::RawTableInner>::prepare_resize
@@ -774,6 +780,9 @@
 <hookecho::app::HookEchoApp>::check_for_update::{closure#0}
 <hookecho::app::HookEchoApp>::column_status
 <hookecho::app::HookEchoApp>::column_wanted
+<hookecho::app::HookEchoApp>::compare_base
+<hookecho::app::HookEchoApp>::compared_request
+<hookecho::app::HookEchoApp>::compared_sides
 <hookecho::app::HookEchoApp>::current_derived_key
 <hookecho::app::HookEchoApp>::current_iso_key
 <hookecho::app::HookEchoApp>::current_smooth_key
@@ -844,6 +853,7 @@
 <hookecho::app::HookEchoApp>::render_pane
 <hookecho::app::HookEchoApp>::reserve_for_sets
 <hookecho::app::HookEchoApp>::rotation_inputs
+<hookecho::app::HookEchoApp>::run_compare
 <hookecho::app::HookEchoApp>::scan_chime
 <hookecho::app::HookEchoApp>::select_linked_explicit
 <hookecho::app::HookEchoApp>::selected_goes_footprint_for
@@ -856,6 +866,7 @@
 <hookecho::app::HookEchoApp>::show_archive_volume
 <hookecho::app::HookEchoApp>::shown_volume_key
 <hookecho::app::HookEchoApp>::smooth_key_for
+<hookecho::app::HookEchoApp>::stop_point_forecast
 <hookecho::app::HookEchoApp>::strict_groups
 <hookecho::app::HookEchoApp>::strict_owns
 <hookecho::app::HookEchoApp>::strict_panes
@@ -915,6 +926,7 @@
 <hookecho::app::chrome::dock::inspector::paint_coverage_rows::{closure#0}::{closure#0} as core::ops::function::FnOnce>::call_once::{shim:vtable#0}
 <hookecho::app::chrome::dock::inspector::paint_coverage_rows::{closure#0}::{closure#1} as core::ops::function::FnOnce>::call_once::{shim:vtable#0}
 <hookecho::app::chrome::dock::layers::group::{closure#0} as core::ops::function::FnOnce>::call_once::{shim:vtable#0}
+<hookecho::app::chrome::dock::storms::StormIdentity as core::default::Default>::default
 <hookecho::app::chrome::dock::storms::StormIdentity>::feed
 <hookecho::app::chrome::dock::tool_window::{closure#1} as core::ops::function::FnOnce>::call_once::{shim:vtable#0}
 <hookecho::app::contours::ContourKind>::display_label
@@ -925,6 +937,7 @@
 <hookecho::app::field_state::FieldState>::take_upload
 <hookecho::app::goes_context::GoesRequest as core::hash::Hash>::hash
 <hookecho::app::impact::ImpactState as core::clone::Clone>::clone
+<hookecho::app::measure::MeasurePoint as <[_]>::to_vec_in::ConvertVec>::to_vec
 <hookecho::app::open_volume::source_ui::{closure#0} as core::ops::function::FnOnce>::call_once::{shim:vtable#0}
 <hookecho::app::open_volume::source_ui::{closure#0}::{closure#0} as core::ops::function::FnOnce>::call_once::{shim:vtable#0}
 <hookecho::app::output_window::OutputSize>::key
@@ -933,6 +946,8 @@
 <hookecho::app::overlay_toggle::OverlayToggle>::slug
 <hookecho::app::pane_swipe::SWIPE::{closure#0} as core::ops::function::FnOnce>::call_once
 <hookecho::app::point_models::PointModel as <[_]>::to_vec_in::ConvertVec>::to_vec
+<hookecho::app::point_models::PointModels>::stop
+<hookecho::app::point_models::PointModels>::store_completed
 <hookecho::app::point_models::Quick>::slug
 <hookecho::app::rain_pane::BUILT::{closure#0} as core::ops::function::FnOnce>::call_once
 <hookecho::app::request_book::RequestBook>::discard
@@ -1098,6 +1113,7 @@
 <hookecho::view::MapView>::storm_motion_uv
 <hookecho::view::Volume>::acquisition_for
 <hookecho::view::Volume>::acquisition_times
+<hookecho::view::Volume>::all_tilts
 <hookecho::view::Volume>::binned
 <hookecho::view::Volume>::binned_visit
 <hookecho::view::Volume>::moment_tilts
@@ -1253,6 +1269,8 @@
 <read_fonts::font_data::FontData>::split_off
 <read_fonts::offset_array::ArrayOfNullableOffsets>::iter
 <read_fonts::offset_array::ArrayOfOffsets>::get
+<read_fonts::ps::cff::v1::Cff>::top_dicts
+<read_fonts::ps::cff::v2::Cff2>::global_subrs
 <read_fonts::tables::aat::RawWords as read_fonts::read::FontRead>::read
 <read_fonts::tables::base::Base as read_fonts::read::FontRead>::read
 <read_fonts::tables::base::BaseScriptRecord>::base_script_offset
@@ -1433,7 +1451,6 @@
 <serde_json::read::SliceRead>::position_of_index
 <serde_json::read::SliceRead>::skip_to_escape
 <serde_json::read::StrRead as serde_json::read::Read>::parse_str
-<serde_json::read::StrRead>::new
 <serde_json::ser::CompactFormatter as serde_json::ser::Formatter>::begin_object_value
 <serde_json::ser::CompactFormatter as serde_json::ser::Formatter>::end_array
 <serde_json::ser::CompactFormatter as serde_json::ser::Formatter>::end_object
@@ -1470,6 +1487,7 @@
 <smallvec::SmallVec as core::iter::traits::collect::Extend>::extend
 <smallvec::SmallVec as core::ops::drop::Drop>::drop
 <smallvec::SmallVec as core::ops::index::IndexMut>::index_mut
+<smallvec::SmallVec>::as_slice
 <smallvec::SmallVec>::push
 <smallvec::SmallVec>::reserve
 <str as core::cmp::Ord>::cmp
@@ -1507,8 +1525,10 @@
 <str>::to_lowercase
 <str>::to_uppercase
 <str>::trim_end_matches
+<str>::trim_end_matches::[2]
 <str>::trim_matches
 <str>::trim_matches::[1]
+<str>::trim_matches::[2]
 <str>::trim_start_matches
 <str>::trim_start_matches::[1]
 <tinyvec::tinyvec::TinyVec as core::default::Default>::default
@@ -1558,6 +1578,7 @@
 <web_time::time::js::PERFORMANCE::{closure#0} as core::ops::function::FnOnce>::call_once
 <wxdata::continuation::SourceAdmission as core::cmp::PartialEq>::eq
 <wxdata::derived::Grid>::for_sweeps
+<wxdata::ensemble::EnsembleField>::default_threshold
 <wxdata::glm::GlmFeed>::new
 <wxdata::goes_abi::Sector as serde_core::de::Deserialize>::deserialize
 <wxdata::goes_abi::Sector>::is_meso
@@ -1576,6 +1597,7 @@
 <wxdata::route::Engine as serde_core::de::Deserialize>::deserialize
 <wxdata::storm_history::StormHistory>::update
 <wxdata::task::PANIC_GUARDED::{closure#0} as core::ops::function::FnOnce>::call_once
+<wxdata::time_align::FrameSelection>::single_index
 <wxdata::vtec::Vtec>::parse
 <xml::name::OwnedName as core::clone::Clone>::clone
 <xml::name::OwnedName as core::str::traits::FromStr>::from_str
@@ -1673,6 +1695,7 @@ core::ptr::swap_nonoverlapping_bytes::swap_nonoverlapping_chunks
 core::slice::copy_from_slice_impl
 core::slice::index::range
 core::slice::index::range::[1]
+core::slice::index::range::[2]
 core::slice::index::range::[3]
 core::slice::index::range::[5]
 core::slice::sort::shared::pivot::median3_rec
@@ -1707,6 +1730,7 @@ form_urlencoded::string
 geojson::util::normalize_foreign_members
 glow::web::texture_data_view
 glow::web::tracked_resource
+gribberish::message::read_messages
 hashbrown::alloc::inner::do_alloc
 hashbrown::map::equivalent_key::::{closure#0}
 hashbrown::map::make_hash
@@ -1793,6 +1817,7 @@ hookecho::hotkeys::pretty
 hookecho::labelplace::key
 hookecho::loop3d::next_frame
 hookecho::loop3d::upcoming
+hookecho::marker_words::when
 hookecho::open_volume::archive_kind
 hookecho::open_volume::frame
 hookecho::open_volume::frames
@@ -1872,6 +1897,9 @@ hookecho::ui::motion::degraded
 hookecho::ui::motion::ease_out_cubic
 hookecho::ui::motion::reduced
 hookecho::ui::phone_surface
+hookecho::ui::reader::announce
+hookecho::ui::reader::describe
+hookecho::ui::reader::steps::{closure#0}::{closure#0}
 hookecho::ui::site_dialog::center_on_site
 hookecho::ui::style::glass
 hookecho::ui::whats_new::key
@@ -1980,6 +2008,7 @@ start externref shim
 tessellate_vector_tile multivalue shim
 unicode_segmentation::tables::derived_property::InCB_Extend
 unicode_segmentation::tables::is_incb_linker
+wxdata::afd::get
 wxdata::archive_mds::parse::{closure#0}
 wxdata::archive_mds::parse::{closure#0}::{closure#1}
 wxdata::cellscore::score_all
@@ -1987,16 +2016,24 @@ wxdata::cellscore::score_all_explained
 wxdata::celltrack::fit_motion
 wxdata::census::esri_polygon
 wxdata::census::parse_places
+wxdata::census::query
+wxdata::dotcams::fetch_source
 wxdata::dwd::site_by_id
+wxdata::eccc::in_view
+wxdata::ensemble_sounding::get
 wxdata::hrrr::run_choices
 wxdata::level3::fetch_cell_history::{closure#0}::{closure#0}::{closure#0}
+wxdata::level3::fetch_latest
 wxdata::level3::fetch_latest::{closure#0}
+wxdata::level3::fetch_tgftp
 wxdata::level3::l3_site
 wxdata::level3::nst_cells
 wxdata::level3::product_data_time
 wxdata::level3_file::wmo_start
+wxdata::low_scan::latest
 wxdata::meteoalarm::countries_in_view
 wxdata::mrms::catalog::find
+wxdata::mrms::fetch_latest_stamped
 wxdata::ncread::is_classic
 wxdata::ncread::is_hdf5
 wxdata::net::fetch_url
@@ -2008,8 +2045,10 @@ wxdata::overlay::point_in_ring
 wxdata::overlay::polygons_of
 wxdata::overlay::upstream_error
 wxdata::radar_file::sniff
+wxdata::radar_status::fetch
 wxdata::raob::synoptic_before
 wxdata::spc::parse_md::{closure#0}
+wxdata::task::sleep
 wxdata::task::sleep::{closure#0}
 wxdata::task::sleep_while::::{closure#0}
 wxdata::task::timeout::::{closure#0}
@@ -2017,7 +2056,9 @@ wxdata::tdwr::site_by_id
 wxdata::time_align::select
 wxdata::tz::site_tz
 wxdata::udp_file::ensure_ids
+wxdata::wasm_worker::call
 wxdata::wasm_worker::call::{closure#0}
+wxdata::wasm_worker::decode_volume
 wxdata::wasm_worker::decode_volume::{closure#0}
 wxdata::xsection::column_samples
 wxdata::xsection::dist_bearing

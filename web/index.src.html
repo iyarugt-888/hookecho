@@ -50,15 +50,8 @@
     <script>
       globalThis.__geo = fetch("/geo.json").then((r) => r.text()).catch(() => null);
     </script>
-    <!-- The app shell offline, and an installable app on Android/desktop Chromium. Registered
-         after load so the worker's install never competes with the wasm for bandwidth, and
-         skipped on file:// and any insecure origin, where it would only throw. -->
+    <!-- An installable app on Android/desktop Chromium. -->
     <script>
-      if ("serviceWorker" in navigator) {
-        addEventListener("load", () => {
-          navigator.serviceWorker.register("/sw.js").catch((e) => console.warn("sw:", e));
-        });
-      }
       // Chromium fires this instead of showing its own install UI; Safari and Firefox never do,
       // which is exactly why the button starts hidden rather than starting shown and hiding.
       addEventListener("beforeinstallprompt", (e) => {
@@ -94,7 +87,13 @@
       const wasmUrl = new URL("./dist/hookecho_bg.wasm", import.meta.url).href;
       const restUrl = __REST_URL__ && new URL(__REST_URL__, import.meta.url).href;
       // The glue reads this global while it instantiates the first file.
-      const rest = (globalThis.__wasmRest = makeRest(restUrl));
+      const rest = (globalThis.__wasmRest = makeRest(restUrl, {
+        // A dialog, because it is the one thing a page can do that holds a call from wasm where it
+        // is. The map, its radar and warnings and the open case are kept, and stand still.
+        ask: (why) => confirm("HookEcho could not download the part this tool needs (" + why + ").\n\n" +
+          "What you have open is kept. Check the connection, then choose OK to try again.\n\n" +
+          "Cancel stops HookEcho: the page must then be reloaded, and what is open is lost."),
+      }));
       // Given up on only when it goes silent, never for being slow: see boot-load.js.
       const module = await loadModule(wasmUrl, {
         onProgress: (n) => (boot.textContent = `Loading HookEcho… ${(n / 1e6).toFixed(1)} MB`),
@@ -143,7 +142,12 @@
         await start("hookecho");
         boot.remove();
         // Everything starting, live radar and warnings do not need. Not awaited: the app is running.
-        rest.fetch(() => loadModule(restUrl));
+        rest.fetch(() => loadModule(restUrl)).then(() => {
+          // The app shell offline. Only now: the page's `load` event fires while the wasm is still
+          // on its way, and on a slow line the worker's own downloads then hold up the first radar.
+          // Not there on file:// and insecure origins.
+          navigator.serviceWorker?.register("/sw.js").catch((e) => console.warn("sw:", e));
+        });
         // A recovery reload leaves ?relaunched in the URL, which is our one retry spent. 60s of
         // healthy running earns it back.
         if (new URL(location.href).searchParams.has("relaunched")) {
