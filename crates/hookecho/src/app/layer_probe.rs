@@ -674,6 +674,9 @@ impl HookEchoApp {
                 folded: false,
             };
         }
+        if let Some(row) = self.run_compare_probe(idx, layer, lon, lat) {
+            return row;
+        }
         let state = self
             .field_state_for(idx, layer)
             .filter(|_| self.mrms_ready_for(idx, layer) && self.radar_field_ready(idx, layer));

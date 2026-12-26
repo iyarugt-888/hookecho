@@ -67,6 +67,10 @@ impl HookEchoApp {
                     .enumerate()
                     .filter(|(i, v)| *i == idx || group.is_some() && v.model_group == group)
                     .all(|(i, v)| {
+                        // A comparison moves on when what it shows is there.
+                        if let Some((c, pair)) = self.run_compare(i) {
+                            return self.compare_state(c, pair) == CompareState::Ready;
+                        }
                         !v.fields_on.contains(&v.models.model_sel.layer())
                             || self.model_field_ready_for(i, v.models.model_sel.layer())
                                 && self
@@ -113,6 +117,7 @@ impl HookEchoApp {
                 model.run_list_len(),
             ),
             range: scrub_range(&self.views[self.active], now),
+            compare: self.compare_input(self.active),
         }
     }
 

@@ -4,9 +4,10 @@
 //! same wherever it is chosen. It only reads what it is handed and reports intent as
 //! [`PaletteAction`]s; the app owns the state and applies them.
 
-use crate::app::{FieldState, PaletteAction};
+use crate::app::{CompareInput, CompareState, FieldState, PaletteAction, RunView};
 use crate::model_browser::{format_lead, BModel, Product, Selection};
 use crate::render::FieldLayer as FL;
+use crate::ui::a11y::Named as _;
 use crate::ui::layer_options::UiActions;
 use chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
@@ -25,6 +26,8 @@ pub struct Input {
     pub runs: Vec<DateTime<Utc>>,
     /// How far this model (this run) can be scrubbed, and in what steps.
     pub range: crate::model_browser::LeadRange,
+    /// This run beside another (`app::run_compare`).
+    pub(crate) compare: crate::app::CompareInput,
 }
 
 /// "3 min ago", "2 h ago" — coarse on purpose; a forecast's age is not a to-the-second matter.
@@ -58,6 +61,140 @@ pub fn status_line(
     )
 }
 
+/// The run on the map beside another at the same valid time: turn between the two, or see the one
+/// minus the other. What cannot be compared says why, with the way back beside it.
+fn compare_ui(
+    ui: &mut egui::Ui,
+    sel: Selection,
+    input: &CompareInput,
+    compact: bool,
+    tz: Option<wxdata::tz::Tz>,
+    actions: &mut UiActions,
+) {
+    if !sel.model.has_lead() {
+        return;
+    }
+    let tall = if compact { 48.0 } else { 22.0 };
+    let button = |ui: &mut egui::Ui, text: String| {
+        ui.add(egui::Button::new(text).min_size(egui::vec2(tall, tall)))
+    };
+    if let Some(why) = input.why_not {
+        ui.weak(format!("Compare runs: {why}"));
+        return;
+    }
+    let menu = |ui: &mut egui::Ui, text: String, actions: &mut UiActions| {
+        ui.spacing_mut().interact_size.y = tall;
+        egui::ComboBox::from_id_salt("model_run_compare")
+            .selected_text(text)
+            .width((ui.available_width() - 8.0).clamp(100.0, 200.0))
+            .show_ui(ui, |ui| {
+                for (run, lead) in &input.choices {
+                    let name = run.format("%HZ %a %d %b");
+                    let text = match lead {
+                        Ok(lead) => format!("{name} · {}", format_lead(*lead)),
+                        Err(why) => format!("{name} · {why}"),
+                    };
+                    let on = input.on.as_ref().is_some_and(|(c, ..)| c.other == *run);
+                    if ui
+                        .add_enabled(lead.is_ok(), egui::Button::selectable(on, text))
+                        .clicked()
+                    {
+                        actions.palette = Some(PaletteAction::CompareRun(Some(run.timestamp())));
+                    }
+                }
+            })
+            .response
+            .named("Run to compare with");
+    };
+    let Some((c, pair, state)) = &input.on else {
+        ui.horizontal(|ui| {
+            let near = input.choices.iter().find(|(_, lead)| lead.is_ok());
+            match near {
+                Some((run, _)) => {
+                    if button(ui, format!("Compare with {}", run.format("%HZ")))
+                        .on_hover_text("The nearest other run, at this same valid time")
+                        .clicked()
+                    {
+                        actions.palette = Some(PaletteAction::CompareRun(Some(run.timestamp())));
+                    }
+                }
+                None => {
+                    ui.weak("No other run reaches this time.");
+                }
+            }
+            menu(ui, "Other run".into(), actions);
+        });
+        return;
+    };
+    let (a, b) = pair.names();
+    ui.horizontal_wrapped(|ui| {
+        for (view, text, name) in [
+            (RunView::Selected, a.clone(), format!("Show the {a} run")),
+            (RunView::Other, b.clone(), format!("Show the {b} run")),
+            (
+                RunView::Difference,
+                "Difference".into(),
+                format!("Show {a} minus {b}"),
+            ),
+        ] {
+            if ui
+                .add(
+                    egui::Button::selectable(c.view == view, text).min_size(egui::vec2(tall, tall)),
+                )
+                .named(&name)
+                .clicked()
+            {
+                actions.palette = Some(PaletteAction::ShowRun(view));
+            }
+        }
+        if button(ui, "Done".into())
+            .named(&format!("Stop comparing, back to the {a} run"))
+            .clicked()
+        {
+            actions.palette = Some(PaletteAction::CompareRun(None));
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.weak(format!("{a} beside"));
+        menu(ui, b.clone(), actions);
+    });
+    let lead = |run| match pair.lead_of(run) {
+        Ok(lead) => format_lead(lead),
+        Err(why) => why,
+    };
+    ui.weak(format!(
+        "Both valid {} · {a} {} · {b} {}",
+        crate::timefmt::fmt_date_clock(pair.valid(), tz),
+        lead(pair.run),
+        lead(pair.other),
+    ));
+    match (state, c.view) {
+        (CompareState::Unavailable(why), view) => {
+            let what = match view {
+                RunView::Difference => "No comparison",
+                _ => "Nothing to show",
+            };
+            ui.colored_label(
+                egui::Color32::from_rgb(255, 150, 110),
+                format!("{what}. {why}"),
+            );
+            if view != RunView::Selected && button(ui, format!("Back to {a}")).clicked() {
+                actions.palette = Some(PaletteAction::ShowRun(RunView::Selected));
+            }
+        }
+        (CompareState::Loading, _) => {
+            ui.weak("Loading…");
+        }
+        (CompareState::Ready, RunView::Difference) => {
+            let (unit, range) = input.scale;
+            ui.weak(format!(
+                "Red: higher in {a}. Blue: higher in {b}. Full colour at {range:.0} {unit}."
+            ));
+        }
+        (CompareState::Ready, _) => {}
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // one flat call per frame, like layer_options::show
 pub(crate) fn show(
     ui: &mut egui::Ui,
@@ -77,6 +214,7 @@ pub(crate) fn show(
         run,
         runs,
         range,
+        compare,
     } = input;
     let range = *range;
     let mut changed = false;
@@ -235,6 +373,8 @@ pub(crate) fn show(
             );
     });
 
+    compare_ui(ui, *sel, compare, compact, tz, actions);
+
     if sel.model.has_lead() {
         // Lead: the model's own range and step, shown as a time from the run.
         ui.horizontal(|ui| {
@@ -324,7 +464,14 @@ pub(crate) fn show(
     }
 
     // Provenance, or why there is none yet.
-    if showing {
+    if showing
+        && compare
+            .on
+            .as_ref()
+            .is_some_and(|(c, ..)| c.view == RunView::Difference)
+    {
+        // The comparison above says what is on the map; it is no one run's field.
+    } else if showing {
         match stamp {
             Some(stamp) => {
                 ui.weak(status_line(stamp, *lead_min, tz, Utc::now()));

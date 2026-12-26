@@ -125,6 +125,10 @@ impl HookEchoApp {
                 }
                 self.set_model_lead_min(lead);
             }
+            PaletteAction::CompareRun(other) => {
+                self.set_run_compare(other.and_then(|secs| DateTime::from_timestamp(secs, 0)));
+            }
+            PaletteAction::ShowRun(view) => self.set_run_view(view),
             PaletteAction::SetModelRun(run) => {
                 let next = run.and_then(|secs| DateTime::from_timestamp(secs, 0));
                 let input = self.model_panel_input();

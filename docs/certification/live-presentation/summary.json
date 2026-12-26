@@ -1,0 +1,349 @@
+{
+ "runs": [
+  {
+   "build": "release",
+   "client_clock": "monotonic for every measured stage",
+   "frames_drawn": 1331,
+   "frames_seen": 1212,
+   "gpu": "llvmpipe (LLVM 20.1.2, 256 bits) (Vulkan, Cpu)",
+   "loop": "eframe's own, in an X11 window under a window manager",
+   "os": "linux",
+   "presentation": "a second X client reading the screen's pixels: X server memory, not a monitor",
+   "started_utc": "2026-12-26T00:37:57.234394423+00:00",
+   "surface_generations": 7
+  },
+  {
+   "build": "release",
+   "client_clock": "monotonic for every measured stage",
+   "frames_drawn": 1340,
+   "frames_seen": 1222,
+   "gpu": "llvmpipe (LLVM 20.1.2, 256 bits) (Vulkan, Cpu)",
+   "loop": "eframe's own, in an X11 window under a window manager",
+   "os": "linux",
+   "presentation": "a second X client reading the screen's pixels: X server memory, not a monitor",
+   "started_utc": "2026-12-26T00:38:29.349157898+00:00",
+   "surface_generations": 7
+  },
+  {
+   "build": "release",
+   "client_clock": "monotonic for every measured stage",
+   "frames_drawn": 1310,
+   "frames_seen": 1197,
+   "gpu": "llvmpipe (LLVM 20.1.2, 256 bits) (Vulkan, Cpu)",
+   "loop": "eframe's own, in an X11 window under a window manager",
+   "os": "linux",
+   "presentation": "a second X client reading the screen's pixels: X server memory, not a monitor",
+   "started_utc": "2026-12-26T00:39:01.468907281+00:00",
+   "surface_generations": 7
+  }
+ ],
+ "platforms": {
+  "Linux, X11 (software server and software Vulkan)": {
+   "revisions": 450,
+   "seen": 450,
+   "missing": {},
+   "p50_ms": 36.814,
+   "p95_ms": 45.284,
+   "p99_ms": 48.416,
+   "max_ms": 58.43,
+   "longest_gap_between_looks_ms": 2.686,
+   "gpu_done": 450,
+   "gpu_p50_ms": 51.268,
+   "surface_generations": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  "Linux, Wayland": "not measured",
+  "Linux, a real GPU and monitor": "not measured",
+  "Windows": "not measured",
+  "macOS": "not measured",
+  "Android": "not measured",
+  "browser": "not measured"
+ },
+ "window_away": {
+  "revisions": 72,
+  "seen": 9,
+  "missing": {
+   "never drawn: a newer one took the pane first": 42,
+   "drawn, but no frame showing it was on the screen": 21
+  },
+  "p50_ms": 605.742,
+  "p95_ms": null,
+  "p99_ms": null,
+  "max_ms": 768.792,
+  "longest_gap_between_looks_ms": 2.467999999999961,
+  "gpu_done": 30,
+  "gpu_p50_ms": 52.398,
+  "surface_generations": [
+   1
+  ]
+ },
+ "panes": {
+  "0": {
+   "revisions": 300,
+   "seen": 300,
+   "missing": {},
+   "p50_ms": 35.195,
+   "p95_ms": 45.22,
+   "p99_ms": 48.416,
+   "max_ms": 58.43,
+   "longest_gap_between_looks_ms": 2.686,
+   "gpu_done": 300,
+   "gpu_p50_ms": 50.226,
+   "surface_generations": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  "1": {
+   "revisions": 150,
+   "seen": 150,
+   "missing": {},
+   "p50_ms": 39.022,
+   "p95_ms": 45.33,
+   "p99_ms": 47.102,
+   "max_ms": 48.798,
+   "longest_gap_between_looks_ms": 2.6670000000000016,
+   "gpu_done": 150,
+   "gpu_p50_ms": 53.977,
+   "surface_generations": [
+    1
+   ]
+  }
+ },
+ "phases": {
+  "steady, KTLX": {
+   "revisions": 150,
+   "seen": 150,
+   "missing": {},
+   "p50_ms": 33.399,
+   "p95_ms": 46.482,
+   "p99_ms": 49.071,
+   "max_ms": 58.43,
+   "longest_gap_between_looks_ms": 2.5879999999999974,
+   "gpu_done": 150,
+   "gpu_p50_ms": 50.277,
+   "surface_generations": [
+    1
+   ]
+  },
+  "other pane beside a stalled one, KTLX": {
+   "revisions": 30,
+   "seen": 30,
+   "missing": {},
+   "p50_ms": 37.761,
+   "p95_ms": 47.207,
+   "p99_ms": null,
+   "max_ms": 48.416,
+   "longest_gap_between_looks_ms": 2.530000000000001,
+   "gpu_done": 30,
+   "gpu_p50_ms": 51.571,
+   "surface_generations": [
+    1
+   ]
+  },
+  "minimized": {
+   "revisions": 24,
+   "seen": 3,
+   "missing": {
+    "never drawn: a newer one took the pane first": 21
+   },
+   "p50_ms": 763.679,
+   "p95_ms": null,
+   "p99_ms": null,
+   "max_ms": 768.792,
+   "longest_gap_between_looks_ms": 2.024000000000001,
+   "gpu_done": 3,
+   "gpu_p50_ms": 777.744,
+   "surface_generations": [
+    1
+   ]
+  },
+  "restored": {
+   "revisions": 18,
+   "seen": 18,
+   "missing": {},
+   "p50_ms": 40.495,
+   "p95_ms": null,
+   "p99_ms": null,
+   "max_ms": 46.024,
+   "longest_gap_between_looks_ms": 2.5010000000000048,
+   "gpu_done": 18,
+   "gpu_p50_ms": 51.149,
+   "surface_generations": [
+    1
+   ]
+  },
+  "covered but for an edge": {
+   "revisions": 24,
+   "seen": 3,
+   "missing": {
+    "drawn, but no frame showing it was on the screen": 21
+   },
+   "p50_ms": 559.525,
+   "p95_ms": null,
+   "p99_ms": null,
+   "max_ms": 563.304,
+   "longest_gap_between_looks_ms": 2.467999999999961,
+   "gpu_done": 24,
+   "gpu_p50_ms": 49.112,
+   "surface_generations": [
+    1
+   ]
+  },
+  "uncovered": {
+   "revisions": 12,
+   "seen": 12,
+   "missing": {},
+   "p50_ms": 37.642,
+   "p95_ms": null,
+   "p99_ms": null,
+   "max_ms": 45.843,
+   "longest_gap_between_looks_ms": 2.6129999999999995,
+   "gpu_done": 12,
+   "gpu_p50_ms": 50.247,
+   "surface_generations": [
+    1
+   ]
+  },
+  "covered whole": {
+   "revisions": 24,
+   "seen": 3,
+   "missing": {
+    "never drawn: a newer one took the pane first": 21
+   },
+   "p50_ms": 605.742,
+   "p95_ms": null,
+   "p99_ms": null,
+   "max_ms": 607.028,
+   "longest_gap_between_looks_ms": 2.3530000000000655,
+   "gpu_done": 3,
+   "gpu_p50_ms": 620.037,
+   "surface_generations": [
+    1
+   ]
+  },
+  "uncovered again": {
+   "revisions": 12,
+   "seen": 12,
+   "missing": {},
+   "p50_ms": 32.074,
+   "p95_ms": null,
+   "p99_ms": null,
+   "max_ms": 44.153,
+   "longest_gap_between_looks_ms": 2.6110000000000007,
+   "gpu_done": 12,
+   "gpu_p50_ms": 46.411,
+   "surface_generations": [
+    1
+   ]
+  },
+  "resized: a new swapchain each time": {
+   "revisions": 18,
+   "seen": 18,
+   "missing": {},
+   "p50_ms": 38.109,
+   "p95_ms": null,
+   "p99_ms": null,
+   "max_ms": 44.801,
+   "longest_gap_between_looks_ms": 2.442999999999998,
+   "gpu_done": 18,
+   "gpu_p50_ms": 43.134,
+   "surface_generations": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  "clock an hour back": {
+   "revisions": 12,
+   "seen": 12,
+   "missing": {},
+   "p50_ms": 34.458,
+   "p95_ms": null,
+   "p99_ms": null,
+   "max_ms": 41.372,
+   "longest_gap_between_looks_ms": 2.314,
+   "gpu_done": 12,
+   "gpu_p50_ms": 47.363,
+   "surface_generations": [
+    7
+   ]
+  },
+  "clock put right": {
+   "revisions": 12,
+   "seen": 12,
+   "missing": {},
+   "p50_ms": 37.647,
+   "p95_ms": null,
+   "p99_ms": null,
+   "max_ms": 44.858,
+   "longest_gap_between_looks_ms": 2.5680000000000014,
+   "gpu_done": 12,
+   "gpu_p50_ms": 51.722,
+   "surface_generations": [
+    7
+   ]
+  },
+  "one sweep in three missing": {
+   "revisions": 18,
+   "seen": 18,
+   "missing": {},
+   "p50_ms": 33.593,
+   "p95_ms": null,
+   "p99_ms": null,
+   "max_ms": 41.712,
+   "longest_gap_between_looks_ms": 2.561,
+   "gpu_done": 18,
+   "gpu_p50_ms": 47.307,
+   "surface_generations": [
+    7
+   ]
+  },
+  "back to live": {
+   "revisions": 18,
+   "seen": 18,
+   "missing": {},
+   "p50_ms": 33.011,
+   "p95_ms": null,
+   "p99_ms": null,
+   "max_ms": 42.496,
+   "longest_gap_between_looks_ms": 2.686,
+   "gpu_done": 18,
+   "gpu_p50_ms": 46.848,
+   "surface_generations": [
+    7
+   ]
+  },
+  "steady, KINX": {
+   "revisions": 150,
+   "seen": 150,
+   "missing": {},
+   "p50_ms": 39.022,
+   "p95_ms": 45.33,
+   "p99_ms": 47.102,
+   "max_ms": 48.798,
+   "longest_gap_between_looks_ms": 2.6670000000000016,
+   "gpu_done": 150,
+   "gpu_p50_ms": 53.977,
+   "surface_generations": [
+    1
+   ]
+  }
+ }
+}

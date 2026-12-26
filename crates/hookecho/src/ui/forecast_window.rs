@@ -87,31 +87,92 @@ pub enum PlumeState {
 /// it needs to know when to kick one off.
 pub struct ForecastResult {
     pub open: bool,
+    /// The page was drawn: it is open, and no other page or window is in front of it.
+    pub shown: bool,
     pub plume_changed: bool,
     pub refresh: bool,
 }
 
-/// Show the window. `minute` is the per-minute radar-advection profile over the point (dBZ per
-/// minute from now); `None` in archive or without a volume, which hides that section. `now` is the
-/// nearest station's latest observation, if one arrived. `models` draws the models-at-this-point
-/// section (`app/point_models.rs`).
-#[allow(clippy::too_many_arguments)]
+/// The nearest station's report, as far as it is known.
+pub enum Report<'a> {
+    Waiting,
+    /// No station answered.
+    None,
+    At(&'a str, &'a wxdata::obs::Observation),
+}
+
+/// What the window is about, beside the forecast itself.
+pub struct Point<'a> {
+    /// Longitude, latitude.
+    pub at: (f64, f64),
+    pub now: DateTime<Utc>,
+    pub tz: Option<wxdata::tz::Tz>,
+    /// Local time was asked for, but this build does not carry the place's zone.
+    pub zone_missing: bool,
+    pub unit: TempUnit,
+    /// Per-minute radar advection over the point (dBZ per minute from now); `None` in archive or
+    /// without a volume, which hides that section.
+    pub minute: Option<&'a [Option<f32>]>,
+    pub report: Report<'a>,
+    /// A request for the forecast is out: what is shown may be a part of it, or the one before.
+    pub busy: bool,
+    /// When what is shown came in, and why the last try to renew it did not.
+    pub checked: Option<DateTime<Utc>>,
+    pub error: Option<&'a str>,
+}
+
+/// A report older than this says how old it is before anything else, and is not told as the
+/// present weather. `wxdata::obs` walks past a station that has been quiet this long.
+const REPORT_FRESH: chrono::Duration = chrono::Duration::hours(2);
+
+fn age(d: chrono::Duration) -> String {
+    match d.num_minutes() {
+        m if m < 60 => format!("{m} min"),
+        m if m < 48 * 60 => format!("{} h", m / 60),
+        m => format!("{} days", m / (24 * 60)),
+    }
+}
+
+/// The report as one or two lines: the values, and when they were measured.
+fn report_lines(
+    station: &str,
+    o: &wxdata::obs::Observation,
+    p: &Point,
+) -> (Option<String>, String, String) {
+    let values = conditions_line(o, station, p.unit);
+    let Some(t) = o.time else {
+        return (Some("Report without a time".into()), values, String::new());
+    };
+    let old = p.now - t;
+    let warn = if old > REPORT_FRESH {
+        Some(format!(
+            "Out of date: {station} last reported {} ago",
+            age(old)
+        ))
+    } else if old < -chrono::Duration::minutes(15) {
+        Some("Report time is ahead of this device's clock".into())
+    } else {
+        None
+    };
+    let when = crate::timefmt::fmt_date_clock(t, p.tz);
+    (warn, values, format!("Observed {when}"))
+}
+
+/// Show the window. `models` draws the models-at-this-point section (`app/point_models.rs`).
 pub fn show(
     ctx: &egui::Context,
     state: &State,
-    at: (f64, f64),
-    tz: Option<wxdata::tz::Tz>,
-    unit: TempUnit,
-    minute: Option<&[Option<f32>]>,
-    now: Option<(&str, &wxdata::obs::Observation)>,
+    point: &Point,
     drawer: &mut crate::ui::drawer::Drawer,
     models: &mut dyn FnMut(&mut egui::Ui),
     plume_ui: &mut PlumeUi,
     plume_state: &PlumeState,
 ) -> ForecastResult {
     let mut open = true;
+    let mut shown = false;
     let mut plume_changed = false;
     let mut refresh = false;
+    let Point { at, now, tz, .. } = *point;
     if let Some(window) = drawer.page_sized(
         ctx,
         "Forecast",
@@ -120,6 +181,7 @@ pub fn show(
         460.0,
         egui::Window::new("Forecast").default_size([460.0, 520.0]),
     ) {
+        shown = true;
         window.show(ctx, |ui| {
             // The window is a fixed default size but the content is not — the daily list, and
             // now the model-forecast section below it, both vary with what came back. An outer
@@ -128,34 +190,59 @@ pub fn show(
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(format!("{:.3}, {:.3}", at.1, at.0));
-                    ui.weak(tz.map_or_else(|| "UTC".to_owned(), |z| z.to_string()));
-                    if !matches!(state, State::Loading) {
-                        refresh = ui
-                            .button(if matches!(state, State::Failed(_)) {
-                                "Retry"
-                            } else {
-                                "Refresh forecast"
-                            })
-                            .clicked();
-                    }
+                    ui.weak(match tz {
+                        Some(z) => z.to_string(),
+                        None if point.zone_missing => {
+                            "UTC (this place's local time is not in this app)".to_owned()
+                        }
+                        None => "UTC".to_owned(),
+                    });
                     if let State::Ready(f) = state {
                         if !f.office.is_empty() {
                             ui.weak(format!("· {}", f.office));
                         }
+                        refresh = refresh_button(ui, point.busy);
                     }
                 });
-                if let Some((station, o)) = now {
-                    ui.label(conditions_line(o, station, unit));
-                    if let Some(observed) = o.time {
-                        ui.weak(format!(
-                            "Observed {}",
-                            crate::timefmt::fmt_date_clock(observed, tz)
-                        ));
+                if let State::Ready(f) = state {
+                    if let Some(why) = &f.instead_of_nws {
+                        ui.colored_label(
+                            WARN,
+                            format!("National Weather Service unavailable ({why}); this is {}'s forecast", f.office),
+                        );
                     }
                 }
-                ui.weak(almanac_line(at, tz, Utc::now()));
+                if let (State::Ready(_), Some(e)) = (state, point.error) {
+                    let since = point.checked.map_or_else(String::new, |t| {
+                        format!(" This one came in {} ago.", age(now - t))
+                    });
+                    ui.colored_label(WARN, format!("Could not update. {e}{since}"));
+                }
+                match &point.report {
+                    Report::Waiting => {
+                        ui.weak("Reading the nearest station…");
+                    }
+                    Report::None => {
+                        ui.weak("No station report near here");
+                    }
+                    Report::At(station, o) => {
+                        let (warn, values, when) = report_lines(station, o, point);
+                        if let Some(w) = &warn {
+                            ui.colored_label(WARN, w);
+                        }
+                        if warn.is_some() {
+                            ui.weak(values);
+                        } else {
+                            ui.label(values);
+                        }
+                        if !when.is_empty() {
+                            ui.weak(when);
+                        }
+                    }
+                }
+                ui.weak(almanac_line(at, tz, now));
                 ui.separator();
-                if let Some(m) = minute {
+                if let Some(m) = point.minute {
                     minute_strip(ui, m);
                     ui.add_space(6.0);
                 }
@@ -167,28 +254,76 @@ pub fn show(
                         });
                     }
                     State::Failed(e) => {
-                        ui.colored_label(Color32::from_rgb(230, 120, 120), e);
-                        ui.small("Retry to check this point again.");
+                        ui.colored_label(BAD, format!("No forecast. {e}"));
+                        refresh = button(ui, "Retry");
                     }
-                    State::Ready(f) => body(ui, f, tz, unit),
+                    State::Ready(f) => body(ui, f, point),
                 }
                 ui.separator();
                 ui.strong("Numerical model guidance");
                 models(ui);
                 ui.separator();
                 plume_changed = if matches!(plume_state, PlumeState::Idle) {
-                    ui.button("Load GEFS ensemble guidance").clicked()
+                    button(ui, "Load GEFS ensemble guidance")
                 } else {
-                    plume_section(ui, plume_ui, plume_state, unit, tz)
+                    plume_section(ui, plume_ui, plume_state, point.unit, tz)
                 };
             });
         });
     }
     ForecastResult {
         open,
+        shown,
         plume_changed,
         refresh,
     }
+}
+
+/// A finger's size on a phone.
+const TOUCH: f32 = 44.0;
+
+pub(crate) fn button(ui: &mut egui::Ui, text: &str) -> bool {
+    let b = egui::Button::new(text);
+    let b = if crate::platform::phone_layout() {
+        b.min_size(Vec2::splat(TOUCH))
+    } else {
+        b
+    };
+    ui.add(b).clicked()
+}
+
+/// Rows of controls a finger's size high, on a phone.
+pub(crate) fn touch_rows(ui: &mut egui::Ui) {
+    if crate::platform::phone_layout() {
+        ui.spacing_mut().interact_size.y = TOUCH;
+        ui.spacing_mut().button_padding = egui::vec2(10.0, 12.0);
+    }
+}
+
+/// Ask for the forecast again; while that is under way, that it is.
+fn refresh_button(ui: &mut egui::Ui, busy: bool) -> bool {
+    use crate::ui::a11y::Named as _;
+    if busy {
+        ui.spinner();
+        ui.weak("Updating…");
+        return false;
+    }
+    if crate::platform::phone_layout() {
+        let icon = RichText::new(egui_phosphor::regular::ARROWS_CLOCKWISE).size(18.0);
+        ui.add(egui::Button::new(icon).min_size(Vec2::splat(TOUCH)))
+            .named("Refresh forecast")
+            .clicked()
+    } else {
+        ui.button("Refresh forecast").clicked()
+    }
+}
+
+const WARN: Color32 = Color32::from_rgb(245, 190, 90);
+const BAD: Color32 = Color32::from_rgb(230, 120, 120);
+
+/// A painted chart's words for a screen reader, which otherwise finds an unlabelled shape.
+fn describe(resp: &egui::Response, text: impl Fn() -> String) {
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text()));
 }
 
 fn temperature(f: f32, unit: TempUnit) -> f32 {
@@ -255,8 +390,8 @@ fn precip_summary(
     }
 }
 
-fn body(ui: &mut egui::Ui, f: &PointForecast, tz: Option<wxdata::tz::Tz>, unit: TempUnit) {
-    let now = Utc::now();
+fn body(ui: &mut egui::Ui, f: &PointForecast, point: &Point) {
+    let Point { now, tz, unit, .. } = *point;
     let start = f
         .hourly
         .partition_point(|p| p.start + chrono::Duration::hours(1) <= now);
@@ -272,7 +407,11 @@ fn body(ui: &mut egui::Ui, f: &PointForecast, tz: Option<wxdata::tz::Tz>, unit: 
         ));
     }
     if hours.is_empty() {
-        ui.weak("Hourly forecast unavailable");
+        ui.weak(if point.busy {
+            "Hourly forecast still loading…"
+        } else {
+            "Hourly forecast unavailable"
+        });
     } else {
         ui.strong(precip_summary(hours, now, tz));
         let first = &hours[..hours.len().min(24)];
@@ -294,10 +433,15 @@ fn body(ui: &mut egui::Ui, f: &PointForecast, tz: Option<wxdata::tz::Tz>, unit: 
                 crate::timefmt::fmt_date_clock(day[0].start, tz),
                 crate::timefmt::fmt_date_clock(day[day.len() - 1].start, tz)
             );
+            let row = ui.spacing().interact_size.y;
+            if crate::platform::phone_layout() {
+                ui.spacing_mut().interact_size.y = TOUCH;
+            }
             egui::CollapsingHeader::new(title)
                 .id_salt(("forecast_day", i))
                 .default_open(i == 0)
                 .show(ui, |ui| {
+                    ui.spacing_mut().interact_size.y = row;
                     if day
                         .windows(2)
                         .all(|p| p[1].start - p[0].start == chrono::Duration::hours(1))
@@ -305,32 +449,32 @@ fn body(ui: &mut egui::Ui, f: &PointForecast, tz: Option<wxdata::tz::Tz>, unit: 
                         if day.iter().all(|p| p.temp_f.is_finite()) {
                             hourly_strip(ui, day, tz, unit);
                         }
-                        wind_strip(ui, day);
+                        wind_strip(ui, day, tz);
                     } else {
                         ui.weak("Incomplete hourly coverage · see times below");
                     }
-                    egui::ScrollArea::horizontal()
-                        .id_salt("hour_cards")
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                for p in day {
-                                    ui.group(|ui| {
-                                        ui.set_width(112.0);
-                                        ui.strong(card_time(p.start, tz));
-                                        let temp = temp_label(p.temp_f, unit);
-                                        let pop = p
-                                            .precip_pct
-                                            .map_or_else(|| "—".to_owned(), |x| format!("{x}%"));
-                                        ui.label(format!("{temp} · {pop} precip"));
-                                        if !p.wind.is_empty() {
-                                            ui.small(format!("Wind {}", p.wind));
-                                        }
-                                        ui.label(&p.short);
-                                    });
-                                }
+                    let cards =
+                        egui::ScrollArea::horizontal()
+                            .id_salt("hour_cards")
+                            .show(ui, |ui| {
+                                ui.horizontal_top(|ui| {
+                                    let mut last = None;
+                                    for p in day {
+                                        let local = p
+                                            .start
+                                            .with_timezone(&tz.unwrap_or(wxdata::tz::Tz::UTC))
+                                            .date_naive();
+                                        // The first card, and the first past midnight, name the day.
+                                        let new_day = last.replace(local) != Some(local);
+                                        hour_card(ui, p, new_day.then_some(local), tz, unit);
+                                    }
+                                });
                             });
-                        });
+                    // Its own height is what room was left, which on a short screen can be none.
+                    let size = Vec2::new(cards.inner_rect.width(), cards.content_size.y);
+                    pass_on_vertical(ui, egui::Rect::from_min_size(cards.inner_rect.min, size));
                 });
+            ui.spacing_mut().interact_size.y = row;
         }
     }
     ui.strong("This week");
@@ -340,52 +484,171 @@ fn body(ui: &mut egui::Ui, f: &PointForecast, tz: Option<wxdata::tz::Tz>, unit: 
             crate::timefmt::fmt_date_clock(issued, tz)
         ));
     }
-    if f.daily.is_empty() {
-        ui.weak("Daily forecast unavailable");
+    let daily = days_left(&f.daily, now);
+    if daily.is_empty() {
+        ui.weak(if point.busy {
+            "Daily forecast still loading…"
+        } else {
+            "Daily forecast unavailable"
+        });
     }
     ui.add_space(2.0);
+    if crate::platform::phone_layout() {
+        // The whole page scrolls under a finger; a second scroll inside it would catch the drag.
+        for p in daily {
+            day_row(ui, p, unit);
+        }
+        return;
+    }
     // Capped, not left to fill whatever room the window has: an uncapped scroll area here ate
     // the entire rest of the window, leaving nothing for the model-forecast section below it.
     egui::ScrollArea::vertical()
         .max_height(150.0)
         .show(ui, |ui| {
-            for p in &f.daily {
-                ui.horizontal(|ui| {
-                    ui.add_sized(
-                        [104.0, 18.0],
-                        egui::Label::new(RichText::new(&p.name).strong()).selectable(false),
-                    );
-                    let temp =
-                        RichText::new(temp_label(p.temp_f, unit))
-                            .strong()
-                            .color(if p.is_day {
-                                Color32::from_rgb(245, 190, 90)
-                            } else {
-                                Color32::from_rgb(150, 180, 240)
-                            });
-                    ui.add_sized([44.0, 18.0], egui::Label::new(temp).selectable(false));
-                    if let Some(pc) = p.precip_pct {
-                        ui.add_sized(
-                            [42.0, 18.0],
-                            egui::Label::new(
-                                RichText::new(format!("{pc}%"))
-                                    .color(Color32::from_rgb(110, 180, 240)),
-                            )
-                            .selectable(false),
-                        );
-                    } else {
-                        ui.add_sized([42.0, 18.0], egui::Label::new("").selectable(false));
-                    }
-                    ui.label(&p.short);
-                })
-                .response
-                .on_hover_text(if p.wind.is_empty() {
-                    p.short.clone()
-                } else {
-                    format!("{}\nWind {}", p.short, p.wind)
-                });
+            for p in daily {
+                day_row(ui, p, unit);
             }
         });
+}
+
+/// A row that scrolls sideways takes every drag that begins on it. One that goes up or down was
+/// meant for the page.
+fn pass_on_vertical(ui: &egui::Ui, row: egui::Rect) {
+    // Where the drag began decides, not where the row has moved to since.
+    let id = ui.id().with("drag_began_here");
+    if let Some(at) = ui.input(|i| i.pointer.any_pressed().then(|| i.pointer.press_origin())) {
+        let here = at.is_some_and(|at| row.intersect(ui.clip_rect()).contains(at));
+        ui.data_mut(|d| d.insert_temp(id, here));
+    }
+    if !ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
+        return;
+    }
+    let dy = ui.input(|i| {
+        let p = &i.pointer;
+        let went = p.latest_pos()? - p.press_origin()?;
+        (p.is_decidedly_dragging() && went.y.abs() > went.x.abs()).then(|| p.delta().y)
+    });
+    if let Some(dy) = dy.filter(|dy| *dy != 0.0) {
+        // At once: an eased scroll starts over every frame and stays behind the finger.
+        ui.scroll_with_delta_animation(Vec2::new(0.0, dy), egui::style::ScrollAnimation::none());
+    }
+}
+
+/// The daily periods not over yet. A period ends where the next begins; the last is given a day.
+fn days_left(
+    daily: &[wxdata::forecast::Period],
+    now: DateTime<Utc>,
+) -> &[wxdata::forecast::Period] {
+    let over = |i: usize| match daily.get(i + 1) {
+        Some(next) => next.start <= now,
+        None => daily[i].start + chrono::Duration::hours(24) <= now,
+    };
+    let first = (0..daily.len()).find(|i| !over(*i)).unwrap_or(daily.len());
+    &daily[first..]
+}
+
+/// One hour as a card, and as one thing to a screen reader rather than four.
+fn hour_card(
+    ui: &mut egui::Ui,
+    p: &wxdata::forecast::Period,
+    day: Option<chrono::NaiveDate>,
+    tz: Option<wxdata::tz::Tz>,
+    unit: TempUnit,
+) {
+    let mut job = egui::text::LayoutJob::default();
+    let strong = egui::TextFormat::simple(
+        egui::TextStyle::Body.resolve(ui.style()),
+        ui.visuals().strong_text_color(),
+    );
+    let plain = egui::TextFormat::simple(
+        egui::TextStyle::Body.resolve(ui.style()),
+        ui.visuals().text_color(),
+    );
+    let small = egui::TextFormat::simple(
+        egui::TextStyle::Small.resolve(ui.style()),
+        ui.visuals().text_color(),
+    );
+    if let Some(d) = day {
+        job.append(&format!("{}\n", d.format("%A, %b %-d")), 0.0, small.clone());
+    } else {
+        job.append(" \n", 0.0, small.clone());
+    }
+    job.append(&card_time(p.start, tz), 0.0, strong);
+    let pop = p
+        .precip_pct
+        .map_or_else(|| "—".to_owned(), |x| format!("{x}%"));
+    let temp = temp_label(p.temp_f, unit);
+    job.append(&format!("\n{temp} · {pop} precip"), 0.0, plain);
+    for extra in [
+        (!p.wind.is_empty()).then(|| format!("Wind {}", p.wind)),
+        (!p.short.is_empty()).then(|| p.short.clone()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        job.append(&format!("\n{extra}"), 0.0, small.clone());
+    }
+    ui.group(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width(124.0);
+            ui.add(egui::Label::new(job).wrap());
+        });
+    });
+}
+
+/// One daily period: on one line where there is room, or the words under the numbers on a phone.
+/// Nothing runs off the side at any width or text size.
+fn day_row(ui: &mut egui::Ui, p: &wxdata::forecast::Period, unit: TempUnit) {
+    let narrow = crate::platform::phone_layout() || ui.available_width() < 400.0;
+    let mut words = p.short.clone();
+    if narrow && !p.wind.is_empty() {
+        // What a pointer gets by hovering, a finger has to be shown.
+        words.push_str(&format!(" · Wind {}", p.wind));
+    }
+    let numbers = |ui: &mut egui::Ui| {
+        let name = egui::Label::new(RichText::new(&p.name).strong()).selectable(false);
+        if narrow {
+            ui.add(name);
+        } else {
+            ui.add_sized([104.0, 18.0], name.truncate());
+        }
+        let temp = RichText::new(temp_label(p.temp_f, unit))
+            .strong()
+            .color(if p.is_day {
+                Color32::from_rgb(245, 190, 90)
+            } else {
+                Color32::from_rgb(150, 180, 240)
+            });
+        let pop = RichText::new(p.precip_pct.map_or_else(String::new, |x| format!("{x}%")))
+            .color(Color32::from_rgb(110, 180, 240));
+        let (temp, pop) = (
+            egui::Label::new(temp).selectable(false),
+            egui::Label::new(pop).selectable(false),
+        );
+        if narrow {
+            ui.add(temp);
+            ui.add(pop);
+        } else {
+            ui.add_sized([44.0, 18.0], temp);
+            ui.add_sized([42.0, 18.0], pop);
+        }
+    };
+    if narrow {
+        ui.horizontal_wrapped(numbers);
+        ui.add(egui::Label::new(words).wrap());
+        ui.add_space(4.0);
+        return;
+    }
+    ui.horizontal(|ui| {
+        numbers(ui);
+        ui.add(egui::Label::new(words).wrap());
+    })
+    .response
+    .on_hover_text(if p.wind.is_empty() {
+        p.short.clone()
+    } else {
+        format!("{}\nWind {}", p.short, p.wind)
+    });
 }
 
 /// Field/period pickers, the plume, and one honest sentence about what the shading means. Returns
@@ -400,13 +663,15 @@ fn plume_section(
     let mut changed = false;
     ui.label(RichText::new("Ensemble plume (GEFS)").strong());
     ui.horizontal_wrapped(|ui| {
+        touch_rows(ui);
         for f in wxdata::ensemble::EnsembleField::ALL {
             changed |= ui
                 .selectable_value(&mut plume_ui.field, f, f.label())
                 .changed();
         }
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
+        touch_rows(ui);
         for p in [Period::Day1, Period::Day3, Period::Day5] {
             changed |= ui
                 .selectable_value(&mut plume_ui.period, p, p.label())
@@ -426,7 +691,7 @@ fn plume_section(
             });
         }
         PlumeState::Failed(e) => {
-            changed |= ui.button("Retry GEFS").clicked();
+            changed |= button(ui, "Retry GEFS");
             ui.colored_label(Color32::from_rgb(230, 120, 120), e);
         }
         PlumeState::Ready(points) => {
@@ -505,7 +770,25 @@ fn plume_chart(
         return;
     }
     let w = ui.available_width().max(220.0);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 120.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 120.0), Sense::hover());
+    describe(&resp, || {
+        let ends: Vec<String> = points
+            .iter()
+            .zip(&vals)
+            .filter_map(|(p, v)| {
+                let (m, s) = (*v)?;
+                let u = plume_unit(unit, field);
+                let when = card_time(p.valid, tz);
+                Some(format!("{m:.0}{u} plus or minus {s:.1}{u} at {when}"))
+            })
+            .collect();
+        format!(
+            "{} ensemble mean and spread: from {} to {}",
+            field.label(),
+            ends[0],
+            ends[ends.len() - 1]
+        )
+    });
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 4.0, Color32::from_black_alpha(90));
     let plot = rect.shrink2(Vec2::new(6.0, 4.0));
@@ -703,6 +986,8 @@ pub(crate) fn paint_series(
 
 /// One line for [`paint_lines`], its values already in display units.
 pub(crate) struct ChartLine<'a> {
+    /// Values may still come.
+    pub loading: bool,
     pub label: &'static str,
     pub color: Color32,
     pub points: &'a [(DateTime<Utc>, Option<f32>)],
@@ -719,7 +1004,29 @@ pub(crate) fn paint_lines(
     now: DateTime<Utc>,
 ) {
     let w = ui.available_width().max(220.0);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 160.0), Sense::hover());
+    // A finger has no hover: a tap reads the values there.
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 160.0), Sense::click());
+    resp.widget_info(|| {
+        let mut words = "Model graph".to_owned();
+        for l in lines {
+            let seen: Vec<_> = l
+                .points
+                .iter()
+                .filter_map(|(t, v)| v.map(|v| (*t, v)))
+                .collect();
+            if let (Some(a), Some(b)) = (seen.first(), seen.last()) {
+                words.push_str(&format!(
+                    ". {}: {:.decimals$} {unit} at {}, {:.decimals$} {unit} at {}",
+                    l.label,
+                    a.1,
+                    card_time(a.0, tz),
+                    b.1,
+                    card_time(b.0, tz)
+                ));
+            }
+        }
+        egui::WidgetInfo::labeled(egui::WidgetType::Label, true, words)
+    });
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 4.0, Color32::from_black_alpha(90));
     let font = FontId::proportional(9.0);
@@ -736,7 +1043,10 @@ pub(crate) fn paint_lines(
         let text = if lines.is_empty() {
             "Tick a model to graph it"
         } else {
-            "Waiting for the first values\u{2026}"
+            match lines.iter().any(|l| l.loading) {
+                true => "Waiting for the first values\u{2026}",
+                false => "No values from the ticked models",
+            }
         };
         p.text(
             rect.center(),
@@ -859,8 +1169,19 @@ pub(crate) fn paint_lines(
         flush(&mut run);
     }
     // The pointer's time: each line's value at its nearest point within a few hours.
+    let tapped = resp.id.with("tapped");
+    if resp.clicked() {
+        // From the graph's corner, so it stays on the same hour as the page scrolls.
+        let at = resp.interact_pointer_pos().map(|at| at - rect.min);
+        ui.data_mut(|d| d.insert_temp(tapped, at));
+    }
+    let kept: Option<Vec2> = ui.data(|d| d.get_temp(tapped)).flatten();
+    let kept = kept
+        .filter(|_| crate::platform::phone_layout())
+        .map(|at| rect.min + at);
     let Some(pos) = resp
         .hover_pos()
+        .or(kept)
         .filter(|pos| plot.x_range().contains(pos.x))
     else {
         return;
@@ -914,7 +1235,10 @@ fn minute_strip(ui: &mut egui::Ui, minute: &[Option<f32>]) {
     }
     ui.label(RichText::new("Next hour (radar)").strong());
     let w = ui.available_width().max(220.0);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 26.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 26.0), Sense::hover());
+    describe(&resp, || {
+        "Radar rain bars for the next hour, summed up below".to_owned()
+    });
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 4.0, Color32::from_black_alpha(90));
     let bw = rect.width() / minute.len() as f32;
@@ -947,6 +1271,40 @@ fn minute_strip(ui: &mut egui::Ui, minute: &[Option<f32>]) {
     });
 }
 
+/// The temperature and precipitation chart in words.
+fn hourly_words(
+    hours: &[&wxdata::forecast::Period],
+    tz: Option<wxdata::tz::Tz>,
+    unit: TempUnit,
+) -> String {
+    let at = |p: &wxdata::forecast::Period| card_time(p.start, tz);
+    let by_temp = |a: &&&wxdata::forecast::Period, b: &&&wxdata::forecast::Period| {
+        a.temp_f.total_cmp(&b.temp_f)
+    };
+    let mut words = "Temperature chart".to_owned();
+    if let (Some(lo), Some(hi)) = (hours.iter().min_by(by_temp), hours.iter().max_by(by_temp)) {
+        words.push_str(&format!(
+            ": high {} at {}, low {} at {}",
+            temp_label(hi.temp_f, unit),
+            at(hi),
+            temp_label(lo.temp_f, unit),
+            at(lo)
+        ));
+    }
+    if let Some(wet) = hours
+        .iter()
+        .filter(|p| p.precip_pct.is_some_and(|x| x > 0))
+        .max_by_key(|p| p.precip_pct)
+    {
+        words.push_str(&format!(
+            ". Highest precipitation chance {}% at {}",
+            wet.precip_pct.unwrap_or(0),
+            at(wet)
+        ));
+    }
+    words
+}
+
 /// Temperature curve over precipitation-probability bars, 24 hours wide.
 fn hourly_strip(
     ui: &mut egui::Ui,
@@ -960,7 +1318,8 @@ fn hourly_strip(
     }
     let w = ui.available_width().max(220.0);
     let h = 96.0;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+    describe(&resp, || hourly_words(&hours, tz, unit));
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 4.0, Color32::from_black_alpha(90));
 
@@ -1049,7 +1408,7 @@ fn hourly_strip(
 /// it doing now" but not "when does it get windy" — the question that decides whether you tie
 /// something down. Gusts are missing on purpose: neither feed publishes an hourly gust, so
 /// there is nothing honest to draw.
-fn wind_strip(ui: &mut egui::Ui, hours: &[wxdata::forecast::Period]) {
+fn wind_strip(ui: &mut egui::Ui, hours: &[wxdata::forecast::Period], tz: Option<wxdata::tz::Tz>) {
     let hours: Vec<_> = hours.iter().take(24).collect();
     // Nothing to say if the feed gave no numbers — the NWS publishes wind as prose, and a
     // string it cannot parse must not become a flat line at zero.
@@ -1113,6 +1472,15 @@ fn wind_strip(ui: &mut egui::Ui, hours: &[wxdata::forecast::Period]) {
         FontId::proportional(9.0),
         Color32::from_gray(170),
     );
+    describe(&resp, || {
+        let at = hours
+            .iter()
+            .filter(|h| h.wind_mph == Some(peak))
+            .map(|h| card_time(h.start, tz))
+            .next()
+            .unwrap_or_default();
+        format!("Wind over these hours: strongest {peak:.0} mph at {at}")
+    });
     resp.on_hover_text("Sustained wind over the next 24 hours; arrows show which way it blows");
 }
 
@@ -1160,7 +1528,8 @@ fn conditions_line(o: &wxdata::obs::Observation, station: &str, unit: TempUnit) 
 fn almanac_line(at: (f64, f64), tz: Option<wxdata::tz::Tz>, now: DateTime<Utc>) -> String {
     let date = match tz {
         Some(tz) => now.with_timezone(&tz).date_naive(),
-        None => now.date_naive(),
+        // Without the zone, the day it is by the sun there: the UTC day can be yesterday's.
+        None => (now + chrono::Duration::seconds((at.0 * 240.0) as i64)).date_naive(),
     };
     let (moon, _) = crate::astro::moon_label(crate::astro::moon_phase(now));
     match crate::astro::sun_times(at.1, at.0, date) {
@@ -1193,6 +1562,56 @@ fn short_hour(t: DateTime<Utc>, tz: Option<wxdata::tz::Tz>) -> String {
 mod tests {
     use super::*;
     use wxdata::obs::Observation;
+
+    fn at(h: i64) -> DateTime<Utc> {
+        DateTime::from_timestamp(1_544_600_000 / 3600 * 3600 + h * 3600, 0).unwrap()
+    }
+
+    #[test]
+    fn a_period_goes_when_the_next_begins_and_the_last_after_a_day() {
+        let day = |h: i64| wxdata::forecast::Period {
+            start: at(h),
+            ..Default::default()
+        };
+        let daily = [day(0), day(12), day(24)];
+        let left = |h: i64| days_left(&daily, at(h)).len();
+        assert_eq!(
+            [left(-6), left(0), left(11), left(12), left(24)],
+            [3, 3, 3, 2, 1]
+        );
+        assert_eq!([left(47), left(48)], [1, 0]);
+        assert!(days_left(&[], at(0)).is_empty());
+    }
+
+    #[test]
+    fn an_old_report_says_so_first() {
+        let point = |now| Point {
+            at: (-97.3, 35.3),
+            now,
+            tz: None,
+            zone_missing: false,
+            unit: TempUnit::Fahrenheit,
+            minute: None,
+            report: Report::None,
+            busy: false,
+            checked: None,
+            error: None,
+        };
+        let mut o = blank();
+        o.time = Some(at(0));
+        let warn = |o: &Observation, now| report_lines("KOUN", o, &point(now)).0;
+        assert_eq!(warn(&o, at(1)), None);
+        assert_eq!(warn(&o, at(2)), None);
+        assert_eq!(
+            warn(&o, at(3)).unwrap(),
+            "Out of date: KOUN last reported 3 h ago"
+        );
+        assert!(warn(&o, at(-1))
+            .unwrap()
+            .contains("ahead of this device's clock"));
+        o.time = None;
+        assert_eq!(warn(&o, at(1)).unwrap(), "Report without a time");
+    }
 
     #[test]
     fn repeated_local_hours_have_distinct_offsets() {

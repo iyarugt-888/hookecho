@@ -42,11 +42,11 @@ fun stormEntries(sc: StormCells, site: Site, here: DoubleArray?, unit: SpeedUnit
     return spins + cells
 }
 
-/** "From your phone · KTLX 0.5° · 2 min ago": the relay section's header. */
+/** "From your phone · KTLX 0.5° · scan 2 min ago": the relay section's header, with the scan's age. */
 fun relayHeader(r: Relayed, now: java.time.Instant): String {
-    val age = java.time.Duration.between(r.received, now).toMinutes().coerceAtLeast(0)
     val angle = r.elevationDeg?.let { " %.1f°".format(it) } ?: ""
-    return "From your phone · ${r.site}$angle · ${if (age == 0L) "now" else "$age min ago"}"
+    val scan = r.volumeTime?.let { java.time.Duration.between(it, now).toMinutes().coerceAtLeast(0) }
+    return "From your phone · ${r.site}$angle · ${if (scan == null) "scan time unknown" else "scan $scan min ago"}"
 }
 
 @Composable
@@ -83,7 +83,7 @@ fun StormsScreen(
                 if (!archive && now.epochSecond - time.epochSecond !in 0..900) info("Outdated track · estimates hidden")
             }
             if (!archive && storms != null) addAll(impactRows(storms, here, now, onShow))
-            if (relayed?.marks?.isNotEmpty() == true) info("Experimental detections")
+            if (relayed?.marks?.isNotEmpty() == true) info("Experimental markers, not warnings")
         }
         val entries = storms?.let { stormEntries(it, site, here, unit, includeApproach = false) }.orEmpty()
         // The phone's detections come first: they are the most serious things on the list.

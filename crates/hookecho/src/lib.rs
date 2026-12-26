@@ -143,6 +143,7 @@ pub mod spaghetti;
 pub mod speech;
 pub mod spotlight;
 /// Live station markers and their telemetry cards.
+pub(crate) mod stage_clock;
 pub mod stationlayer;
 /// The `--status` report; native only — it builds its own runtime.
 #[cfg(not(target_arch = "wasm32"))]
@@ -163,6 +164,7 @@ pub mod tiles;
 pub mod timefmt;
 pub mod tornado_history;
 pub mod tornado_events;
+pub mod marker_words;
 pub mod tornado_log;
 pub mod tornado_projection;
 pub mod timeline;

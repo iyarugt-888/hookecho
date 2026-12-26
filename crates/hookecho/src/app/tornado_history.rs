@@ -631,9 +631,9 @@ impl HookEchoApp {
             let current = Some(p.time) == now;
             painter.circle_stroke(*at, 9.0, egui::Stroke::new(2.0, egui::Color32::WHITE));
             let label = if current {
-                format!("Tornado #{}", t.id)
+                format!("Signature track #{}", t.id)
             } else {
-                format!("Tornado #{} (last seen here)", t.id)
+                format!("Signature track #{} (last seen here)", t.id)
             };
             let g = painter.layout_no_wrap(label, font.clone(), egui::Color32::WHITE);
             let r = egui::Rect::from_min_size(

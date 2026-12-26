@@ -305,6 +305,16 @@ fn forecast_clock(input: &crate::ui::model_panel::Input, tz: Option<wxdata::tz::
         || format!("Latest run requested {}", format_lead(input.lead_min)),
         |valid| format!("Requested {}", crate::timefmt::fmt_date_clock(valid, tz)),
     );
+    if let Some((c, pair, _)) = &input.compare.on {
+        use crate::app::RunView;
+        let (a, b) = pair.names();
+        let valid = crate::timefmt::fmt_date_clock(pair.valid(), tz);
+        match c.view {
+            RunView::Selected => {}
+            RunView::Other => return format!("Showing the {b} run beside {a} · valid {valid}"),
+            RunView::Difference => return format!("Showing {a} minus {b} · valid {valid}"),
+        }
+    }
     match &input.stamp {
         Some(stamp) => format!(
             "{wanted} · loaded {} valid {}",
@@ -323,6 +333,7 @@ mod tests {
     fn input(model: BModel, lead_min: u16) -> crate::ui::model_panel::Input {
         let run = Utc.with_ymd_and_hms(2026, 10, 4, 12, 0, 0).unwrap();
         crate::ui::model_panel::Input {
+            compare: Default::default(),
             sel: crate::model_browser::Selection {
                 model,
                 product: model.default_product(),

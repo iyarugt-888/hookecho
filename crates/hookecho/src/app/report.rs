@@ -33,6 +33,9 @@ detections.csv        The debris signatures, rotation couplets and Tornado ID ve
                       the sweeps each was read from were scanned (blank where that was not\n\
                       recorded). Tornado ID rows also say which pipeline made them, and give the\n\
                       debris sweeps' scan times apart from the rotation sweeps'.\n\
+                      They are experimental radar markers, not warnings. tornado_confirmed is\n\
+                      the detector's name for a signature near a tornado report, not a confirmed\n\
+                      tornado, and no row is not an all-clear.\n\
 probes/*.csv          Whichever probes were open: region statistics, the gate inspector's vertical\n\
                       profile and time series, the cross-section.\n\
 grid.tif              The top gridded layer on the active pane, as a float32 GeoTIFF (EPSG:4326,\n\

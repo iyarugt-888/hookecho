@@ -137,7 +137,7 @@ object RelayAlarm {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return false
         if (nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Tornado detections from your phone", NotificationManager.IMPORTANCE_HIGH).apply {
+                NotificationChannel(CHANNEL, "Experimental tornado markers from your phone", NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "HookEcho on your phone found a tornado signature near you"
                     enableVibration(true)
                     vibrationPattern = longArrayOf(0, 600, 200, 600, 200, 600)
@@ -153,7 +153,7 @@ object RelayAlarm {
             .setSmallIcon(R.drawable.ic_radar)
             .setContentTitle("Experimental · " + relayLine(m, home[0], home[1]))
             .setContentText(m.detail)
-            .setStyle(Notification.BigTextStyle().bigText("${m.detail}\n\nHookEcho heuristics from your phone, not an NWS warning."))
+            .setStyle(Notification.BigTextStyle().bigText("${m.detail}\n\nExperimental radar marker from HookEcho on your phone. Not a warning, and not a confirmed tornado."))
             .setColor(0xFFFF1744.toInt())
             .setCategory(Notification.CATEGORY_ALARM)
             .setContentIntent(open)

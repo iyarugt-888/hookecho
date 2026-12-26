@@ -93,9 +93,9 @@ impl HookEchoApp {
                         continue;
                     };
                     self.loop3d_jobs.start(job, &self.spawner, ctx, move || {
-                        crate::loop3d::Built::Smooth(crate::loop3d::build_smooth_covered(
-                            sweeps, &spec, policy,
-                        ))
+                        crate::loop3d::Built::Smooth(crate::stage_clock::timed("smooth", || {
+                            crate::loop3d::build_smooth_covered(sweeps, &spec, policy)
+                        }))
                     });
                 }
                 JobKey::Iso(_, key) => {

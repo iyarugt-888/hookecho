@@ -410,8 +410,8 @@ class WearLogicTest {
         assertEquals(true, r.phoneLive)
         assertEquals("KTLX · REF 0.5° · live", phoneShowsText(r))
         assertEquals("KTLX · REF 0.5° · archive Dec 13 11:08 pm", phoneShowsText(r.copy(phoneLive = false)))
-        assertEquals("1 tornado · 1 debris · 2 couplets", r.counts)
-        assertEquals("no detections", r.copy(marks = emptyList()).counts)
+        assertEquals("1 tornado marker · 1 debris · 2 couplets", r.counts)
+        assertEquals("no markers", r.copy(marks = emptyList()).counts)
         assertEquals("hookecho://goto/KTLX,-97.3000,35.3000,8.0", gotoLink("KTLX", 35.3, -97.3, 8.0))
         // Older phones send no "view": the rest still parses.
         val old = Relay.parse(relayJson.replace(""""view":{"product":"REF","lat":35.3,"lon":-97.3,"live":true}""", """"x":0"""), got)!!
@@ -429,7 +429,10 @@ class WearLogicTest {
         assertEquals(4, r.marks.size)
         val top = r.top!!
         assertEquals(RelayKind.Tornado, top.kind)
-        assertEquals("Tornado likely", top.title)
+        assertEquals("Likely tornado signature", top.title)
+        val confirmed = Relay.parse(relayJson.replace("Tornado likely", "Tornado confirmed"), got)!!.top!!
+        assertEquals("Signature near a tornado report", confirmed.title)
+        assertEquals(3, confirmed.tier)
         assertEquals(1, top.tier)
         assertTrue(top.detail.startsWith("score 0.82 · couplet 48 kt"))
         assertTrue(r.marks.any { it.kind == RelayKind.Debris && it.detail.contains("rotation 52 kt") })
@@ -438,7 +441,7 @@ class WearLogicTest {
         assertFalse(r.fresh(got.plus(Relay.STALE).plusSeconds(1)))
         assertNull(Relay.parse("""{"v":2}""", got))
         assertNull(Relay.parse("not json", got))
-        assertEquals("From your phone · KTLX 0.5° · 2 min ago", relayHeader(r, got.plusSeconds(120)))
+        assertEquals("From your phone · KTLX 0.5° · scan 3 min ago", relayHeader(r, got.plusSeconds(120)))
         assertEquals("KTLX · 4 detections · now", phoneLinkText(r, got))
         assertEquals("Nothing yet: open HookEcho on your phone", phoneLinkText(null, got))
     }
@@ -457,7 +460,7 @@ class WearLogicTest {
         // The same episode a volume later: quiet.
         assertNull(RelayAlarm.due(r, home, 3, t, t.plusSeconds(300)))
         // Worse: debris tier (4) within the quiet time buzzes again.
-        val worse = r.copy(marks = r.marks.map { if (it.kind == RelayKind.Tornado) it.copy(tier = 2, title = "Tornado debris") else it })
+        val worse = r.copy(marks = r.marks.map { if (it.kind == RelayKind.Tornado) it.copy(tier = 2, title = "Possible debris signature") else it })
         assertEquals(4, RelayAlarm.rank(RelayAlarm.due(worse, home, 3, t, t.plusSeconds(300))!!))
         // After the quiet time, the same again buzzes.
         val later = r.copy(received = t.plus(RelayAlarm.QUIET), volumeTime = r.volumeTime!!.plus(RelayAlarm.QUIET))
@@ -465,7 +468,7 @@ class WearLogicTest {
         // Far away, or only a couplet: nothing.
         assertNull(RelayAlarm.due(r, doubleArrayOf(36.5, -95.0), 0, null, t))
         assertNull(RelayAlarm.due(r.copy(marks = r.marks.filter { it.kind == RelayKind.Couplet }), home, 0, null, t))
-        assertTrue(relayLine(first, home[0], home[1]).startsWith("Tornado likely 7 km SW"))
+        assertTrue(relayLine(first, home[0], home[1]).startsWith("Likely tornado signature 7 km SW"))
     }
 
     @Test

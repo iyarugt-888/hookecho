@@ -389,6 +389,23 @@ impl HookEchoApp {
                     egui::vec2(ui.available_width(), 38.0),
                     Sense::click_and_drag(),
                 );
+                let when = tl.frames.get(tl.playhead).and_then(|id| id.date_time());
+                let when = when.map(|d| crate::timefmt::fmt_clock(d, tz, false));
+                let value = match (slots, when) {
+                    (0, _) => "No frames".to_string(),
+                    (n, Some(t)) => format!("{t}, frame {} of {n}", tl.playhead + 1),
+                    (n, None) => format!("Forecast hour, {} of {n}", tl.playhead + 1),
+                };
+                let role = egui::accesskit::Role::Slider;
+                crate::ui::reader::describe(ui.ctx(), resp.id, role, "Track of frames", &value);
+                let steps = crate::ui::reader::steps(ui.ctx(), resp.id);
+                ui.ctx().accesskit_node_builder(resp.id, |n| {
+                    n.add_action(egui::accesskit::Action::Increment);
+                    n.add_action(egui::accesskit::Action::Decrement);
+                });
+                if steps != 0 {
+                    tl.step(steps);
+                }
                 let rail_y = rect.top() + 14.0;
                 let (left, right) = (rect.left() + 6.0, rect.right() - 6.0);
                 let p = ui.painter();

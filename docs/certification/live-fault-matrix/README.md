@@ -11,6 +11,7 @@ L2, L3, L4.
   decode, acceptance and GPU completion.
 - **L4 is partial.** 1,013 real observations have p50/p95/p99 up to GPU completion on a software
   GPU. **Visible presentation has zero samples**: there was no window, compositor or display.
+  Measured since on an X11 screen: [live-presentation](../live-presentation/README.md).
 
 ## Defect: the fallback could not finish an interrupted volume
 

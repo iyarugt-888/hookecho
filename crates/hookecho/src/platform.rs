@@ -287,6 +287,29 @@ pub fn open_url(url: &str) -> Result<(), String> {
     }
 }
 
+/// Whether Android's "Remove animations" is on.
+#[cfg(target_os = "android")]
+pub fn system_motion_off() -> bool {
+    let ask = || -> Option<bool> {
+        let app = android::app()?;
+        let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) }.ok()?;
+        let mut env = vm.attach_current_thread().ok()?;
+        let on = env
+            .call_static_method(
+                "android/animation/ValueAnimator",
+                "areAnimatorsEnabled",
+                "()Z",
+                &[],
+            )
+            .and_then(|v| v.z());
+        if on.is_err() {
+            let _ = env.exception_clear();
+        }
+        on.ok()
+    };
+    ask() == Some(false)
+}
+
 /// Hand `link` to the platform's own share sheet, if it has one. Returns whether it took it —
 /// `false` means the caller should fall back to the clipboard.
 ///

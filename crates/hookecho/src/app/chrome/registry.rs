@@ -315,6 +315,7 @@ impl HookEchoApp {
             }
         }
         let mut requests: Vec<_> = self.wanted_model_requests().into_iter().collect();
+        requests.retain(|request| !matches!(request, ModelRequest::RunPair(_)));
         requests.sort_by_key(|request| request.description());
         for request in requests {
             let owners: Vec<_> = self
@@ -324,7 +325,8 @@ impl HookEchoApp {
                 .filter(|(idx, view)| {
                     view.model_restore_raw.is_none()
                         && view.fields_on.contains(&request.layer())
-                        && self.selected_model_request_for(*idx, request.layer()) == Some(request)
+                        && (self.selected_model_request_for(*idx, request.layer()) == Some(request)
+                            || self.compared_sides(*idx).contains(&request))
                 })
                 .map(|(idx, _)| idx)
                 .collect();
@@ -401,6 +403,24 @@ impl HookEchoApp {
                 return self.mrms_context_health(context);
             }
             if let Some(request) = self.selected_model_request(*layer) {
+                // A difference is as healthy as the less healthy of its two files.
+                let request = match request {
+                    ModelRequest::RunPair(_) => {
+                        let sides = self.compared_sides(self.active);
+                        let ready = |r: &&ModelRequest| {
+                            self.model_fields
+                                .get(r)
+                                .is_some_and(|s| s.state.model_ready(**r))
+                        };
+                        sides
+                            .iter()
+                            .find(|r| !ready(r))
+                            .or(sides.first())
+                            .copied()
+                            .unwrap_or(request)
+                    }
+                    one => one,
+                };
                 let state = self.model_fields.get(&request).map(|slot| &slot.state);
                 let mut health = model_context::model_health(
                     request,

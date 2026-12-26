@@ -95,3 +95,17 @@ test("only files that do not match their name are dropped", async () => {
   assert.equal(tiles.size, 1);
   assert.deepEqual(await dropDamaged({ caches: undefined }), []);
 });
+
+test("a file that is not the one named is refused even if it compiles", async () => {
+  const url = `/x-${createHash("sha256").update("good").digest("hex").slice(0, 8)}.wasm`;
+  const modes = [];
+  const load = (bodies) => loadModule(url, {
+    ...quiet,
+    fetch: async (_, { signal, cache }) => trickle([bodies[modes.push(cache) - 1]], 1, signal),
+    compile: text,
+  });
+  assert.equal(await load(["evil", "good"]), "good");
+  assert.deepEqual(modes, ["default", "reload"]);
+  modes.length = 0;
+  await assert.rejects(load(["evil", "evil", "evil"]), /another version/);
+});

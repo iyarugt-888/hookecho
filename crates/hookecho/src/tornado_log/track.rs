@@ -128,7 +128,7 @@ pub fn geojson(t: &Tornado, pts: &[&Entry]) -> String {
 pub fn summary(t: &Tornado, pts: &[&Entry], tz: Option<wxdata::tz::Tz>) -> String {
     let mut out = format!(
         "{} on {} radar, {} \u{2013} {}\n",
-        t.peak.label(),
+        crate::marker_words::title(t.peak),
         t.site,
         crate::timefmt::fmt_date_clock(t.first, tz),
         crate::timefmt::fmt_clock(t.last, tz, false)
@@ -157,7 +157,7 @@ pub fn summary(t: &Tornado, pts: &[&Entry], tz: Option<wxdata::tz::Tz>) -> Strin
             e.lat, e.lon, e.lat, e.lon, e.lat, e.lon
         ));
     }
-    out.push_str("\nFrom HookEcho's Tornado ID, an automated radar read: not a warning.");
+    out.push_str("\nFrom HookEcho's Tornado ID, an experimental radar marker: not a warning and not a confirmed tornado.");
     out
 }
 
@@ -191,7 +191,11 @@ pub fn kml(t: &Tornado, pts: &[&Entry]) -> String {
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <kml xmlns=\"http://www.opengis.net/kml/2.2\">\n<Document>\n",
     );
-    out.push_str(&format!("<name>{}</name>\n", escape(&title)));
+    out.push_str(&format!(
+        "<name>{}</name>\n<description>{}</description>\n",
+        escape(&title),
+        crate::marker_words::NOT
+    ));
     for tier in [Tier::Possible, Tier::Likely, Tier::Debris, Tier::Confirmed] {
         out.push_str(&format!(
             "<Style id=\"{k}\"><IconStyle><color>{c}</color><scale>0.8</scale>\
@@ -206,7 +210,11 @@ pub fn kml(t: &Tornado, pts: &[&Entry]) -> String {
             .iter()
             .map(|e| format!("{:.5},{:.5},0", e.lon, e.lat))
             .collect();
-        let mut about = format!("{}, {:.1} km along its verdicts", t.peak.label(), t.path_km);
+        let mut about = format!(
+            "{}, {:.1} km along its verdicts",
+            crate::marker_words::title(t.peak),
+            t.path_km
+        );
         if let Some(v) = t.peak_vrot_ms {
             about.push_str(&format!(", peak rotation {:.0} kt", v * 1.943_844));
         }
@@ -240,7 +248,7 @@ pub fn kml(t: &Tornado, pts: &[&Entry]) -> String {
              <TimeStamp><when>{}</when></TimeStamp><styleUrl>#{}</styleUrl>\
              <Point><coordinates>{:.5},{:.5},0</coordinates></Point></Placemark>\n",
             e.time.format("%H:%MZ"),
-            escape(e.tier.label()),
+            escape(crate::marker_words::title(e.tier)),
             escape(&about),
             e.time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             tier_key(e.tier),
@@ -322,7 +330,10 @@ mod tests {
         let (es, t) = sample();
         let pts: Vec<&Entry> = t.verdicts.iter().map(|&i| &es[i]).collect();
         let s = summary(&t, &pts, None);
-        assert!(s.starts_with("Tornado debris on KTLX radar"), "{s}");
+        assert!(
+            s.starts_with("Possible debris signature on KTLX radar"),
+            "{s}"
+        );
         assert!(s.contains("3 verdicts"), "{s}");
         assert!(s.contains("peak rotation 78 kt"), "{s}");
         assert!(s.contains("lowest CC 0.40"), "{s}");

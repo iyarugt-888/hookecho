@@ -185,7 +185,11 @@ impl HookEchoApp {
                     y += self.paint_model_field_key(painter, cards, idx, y);
                 } else if *top == FL::UserColumnTrail {
                     y += self.paint_column_trail_key(painter, cards, idx, y);
-                } else {
+                } else if !matches!(
+                    self.compared_request(idx, *top),
+                    Some(ModelRequest::RunPair(_))
+                ) {
+                    // A difference has its own scale, in its strip (`paint_run_compare`).
                     y += ui::legend::draw_field(painter, cards, *top, y, self.settings.temp_unit);
                 }
             }
@@ -203,6 +207,26 @@ impl HookEchoApp {
         }
     }
 
+    /// Where the strip naming a forecast sits on a pane: how wide its text may be, its middle and
+    /// its top.
+    ///
+    /// On a phone the sentence is wider than the screen ("...valid Sep 20, 6:" ran off the right
+    /// edge), so it wraps, and it sits in the lane under the search pill and clear of the control
+    /// column instead of over the status bar. Desktop keeps the one-line strip along the top.
+    pub(super) fn forecast_strip(&self, ui: &egui::Ui, prect: egui::Rect) -> (f32, f32, f32) {
+        if !crate::platform::phone_layout() {
+            return (f32::INFINITY, prect.center().x, prect.top() + 4.0);
+        }
+        let (gutter_l, gutter_r) = self.phone_gutters();
+        let left = prect.left() + crate::ui::m3::SP_3 + gutter_l;
+        let right = prect.right() - crate::ui::m3::SP_3 - gutter_r;
+        (
+            (right - left - 20.0).max(120.0),
+            (left + right) / 2.0,
+            prect.top() + chrome::phone_top(ui.ctx()) + 56.0 + chrome::MODE_BAR_H + 8.0,
+        )
+    }
+
     /// The key for an HRRR field shown on the active pane.
     pub(crate) fn paint_hrrr_key(
         &self,
@@ -211,6 +235,9 @@ impl HookEchoApp {
         prect: egui::Rect,
         idx: usize,
     ) {
+        if self.paint_run_compare(ui, painter, prect, idx) {
+            return;
+        }
         let view = &self.views[idx];
         if view.fields_on.contains(&crate::render::FieldLayer::Hrrr) {
             let valid = self
@@ -234,27 +261,11 @@ impl HookEchoApp {
             let text = format!("⚠ FORECAST {lead} — {model} MODEL, NOT OBSERVED — valid {valid}");
             let font = egui::FontId::proportional(13.0);
             let pad = egui::vec2(10.0, 4.0);
-            // On a phone the sentence is wider than the screen ("...valid Sep 20, 6:" ran off the
-            // right edge), so it wraps, and it sits in the lane under the search pill and clear of
-            // the control column instead of over the status bar. Desktop keeps the one-line strip
-            // along the top.
-            let phone = crate::platform::phone_layout();
-            let (wrap, center_x, phone_y) = if phone {
-                let (gutter_l, gutter_r) = self.phone_gutters();
-                let left = prect.left() + crate::ui::m3::SP_3 + gutter_l;
-                let right = prect.right() - crate::ui::m3::SP_3 - gutter_r;
-                (
-                    (right - left - pad.x * 2.0).max(120.0),
-                    (left + right) / 2.0,
-                    prect.top() + chrome::phone_top(ui.ctx()) + 56.0 + chrome::MODE_BAR_H + 8.0,
-                )
-            } else {
-                (f32::INFINITY, prect.center().x, 0.0)
-            };
+            let (wrap, center_x, y) = self.forecast_strip(ui, prect);
             let galley = painter.layout(text, font, egui::Color32::BLACK, wrap);
             // Desktop: centred 16 pt down, exactly where the one-line strip always sat.
-            let top = if phone {
-                phone_y
+            let top = if crate::platform::phone_layout() {
+                y
             } else {
                 prect.top() + 16.0 - (galley.size().y / 2.0 + pad.y)
             };

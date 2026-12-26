@@ -42,10 +42,13 @@ if (webgl) {
 }
 page.on("pageerror", (e) => errors.push(`page error: ${e.message}`));
 let loopStarted = false;
+let booted = false;
 page.on("console", (m) => {
   const text = m.text();
   // A Rust panic reaches the console as a warning or a log depending on the panic hook.
   if (/panicked at|RuntimeError: unreachable/.test(text)) errors.push(`panic: ${text}`);
+  // The start must not wait for the second wasm file: see scripts/web/start-functions.txt.
+  if (!booted && /loading the rest of the app early/.test(text)) errors.push(`split: ${text}`);
   // A feed whose body does not parse is either a shape change upstream or a bug here, and both
   // want a red build. It is not the same thing as a feed being *unreachable*, which is expected
   // against a local server with no `/proxy/` and is why this is narrower than "any warning".
@@ -86,6 +89,7 @@ try {
   // rewrites the overlay instead, so this waits for the one unambiguous success signal.
   await page.waitForFunction(() => !document.getElementById("boot"), { timeout: 90_000 });
   const bootMs = Date.now() - startedAt;
+  booted = true;
   console.log(`web smoke: booted in ${(bootMs / 1000).toFixed(1)}s`);
   if (bootMs > BOOT_BUDGET_MS) {
     errors.push(`boot took ${(bootMs / 1000).toFixed(1)}s, over the ${BOOT_BUDGET_MS / 1000}s budget`);

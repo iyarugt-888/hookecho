@@ -94,7 +94,7 @@ impl Sim {
         }
         while let Some(next) = self
             .book
-            .next_neighbour(0, self.now, |n| self.cache.contains(n))
+            .next_neighbour(0, false, self.now, |n| self.cache.contains(n))
         {
             self.begin(next);
         }
@@ -609,4 +609,34 @@ fn a_volume_reserved_for_a_set_lives_as_long_as_the_set() {
     assert!(!registration.handle().is_aborted());
     s.book.reserve(Vec::new());
     assert!(registration.handle().is_aborted());
+}
+
+/// Two radars stepping as one set: each one's next scan is begun before either one's scan after
+/// next, whichever pane is asked first. Panes that are no set each look after themselves.
+#[test]
+fn the_panes_of_a_set_take_turns_with_their_nearest_scans() {
+    let now = Instant::now();
+    let at = |site: &str, t: u32| Identifier::new(name(site, t));
+    let near = |site: &str| vec![name(site, 1930), name(site, 1935)];
+    let started = |as_set: bool, order: [usize; 2]| {
+        let mut book = ArchiveLoads::default();
+        let mut begun = Vec::new();
+        for (view, site) in [(0, "KTLX"), (1, "KINX")] {
+            book.select(view, site, &at(site, 1925));
+            book.want(view, false, near(site), false);
+        }
+        for view in order.into_iter().chain(order) {
+            while let Some(n) = book.next_neighbour(view, as_set, now, |_| false) {
+                book.begin(&n, false, now);
+                begun.push(n);
+            }
+        }
+        begun
+    };
+    for order in [[0, 1], [1, 0]] {
+        let mut set = started(true, order);
+        set.sort();
+        assert_eq!(set, [name("KINX", 1930), name("KTLX", 1930)]);
+    }
+    assert_eq!(started(false, [0, 1]), near("KTLX"));
 }

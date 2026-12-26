@@ -15,6 +15,10 @@ mod live_failover_tests;
 #[path = "live_fault_matrix_tests.rs"]
 mod live_fault_matrix_tests;
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "live_presentation_tests.rs"]
+mod live_presentation_tests;
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "live_observe_tests.rs"]
 mod live_observe_tests;

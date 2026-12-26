@@ -11,6 +11,9 @@ impl HookEchoApp {
         // fallback for anything Inter's subset dropped. The browser build starts without those
         // fallbacks and fetches them a moment later — see `crate::fonts`.
         cc.egui_ctx.set_fonts(crate::fonts::base());
+        if crate::platform::phone_layout() {
+            cc.egui_ctx.add_plugin(crate::ui::reader::Reader::default());
+        }
         #[cfg(target_arch = "wasm32")]
         {
             crate::fonts::spawn_load(cc.egui_ctx.clone());
@@ -753,6 +756,7 @@ impl HookEchoApp {
             forecast_at: None,
             forecast_state: ui::forecast_window::State::Loading,
             forecast_rx: None,
+            forecast_standing: Default::default(),
             forecast_cache: std::collections::HashMap::new(),
             forecast_obs_rx: None,
             forecast_obs_cache: std::collections::HashMap::new(),
@@ -849,6 +853,7 @@ impl HookEchoApp {
             loop3d_jobs: Loop3dJobs::default(),
             cloud_top: None,
             model_isotherms: None,
+            run_difference_rx: None,
             model_isotherms_rx: None,
             cloud_top_rx: None,
             smooth_vol_info: std::array::from_fn(|_| None),

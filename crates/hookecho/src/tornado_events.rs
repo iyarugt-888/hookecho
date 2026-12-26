@@ -90,14 +90,7 @@ impl Kind {
     }
 }
 
-fn short(t: Tier) -> &'static str {
-    match t {
-        Tier::Possible => "Possible",
-        Tier::Likely => "Likely",
-        Tier::Debris => "Debris",
-        Tier::Confirmed => "Confirmed",
-    }
-}
+use crate::marker_words::short;
 
 fn at(p: &Point, kind: Kind) -> Event {
     Event {
@@ -193,7 +186,11 @@ pub fn text(
     clock: impl Fn(DateTime<Utc>) -> String,
     speed: impl Fn(f32) -> String + Copy,
 ) -> String {
-    let mut out = format!("Tornado #{}\n", track.id);
+    let mut out = format!(
+        "Signature track #{}\n{}\n",
+        track.id,
+        crate::marker_words::NOT
+    );
     for e in events {
         out.push_str(&format!(
             "{}  {}  ({:.3}, {:.3})\n",
@@ -288,6 +285,6 @@ mod tests {
             |v| format!("{v:.0}"),
         );
         assert!(t.contains("Up from Likely to Debris"), "{t}");
-        assert_eq!(t.lines().count(), 15);
+        assert_eq!(t.lines().count(), 16);
     }
 }

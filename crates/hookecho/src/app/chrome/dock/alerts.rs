@@ -8,6 +8,7 @@
 //! flies the map to the alert and opens its bulletin.
 
 use super::*;
+use crate::ui::a11y::Named as _;
 use chrono::{DateTime, Utc};
 use egui_phosphor::regular as ph;
 use wxdata::overlay::AlertInfo;
@@ -229,7 +230,7 @@ impl HookEchoApp {
                                         "Mute all alert sounds"
                                     };
                                     if ws::icon_button(ui, &t, glyph, "", muted)
-                                        .on_hover_text(hover)
+                                        .named(hover)
                                         .clicked()
                                     {
                                         muted = !muted;
@@ -564,6 +565,22 @@ fn alert_row(
     } else {
         format!("{tags} \u{b7} {area}")
     };
+    // The whole row, the part cut short on screen too; the escalation first, as the chip is.
+    let said = {
+        let chip = (row.esc >= 2).then(|| escalation_chip(a).to_lowercase());
+        let parts = [
+            Some(a.event.clone()),
+            chip,
+            Some(status.label()),
+            Some(second.clone()),
+        ];
+        let parts: Vec<_> = parts
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.is_empty())
+            .collect();
+        parts.join(", ").replace(" \u{b7} ", ", ")
+    };
     let mut job = egui::text::LayoutJob::single_section(
         second,
         egui::TextFormat::simple(egui::FontId::proportional(11.0), t.text_dim),
@@ -603,13 +620,7 @@ fn alert_row(
         } else {
             format!("{}\nClick to fly to it and open the bulletin", a.headline)
         });
-    resp.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::Button,
-            true,
-            format!("{}, {}", a.event, status.label()),
-        )
-    });
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &said));
     resp.clicked()
         .then(|| (a.id.clone(), row.center.0, row.center.1))
 }

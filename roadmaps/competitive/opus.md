@@ -69,3 +69,19 @@ Read docs/certification/live-fault-matrix/README.md. Extend live latency evidenc
 ## 20. Web regression proof after lazy loading
 
 Use docs/certification/web-payload and scripts/web. Keep all three size budgets intact. Verify the pinned production build after the integration changes, with a throttled network and a service worker upgrading from the previous build. Cover a missing, corrupted, interrupted, stale or mismatched second wasm file and a first click on an unloaded feature. Confirm initially available radar and official warnings survive and retry restores tools without losing the open case. Record every resource, cold and warm time to first useful radar, time to interactive, and feature readiness separately. Keep any fixes isolated to web bootstrap, bundling and tests.
+
+## 21. Reduce mobile point forecast downloads
+
+Start with docs/certification/forecast-phone/README.md and the measured 123.9 MB partial comparison. Trace every request for the selected point, run, variable and valid time. Separate user-visible hours from later hours. Implement demand loading, reuse and cancellation so a user can compare the next six hours without fetching two days. Retain an explicit full-range action and show what remains unloaded. Preserve zero model downloads on ordinary open and no new requests after Back. Test partial provider failure, metered mode, rapid location changes, stale results and crossing midnight. Report request counts, transferred bytes and time to first usable comparison under identical conditions. Own point forecast and point model files only.
+
+## 22. Prove HRRR run comparison with public data
+
+Follow docs/certification/model-runs/README.md. Exercise two public HRRR cycles at one shared valid time. Test native 15-minute and hourly leads, midnight, unavailable leads, unavailable products, swapped arrival order and a run publishing during comparison. Cross-check coordinates, units and signed differences at several points against an independent GRIB reader. Include one accumulation that must be refused. Record source URL, byte ranges and hashes, plus a small reproducible offline fixture where permitted. Fix defects in run_compare and its tests. Keep point forecast, Android bridge and shared model picker unchanged. If public files are inaccessible, provide the replay command and mark real-file results unverified.
+
+## 23. Cold smooth-volume performance
+
+Use docs/certification/volume-throughput/README.md. Isolate the cold smooth-volume bottleneck, including grid creation, upload, first use and allocations. Target lower median and p95 at the same resolution. Preserve the scan, elevation policy, missing data, palette, memory caps and strict linkage. Compare cold forward, reverse and jump paths, then warm playback, on the same machine and twelve Moore volumes. Verify field values before and after. Report regressions and variation with raw measurements. Own smooth-volume preparation and its dedicated tests only. Leave archive scheduling and live presentation untouched.
+
+## 24. Station accessibility on Android
+
+Read docs/certification/phone-a11y/README.md and inspect the latest retry handling in ui/reader.rs. Verify Android startup, delayed view attachment, background and resume, activity recreation and a missing or disabled accessibility service. Keep the app usable on adapter failure. Address modal focus escaping into the map and return focus to the opening control when dismissed. Test keyboard and switch traversal, compact 320-point layout, large text, one-tap Models and the 48-point resting dock. Separate desktop tree tests, Android compilation and actual TalkBack results. Do not claim device verification without a device. Own reader, focus and accessibility tests only.

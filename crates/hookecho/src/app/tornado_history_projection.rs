@@ -366,7 +366,7 @@ fn path_plot(
     super::tornado_history_window::describe(
         &resp,
         format!(
-            "Map of Tornado #{}'s path over {} scans and its projected cone",
+            "Map of signature track #{}'s path over {} scans and its projected cone",
             track.id,
             track.points.len()
         ),

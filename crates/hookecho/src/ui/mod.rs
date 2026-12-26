@@ -134,6 +134,7 @@ pub mod palette_editor;
 pub mod phone_design;
 pub mod placefile_window;
 pub mod popover;
+pub mod reader;
 pub mod region_stats_window;
 pub mod route_window;
 pub mod rules_window;

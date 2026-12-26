@@ -1709,6 +1709,24 @@ pub fn bin_scan_opts_recorded(
     bin_scan_opts_inner(scan, moment, tilt, dealias, true, false)
 }
 
+/// [`bin_scan_opts_recorded`] for several tilts, one result each in the order asked. A tilt is
+/// binned from its own radials alone, so on native each takes a thread that is free.
+pub fn bin_tilts_recorded(
+    scan: &Scan,
+    moment: Moment,
+    tilts: &[usize],
+    dealias: bool,
+) -> Vec<anyhow::Result<BinnedSweep>> {
+    let bin = |&tilt: &usize| bin_scan_opts_recorded(scan, moment, tilt, dealias);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use rayon::prelude::*;
+        tilts.par_iter().map(bin).collect()
+    }
+    #[cfg(target_arch = "wasm32")]
+    tilts.iter().map(bin).collect()
+}
+
 /// Dealiased velocity at `tilt` unfolded at the largest raw |v| even where the radials carry a
 /// decoded Nyquist: the behaviour before [`crate::dealias::sweep_nyquist`], kept only so the
 /// backtest can compare the two on the same raw field. Not for display.

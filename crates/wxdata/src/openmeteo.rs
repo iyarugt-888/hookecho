@@ -95,6 +95,7 @@ pub fn parse_forecast(body: &str) -> anyhow::Result<PointForecast> {
         hourly_issued: None,
         daily: out,
         hourly,
+        instead_of_nws: None,
     })
 }
 

@@ -18,7 +18,7 @@ impl HookEchoApp {
         // made swipe unreliable because egui could give the press to the full-pane map before the
         // narrower divider saw it. Decide ownership from the press origin once, then preserve it
         // for the whole drag so the moving handle never drops the gesture.
-        let response = ui
+        let mut response = ui
             .interact(
                 prect,
                 egui::Id::new(("pane", idx)),
@@ -63,6 +63,13 @@ impl HookEchoApp {
             }
         } else {
             self.views[idx].swipe_dragging = false;
+        }
+        if crate::platform::phone_layout() {
+            self.describe_map(idx, &response);
+            // By a key or a reader, a press is on the middle of the map.
+            if response.clicked() && response.interact_pointer_pos().is_none() {
+                response.interact_pointer_pos_or_nan = prect.center();
+            }
         }
         let swipe_dragging = self.views[idx].swipe_dragging;
 
@@ -321,5 +328,27 @@ impl HookEchoApp {
             return None;
         }
         Some(response)
+    }
+
+    /// The map in words, for whoever cannot see it: what is on it, from when.
+    fn describe_map(&self, idx: usize, response: &egui::Response) {
+        let v = &self.views[idx];
+        let site = v.site.as_deref().unwrap_or("No radar");
+        let product = crate::products::name(v.moment, v.srv);
+        let scan = v.displayed_radar_time().map_or_else(
+            || "no scan loaded".to_string(),
+            |t| {
+                format!(
+                    "scan {}",
+                    crate::timefmt::fmt_clock(t, self.active_tz(), false)
+                )
+            },
+        );
+        let does = match self.tool {
+            MapTool::Interrogate => "Press for what is at its middle",
+            _ => "Press to use the tool at its middle",
+        };
+        let said = format!("Map. {site}, {product}, {scan}. {does}");
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, &said));
     }
 }

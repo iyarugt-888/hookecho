@@ -1,0 +1,803 @@
+//! The point forecast on a phone: three shapes of screen, late and missing answers, and what
+//! opening it asks of the network. See `phone_rig_tests` for how to run these.
+use super::*;
+use chrono::TimeZone;
+
+const A: (f64, f64) = (-97.3, 35.3);
+const B: (f64, f64) = (-97.9, 35.9);
+
+/// The hosts model files come from.
+const MODELS: [&str; 9] = [
+    "noaa-hrrr",
+    "noaa-rap",
+    "noaa-nam",
+    "noaa-nbm",
+    "noaa-gfs",
+    "noaa-gefs",
+    "nomads.",
+    "ecmwf",
+    "dd.weather",
+];
+
+fn models(log: &[String]) -> usize {
+    log.iter()
+        .filter(|p| MODELS.iter().any(|m| p.contains(m)))
+        .count()
+}
+
+/// The forecast page's own requests, in order, without the hosts.
+fn point(log: &[String]) -> Vec<String> {
+    log.iter()
+        .filter(|p| {
+            p.contains("/points/")
+                || p.contains("/gridpoints/")
+                || p.contains("/stations")
+                || p.contains("open-meteo")
+        })
+        .map(|p| p.split('?').next().unwrap().to_string())
+        .collect()
+}
+
+/// A place the NWS answers for: its grid named `grid`, `temp` °F at noon, everything from `t0`.
+struct Nws<'a> {
+    at: (f64, f64),
+    grid: &'a str,
+    zone: &'a str,
+    temp: i32,
+    t0: DateTime<Utc>,
+}
+
+impl Nws<'_> {
+    fn points(&self) -> String {
+        let g = self.grid;
+        serde_json::json!({"properties": {
+            "cwa": g, "timeZone": self.zone,
+            "forecast": format!("https://api.weather.gov/gridpoints/{g}/forecast"),
+            "forecastHourly": format!("https://api.weather.gov/gridpoints/{g}/hourly"),
+            "observationStations": format!("https://api.weather.gov/gridpoints/{g}/stations"),
+        }})
+        .to_string()
+    }
+
+    fn hourly(&self) -> String {
+        let rows: Vec<_> = (0..60)
+            .map(|h| {
+                let t = self.t0 + chrono::Duration::hours(h);
+                let swing = ((h as f64 / 24.0) * std::f64::consts::TAU).sin() * 9.0;
+                serde_json::json!({
+                    "startTime": t.to_rfc3339(), "temperature": self.temp + swing as i32,
+                    "probabilityOfPrecipitation": {"value": if (5..11).contains(&(h % 24)) {60} else {10}},
+                    "windSpeed": format!("{} mph", 8 + h % 12), "windDirection": "SSW",
+                    "shortForecast": if h % 3 == 0 {"Showers And Thunderstorms Likely"} else {"Partly Sunny"},
+                    "isDaytime": true,
+                })
+            })
+            .collect();
+        serde_json::json!({"properties": {"updateTime": self.t0.to_rfc3339(), "periods": rows}})
+            .to_string()
+    }
+
+    fn daily(&self) -> String {
+        let names = [
+            "This Afternoon",
+            "Tonight",
+            "Thursday",
+            "Thursday Night",
+            "Washington's Birthday",
+            "Washington's Birthday Night",
+            "Saturday",
+            "Saturday Night",
+        ];
+        let rows: Vec<_> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                serde_json::json!({
+                    "startTime": (self.t0 + chrono::Duration::hours(12 * i as i64)).to_rfc3339(),
+                    "name": name, "temperature": self.temp - (i as i32 % 2) * 15,
+                    "probabilityOfPrecipitation": {"value": i * 10}, "windSpeed": "10 to 20 mph",
+                    "windDirection": "SSW", "isDaytime": i % 2 == 0,
+                    "shortForecast": if i % 2 == 0 {
+                        "Chance Showers And Thunderstorms then Showers And Thunderstorms Likely"
+                    } else { "Mostly Cloudy" },
+                })
+            })
+            .collect();
+        serde_json::json!({"properties": {"updateTime": self.t0.to_rfc3339(), "periods": rows}})
+            .to_string()
+    }
+
+    fn stations(&self) -> String {
+        serde_json::json!({"features": [{
+            "geometry": {"coordinates": [self.at.0, self.at.1]},
+            "properties": {"stationIdentifier": format!("K{}", self.grid), "name": "Airport"},
+        }]})
+        .to_string()
+    }
+
+    fn observed(&self, at: DateTime<Utc>) -> String {
+        serde_json::json!({"features": [{"properties": {
+            "timestamp": at.to_rfc3339(), "temperature": {"value": 21.0},
+            "dewpoint": {"value": 14.0}, "relativeHumidity": {"value": 64.0},
+            "windSpeed": {"value": 22.0}, "windDirection": {"value": 200.0},
+            "windGust": {"value": 40.0}, "seaLevelPressure": {"value": 101300.0},
+        }}]})
+        .to_string()
+    }
+
+    fn put(&self, f: &Feeds) {
+        let g = self.grid;
+        f.on(
+            &format!("/points/{:.4},{:.4}", self.at.1, self.at.0),
+            200,
+            self.points(),
+        );
+        f.on(&format!("/gridpoints/{g}/forecast"), 200, self.daily());
+        f.on(&format!("/gridpoints/{g}/hourly"), 200, self.hourly());
+        f.on(&format!("/gridpoints/{g}/stations"), 200, self.stations());
+        f.on(
+            &format!("/stations/K{g}/observations"),
+            200,
+            self.observed(self.t0),
+        );
+    }
+}
+
+/// The page's own clock, and everything the fixtures say, `at`.
+fn clock(at: &str) -> DateTime<Utc> {
+    let t = at.parse().unwrap();
+    crate::app::point_forecast::TEST_CLOCK.with(|c| c.set(Some(t)));
+    t
+}
+
+/// Two hours into a fixture that begins at noon in Oklahoma, a December day.
+fn afternoon() -> DateTime<Utc> {
+    clock("2035-12-12T20:10:00Z") - chrono::Duration::minutes(130)
+}
+
+const OPEN: &str = "Point forecast at map center";
+
+fn center(p: &mut Phone, at: (f64, f64)) {
+    let c = crate::render::mercator::lonlat_to_world(at.0, at.1);
+    let view = &mut p.rig.app.views[0];
+    view.camera.center = (c.0, c.1);
+}
+
+/// Open the forecast at `at` as a finger does.
+fn open(p: &mut Phone, at: (f64, f64)) {
+    center(p, at);
+    p.tap(OPEN);
+    assert!(p.rig.app.forecast_open);
+}
+
+fn whole(p: &Phone) -> bool {
+    matches!(
+        p.rig.app.forecast_state,
+        crate::ui::forecast_window::State::Ready(_)
+    ) && p.rig.app.forecast_rx.is_none()
+        && p.rig.app.forecast_obs_rx.is_none()
+}
+
+/// The middle of the page, for a finger to scroll it by.
+fn middle(p: &Phone) -> egui::Pos2 {
+    let page = p
+        .items
+        .iter()
+        .find(|i| i.role == Role::Window && i.name == "Forecast");
+    page.expect("the page").rect.center() + egui::vec2(0.0, 30.0)
+}
+
+/// Scroll the page to its end, and return every text on the way. Nothing may be cut off at the
+/// side but the cards of the hours, which scroll sideways themselves.
+fn read_through(p: &mut Phone, shot: &str) -> Vec<String> {
+    let mut seen = p.texts.clone();
+    for step in 0..40 {
+        let page = p
+            .items
+            .iter()
+            .find(|i| i.role == Role::Window && i.name == "Forecast");
+        let page = page.expect("the page").rect;
+        for (text, _, rect) in &p.cut {
+            let in_cards = text.contains("precip\n") || text.contains("% precip");
+            assert!(
+                in_cards || !page.intersects(*rect),
+                "{shot}: cut off at the side: {text:?} {rect:?}"
+            );
+        }
+        if step < 2 {
+            p.shot(&format!("{shot}-{step}"));
+        }
+        let before = p.texts.clone();
+        p.scroll(page.center(), -page.height() * 0.45);
+        if p.texts == before {
+            break;
+        }
+        seen.extend(p.texts.iter().cloned());
+    }
+    seen
+}
+
+fn has(texts: &[String], what: &str) -> bool {
+    texts.iter().any(|t| t.contains(what))
+}
+
+/// Portrait, a narrow split screen and landscape, with a phone's system bars: everything can be
+/// read, in the units asked for, and opening it asked for the forecast and nothing else.
+#[test]
+#[ignore = "GPU + HOOKECHO_PHONE: run in its own process"]
+fn gpu_forecast_fits_three_screens() {
+    let feeds = Feeds::start();
+    let a = Nws {
+        at: A,
+        grid: "OUN",
+        zone: "America/Chicago",
+        temp: 70,
+        t0: afternoon(),
+    };
+    a.put(&feeds);
+    let mut p = Phone::new(390.0, 844.0);
+    p.insets = [0.0, 47.0, 0.0, 34.0];
+    p.rest(5);
+    feeds.take();
+    open(&mut p, A);
+    p.until("the forecast", whole);
+    p.rest(30);
+    let log = feeds.take();
+    println!("an ordinary open: {:#?}", point(&log));
+    assert_eq!(models(&log), 0, "{log:?}");
+    assert_eq!(point(&log).len(), 5, "{log:?}");
+    assert!(p.find("Center on my location").is_some());
+    p.shot("portrait-half");
+    for (name, size, insets) in [
+        ("portrait", (390.0, 844.0), [0.0, 47.0, 0.0, 34.0]),
+        ("split", (320.0, 480.0), [0.0, 0.0, 0.0, 24.0]),
+        ("landscape", (844.0, 390.0), [47.0, 0.0, 47.0, 21.0]),
+    ] {
+        for unit in [
+            crate::settings::TempUnit::Fahrenheit,
+            crate::settings::TempUnit::Celsius,
+        ] {
+            p.rig.app.settings.temp_unit = unit;
+            p.rig.app.dock.sheet = crate::app::chrome::Sheet::Full;
+            p.insets = insets;
+            p.turn(size.0, size.1);
+            for _ in 0..40 {
+                let at = middle(&p);
+                p.scroll(at, 90.0);
+                if p.says("35.300, -97.300") && p.says("Observed Dec 12") {
+                    break;
+                }
+            }
+            if name == "split" {
+                assert!(p.find("Center on my location").is_none());
+                assert!(p.find("Show the map tools").is_none());
+            }
+            let f = unit == crate::settings::TempUnit::Fahrenheit;
+            let seen = read_through(&mut p, &format!("{name}-{}", if f { "f" } else { "c" }));
+            for want in [
+                "Observed Dec 12, 12:00 PM CST",
+                "Hourly forecast issued Dec 12, 12:00 PM CST",
+                "Showers And Thunderstorms Likely · Wind SSW 10 to 20 mph",
+                "Washington's Birthday Night",
+                if f {
+                    "70°F · dew 57°F"
+                } else {
+                    "21°C · dew 14°C"
+                },
+                "Compare forecast models",
+                "Load GEFS ensemble guidance",
+            ] {
+                assert!(has(&seen, want), "{name}: no {want:?} in {seen:#?}");
+            }
+            // The other unit is nowhere on the page.
+            let other = if f { "°C" } else { "°F" };
+            assert!(!has(&seen, other), "{name}: {other} in {seen:#?}");
+        }
+    }
+    assert_eq!(models(&feeds.take()), 0);
+    // A finger that starts on the row of hours moves the page up and down, and the row sideways.
+    p.insets = [0.0, 0.0, 0.0, 24.0];
+    p.turn(320.0, 480.0);
+    let card = |p: &Phone| {
+        let card = p.items.iter().find(|i| i.name.contains("2:00 PM CST\n"));
+        card.unwrap().rect
+    };
+    for _ in 0..40 {
+        let (at, off) = (middle(&p), card(&p).center().y - middle(&p).y);
+        if off.abs() < 20.0 {
+            break;
+        }
+        p.scroll(at, (-off).clamp(-80.0, 80.0));
+    }
+    // The row was read to its end above, so the first card is far to the left of the screen.
+    let was = card(&p);
+    let at = egui::pos2(160.0, was.center().y);
+    p.drag(at, at + egui::vec2(0.0, 60.0), 8);
+    let now = card(&p);
+    assert!(
+        (now.top() - was.top() - 60.0).abs() < 10.0,
+        "{was:?} {now:?}"
+    );
+    let at = egui::pos2(160.0, now.center().y);
+    p.drag(at, at + egui::vec2(60.0, 0.0), 8);
+    let side = card(&p);
+    assert!((side.top() - now.top()).abs() < 1.0, "{side:?}");
+    assert!((side.left() - now.left()).abs() > 30.0, "{side:?}");
+}
+
+/// A, B before it answers, and A again from the cache: B's late answer changes nothing.
+#[test]
+#[ignore = "GPU + HOOKECHO_PHONE: run in its own process"]
+fn gpu_forecast_late_answers_stay_out() {
+    let feeds = Feeds::start();
+    let t0 = afternoon();
+    let a = Nws {
+        at: A,
+        grid: "OUN",
+        zone: "America/Chicago",
+        temp: 70,
+        t0,
+    };
+    let b = Nws {
+        at: B,
+        grid: "ICT",
+        zone: "America/Denver",
+        temp: 20,
+        t0,
+    };
+    a.put(&feeds);
+    b.put(&feeds);
+    let held = [
+        "/gridpoints/ICT/hourly",
+        "/gridpoints/ICT/forecast",
+        "/stations/KICT",
+    ];
+    for h in held {
+        let body = match h {
+            "/gridpoints/ICT/hourly" => b.hourly(),
+            "/gridpoints/ICT/forecast" => b.daily(),
+            _ => b.observed(t0),
+        };
+        feeds.rule(h, 200, body, Duration::ZERO, true);
+    }
+    let mut p = Phone::new(390.0, 844.0);
+    p.rig.app.dock.sheet = crate::app::chrome::Sheet::Full;
+    open(&mut p, A);
+    p.until("A", whole);
+    // B is asked for, and is slow.
+    feeds.take();
+    let map = p.rig.app.dock.sheet;
+    open(&mut p, B);
+    p.until("B's requests", |_| {
+        feeds
+            .0
+            .lock()
+            .unwrap()
+            .log
+            .iter()
+            .filter(|l| l.contains("ICT"))
+            .count()
+            >= 3
+    });
+    assert!(
+        p.says("35.900, -97.900") && !p.says("NWS OUN"),
+        "{:#?}",
+        p.texts
+    );
+    assert!(p.says("Fetching forecast"));
+    // Back on A, which is cached: at once, and without a request.
+    feeds.take();
+    open(&mut p, A);
+    assert!(
+        p.says("NWS OUN") && p.says("35.300, -97.300"),
+        "{:#?}",
+        p.texts
+    );
+    let before = p.texts.clone();
+    for h in held {
+        feeds.release(h);
+    }
+    for _ in 0..60 {
+        p.frame(Vec::new());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!p.says("ICT") && p.says("NWS OUN"), "{:#?}", p.texts);
+    let steady = |t: &Vec<String>| {
+        t.iter()
+            .filter(|t| t.contains("°F"))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(steady(&p.texts), steady(&before));
+    assert_eq!(point(&feeds.take()), Vec::<String>::new());
+    // B itself, now that it answers.
+    open(&mut p, B);
+    p.until("B", whole);
+    assert!(p.says("NWS ICT") && p.says("MST"), "{:#?}", p.texts);
+    assert_eq!(p.rig.app.dock.sheet, map);
+}
+
+/// The daily forecast shows while the hourly grid is still on its way; a refresh leaves up what
+/// is there, and a failed one says so; with nothing at all there is a reason and a way to ask
+/// again; and the other provider is named as such.
+#[test]
+#[ignore = "GPU + HOOKECHO_PHONE: run in its own process"]
+fn gpu_forecast_survives_its_providers() {
+    let feeds = Feeds::start();
+    let t0 = afternoon();
+    let a = Nws {
+        at: A,
+        grid: "OUN",
+        zone: "America/Chicago",
+        temp: 70,
+        t0,
+    };
+    a.put(&feeds);
+    feeds.rule(
+        "/gridpoints/OUN/hourly",
+        200,
+        a.hourly(),
+        Duration::ZERO,
+        true,
+    );
+    let mut p = Phone::new(390.0, 844.0);
+    p.rig.app.dock.sheet = crate::app::chrome::Sheet::Full;
+    open(&mut p, A);
+    p.until("the daily part", |p| p.hears("This Afternoon"));
+    assert!(p.says("Hourly forecast still loading"), "{:#?}", p.texts);
+    p.shot("slow-hourly");
+    feeds.release("/gridpoints/OUN/hourly");
+    p.until("the whole", whole);
+    assert!(p.says("precipitation chance") && !p.says("still loading"));
+
+    // Everything down: the forecast stays, and says how old it is.
+    for host in ["api.weather.gov", "open-meteo"] {
+        feeds.on(host, 503, "");
+    }
+    clock("2035-12-12T20:50:00Z");
+    p.tap("Refresh forecast");
+    p.until("the failed refresh", |p| p.says("Could not update"));
+    assert!(p.says("National Weather Service: HTTP 503. Open-Meteo: HTTP 503."));
+    assert!(
+        p.says("This one came in 40 min ago") && p.hears("This Afternoon"),
+        "{:#?}",
+        p.texts
+    );
+    p.shot("refresh-failed");
+    // Only the hourly grid is out: the new daily forecast, and the hours from before.
+    a.put(&feeds);
+    feeds.on("/gridpoints/OUN/hourly", 500, "");
+    p.tap("Refresh forecast");
+    p.until("half a refresh", |p| {
+        p.says("hourly forecast did not come this time")
+    });
+    assert!(p.says("precipitation chance") && p.says("Hourly forecast issued"));
+
+    // A new place while all is down: a reason in words, no address, and Retry.
+    for host in ["api.weather.gov", "open-meteo"] {
+        feeds.on(host, 503, "");
+    }
+    open(&mut p, B);
+    p.until("the failure", |p| p.says("No forecast."));
+    assert!(
+        !has(&p.texts, "http") && p.says("No station report near here"),
+        "{:#?}",
+        p.texts
+    );
+    p.shot("outage");
+    Nws {
+        at: B,
+        grid: "ICT",
+        zone: "America/Chicago",
+        temp: 40,
+        t0,
+    }
+    .put(&feeds);
+    p.activate("Retry");
+    p.until("B", whole);
+    assert!(p.says("NWS ICT"));
+
+    // The NWS alone is down: the other provider's forecast, under its own name.
+    let far = (-100.0, 40.0);
+    feeds.on("/points/40", 500, "");
+    feeds.on("open-meteo", 200, open_meteo(t0, "America/Chicago", -21600));
+    open(&mut p, far);
+    p.until("the other provider", |p| p.says("· Open-Meteo"));
+    assert!(p.says("National Weather Service unavailable (HTTP 500); this is Open-Meteo's"));
+    // Outside the NWS's area there is nothing to excuse.
+    feeds.on("/points/41", 404, "");
+    open(&mut p, (-100.0, 41.0));
+    p.until("abroad", |p| p.says("· Open-Meteo"));
+    assert!(!p.says("unavailable ("), "{:#?}", p.texts);
+}
+
+fn open_meteo(t0: DateTime<Utc>, zone: &str, offset: i64) -> String {
+    let hours: Vec<i64> = (0..72).map(|h| t0.timestamp() + h * 3600).collect();
+    let midnight = (t0.timestamp() + offset).div_euclid(86_400) * 86_400 - offset;
+    let days: Vec<i64> = (0..7).map(|d| midnight + d * 86_400).collect();
+    let all = |v: f64, n: usize| vec![v; n];
+    serde_json::json!({
+        "timezone": zone, "utc_offset_seconds": offset,
+        "hourly": {"time": hours, "temperature_2m": all(61.0, 72),
+            "precipitation_probability": all(40.0, 72), "weather_code": all(61.0, 72),
+            "wind_speed_10m": all(12.0, 72), "wind_direction_10m": all(90.0, 72)},
+        "daily": {"time": days, "temperature_2m_max": all(66.0, 7),
+            "precipitation_probability_max": all(50.0, 7), "weather_code": all(61.0, 7),
+            "wind_speed_10m_max": all(15.0, 7), "wind_direction_10m_dominant": all(90.0, 7)},
+    })
+    .to_string()
+}
+
+/// A report hours old is not the present weather; midnight and both clock changes read right; a
+/// place whose zone the app does not carry is told in UTC, and says so.
+#[test]
+#[ignore = "GPU + HOOKECHO_PHONE: run in its own process"]
+fn gpu_forecast_tells_the_time() {
+    let feeds = Feeds::start();
+    let now = clock("2035-12-12T20:10:00Z");
+    let hour = chrono::Duration::hours(1);
+    let a = Nws {
+        at: A,
+        grid: "OUN",
+        zone: "America/Chicago",
+        temp: 70,
+        t0: now - chrono::Duration::minutes(10) - hour * 5,
+    };
+    a.put(&feeds);
+    let mut p = Phone::new(390.0, 844.0);
+    p.rig.app.dock.sheet = crate::app::chrome::Sheet::Full;
+    open(&mut p, A);
+    p.until("the forecast", whole);
+    assert!(
+        p.says("Out of date: KOUN last reported 5 h ago"),
+        "{:#?}",
+        p.texts
+    );
+    p.shot("old-report");
+    // Just before midnight, and just after: the hours and the days that are over go.
+    clock("2035-12-13T05:59:00Z");
+    p.rest(2);
+    assert!(p.says("11:00 PM CST"), "{:#?}", p.texts);
+    assert!(
+        p.hears("Tonight") && !p.hears("This Afternoon"),
+        "{:#?}",
+        p.texts
+    );
+    clock("2035-12-13T06:00:00Z");
+    p.rest(2);
+    let first = p
+        .texts
+        .iter()
+        .find(|t| t.contains("% precip\n"))
+        .unwrap()
+        .clone();
+    assert!(
+        first.contains("Thursday, Dec 13") && first.contains("12:00 AM CST"),
+        "{first}"
+    );
+    p.shot("midnight");
+
+    // The nights the clocks change, from the evening before: (now, hours in order).
+    for (i, (when, want)) in [
+        (
+            "2035-03-11T06:30:00Z",
+            ["12:00 AM CST", "1:00 AM CST", "3:00 AM CDT"],
+        ),
+        (
+            "2035-11-04T05:30:00Z",
+            ["12:00 AM CDT", "1:00 AM CDT", "1:00 AM CST"],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let now = clock(when);
+        let at = (-96.0 + i as f64, 36.0);
+        let grid = ["TSA", "SHV"][i];
+        let t0 = now - chrono::Duration::minutes(30);
+        Nws {
+            at,
+            grid,
+            zone: "America/Chicago",
+            temp: 50,
+            t0,
+        }
+        .put(&feeds);
+        open(&mut p, at);
+        p.until("the forecast", whole);
+        let cards: Vec<&String> = p
+            .texts
+            .iter()
+            .filter(|t| t.contains("% precip\n"))
+            .collect();
+        for (card, want) in cards.iter().zip(want) {
+            assert!(card.contains(want), "{when}: {want} in {cards:#?}");
+        }
+        assert!(!p.says("Incomplete hourly coverage"));
+        p.shot(["spring-forward", "fall-back"][i]);
+    }
+
+    // Tokyo in the morning of the 13th, still the 12th in UTC.
+    let now = clock("2035-12-12T21:10:00Z");
+    let tokyo = (139.7, 35.7);
+    feeds.on("/points/35.7", 404, "");
+    let t0 = now - chrono::Duration::minutes(10);
+    feeds.on("open-meteo", 200, open_meteo(t0, "Asia/Tokyo", 32400));
+    open(&mut p, tokyo);
+    p.until("Tokyo", |p| p.says("Open-Meteo"));
+    assert!(
+        p.says("UTC (this place's local time is not in this app)"),
+        "{:#?}",
+        p.texts
+    );
+    assert!(p.hears("Thursday"), "its days are its own: {:#?}", p.texts);
+    // Its sun today: up at 06:41 and down at 16:28 there.
+    assert!(p.says("Sunrise 21:41Z · Sunset 07:28Z"), "{:#?}", p.texts);
+    // Asked for UTC, nothing is missing.
+    p.rig.app.settings.time_display = crate::settings::TimeDisplay::Utc;
+    p.rest(2);
+    assert!(!p.says("is not in this app"));
+}
+
+/// Without sight or touch: every control has a name and works by its node, the charts say what
+/// they show, an hour is one thing to hear; Back closes the page and stops all it had out.
+#[test]
+#[ignore = "GPU + HOOKECHO_PHONE: run in its own process"]
+fn gpu_forecast_by_ear_and_back() {
+    let feeds = Feeds::start();
+    let a = Nws {
+        at: A,
+        grid: "OUN",
+        zone: "America/Chicago",
+        temp: 70,
+        t0: afternoon(),
+    };
+    a.put(&feeds);
+    let mut p = Phone::new(390.0, 844.0);
+    p.rig.app.dock.sheet = crate::app::chrome::Sheet::Full;
+    center(&mut p, A);
+    p.activate(OPEN);
+    p.until("the forecast", whole);
+    let page = p
+        .items
+        .iter()
+        .position(|i| i.role == Role::Window && i.name == "Forecast");
+    let heard = |p: &Phone| p.items[page.unwrap()..].to_vec();
+    let mut all = Vec::new();
+    for _ in 0..6 {
+        for i in heard(&p) {
+            if p.screen().intersects(i.rect) && i.clickable() && i.role == Role::Button {
+                assert!(!i.name.is_empty(), "a control without a name: {i:?}");
+                assert!(i.rect.height() >= 43.9, "too small for a finger: {i:?}");
+            }
+            all.push(i.name);
+        }
+        let at = middle(&p);
+        p.scroll(at, -260.0);
+    }
+    for want in [
+        "Temperature chart: high 79°F at 6:00 PM CST, low 61°F",
+        "Wind over these hours: strongest 19 mph at",
+    ] {
+        assert!(has(&all, want), "{want:?} in {all:#?}");
+    }
+    let hour = all.iter().find(|n| n.contains("2:00 PM CST\n")).unwrap();
+    assert!(
+        hour.contains("precip") && hour.contains("Wind SSW"),
+        "{hour}"
+    );
+
+    // The models, through the node of the button; then Back while they are being read.
+    for m in MODELS {
+        feeds.rule(m, 503, "", Duration::from_millis(40), false);
+    }
+    feeds.take();
+    p.activate("Compare forecast models");
+    p.until("model requests", |_| {
+        models(&feeds.0.lock().unwrap().log) >= 4
+    });
+    p.back();
+    assert!(!p.rig.app.forecast_open);
+    p.rest(2);
+    let before = models(&feeds.take());
+    for _ in 0..80 {
+        p.frame(Vec::new());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let after = models(&feeds.take());
+    println!("model requests: {before} before Back, {after} after");
+    assert_eq!(after, 0);
+    // Opened again it is the ordinary page, from the cache: nothing is asked for.
+    p.activate(OPEN);
+    p.until("the forecast again", whole);
+    assert_eq!(point(&feeds.take()), Vec::<String>::new());
+    assert!(!p.rig.app.point_models.enabled);
+    // A model that fails says why, and is asked again on request.
+    p.rig.app.point_models.enabled = true;
+    let at = middle(&p);
+    for _ in 0..8 {
+        p.scroll(at, -300.0);
+    }
+    p.until("the failures", |p| p.says("failed: "));
+    assert!(!p.says("Waiting for the first values"), "{:#?}", p.texts);
+    p.shot("models-failed");
+    let was = models(&feeds.take());
+    let page = p
+        .items
+        .iter()
+        .find(|i| i.role == Role::Window && i.name == "Forecast")
+        .unwrap();
+    let (page, retry) = (page.rect, p.find("Retry HRRR").map(|i| i.rect));
+    println!("models failed after {was} requests; page {page:?}, retry {retry:?}");
+    p.activate("Retry HRRR");
+    p.until("asked again", |_| models(&feeds.0.lock().unwrap().log) > 0);
+}
+
+/// What each step asks of the network, with the real files behind it. The point forecast itself
+/// is the fixture; the model files are relayed, counted and drawn.
+#[test]
+#[ignore = "GPU + HOOKECHO_PHONE + network: HOOKECHO_UPSTREAM is the proxy to the real hosts"]
+fn gpu_forecast_requests_with_real_models() {
+    let feeds = Feeds::start();
+    let now = Utc::now();
+    let t0 = Utc.timestamp_opt(now.timestamp() / 3600 * 3600, 0).unwrap();
+    let a = Nws {
+        at: A,
+        grid: "OUN",
+        zone: "America/Chicago",
+        temp: 70,
+        t0,
+    };
+    a.put(&feeds);
+    let mut p = Phone::new(390.0, 844.0);
+    p.rig.app.dock.sheet = crate::app::chrome::Sheet::Full;
+    feeds.take();
+    open(&mut p, A);
+    p.until("the forecast", whole);
+    p.rest(60);
+    let log = feeds.take();
+    println!(
+        "ordinary open: {} requests, {} to models",
+        point(&log).len(),
+        models(&log)
+    );
+    assert_eq!(models(&log), 0);
+    feeds.relay(std::env::var("HOOKECHO_UPSTREAM").unwrap());
+    let measure = |p: &mut Phone, what: &str, done: &dyn Fn(&Phone) -> bool| {
+        let t = wxdata::clock::Instant::now();
+        while !done(p) && t.elapsed().as_secs() < 100 {
+            p.frame(Vec::new());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let log = feeds.take();
+        let mut hosts = std::collections::BTreeMap::<String, usize>::new();
+        for l in log.iter().filter(|l| models(std::slice::from_ref(l)) > 0) {
+            *hosts
+                .entry(l.split('/').next().unwrap().into())
+                .or_default() += 1;
+        }
+        println!(
+            "{what}: {} requests, {:.1} MB, finished {}: {hosts:?}",
+            models(&log),
+            feeds.bytes() as f64 / 1e6,
+            done(p)
+        );
+    };
+    p.activate("Load GEFS ensemble guidance");
+    measure(&mut p, "ensemble guidance", &|p| {
+        p.rig.app.plume_rx.is_none()
+    });
+    p.activate("Compare forecast models");
+    measure(&mut p, "model comparison", &|p| {
+        p.rig.app.point_models.settled()
+    });
+    let at = middle(&p);
+    for _ in 0..12 {
+        p.scroll(at, -300.0);
+        if p.says("Ensemble plume (GEFS)") {
+            break;
+        }
+    }
+    p.shot("models-real");
+    println!("cut: {:?}", p.cut);
+}

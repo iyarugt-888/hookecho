@@ -242,7 +242,7 @@ impl HookEchoApp {
                 .iter()
                 .filter_map(|(request, slot)| {
                     let grid = slot.state.grid.as_ref()?;
-                    Some((*request, self.field_upload(request.layer(), grid)))
+                    Some((*request, self.model_upload(*request, grid)))
                 })
                 .collect();
             for (request, upload) in uploads {
@@ -392,6 +392,8 @@ impl HookEchoApp {
         // Fade a continuous layer's new frame in over the one it showed before (M5.4).
         let textures: Vec<(crate::render::FieldLayer, crate::render::FieldTexture)> = model_fields
             .iter()
+            // One run never fades into another, or into their difference.
+            .filter(|(layer, _)| self.compared_request(idx, *layer).is_none())
             .map(|&(layer, key)| (layer, crate::render::FieldTexture::Model(key)))
             .chain(
                 mrms_fields

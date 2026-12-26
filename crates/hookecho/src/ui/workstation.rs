@@ -903,7 +903,8 @@ fn check_sized(
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_string(), font.clone(), t.text);
-    let size = egui::vec2(width.unwrap_or(galley.size().x + 24.0), control_h());
+    let h = control_h().max(ui.spacing().interact_size.y);
+    let size = egui::vec2(width.unwrap_or(galley.size().x + 24.0), h);
     let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
     let enabled = ui.is_enabled();
     if resp.clicked() {

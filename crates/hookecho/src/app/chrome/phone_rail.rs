@@ -138,12 +138,16 @@ impl HookEchoApp {
                 Some(rx) => {
                     self.gps_rx = Some(rx);
                     self.chase_mode = true;
+                    self.toast(ToastKind::Info, "Finding your location\u{2026}");
                 }
-                None => log::warn!("no position source available"),
+                None => self.toast(ToastKind::Error, "Location is not available on this device"),
             }
         } else if let Some((lon, lat)) = self.chase_pos {
             let cam = &mut self.views[self.active].camera;
             *cam = crate::render::mercator::Camera::at_lonlat(lon, lat, cam.zoom.max(8.0));
+            self.toast(ToastKind::Success, "Map centered on your location");
+        } else {
+            self.toast(ToastKind::Info, "Still finding your location\u{2026}");
         }
     }
 

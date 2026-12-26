@@ -169,9 +169,10 @@ impl HookEchoApp {
     /// Start loading the volumes near pane `idx`'s playhead into the scan cache, as slots allow,
     /// so neither playback nor scrubbing is a serial download per frame.
     pub(super) fn prefetch_frames(&mut self, idx: usize, ctx: &egui::Context) {
+        let as_set = self.strict_owns(idx);
         loop {
-            let next = book(&self.archive_loads)
-                .next_neighbour(idx, Instant::now(), |name| self.scan_cache.contains(name));
+            let held = |name: &str| self.scan_cache.contains(name);
+            let next = book(&self.archive_loads).next_neighbour(idx, as_set, Instant::now(), held);
             let Some(name) = next else { return };
             self.spawn_load(idx, Identifier::new(name), false, ctx);
         }

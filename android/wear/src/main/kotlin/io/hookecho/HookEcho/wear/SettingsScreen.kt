@@ -288,7 +288,7 @@ class LocationActions(
 )
 
 /**
- * The phone link's state: "KTLX · 3 detections · 2 min ago", "Quiet · KTLX · 4 min ago", or how
+ * The phone link's state: "KTLX · 3 detections · 2 min ago", "No markers · KTLX · 4 min ago", or how
  * to start it.
  */
 fun phoneLinkText(r: Relayed?, now: java.time.Instant): String {
@@ -296,7 +296,7 @@ fun phoneLinkText(r: Relayed?, now: java.time.Instant): String {
     val age = java.time.Duration.between(r.received, now).toMinutes().coerceAtLeast(0)
     val ago = if (age == 0L) "now" else "$age min ago"
     if (!r.fresh(now)) return "Last heard $ago · open HookEcho on your phone"
-    return if (r.marks.isEmpty()) "Quiet · ${r.site} · $ago" else "${r.site} · ${r.marks.size} detections · $ago"
+    return if (r.marks.isEmpty()) "No markers · ${r.site} · $ago" else "${r.site} · ${r.marks.size} detections · $ago"
 }
 
 /** What the phone companion rows do; the defaults do nothing (off-device renders). */

@@ -380,7 +380,12 @@ fn gpu_strict_archive_timings() {
             format!("{kbps} kB/s")
         }
     );
-    let run = |rig: &mut Rig, frames: &[usize], every: Duration, what: &str| {
+    let only = std::env::var("HOOKECHO_ONLY").unwrap_or_default();
+    let mut raw: Vec<serde_json::Value> = Vec::new();
+    let mut run = |rig: &mut Rig, frames: &[usize], every: Duration, what: &str| {
+        if !what.contains(&only) {
+            return;
+        }
         let (mut here, mut set, mut wire) = (Vec::new(), Vec::new(), Vec::new());
         for _ in 0..reps {
             // Parked on what is on screen, with nothing decoded, on disk or on the way.
@@ -391,12 +396,18 @@ fn gpu_strict_archive_timings() {
             }
             let _ = std::fs::remove_dir_all(crate::paths::cache_dir().unwrap().join("volumes"));
             let before = WIRE.load(Ordering::Relaxed);
+            book(&rig.app.archive_loads).take_journal();
+            let mut stepped = Vec::new();
             let (mut h, mut s) = (0.0, 0.0);
             let steps = every >= Duration::from_secs(1);
             for (i, f) in frames.iter().enumerate() {
                 rig.go(first + f);
+                let asked = Instant::now();
                 if steps || i + 1 == frames.len() {
                     let (a, b) = wait(rig);
+                    let names = rig.app.views.iter().filter_map(|v| v.timeline.current());
+                    let names: Vec<String> = names.map(|id| id.name().to_string()).collect();
+                    stepped.push((asked, b, names));
                     // The jump the steps start from is a cold one, timed on its own.
                     if !steps || i > 0 {
                         (h, s) = (h + a, s + b);
@@ -408,6 +419,11 @@ fn gpu_strict_archive_timings() {
                 }
             }
             settle(rig);
+            raw.push(story(
+                what,
+                &stepped,
+                &book(&rig.app.archive_loads).take_journal(),
+            ));
             here.push(h);
             set.push(s);
             wire.push((WIRE.load(Ordering::Relaxed) - before) as f64 / 1e6);
@@ -448,4 +464,55 @@ fn gpu_strict_archive_timings() {
         look,
         "5 steps forward, 1.5 s, total",
     );
+    std::fs::write(
+        out_dir().join(format!("archive-{views}-{kbps}.json")),
+        serde_json::to_string_pretty(&raw).unwrap(),
+    )
+    .unwrap();
+}
+
+/// One run, move by move: for each scan of the set, when its download began, when its bytes were
+/// here and when it was decoded, in ms from the move (before it is negative; `null` when it was
+/// already held), then when the set was painted. And what was started and thrown away.
+fn story(
+    what: &str,
+    moves: &[(Instant, f64, Vec<String>)],
+    journal: &[(Instant, String, &'static str)],
+) -> serde_json::Value {
+    let ms = |t: Instant, from: Instant| {
+        let (a, b) = (
+            t.saturating_duration_since(from),
+            from.saturating_duration_since(t),
+        );
+        ((a.as_secs_f64() - b.as_secs_f64()) * 1e3).round()
+    };
+    let moves: Vec<_> = moves
+        .iter()
+        .map(|(asked, painted, names)| {
+            let scans: Vec<_> = names
+                .iter()
+                .map(|name| {
+                    // The try that ended in a decode: earlier ones were dropped.
+                    let end = |what: &str| {
+                        let hit = |e: &&(Instant, String, &str)| e.1 == *name && e.2 == what;
+                        journal.iter().rfind(hit).map(|e| ms(e.0, *asked))
+                    };
+                    serde_json::json!({
+                        "scan": name,
+                        "started": end("started"),
+                        "received": end("received"),
+                        "decoded": end("decoded"),
+                    })
+                })
+                .collect();
+            serde_json::json!({ "scans": scans, "painted": painted.round() })
+        })
+        .collect();
+    let count = |what: &str| journal.iter().filter(|e| e.2 == what).count();
+    serde_json::json!({
+        "run": what,
+        "moves": moves,
+        "downloads_started": count("started"),
+        "downloads_dropped": count("dropped"),
+    })
 }

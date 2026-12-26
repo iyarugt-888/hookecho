@@ -609,9 +609,10 @@ impl HookEchoApp {
             .as_ref()
             .is_some_and(|(_, f, _)| f.id == c.id);
         let rows = self.storm_card_rows(&c, metric);
+        let warnings_loaded = self.warnings_beside_markers().0.is_some();
         // Whether the tornado detectors ran on this volume at all: "no detection" means nothing
         // only if they did.
-        let (detectors_ran, tornado_lineage) = {
+        let (detectors_ran, marker_scan, tornado_lineage) = {
             let name = self.views[self.active]
                 .volume
                 .as_ref()
@@ -620,6 +621,15 @@ impl HookEchoApp {
             (
                 self.rot_shown_cache.peek(&name).is_some()
                     || self.tds_shown_cache.peek(&name).is_some(),
+                crate::marker_words::when(
+                    self.tornado_shown_for(&name)
+                        .and_then(|(_, _, l)| crate::marker_words::scanned(l))
+                        .or_else(|| {
+                            let shown = self.views[self.active].volume.as_ref();
+                            shown.map(|v| v.time)
+                        }),
+                    chrono::Utc::now(),
+                ),
                 // Where Tornado ID's verdicts on this volume came from (`detection_lineage`).
                 self.tornado_shown_for(&name)
                     .map(|(_, _, l)| l.lines())
@@ -809,12 +819,21 @@ impl HookEchoApp {
                             let n = threat.count();
                             let badge = (n > 0).then(|| n.to_string());
                             ws::fold_section(ui, &t, "cell_threat", "Threat", badge.as_deref(), true, |ui| {
+                                if threat.warnings.is_empty() {
+                                    ws::kv(ui, &t, "Warnings", if warnings_loaded { "none loaded over it" } else { "not loaded" }, None);
+                                }
+                                for w in &threat.warnings {
+                                    ws::kv(ui, &t, "Official", w, Some(t.warn));
+                                }
                                 match &threat.tornado {
-                                    Some(line) => ws::kv(ui, &t, "Tornado", line, Some(t.warn)),
-                                    None if detectors_ran => ws::kv(ui, &t, "Tornado", "no uniquely associated detection", None),
+                                    Some(line) => ws::kv(ui, &t, "Marker (experimental)", line, None),
+                                    None if detectors_ran => ws::kv(ui, &t, "Marker (experimental)", &format!("none tied to this storm. {}", crate::marker_words::NO_ALL_CLEAR), None),
                                     None => ws::kv(ui, &t, "Tornado", "off (turn on Tornado detection to run the detectors)", None),
                                 }
                                 if threat.tornado.is_some() {
+                                    for line in [marker_scan.as_str(), crate::marker_words::NOT, crate::marker_words::HOW_SURE] {
+                                        ui.label(ws::text(line, 11.0, t.text));
+                                    }
                                     for line in &tornado_lineage {
                                         ui.label(ws::text(line, 10.5, t.text_faint));
                                     }
@@ -830,12 +849,6 @@ impl HookEchoApp {
                                     ws::kv(ui, &t, "ProbSevere", "not kept for past times", None);
                                 } else if threat.probsevere.is_empty() {
                                     ws::kv(ui, &t, "ProbSevere", "no containing source polygon", None);
-                                }
-                                if threat.warnings.is_empty() {
-                                    ws::kv(ui, &t, "Warnings", "none over it", None);
-                                }
-                                for w in &threat.warnings {
-                                    ws::kv(ui, &t, "Warning", w, Some(t.warn));
                                 }
                                 if threat.motion.is_none() {
                                     let (tracker, _) = wxdata::celltrack::tracker_of(&c.id);
@@ -1403,7 +1416,7 @@ fn threat_for(
         };
         format!(
             "{} · evidence {} · {} signal{}, {place}; nearest {tracker} core ({} from nearest signal)",
-            z.id.tier.label(),
+            crate::marker_words::title(z.id.tier),
             wxdata::evidence::out_of_100(z.id.score),
             z.members.len(),
             if z.members.len() == 1 { "" } else { "s" },

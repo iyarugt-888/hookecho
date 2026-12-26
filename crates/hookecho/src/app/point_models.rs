@@ -518,6 +518,19 @@ pub(crate) struct Line {
     pub points: Series,
     pub status: LineStatus,
     rx: Option<std::sync::mpsc::Receiver<LineMsg>>,
+    _stop: Stop,
+}
+
+/// Dropping it stops the fetch where it is, rather than when it next has something to send.
+#[derive(Default)]
+struct Stop(Option<futures_util::future::AbortHandle>);
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        if let Some(h) = &self.0 {
+            h.abort();
+        }
+    }
 }
 
 impl Line {
@@ -528,6 +541,7 @@ impl Line {
             points: Vec::new(),
             status,
             rx: None,
+            _stop: Stop::default(),
         }
     }
 
@@ -538,6 +552,7 @@ impl Line {
             points: self.points.clone(),
             status: self.status.clone(),
             rx: None,
+            _stop: Stop::default(),
         }
     }
 
@@ -603,6 +618,10 @@ pub(crate) struct FieldPicker {
 
 pub(crate) struct PointModels {
     pub(super) enabled: bool,
+    /// Lines older than [`CACHE_SECS`] are read again by themselves while the page is open. Off
+    /// on a phone and in battery saver, where that is hundreds of requests nobody asked for: the
+    /// section says how old they are and offers it.
+    pub(super) renews: bool,
     started: Instant,
     pub product: Product,
     pub span: Span,
@@ -620,6 +639,7 @@ impl Default for PointModels {
     fn default() -> Self {
         PointModels {
             enabled: false,
+            renews: true,
             started: Instant::now(),
             product: Product::default(),
             span: Span::default(),
@@ -637,6 +657,12 @@ impl PointModels {
     pub(super) fn stop(&mut self) {
         self.picker.open = false;
         self.store_completed();
+    }
+
+    #[cfg(test)]
+    pub(super) fn settled(&self) -> bool {
+        self.lines.len() == self.models.len()
+            && self.lines.values().all(|l| l.status != LineStatus::Loading)
     }
 
     fn store_completed(&mut self) {
@@ -699,7 +725,7 @@ pub(super) async fn fetch_line(
         let g = GlobalModel::Gdps;
         let first = match wxdata::global::fetch(&http, g, gf, REF_LEAD).await {
             Ok(f) => f,
-            Err(e) => return send(LineMsg::Failed(format!("{e:#}"))),
+            Err(e) => return send(LineMsg::Failed(wxdata::forecast::reason(&e))),
         };
         let run = first.run;
         let leads = model.leads(run, from, to, step);
@@ -740,7 +766,7 @@ pub(super) async fn fetch_line(
     };
     let (mut run, mut fields) = match inventory {
         Ok(got) => got,
-        Err(e) => return send(LineMsg::Failed(format!("{e:#}"))),
+        Err(e) => return send(LineMsg::Failed(wxdata::forecast::reason(&e))),
     };
     // The HRRR's and RAP's newest run is often a short one: when it ends before the span does,
     // the newest long run reads further.
@@ -899,13 +925,14 @@ impl HookEchoApp {
         }
         let cell = super::point_forecast::point_key(lon, lat);
         let key = (cell, pm.product.clone(), pm.span);
-        if pm.key.as_ref() != Some(&key) || pm.started.elapsed().as_secs() >= CACHE_SECS {
+        let renew = pm.renews && pm.started.elapsed().as_secs() >= CACHE_SECS;
+        if pm.key.as_ref() != Some(&key) || renew {
             pm.store_completed();
             pm.started = Instant::now();
             pm.key = Some(key.clone());
         }
         pm.lines.retain(|m, _| pm.models.contains(m));
-        let now = Utc::now();
+        let now = super::point_forecast::clock();
         let from = now - chrono::Duration::hours(BACK_H);
         let to = now + chrono::Duration::hours(pm.span.hours());
         for m in pm.models.clone() {
@@ -932,14 +959,16 @@ impl HookEchoApp {
                 }
             }
             let (tx, rx) = std::sync::mpsc::channel();
+            let (stop, registration) = futures_util::future::AbortHandle::new_pair();
             pm.lines.insert(
                 m,
                 Line {
                     rx: Some(rx),
+                    _stop: Stop(Some(stop)),
                     ..Line::settled(LineStatus::Loading)
                 },
             );
-            self.spawner.spawn(fetch_line(
+            let fetch = fetch_line(
                 self.http.clone(),
                 m,
                 pm.product.clone(),
@@ -948,7 +977,10 @@ impl HookEchoApp {
                 pm.span.step(),
                 tx,
                 ctx.clone(),
-            ));
+            );
+            self.spawner.spawn(async move {
+                let _ = futures_util::future::Abortable::new(fetch, registration).await;
+            });
         }
     }
 
@@ -1037,7 +1069,9 @@ impl PointModels {
     ) {
         use egui::RichText;
         ui.label(RichText::new("Models at this point").strong());
+        let rows = crate::ui::forecast_window::touch_rows;
         ui.horizontal_wrapped(|ui| {
+            rows(ui);
             ui.label("Product");
             let mut product = self.product.clone();
             egui::ComboBox::from_id_salt("point_models_product")
@@ -1067,6 +1101,7 @@ impl PointModels {
             self.field_picker(ui);
         }
         ui.horizontal_wrapped(|ui| {
+            rows(ui);
             for s in Span::ALL {
                 if ui.selectable_value(&mut self.span, s, s.label()).changed() {
                     self.changed = true;
@@ -1074,6 +1109,7 @@ impl PointModels {
             }
         });
         ui.horizontal_wrapped(|ui| {
+            rows(ui);
             ui.spacing_mut().item_spacing.x = 4.0;
             for m in ALL {
                 let on = self.models.contains(&m);
@@ -1124,13 +1160,28 @@ impl PointModels {
         let chart: Vec<crate::ui::forecast_window::ChartLine> = lines
             .iter()
             .map(|(m, points)| crate::ui::forecast_window::ChartLine {
+                loading: self
+                    .lines
+                    .get(m)
+                    .is_some_and(|l| l.status == LineStatus::Loading),
                 label: m.label(),
                 color: model_color(*m),
                 points,
             })
             .collect();
         let decimals = decimals(shown_unit);
-        crate::ui::forecast_window::paint_lines(ui, &chart, shown_unit, decimals, tz, Utc::now());
+        let now = super::point_forecast::clock();
+        crate::ui::forecast_window::paint_lines(ui, &chart, shown_unit, decimals, tz, now);
+        let (mut again, mut all) = (Vec::new(), false);
+        let minutes = self.started.elapsed().as_secs() / 60;
+        if !self.renews && minutes * 60 >= CACHE_SECS && !self.lines.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak(format!("Read {minutes} min ago"));
+                if crate::ui::forecast_window::button(ui, "Read the newest runs") {
+                    (again, all) = (self.models.clone(), true);
+                }
+            });
+        }
         for (m, points) in &lines {
             let Some(line) = self.lines.get(m) else {
                 continue;
@@ -1153,8 +1204,13 @@ impl PointModels {
                         ui.weak(format!("\u{2014} {why}"));
                     }
                     LineStatus::Failed(e) => {
-                        ui.colored_label(egui::Color32::from_rgb(230, 120, 120), "failed")
-                            .on_hover_text(e);
+                        ui.colored_label(
+                            egui::Color32::from_rgb(230, 120, 120),
+                            format!("failed: {e}"),
+                        );
+                        if crate::ui::forecast_window::button(ui, &format!("Retry {}", m.label())) {
+                            again.push(*m);
+                        }
                     }
                     LineStatus::Done if values.is_empty() => {
                         ui.weak("\u{2014} no values for this span");
@@ -1179,6 +1235,16 @@ impl PointModels {
                 }
             });
         }
+        if all {
+            self.started = Instant::now();
+        }
+        for m in again {
+            if let Some(key) = &self.key {
+                self.cache.remove(&(key.clone(), m));
+            }
+            self.lines.remove(&m);
+            ui.ctx().request_repaint();
+        }
         ui.weak(
             "Each line is one model run read at this point, hourly over two days and every 3 or \
              6 hours beyond. A model without this product says so rather than showing another.",
@@ -1190,6 +1256,7 @@ impl PointModels {
         use super::model_field::InventoryState;
         let p = &mut self.picker;
         ui.group(|ui| {
+            crate::ui::forecast_window::touch_rows(ui);
             ui.horizontal_wrapped(|ui| {
                 ui.label("From");
                 let current = p.model.map_or("a model", |m| m.label());

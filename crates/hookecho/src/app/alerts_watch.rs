@@ -493,6 +493,23 @@ impl HookEchoApp {
         )
     }
 
+    /// The warnings to look in for the active pane's scan, `None` when there is no list: an
+    /// archived scan's may not be fetched, and live ones may not have arrived.
+    /// With it, the time they are read at.
+    pub(crate) fn warnings_beside_markers(
+        &self,
+    ) -> (Option<&[GeoFeature]>, chrono::DateTime<chrono::Utc>) {
+        let v = &self.views[self.active];
+        let bucket = crate::app::chrome::broadcast::warning_bucket(v);
+        let fetched = |b: i64| self.arch_warns.peek(&b).map(Vec::as_slice);
+        let (list, at) = match (bucket, &v.volume) {
+            (Some(b), Some(shown)) => (fetched(b), shown.time),
+            _ => (Some(&self.alert_features[..]), chrono::Utc::now()),
+        };
+        // Empty is what a failed fetch leaves too, so it is not taken to mean there were none.
+        (list.filter(|l| !l.is_empty()), at)
+    }
+
     /// Drive the archived-warning overlay from the active pane's playhead: fetch the bucket the
     /// scrubbed frame falls in, and swap it in for the live alerts (or back to live at the head).
     pub(crate) fn sync_archive_warnings(&mut self, ctx: &egui::Context) {
