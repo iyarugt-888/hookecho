@@ -6,10 +6,10 @@ use super::archive::*;
 use super::*;
 use crate::offline_case as store;
 
-struct Dir(std::path::PathBuf);
+pub(super) struct Dir(pub std::path::PathBuf);
 
 impl Dir {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let name = format!("hookecho-offline-{}", std::process::id());
         let d = std::env::temp_dir().join(name);
         std::fs::create_dir_all(&d).unwrap();
@@ -18,7 +18,7 @@ impl Dir {
     }
 
     /// The app closed and started again.
-    fn restart(&self, p: &mut Phone) {
+    pub(super) fn restart(&self, p: &mut Phone) {
         p.rig.app.archive = Default::default();
         crate::open_volume::close("KTLX-F");
         crate::open_volume::close("KINX-F");
@@ -33,14 +33,16 @@ impl Drop for Dir {
     }
 }
 
-fn feeds(f: &Feeds) {
+pub(super) fn feeds(f: &Feeds) {
     let warnings = include_str!("../../tests/data/iem_sbw_oun_20130520_2000.json");
     let reports = include_str!("../../tests/data/iem_lsr_ok_20130520.json");
     f.on("geojson/sbw.py", 200, warnings);
     f.on("geojson/lsr.geojson", 200, reports);
+    let discussions = include_str!("../../tests/data/iem_mcd_20130520.json");
+    f.on("nws/spc_mcd.geojson", 200, discussions);
 }
 
-fn case<R>(f: impl FnOnce(&store::SavedCase) -> R) -> R {
+pub(super) fn case<R>(f: impl FnOnce(&store::SavedCase) -> R) -> R {
     store::with(|l| f(&l.cases[0])).unwrap()
 }
 
@@ -48,7 +50,7 @@ fn tally() -> store::Tally {
     case(store::SavedCase::tally)
 }
 
-fn idle(p: &Phone) -> bool {
+pub(super) fn idle(p: &Phone) -> bool {
     p.rig.app.archive.offline.jobs.is_empty()
 }
 
@@ -245,7 +247,9 @@ fn gpu_offline_case_saved_played_exported_and_removed() {
     // Out as one file, away, and back in from it.
     let ctx = p.rig.ctx.clone();
     let out = d.0.join("moore.hookcase");
-    p.rig.app.export_offline(id.clone(), out.clone(), &ctx);
+    p.rig
+        .app
+        .export_offline(id.clone(), out.clone(), true, &ctx);
     p.until_long("the export", 40, idle);
     let size = std::fs::metadata(&out).unwrap().len();
     assert!(size > tally().bytes && size < tally().bytes + 100_000);
@@ -282,7 +286,7 @@ fn gpu_offline_case_saved_played_exported_and_removed() {
     assert!(p.rig.app.views[0].timeline.seek_target.is_some());
 }
 
-fn import(path: &std::path::Path) -> crate::dialog::Import {
+pub(super) fn import(path: &std::path::Path) -> crate::dialog::Import {
     crate::dialog::Import {
         kind: crate::dialog::ImportKind::Case,
         tag: String::new(),

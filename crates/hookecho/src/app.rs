@@ -21,6 +21,8 @@ mod trail;
 mod xsection_edit;
 pub use section_tool::SavedSection;
 pub(crate) use section_tool::Through;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use tornado_history_projection::map_context;
 #[cfg(test)]
 use trail::trail_status_line;
 use trail::TrailState;
@@ -157,6 +159,8 @@ mod pane_legends;
 mod pane_marks;
 mod pane_overlays;
 mod pane_places;
+#[cfg(not(target_arch = "wasm32"))]
+mod pane_saved_map;
 mod pane_points;
 mod pane_products;
 mod pane_stations;
@@ -5146,6 +5150,9 @@ impl HookEchoApp {
         // This pane's own basemap: panes are independent, the tile caches are keyed by style.
         // `Auto` resolves here rather than where it is stored, so the stored choice keeps
         // following the theme instead of being frozen the first time it is rendered.
+        #[cfg(not(target_arch = "wasm32"))]
+        let pane_style = self.basemap_drawn(idx, ui.visuals().dark_mode);
+        #[cfg(target_arch = "wasm32")]
         let pane_style = self.views[idx].basemap.resolve(ui.visuals().dark_mode);
         // Hybrid satellite is both: Esri imagery from the raster path, roads and boundaries from
         // the vector one drawn on top of it.
@@ -5363,6 +5370,8 @@ impl HookEchoApp {
         );
         self.labels = labels;
 
+        #[cfg(not(target_arch = "wasm32"))]
+        self.paint_saved_map(&painter, prect, cam, vp);
         // Raster basemap attribution (provider styles + USGS satellite).
         if pane_style.is_raster() {
             let col = egui::Color32::from_gray(200).gamma_multiply(0.6);

@@ -108,7 +108,12 @@ impl HookEchoApp {
         idx: usize,
         labels: &mut crate::labelplace::Placer,
     ) {
-        if self.show_radar_sites {
+        // A saved case's map says for itself whether it shows them.
+        #[cfg(not(target_arch = "wasm32"))]
+        let on = self.vtiles.pack().map(|p| p.shown.sites);
+        #[cfg(target_arch = "wasm32")]
+        let on = None;
+        if on.unwrap_or(self.show_radar_sites) {
             let accent = crate::theme::accent(self.settings.theme);
             let current = self.views[idx].site.as_deref();
             // Sticky, for the same reason as the gauges above: a site id that wins and loses the

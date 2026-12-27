@@ -684,6 +684,12 @@ impl HookEchoApp {
                                     let words = egui::RichText::new(&h.words).size(11.5);
                                     ui.add(egui::Label::new(words.color(color)).wrap());
                                 }
+                                #[cfg(not(target_arch = "wasm32"))]
+                                if let Some(note) = self.saved_map_note() {
+                                    let color = egui::Color32::from_rgb(255, 150, 120);
+                                    let words = egui::RichText::new(note).size(11.5).color(color);
+                                    ui.add(egui::Label::new(words).wrap());
+                                }
                             });
                             let list = egui::Button::new(egui::RichText::new(ph::LIST).size(18.0));
                             browse = ui
@@ -738,7 +744,14 @@ impl HookEchoApp {
         let (lon, lat) = crate::render::mercator::world_to_lonlat(c.0, c.1);
         let here = self.views[self.active].site.as_ref();
         let here = here.map(|s| self.archive_name(s));
+        #[cfg(not(target_arch = "wasm32"))]
+        let map = match self.event_window.map_view() {
+            Some((cam, size)) => self.map_preview(&cam, size),
+            None => Default::default(),
+        };
         let here = crate::ui::event_window::Here {
+            #[cfg(not(target_arch = "wasm32"))]
+            map,
             site: here,
             lon,
             lat,

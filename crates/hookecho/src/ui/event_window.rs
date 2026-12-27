@@ -37,7 +37,10 @@ pub enum EventAction {
 }
 
 /// What the map shows as the browser opens.
-pub struct Here {
+pub(crate) struct Here {
+    /// What the small map of an offline case is drawn from.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub map: crate::app::map_context::Context,
     pub site: Option<String>,
     pub lon: f64,
     pub lat: f64,
@@ -211,6 +214,12 @@ impl EventWindow {
         self.place = Some(got);
     }
 
+    /// The small map on the page, to be made ready for its next frame.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn map_view(&mut self) -> Option<(crate::render::mercator::Camera, (f32, f32))> {
+        self.offline.map_view()
+    }
+
     /// Everything the page shows and does.
     pub(crate) fn show(
         &mut self,
@@ -264,7 +273,7 @@ impl EventWindow {
             });
             ui.add_space(6.0);
             #[cfg(not(target_arch = "wasm32"))]
-            if let Some(a) = self.offline.list(ui, settings, &archive.offline, here.now) {
+            if let Some(a) = self.offline.list(ui, settings, &archive.offline, here) {
                 action = Some(EventAction::Offline(a));
             }
             self.lists(ui, settings, replay.is_some(), here, &mut action);

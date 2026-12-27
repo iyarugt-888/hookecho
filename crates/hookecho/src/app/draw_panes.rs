@@ -36,9 +36,13 @@ impl HookEchoApp {
             // ponytail: one GOES cursor + one vector palette for all panes; split them when
             // someone actually wants two satellite times or two vector palettes side by side.
             use crate::tiles::BasemapStyle;
-            let style = self.views[self.active.min(n - 1)]
-                .basemap
-                .resolve(ctx.theme() == egui::Theme::Dark);
+            let dark = ctx.theme() == egui::Theme::Dark;
+            #[cfg(not(target_arch = "wasm32"))]
+            let saved_map = self.drive_saved_map();
+            #[cfg(not(target_arch = "wasm32"))]
+            let style = self.basemap_drawn(self.active.min(n - 1), dark);
+            #[cfg(target_arch = "wasm32")]
+            let style = self.views[self.active.min(n - 1)].basemap.resolve(dark);
             let is_vector = style.vector_palette().is_some();
             let raster_style = if style.is_raster() {
                 style
@@ -107,6 +111,9 @@ impl HookEchoApp {
                 self.goes_times.clear();
                 self.tiles.set_goes_time(None);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            let mut clear_vector = saved_map;
+            #[cfg(target_arch = "wasm32")]
             let mut clear_vector = false;
             if is_vector {
                 clear_vector |= self

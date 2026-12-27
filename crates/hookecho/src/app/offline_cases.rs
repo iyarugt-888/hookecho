@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::archive_events::Event;
+use crate::map_pack;
 use crate::offline_case::{self as store, Item, Kind, Progress, Refused, SavedCase};
 use futures_util::future::{AbortHandle, Abortable};
 use futures_util::StreamExt as _;
@@ -22,18 +23,29 @@ const AGAIN: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(6)];
 /// This many files in a row failing means there is no connection, and the rest can wait.
 const GIVE_UP: u32 = 3;
 
+/// The map service asks to be told which app is saving an area.
+const MAP_AGENT: &str = concat!("HookEcho/", env!("CARGO_PKG_VERSION"), " (offline map)");
+
 /// What the Event Library asks for.
 #[derive(Clone)]
 pub enum Action {
-    Save(Box<SavedCase>),
+    /// Keep a case, with a map if one is wanted.
+    Save(Box<SavedCase>, Option<(map_pack::Area, map_pack::Shown)>),
     Play(String),
     /// Stop the download, keeping what has come.
     Pause(String),
     /// Go on with it, or try again what failed.
     Resume(String),
     Remove(String),
-    Export(String),
+    /// To one file, with its map or without.
+    Export(String, bool),
     Check(String),
+    /// Give the case a map, or add this area to the one it has.
+    AddMap(String, map_pack::Area, map_pack::Shown),
+    /// What its map shows.
+    ShowMap(String, map_pack::Shown),
+    /// Remove the map and keep the rest.
+    RemoveMap(String),
     /// Pick a case file to open.
     Import,
     /// Stop a job that is not a download.
@@ -65,6 +77,8 @@ enum Done {
 
 pub(crate) struct Desk {
     pub jobs: Vec<Job>,
+    /// The case the map is drawn for, and [`store::map_rev`] when that was looked up.
+    map_for: Option<(String, u64)>,
     tx: Sender<Done>,
     rx: Receiver<Done>,
 }
@@ -74,6 +88,7 @@ impl Default for Desk {
         let (tx, rx) = std::sync::mpsc::channel();
         Self {
             jobs: Vec::new(),
+            map_for: None,
             tx,
             rx,
         }
@@ -291,7 +306,118 @@ async fn fill(http: reqwest::Client, id: String, cap: u64, p: Arc<Progress>) -> 
             }
         })
         .await;
-    said()
+    match said() {
+        Some(why) => Some(why),
+        None => fill_map(http, id, cap, p).await,
+    }
+}
+
+/// Bring what the map of `id` lacks, as much as one download may. Says why it stopped, if it did
+/// before that.
+async fn fill_map(http: &reqwest::Client, id: &str, cap: u64, p: &Progress) -> Option<String> {
+    use crate::vector_tiles::{fetch_tilejson, fill_template};
+    use std::sync::atomic::AtomicU64;
+    let mut left = match store::with(|l| l.map_pending(id))? {
+        Ok(left) if left.is_empty() => return None,
+        Ok(left) => left,
+        Err(e) => return Some(e.to_string()),
+    };
+    left.truncate(map_pack::PART_TILES);
+    p.done.store(0, Ordering::Relaxed);
+    p.total.store(map_pack::estimate(&left), Ordering::Relaxed);
+    let stop = |why: String| {
+        store::with(|l| l.map_stopped(id, Some(why.clone())));
+        Some(why)
+    };
+    const NONE: &str = "There is no connection to the map service.";
+    // Asked anew: an address kept from last week may be of a map that is gone.
+    let template = wxdata::task::timeout(STALL, fetch_tilejson(http, None)).await;
+    let Some(template) = template.ok().flatten() else {
+        return stop(NONE.into());
+    };
+    let build = map_pack::build_of(&template);
+    let (template, build) = (&template, build.as_deref());
+    let (came, missed) = (&AtomicU64::new(0), &AtomicU32::new(0));
+    let halted = &std::sync::Mutex::new(None::<String>);
+    let halt = &|why: String| {
+        let mut h = halted.lock().unwrap_or_else(|e| e.into_inner());
+        h.get_or_insert(why);
+    };
+    futures_util::stream::iter(&left)
+        .for_each_concurrent(map_pack::AT_ONCE, |&tile| async move {
+            let over = halted.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+            if over || came.load(Ordering::Relaxed) > store::PART_STOP {
+                return;
+            }
+            let url = fill_template(template, tile.0, tile.1, tile.2);
+            let mut waits = AGAIN.iter();
+            let got = loop {
+                match (map_tile(http, &url, came, p).await, waits.next()) {
+                    (Err(_), Some(d)) if came.load(Ordering::Relaxed) <= store::PART_STOP => {
+                        wxdata::task::sleep(*d).await
+                    }
+                    (got, _) => break got,
+                }
+            };
+            let Ok(bytes) = got else {
+                if missed.fetch_add(1, Ordering::Relaxed) + 1 >= GIVE_UP {
+                    halt(NONE.into());
+                }
+                return;
+            };
+            missed.store(0, Ordering::Relaxed);
+            let (id, build) = (id.to_string(), build.map(String::from));
+            let put = move || store::with(|l| l.put_tile(&id, tile, &bytes, build.as_deref(), cap));
+            match wxdata::task::blocking(put).await.ok().flatten() {
+                Some(Ok(())) => {}
+                Some(Err(e)) => halt(e.to_string()),
+                None => halt("this device has nowhere to keep it".into()),
+            }
+        })
+        .await;
+    let why = halted.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    store::with(|l| l.map_stopped(id, why.clone()));
+    why
+}
+
+/// One tile of the map, gzipped. What came of it counts, kept or not.
+async fn map_tile(
+    http: &reqwest::Client,
+    url: &str,
+    came: &std::sync::atomic::AtomicU64,
+    p: &Progress,
+) -> Result<Vec<u8>, String> {
+    let get = async {
+        let ask = http.get(wxdata::net::fetch_url(url));
+        let ask = ask.header("User-Agent", MAP_AGENT).send().await;
+        let mut answer = ask.map_err(|e| e.to_string())?;
+        if answer.status().as_u16() != 200 {
+            return Err(format!("the server answered {}", answer.status()));
+        }
+        let mut out = Vec::new();
+        while let Some(b) = answer.chunk().await.map_err(|e| e.to_string())? {
+            out.extend_from_slice(&b);
+            if out.len() as u64 > 8 * store::TILE_MAX {
+                return Err("the answer was not a map tile".into());
+            }
+        }
+        Ok(out)
+    };
+    let raw = wxdata::task::timeout(STALL, get)
+        .await
+        .map_err(|_| "no answer".to_string())??;
+    let bytes = wxdata::task::blocking(move || map_pack::packed(raw))
+        .await
+        .ok()
+        .flatten()
+        .ok_or("the answer was not a map tile")?;
+    let n = bytes.len() as u64;
+    came.fetch_add(n, Ordering::Relaxed);
+    p.done.fetch_add(n, Ordering::Relaxed);
+    if n > store::TILE_MAX {
+        return Err("the tile is too large".into());
+    }
+    Ok(bytes)
 }
 
 impl HookEchoApp {
@@ -302,9 +428,16 @@ impl HookEchoApp {
 
     pub(crate) fn offline_action(&mut self, what: Action, ctx: &egui::Context) {
         match what {
-            Action::Save(case) => {
+            Action::Save(case, map) => {
                 let (id, name) = (case.id.clone(), case.event.name.clone());
-                match store::with(|l| l.add(*case)) {
+                let add = |l: &mut store::Library| {
+                    l.add(*case)?;
+                    match map {
+                        Some((area, shown)) => l.add_map(&id, area, shown),
+                        None => Ok(()),
+                    }
+                };
+                match store::with(add) {
                     Some(Ok(())) => {
                         self.toast(
                             ToastKind::Info,
@@ -332,6 +465,7 @@ impl HookEchoApp {
                     j.stop();
                     if j.work == Work::Download {
                         self.archive.offline.end(&id);
+                        store::with(|l| l.save_map(&id).ok());
                     }
                 }
             }
@@ -347,7 +481,20 @@ impl HookEchoApp {
                     ctx.request_repaint();
                 });
             }
-            Action::Export(id) => {
+            Action::AddMap(id, area, shown) => match store::with(|l| l.add_map(&id, area, shown)) {
+                Some(Ok(())) => self.offline_download(id, ctx),
+                Some(Err(e)) => self.toast(ToastKind::Error, format!("No map added: {e}")),
+                None => {}
+            },
+            Action::ShowMap(id, shown) => {
+                store::with(|l| l.show_map(&id, shown).ok());
+            }
+            Action::RemoveMap(id) => {
+                if let Some(Err(e)) = store::with(|l| l.remove_map(&id)) {
+                    self.toast(ToastKind::Error, format!("The map was not removed: {e}"));
+                }
+            }
+            Action::Export(id, map) => {
                 let name = store::with(|l| l.case(&id).map(SavedCase::file_name)).flatten();
                 let Some(name) = name else { return };
                 // On Android it goes on to the share sheet, out of a folder that may share.
@@ -361,17 +508,23 @@ impl HookEchoApp {
                 #[cfg(not(target_os = "android"))]
                 let to = crate::dialog::save_path(&name, store::EXTENSION);
                 if let Some(to) = to {
-                    self.export_offline(id, to, ctx);
+                    self.export_offline(id, to, map, ctx);
                 }
             }
         }
     }
 
-    pub(crate) fn export_offline(&mut self, id: String, to: PathBuf, ctx: &egui::Context) {
+    pub(crate) fn export_offline(
+        &mut self,
+        id: String,
+        to: PathBuf,
+        map: bool,
+        ctx: &egui::Context,
+    ) {
         let p = self.archive.offline.begin(&id, Work::Export, None);
         let (tx, ctx) = (self.archive.offline.tx.clone(), ctx.clone());
         self.spawner.spawn_blocking(move || {
-            let got = store::export(&id, &to, &p);
+            let got = store::export(&id, &to, map, &p);
             let _ = tx.send(Done::Export(id, to, got));
             ctx.request_repaint();
         });
@@ -448,6 +601,20 @@ impl HookEchoApp {
         true
     }
 
+    /// Draw the map from the saved case on screen, if that has one. True if that changed, and the
+    /// tiles on the GPU are of the other one.
+    pub(super) fn drive_saved_map(&mut self) -> bool {
+        let now = self
+            .offline_replay()
+            .map(|id| (id.to_string(), store::map_rev()));
+        if now == self.archive.offline.map_for {
+            return false;
+        }
+        let pack = now.as_ref().and_then(|(id, _)| store::drawn(id));
+        self.archive.offline.map_for = now;
+        self.vtiles.set_pack(pack)
+    }
+
     /// Take in what the jobs have to say, once a pass.
     pub(super) fn drive_offline(&mut self, ctx: &egui::Context) {
         if !self.archive.offline.jobs.is_empty() && self.event_window.open {
@@ -463,9 +630,15 @@ impl HookEchoApp {
                     self.archive.offline.end(&id);
                     let tally = store::with(|l| l.case(&id).map(SavedCase::tally)).flatten();
                     let Some(t) = tally else { continue };
+                    let map = store::with(|l| l.map(&id).map(|m| m.missing().len()));
+                    let map = map.flatten().unwrap_or(0);
                     let n = name(&id);
                     match stopped {
                         Some(why) => (ToastKind::Error, format!("{n}: {why}")),
+                        None if t.whole() && map > 0 => (
+                            ToastKind::Info,
+                            format!("{n}: this part of the map is saved. Continue for the rest."),
+                        ),
                         None if t.whole() => (
                             ToastKind::Success,
                             format!("\u{201c}{n}\u{201d} is saved and plays with no signal"),
@@ -496,7 +669,9 @@ impl HookEchoApp {
                 Done::Import(got) => {
                     self.archive.offline.end("import");
                     match got {
-                        Ok(i) if i.damaged + i.missing == 0 => (ToastKind::Success, i.words()),
+                        Ok(i) if i.damaged + i.missing + i.map_missing == 0 => {
+                            (ToastKind::Success, i.words())
+                        }
                         Ok(i) => (ToastKind::Error, i.words()),
                         Err(why) if why == "called off" => continue,
                         Err(why) => (ToastKind::Error, format!("Case not added: {why}")),
@@ -517,5 +692,58 @@ impl HookEchoApp {
             };
             self.toast(kind, words);
         }
+    }
+}
+
+#[cfg(test)]
+mod live {
+    use super::*;
+
+    /// A small area from the real service, as the app asks for it: within its terms, by one hand.
+    #[tokio::test]
+    #[ignore = "network: OpenFreeMap"]
+    async fn live_a_small_map_comes_whole() {
+        let root = std::env::temp_dir().join(format!("hookecho-live-map-{}", std::process::id()));
+        store::reopen(&root);
+        let at = Utc::now() - chrono::Duration::days(1);
+        let event = Event {
+            name: "Live".into(),
+            site: "KTLX".into(),
+            partner: None,
+            from: at.timestamp() - 1800,
+            to: at.timestamp(),
+            at: at.timestamp(),
+            tolerance_min: 5,
+            lon: -97.48,
+            lat: 35.33,
+            zoom: 9.0,
+            offline: None,
+        };
+        let none = store::Choice {
+            partner: false,
+            warnings: false,
+            reports: false,
+            discussions: false,
+        };
+        let case = SavedCase::plan(&event, &[], &[], none, None, Utc::now());
+        let id = case.id.clone();
+        let area = map_pack::Area::around(-97.48, 35.33, 15.0, 11);
+        let (cap, shown) = (1 << 30, Default::default());
+        store::with(|l| l.add(case).and_then(|()| l.add_map(&id, area, shown)))
+            .unwrap()
+            .unwrap();
+        let http = reqwest::Client::new();
+        let p = Progress::default();
+        let why = fill_map(&http, &id, cap, &p).await;
+        let m = store::with(|l| l.map(&id).cloned()).unwrap().unwrap();
+        eprintln!(
+            "{} tiles, {} bytes, {:?}",
+            m.tiles.len(),
+            m.bytes(),
+            m.dated()
+        );
+        assert_eq!((why, m.missing().len()), (None, 0));
+        assert!(m.dated().is_some());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

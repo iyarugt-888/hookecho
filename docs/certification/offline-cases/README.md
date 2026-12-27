@@ -45,7 +45,7 @@ run and pass. The Android library checks and the app's Kotlin compiles.
 ## Limits
 
 - One second radar, as in the archive browser.
-- The basemap is not part of a case; offline it is whatever map this device has cached.
+- The map is optional; see [offline maps](../offline-maps/README.md).
 - Satellite, models and other layers are not saved.
 - The web version has no file storage and keeps its own saved loops as before.
 - Android's share sheet for an exported file compiles but was not seen on a device.
