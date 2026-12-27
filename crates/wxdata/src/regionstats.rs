@@ -122,13 +122,36 @@ pub fn gather_tilt(
     );
     let km_per_deg_lon = 111.32 * rlat.to_radians().cos().max(0.01);
     const KM_PER_DEG_LAT: f64 = 110.57;
+    // Gate geometry repeats on every radial. Keep only ranges that could reach
+    // this rectangle, then apply the exact inclusive geographic test below.
+    let x = [
+        (west - rlon) * km_per_deg_lon,
+        (east - rlon) * km_per_deg_lon,
+    ];
+    let y = [
+        (south - rlat) * KM_PER_DEG_LAT,
+        (north - rlat) * KM_PER_DEG_LAT,
+    ];
+    let near = |[lo, hi]: [f64; 2]| lo.max(-hi).max(0.0);
+    let far = |[lo, hi]: [f64; 2]| lo.abs().max(hi.abs());
+    // One centimetre of slack protects points on a boundary from rounding.
+    let min_r = near(x).hypot(near(y)) - 0.00001;
+    let max_r = far(x).hypot(far(y)) + 0.00001;
+    let ranges: Vec<_> = (0..reference.gate_count)
+        .filter_map(|gate| {
+            let range_km = reference.first_gate_km + gate as f32 * reference.gate_interval_km;
+            let r = crate::xsection::ground_from_slant_km(f64::from(range_km), elevation);
+            (min_r..=max_r).contains(&r.abs()).then_some((range_km, r))
+        })
+        .collect();
+    if ranges.is_empty() {
+        return None;
+    }
     let mut rows = Vec::new();
     for bin in 0..reference.az_bins {
         let az_deg = (bin as f64 + 0.5) * 360.0 / reference.az_bins as f64;
         let (sin, cos) = az_deg.to_radians().sin_cos();
-        for gate in 0..reference.gate_count {
-            let range_km = reference.first_gate_km + gate as f32 * reference.gate_interval_km;
-            let r = crate::xsection::ground_from_slant_km(f64::from(range_km), elevation);
+        for &(range_km, r) in &ranges {
             let lon = rlon + r * sin / km_per_deg_lon;
             let lat = rlat + r * cos / KM_PER_DEG_LAT;
             if lon < west || lon > east || lat < south || lat > north {
@@ -358,6 +381,33 @@ mod tests {
             [-97.522, 35.0 + 10.0 / 110.57],
             [-97.478, 35.0 + 20.0 / 110.57],
         )
+    }
+
+    #[test]
+    fn range_pruning_matches_full_sweep_including_boundaries() {
+        let mut z = sweep(Moment::Reflectivity, 120, 0.25, |_, g| g as f32 / 2.0);
+        z.first_gate_km = 0.125;
+        for elevation in [0.5, 15.0] {
+            z.elevation_deg = elevation;
+            let sweeps = std::slice::from_ref(&z);
+            let full = gather(sweeps, (-99.0, 33.0, -96.0, 37.0)).unwrap();
+            assert_eq!(full.rows.len(), z.az_bins * z.gate_count);
+            let edge = &full.rows[81 * z.gate_count + 42];
+            for bbox @ (w, s, e, n) in [
+                north_box(),
+                (-97.55, 34.94, -97.47, 35.04),
+                (-97.71, 34.85, -97.63, 34.93),
+                (edge.lon, edge.lat, edge.lon, edge.lat),
+                (-97.0, 34.0, -96.0, 35.0),
+            ] {
+                let expected = full
+                    .rows
+                    .iter()
+                    .filter(|g| w <= g.lon && g.lon <= e && s <= g.lat && g.lat <= n);
+                let actual = gather(sweeps, bbox).map(|r| r.rows).unwrap_or_default();
+                assert!(actual.iter().eq(expected));
+            }
+        }
     }
 
     #[test]

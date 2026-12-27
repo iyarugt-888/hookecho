@@ -67,6 +67,20 @@ class PointRunsTest {
         assertFalse("too short", Cycle(1, (0..18).toList()).ready(24))
     }
 
+    @Test fun latestSkipsACycleWithAMissingPreferredHour() {
+        val newer = Cycle(2, (0..18).filterNot { it == 6 })
+        val older = Cycle(1, (0..18).toList())
+        assertEquals(older, listOf(newer, older).first { it.ready(6) })
+        assertTrue(newer.ready(9))
+    }
+
+    @Test fun analysisAloneCannotMakeAnAccumulationChart() {
+        val runs = Recorded.Server().runs(tmp.root)
+        assertThrows(IOException::class.java) {
+            runBlocking { runs.load(Recorded.seattle, listOf(0), 6) }
+        }
+    }
+
     @Test fun aRecordedHourIsTheValueAtTheNearestPoint() {
         val v = pointSample(Recorded.okc, 6, Recorded.files.getValue("t2m-2026122618-06"))
         assertEquals(Recorded.OLD + 21600, v.at)
@@ -80,6 +94,21 @@ class PointRunsTest {
             assertThrows(what, IllegalArgumentException::class.java) { PointGrib.read(broken, 35.33, -97.6) }
         assertThrows(IllegalArgumentException::class.java) { PointGrib.read(bytes, 36.5, -97.6) }
         assertThrows("another hour", IllegalArgumentException::class.java) { pointSample(Recorded.okc, 7, bytes) }
+    }
+
+    @Test fun rainUsesTheAmountPreferenceIndependentlyOfTemperature() {
+        for (field in listOf(PointField.Rain, PointField.Total)) {
+            for (fahrenheit in listOf(false, true)) {
+                val mm = c.copy(fahrenheit = fahrenheit, rainMm = true)
+                val inches = mm.copy(rainMm = false)
+                assertEquals("mm", field.unit(mm))
+                assertEquals(1, field.decimals(mm))
+                assertEquals(25.4, field.show(25.4, mm), 1e-8)
+                assertEquals("in", field.unit(inches))
+                assertEquals(2, field.decimals(inches))
+                assertEquals(1.0, field.show(25.4, inches), 1e-8)
+            }
+        }
     }
 
     @Test fun oneHourRainIsNotTheRunTotal() {

@@ -109,11 +109,11 @@ enum class PointField(val label: String, val short: String, /** The phone's name
         Wind, Gust -> s.speedUnit.label
         Cape -> "J/kg"
         Pressure -> "hPa"
-        Rain, Total -> if (s.fahrenheit) "in" else "mm"
+        Rain, Total -> if (s.rainMm) "mm" else "in"
     }
 
     fun decimals(s: WatchSettings) = when (this) {
-        Rain, Total -> if (s.fahrenheit) 2 else 1
+        Rain, Total -> if (s.rainMm) 1 else 2
         else -> 0
     }
 
@@ -130,14 +130,14 @@ enum class PointField(val label: String, val short: String, /** The phone's name
         }
         Cape -> v
         Pressure -> v / 100
-        Rain, Total -> if (s.fahrenheit) v / 25.4 else v
+        Rain, Total -> if (s.rainMm) v else v / 25.4
     }
 }
 
 /** A run and the hours of it that are published. */
 data class Cycle(val run: Long, val leads: List<Int>) {
     /** Far enough along to read as a forecast, and to the hour wanted. */
-    fun ready(lead: Int) = leads.isNotEmpty() && leads.last() >= maxOf(lead, 18)
+    fun ready(lead: Int) = lead in leads && leads.last() >= 18
 }
 
 /** One line: a model's field from one run at one place, to a hundredth of a degree. */
@@ -461,6 +461,9 @@ class PointRuns(
         val wanted = line.published.filter { it !in line.samples && !(it == 0 && key.field.accumulates) }
             .sortedBy { if (it == first) -1 else it }
         if (key.field.accumulates && 0 in line.published) line = line.copy(published = line.published - 0)
+        // A newly posted cycle may contain only analysis hour zero. There
+        // is no accumulation yet, and a comparison needs a nonempty time span.
+        if (line.published.isEmpty()) throw IOException("No forecast hours available yet")
         if (wanted.isEmpty()) return line
         progress(line)
         var fails = 0

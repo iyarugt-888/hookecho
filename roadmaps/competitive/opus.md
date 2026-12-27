@@ -1,6 +1,6 @@
 # HookEcho implementation prompts for Opus 5.6
 
-Run one assignment per branch. Assignments 5–20 are historical. Start 21–24 together, then start 25–28 from the updated redesign after the first group is integrated. Each brief below is a product implementation. Use the common instructions with each one.
+Run one assignment per branch. Assignments 5–28 are historical. Start 29–32 together. Start 33–36 after integrating the first group. Use the common instructions with each brief.
 
 ## Common instructions
 
@@ -137,3 +137,55 @@ Extend the current case file and library so users can take an event offline. Imp
 Build a versioned manifest referencing immutable payloads, include source times and provenance, verify file integrity and commit completed downloads atomically. Use a bounded local store and recover after interruption. Add portable export and import with size limits, safe relative paths and clear handling of unsupported or damaged entries. Continue opening old metadata-only case files. Keep credentials, private locations outside the selected case and unrelated preferences out of exports.
 
 Wire the library to real offline playback and linked panes via the existing local-file path. Never substitute live data for a missing archive frame. Demonstrate download, restart in airplane mode, playback, export, import, a corrupted file and safe removal. Leave event browsing and live archive scheduling to 25.
+
+## 29. Low-data point forecasts and local forecast history
+
+Ship a low-data mode in the existing Android Station point forecast comparison. Use the watch PointRuns.kt NOMADS subset workflow as a reference for the Rust providers. Implement actual point or tiny-grid reads for supported variables in HRRR, RAP and GFS, with coordinate-aware nearest-cell selection, run and valid time verification, projection checks and unit conversion. Keep the current whole-field route available as an explicit fallback. Never silently trigger a national grid download after a subset fails on a metered connection. Respect provider pacing, cancellation and partial publication. Reuse samples across lead extensions and remember the user's choice locally.
+
+Add a forecast history panel for a saved point. Keep a bounded local history of fetched cycles. Show how the next six hours changed since the previous run, a cursor with old and new values, and the age of any offline values. Explain missing hours and incompatible accumulations. Allow removal of saved history. Keep the ordinary forecast free of speculative model requests. Own point forecast UI, point model modules and their provider clients. Deliver the production data path and screen together. Compare bytes and time to first value for the same field, place, leads and cycles against the current implementation.
+
+Make the transfer estimate intelligible. The current comparison screen can show a five-day download smaller than 48 hours. Show the number of samples, forecast step, missing fields and bytes still to fetch for each choice. If a longer range uses a coarser interval, label the change before the user commits to downloading.
+
+## 30. One-tap HRRR presets and a radar-to-forecast timeline
+
+Build a Station Models workflow that takes the user from the latest observed radar scan into HRRR simulated reflectivity at the same map position. Let them star presets containing model, product, level, region and time policy. Add named presets, reorder, delete, a recently used row and a one-tap return to the previous observed scan. Keep the existing run browser and pinned reference usable. Provide a default preset on clean installs and persist custom choices across restarts without changing old workspace meanings.
+
+Implement an observation-to-guidance timeline with a visible boundary, unique labels and actual source timestamps for every frame. Show a real gap where no valid sample exists. Never interpolate across the boundary or label simulated reflectivity as an observation. Offer a split view for the valid time of an older forecast beside the corresponding observation. Keep each pane's product, probe and time independent. Prioritize the selected frame, cancel superseded requests, cap adjacent prefetch and keep the normal 48-point row. Own the map model UI and timeline. Leave point guidance to 29. Demonstrate actual model and radar layers, including a late run, unavailable lead, midnight and returning to live.
+
+Fix a visible phone regression while integrating this flow. In the 390 × 844 Station model browser a network failure toast can cover the radar product selector. Anchor service errors clear of the selector, system insets and playback controls. Group repeats into an expandable status entry. Keep official warnings separate and reachable. Exercise the same case with Forecast open, at 320 × 568 and in landscape.
+
+## 31. Storm-relative 3D sections and vertical history
+
+Extend the existing volume cut and section controls into an interactive storm-relative analysis tool. Let a user place a transect across a selected storm or draw one manually. Support motion-aligned and perpendicular sections, distance and altitude scales, linked crosshairs, numeric endpoints, units, terrain or radar elevation reference and reset. Dragging the section cursor must move the map marker and update the sampled product, elevation, beam height and scan time. Do not draw through unobserved space.
+
+Add a time-height view for a fixed point or a followed cell. Build columns from actual decoded tilts, flag stale or missing samples, break tracks on ambiguous association, and let selecting a column restore that scan. Keep selected radar, section and volume synchronized during reverse, scrub and export. Save transect geometry and camera in the local workspace. Implement bounded reuse and cancellation on site or product changes. Own the volume and section rendering path. Integrate with the existing storm inspector via narrow hooks. Provide a usable 2D fallback and an archived Moore demonstration with value checks.
+
+## 32. Standalone watch weather dashboard and glanceable model changes
+
+Ship a configurable Wear OS dashboard that combines the new standalone model workspace with actual radar and official warnings. Let users pin a favorite model line, chosen lead, reference cycle and radar product from their respective screens. Add reorderable cards and a compact round-screen layout showing source, age, units and next meaningful change. Tapping a card must reopen that exact selection. Add a model-change Tile with a small chart and a complication option for a signed difference at the chosen valid hour. Use existing tile and complication mechanisms and supply correctly sized preview assets. Preserve the custom A–D editor and independent watch operation.
+
+Keep calculations and network reads off the tile render path. Reuse published watch snapshots, support refresh on demand, enforce battery-aware limits and expire readings on the host even offline. Keep saved historical comparisons clearly dated. Do not substitute another run, location, level or field. Keep unresolved data distinct from zero. Support crown, touch, large text, recreation, delayed publication and multiple watches. Deliver real watch UI, settings migration, provider wiring and host timelines. Include small and large round-screen renders with a missing hour and a simultaneous official warning.
+
+## 33. Offline map packs and field-ready case playback
+
+Extend Save offline and the local library with selectable basemap coverage, radar sites, boundaries, place labels and the user's chosen overlays. Offer an area picker with a map preview, zoom range, estimated bytes and remaining storage. Use only public sources whose terms permit offline storage. For sources that prohibit bulk caching, implement a downloadable open vector fallback with visible attribution. Do not scrape tile services. Keep the existing scan-only mode.
+
+Store a versioned coverage manifest, share content across cases, resume interrupted downloads, verify complete files and reclaim only unreferenced content. Support upgrading an existing case, removing just its map, and portable export where redistribution is allowed. Preserve old case files. Render from the pack without a network connection and show a precise coverage boundary and missing areas. Never substitute current weather for historical data. Own offline_case, the library, pack renderer and map fallback. Demonstrate cold start without service, two cases sharing map content, a partial download and import on another installation.
+
+## 34. Linked satellite, radar and lightning playback
+
+Implement a combined observation workspace with radar, GOES visible and infrared imagery, and public lightning observations where available. Offer split panes, a movable comparison divider and an opacity control. Include a daylight-aware visible or infrared choice with an explicit manual override. Expose the native timestamp, age and coverage of each layer under a shared cursor. Display lightning counts with their actual time window and source. Add a preset the user can save and reopen.
+
+Implement native-cadence inventories and a shared playback clock with configurable tolerance. A layer lacking a frame inside tolerance must be labeled or blank. Retain independent pane time when unlinked. Keep the first radar usable while companion layers load and bound decoded textures and retries on phones. Wire source-aware probes and export captions to actual displayed revisions. Own satellite and lightning data paths and pane synchronization. Avoid the case library and storm inspector internals. Exercise a sector change, night transition, stale feed, delayed frame and return to live.
+
+## 35. Storm impacts at saved locations with live and archived timelines
+
+Build a location-impact view inside the storm inspector. Let a user select multiple saved points or drop temporary ones and see observed distance, direction, recent motion, closest approach, estimated arrival range and source scan time for each tracked storm. Add a map corridor and an impact timeline. Selecting a time must reopen the underlying scan and evidence. Allow a user to adjust a manual motion vector and reset to observed motion. Persist only intentional choices locally.
+
+Derive uncertainty from track quality and measurement history, and label assumptions explicitly. Withhold estimates for ambiguous associations, implausible speeds, short tracks, old scans and gaps. Do not claim an all-clear or convert predictions into official warnings. Show current official polygon coverage separately, including issue and expiry, and treat recorded warnings as historical. Add a shareable local summary with opt-in location detail and accurate attribution. Own the inspector, saved-point selection and motion geometry. Demonstrate split, merge, lost track, changed direction, an expired warning and replay with no live notifications.
+
+## 36. Saved workspaces and shareable incident briefings
+
+Build an end-to-end workspace library for Station and desktop. Let users save a named view, thumbnail, pane layout, layers, product settings, model reference, selected storm, bookmarks and annotations. Add duplicate, rename, reorder, restore, undo delete and a startup choice. Distinguish a live template from an archived snapshot. Reopening a snapshot must preserve source times or state which data is unavailable. Link existing offline case IDs instead of duplicating their payloads.
+
+Implement a briefing builder that selects saved views and notes, arranges them into a short sequence and exports a self-contained local HTML briefing with embedded images and an accessible text summary. Each scene must carry actual source times, units, stale states, legends and an observation versus model label. Add location redaction, preview and explicit system sharing. Avoid external scripts and untrusted markup. Support cancellation and interrupted writes. Keep credentials, unselected saved places and private history out of the output. Own workspace persistence, library UI and briefing export. Demonstrate round-trip migration, offline viewing and a missing model reference.

@@ -6,6 +6,8 @@ The integration target is `feat/wsv3-redesign`. Preserve account-free public use
 
 [Integration checks for assignments 13–20](../../docs/certification/station-integration/opus20.md) and [paired complication editor](../../android/COMPLICATION_STUDIO.md).
 
+[Integration checks and feature entry points for assignments 21–28](../../docs/certification/station-integration/opus28.md)
+
 ## What to try first
 
 1. On a clean Android install open Station in portrait. The resting bottom row should occupy 48 logical points above system insets. Play and Models stay visible. Drag the timestamp to seek, open the extra controls, pin them, unpin and wait three idle seconds. Check Back, a keyboard, a display cutout and rotation while scrubbing. Repeat at widths 320, 360, 390, 412 and 480 and large font scales. Measure usable map height in each state. Landscape has a separate side panel.
