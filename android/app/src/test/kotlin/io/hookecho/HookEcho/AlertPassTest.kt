@@ -396,4 +396,70 @@ class AlertPassTest {
         File(dir, "config/settings.json").writeText("{\"markers\": [")
         assertEquals(Failure.SETTINGS, pass().failure)
     }
+
+    private fun timed(id: String, whenMs: Long, polygon: Boolean = false): JSONObject =
+        alert(id, ring = if (polygon) sliver else null).apply {
+            val time = java.time.Instant.ofEpochMilli(whenMs).atOffset(java.time.ZoneOffset.ofHours(-6))
+            getJSONObject("properties").put("expires", time.toString())
+        }
+
+    @Test
+    fun anExpiredPointOrPolygonDoesNotSoundOrKeepPollingHot() {
+        save(home, radius = 20.0)
+        active = listOf(timed("polygon", now - 1, true), timed("point", now))
+        assertFalse(pass().hot)
+        assertTrue(shown.isEmpty())
+        active = listOf(timed("point", now + 60_000))
+        assertTrue(pass().hot)
+        assertEquals(now + 60_000, shown.single().first.expiresAt)
+    }
+
+    @Test
+    fun aChangedDeadlineRefreshesTheSameSlotSilentlyEvenAfterRestart() {
+        save(home)
+        active = listOf(timed("a", now + 60_000))
+        pass()
+        restart()
+        pass()
+        assertTrue(revised.isEmpty())
+        active = listOf(timed("a", now + 120_000))
+        pass()
+        restart()
+        pass()
+        assertEquals(1, shown.size)
+        assertEquals(shown.single().first.slot, revised.single().first.slot)
+        assertEquals(now + 120_000, revised.single().first.expiresAt)
+        assertFalse(revised.single().second)
+    }
+
+    @Test
+    fun malformedExpiryDoesNotHideAWarningAndCancellationStillReplacesIt() {
+        save(home)
+        active = listOf(alert("a").apply { getJSONObject("properties").put("expires", "bad") })
+        pass()
+        assertEquals(null, shown.single().first.expiresAt)
+        active = listOf(alert("b", type = "Cancel", replaces = listOf("a")).apply {
+            getJSONObject("properties").put("expires", java.time.Instant.ofEpochMilli(now).toString())
+        })
+        pass()
+        assertTrue(shown.last().first.cancelled)
+        restart()
+        save(home, work)
+        active = listOf(alert("a"))
+        assertFalse(pass().hot)
+        assertEquals("an old server reply cannot overwrite the cancellation", 2, shown.size)
+    }
+
+    @Test
+    fun widgetReportsPartialCoverageAndKeepsOnlyCurrentMessages() {
+        val warning = Nws.Alert("a", "Tornado Warning", "a", Nws.TIER_WARNING, expiresAt = now + 10)
+        val expired = warning.copy(id = "b", event = "Expired", expiresAt = now)
+        val result = widgetSummary(listOf("Home" to listOf(warning, expired), "Work" to null), now) { "4 PM" }
+        assertTrue(result.incomplete)
+        assertEquals("Tornado Warning — Home · expires 4 PM", result.text)
+        val cancel = warning.copy(id = "c", cancelled = true, replaces = listOf("a"))
+        val clear = widgetSummary(listOf("Home" to listOf(warning, cancel)), now) { "" }
+        assertEquals("No active alerts at saved points", clear.text)
+        assertEquals("Could not verify all locations", widgetSummary(listOf("Home" to null), now) { "" }.text)
+    }
 }

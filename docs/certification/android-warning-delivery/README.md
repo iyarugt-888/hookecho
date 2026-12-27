@@ -15,6 +15,16 @@ Base: `19c9f48f70a0bd40e0ac4aa4e16d5a172206f17b` (`integration/station-watch`, t
    zone, then asks `?point=` for alerts that only name zones.
 5. `AlertService.sink` posts to the watch, warning or emergency channel.
 
+## Bulletin expiry and home-screen coverage
+
+The phone reads the NWS CAP message's `expires` timestamp with its UTC offset. A warning at or past this deadline cannot start an active notification. Android receives the remaining milliseconds as the notification timeout, so removal does not depend on a later successful connection. A revised deadline for the same identifier updates a visible notification silently. The delivery log retains the deadline across restarts. Cancellation messages can still correct an earlier notification, and a superseded identifier cannot take its slot back.
+
+If the expiry is missing or malformed, normal delivery and the existing two-verified-pass retirement rule still apply. The phone does not substitute the estimated event end time. A disappearing notification never establishes that a location is safe.
+
+The saved-point widget displays a timestamp and available bulletin expirations. A failed point or expired bulletin marks the check partial. Warnings from other points remain visible. This is a snapshot from the last widget update. Android can defer the next refresh.
+
+For a hardware check, deliver a short-lived test bulletin on an isolated fixture server, disconnect the phone and observe the notification through its deadline. Repeat with a later deadline before disconnecting and check for silent revision. Validate actual removal separately from the Robolectric timeout property.
+
 ## Defects found and fixed
 
 | Before | Now |

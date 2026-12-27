@@ -57,6 +57,7 @@ class AlertPass(
         val lat: Double,
         val lon: Double,
         val cancelled: Boolean,
+        val expiresAt: Long? = null,
     )
 
     /** What one pass learned. */
@@ -170,16 +171,26 @@ class AlertPass(
         reached: List<Nws.Watch>,
         active: HashMap<String, MutableSet<String>>,
     ) {
-        if (!wanted()) return
+        if (!wanted() || a.expiredAt(clock())) return
         val now = runCatching { places() }.getOrNull()?.associateBy { it.key } ?: return
         val covers = reached.mapNotNull { now[it.key] }
         if (covers.isEmpty()) return
+        val known = log.entries[a.id]
+        // A lagging endpoint cannot reclaim the notification from its replacement.
+        if (known?.moved == true) return
         active.getOrPut(a.id) { HashSet() }.addAll(covers.map { it.key })
         if (a.tier >= Nws.TIER_WARNING && !a.cancelled) hot = true
 
-        val known = log.entries[a.id]
         val added = covers.filter { known == null || (!known.everywhere && it.key !in known.places) }
         if (known != null && added.isEmpty() && !known.ended) {
+            // Also migrate a still-visible notification from a pre-expiry delivery log.
+            if (a.expiresAt != null && known.expiresAt != a.expiresAt && !a.cancelled) {
+                if (known.shown && !known.everywhere) {
+                    sink.revise(Post(known.slot, a.event, a.headline, a.tier, known.names,
+                        known.lat, known.lon, false, a.expiresAt), ended = false)
+                }
+                known.expiresAt = a.expiresAt
+            }
             known.lastSeen = clock()
             known.misses = 0
             return
@@ -192,7 +203,8 @@ class AlertPass(
         }
         val slot = known?.slot ?: before.firstOrNull { !it.moved }?.slot ?: a.id.hashCode()
         val names = ((known?.names ?: emptyList()) + added.map { it.name }).distinct()
-        val post = Post(slot, a.event, a.headline, a.tier, names, covers[0].lat, covers[0].lon, a.cancelled)
+        val post = Post(slot, a.event, a.headline, a.tier, names, covers[0].lat, covers[0].lon, a.cancelled,
+            if (a.cancelled) null else a.expiresAt ?: known?.expiresAt)
         // Quiet hours silence everything below the emergency tier. The alert still counts as
         // delivered, so it does not sound the moment the window ends.
         val loud = !quiet || a.tier >= Nws.TIER_EMERGENCY
@@ -212,6 +224,7 @@ class AlertPass(
             (known?.places ?: emptySet()) + added.map { it.key },
             covers[0].lat, covers[0].lon, clock(),
             shown = show, cancelled = a.cancelled, everywhere = known?.everywhere ?: false,
+            expiresAt = post.expiresAt,
         )
     }
 
@@ -307,6 +320,7 @@ class DeliveredLog(val entries: LinkedHashMap<String, Entry> = LinkedHashMap()) 
         var moved: Boolean = false,
         var ended: Boolean = false,
         var misses: Int = 0,
+        var expiresAt: Long? = null,
     )
 
     /**
@@ -327,6 +341,7 @@ class DeliveredLog(val entries: LinkedHashMap<String, Entry> = LinkedHashMap()) 
             put("lat", e.lat); put("lon", e.lon); put("seen", e.lastSeen); put("shown", e.shown)
             put("cancelled", e.cancelled); put("everywhere", e.everywhere); put("moved", e.moved)
             put("ended", e.ended); put("misses", e.misses)
+            e.expiresAt?.let { put("expiresAt", it) }
         })
     }.toString()
 
@@ -350,6 +365,7 @@ class DeliveredLog(val entries: LinkedHashMap<String, Entry> = LinkedHashMap()) 
                         o.optDouble("lat"), o.optDouble("lon"), o.optLong("seen"), o.optBoolean("shown"),
                         o.optBoolean("cancelled"), o.optBoolean("everywhere"), o.optBoolean("moved"),
                         o.optBoolean("ended"), o.optInt("misses"),
+                        o.optLong("expiresAt").takeIf { it > 0 },
                     )
                     out[e.id] = e
                 }

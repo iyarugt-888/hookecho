@@ -29,20 +29,13 @@ class AlertWidget : AppWidgetProvider() {
 
     private fun render(context: Context, manager: AppWidgetManager, ids: IntArray) {
         val watched = Nws.watched(context.filesDir)
-        val lines = ArrayList<String>()
-        for (m in watched) {
-            for (a in Nws.alertsAt(m.lat, m.lon)) {
-                lines.add("${a.event} — ${m.name}")
-            }
+        val results = watched.map { place ->
+            place.name to runCatching { Nws.alertsAt(place.lat, place.lon) }.getOrNull()
         }
-        var text = when {
-            watched.isEmpty() -> "No saved locations yet"
-            lines.isEmpty() -> "All quiet"
-            else -> lines.distinct().take(4).joinToString("\n")
-        }
-        // The storm line the app last wrote for the radar widget, reused here: "all quiet" and
-        // "a cell 12 miles away" are different kinds of quiet, and this widget has no cell data
-        // of its own. Absent when the app has not run, which is simply no line.
+        val now = System.currentTimeMillis()
+        val summary = widgetSummary(results, now) { AlertPoll.clock(context, it) }
+        var text = summary.text
+        // The storm caption is supplemental. It never determines warning status.
         runCatching {
             File(context.filesDir, RadarWidget.CAPTION).takeIf { it.exists() }?.readText()?.trim()
         }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { text = "$text\n$it" }
@@ -58,6 +51,10 @@ class AlertWidget : AppWidgetProvider() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val views = RemoteViews(context.packageName, R.layout.widget_alerts).apply {
+            val status = if (summary.incomplete) "Partial check" else "HookEcho"
+            val time = android.text.format.DateUtils.formatDateTime(context, now,
+                android.text.format.DateUtils.FORMAT_SHOW_TIME or android.text.format.DateUtils.FORMAT_SHOW_DATE)
+            setTextViewText(R.id.widget_alerts_header, "$status · $time")
             setTextViewText(R.id.widget_alerts_text, text)
             setOnClickPendingIntent(R.id.widget_alerts_root, tap)
         }
@@ -78,4 +75,30 @@ class AlertWidget : AppWidgetProvider() {
             )
         }
     }
+}
+
+internal data class WidgetSummary(val text: String, val incomplete: Boolean)
+
+/** A failed point must neither erase other warnings nor imply an all-clear. */
+internal fun widgetSummary(
+    results: List<Pair<String, List<Nws.Alert>?>>,
+    now: Long,
+    clock: (Long) -> String,
+): WidgetSummary {
+    if (results.isEmpty()) return WidgetSummary("No saved locations yet", false)
+    val incomplete = results.any { (_, alerts) -> alerts == null || alerts.any { it.expiredAt(now) } }
+    val lines = results.flatMap { (name, alerts) ->
+        val replaced = alerts.orEmpty().flatMap { it.replaces }.toSet()
+        alerts.orEmpty().filterNot { it.cancelled || it.expiredAt(now) || it.id in replaced }
+            .map { it to name }
+    }.sortedByDescending { it.first.tier }.map { (alert, name) ->
+        val expiry = alert.expiresAt?.let { " · expires ${clock(it)}" }.orEmpty()
+        "${alert.event} — $name$expiry"
+    }.distinct()
+    val text = when {
+        lines.isNotEmpty() -> lines.take(4).joinToString("\n")
+        incomplete -> "Could not verify all locations"
+        else -> "No active alerts at saved points"
+    }
+    return WidgetSummary(text, incomplete)
 }

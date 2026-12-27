@@ -234,6 +234,7 @@ open class AlertService : Service() {
             private val m = manager(context)
 
             override fun show(post: AlertPass.Post, sound: Boolean): Boolean {
+                if (post.expiresAt != null && post.expiresAt <= System.currentTimeMillis()) return false
                 val channel = channelFor(post.tier)
                 if (!m.areNotificationsEnabled() ||
                     m.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE
@@ -283,6 +284,13 @@ open class AlertService : Service() {
                 .setStyle(Notification.BigTextStyle().bigText(text))
                 .setContentIntent(pending)
                 .setAutoCancel(true)
+                // Android retires the active bulletin even if the next poll cannot run.
+                // Zero disables timeouts, so never round a near-expiry deadline down to zero.
+                .apply {
+                    if (!p.cancelled && p.expiresAt != null) {
+                        setTimeoutAfter((p.expiresAt - System.currentTimeMillis()).coerceAtLeast(1L))
+                    }
+                }
                 .setOnlyAlertOnce(silent)
                 .build()
         }

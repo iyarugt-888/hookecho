@@ -292,4 +292,20 @@ class AlertStackTest {
         assertTrue(text.toString(), "Check now" in text)
         c.pause().destroy()
     }
+
+    @Test
+    fun androidGetsOnlyTheRemainingLifetimeOfAnActiveBulletin() {
+        val sink = AlertService.sink(app)
+        val now = System.currentTimeMillis()
+        val post = AlertPass.Post(905, "Tornado Warning", "Seek shelter", Nws.TIER_WARNING,
+            listOf("Home"), 35.2, -97.4, false, now + 90_000)
+        assertFalse(sink.show(post.copy(expiresAt = now), sound = true))
+        assertTrue(alerts().isEmpty())
+        assertTrue(sink.show(post, sound = true))
+        assertTrue(alerts().single().timeoutAfter in 1..90_000L)
+        sink.revise(post.copy(expiresAt = now + 300_000), ended = false)
+        assertTrue(alerts().single().timeoutAfter in 90_001L..300_000L)
+        sink.revise(post.copy(cancelled = true, expiresAt = null), ended = false)
+        assertEquals(0L, alerts().single().timeoutAfter)
+    }
 }

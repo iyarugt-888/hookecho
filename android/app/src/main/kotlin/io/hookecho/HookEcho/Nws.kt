@@ -60,7 +60,11 @@ object Nws {
         val cancelled: Boolean = false,
         /** IDs of the earlier messages this one updates or cancels. */
         val replaces: List<String> = emptyList(),
-    )
+        /** CAP message expiry, independent of the estimated end of the weather event. */
+        val expiresAt: Long? = null,
+    ) {
+        fun expiredAt(now: Long) = !cancelled && expiresAt != null && expiresAt <= now
+    }
 
     /** An alert that carries its own polygon (outer rings, `[lat, lon]` vertices). */
     data class PolyAlert(val alert: Alert, val rings: List<List<DoubleArray>>)
@@ -264,6 +268,10 @@ object Nws {
             headline = p.optString("headline", event),
             tier = tier,
             cancelled = p.optString("messageType") == "Cancel",
+            // Missing or malformed metadata must not suppress a real warning.
+            expiresAt = p.optString("expires").takeIf { it.isNotBlank() && it != "null" }?.let {
+                runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull()
+            },
             replaces = (0 until (refs?.length() ?: 0)).mapNotNull {
                 refs?.optJSONObject(it)?.optString("identifier")?.takeIf { id -> id.isNotEmpty() }
             },
