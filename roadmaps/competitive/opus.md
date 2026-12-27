@@ -144,7 +144,7 @@ Ship a low-data mode in the existing Android Station point forecast comparison. 
 
 Add a forecast history panel for a saved point. Keep a bounded local history of fetched cycles. Show how the next six hours changed since the previous run, a cursor with old and new values, and the age of any offline values. Explain missing hours and incompatible accumulations. Allow removal of saved history. Keep the ordinary forecast free of speculative model requests. Own point forecast UI, point model modules and their provider clients. Deliver the production data path and screen together. Compare bytes and time to first value for the same field, place, leads and cycles against the current implementation.
 
-Make the transfer estimate intelligible. The current comparison screen can show a five-day download smaller than 48 hours. Show the number of samples, forecast step, missing fields and bytes still to fetch for each choice. If a longer range uses a coarser interval, label the change before the user commits to downloading.
+Extend the existing forecast buttons that show cadence, uncached sample counts and estimated bytes. Use separate measurements for subsets and whole fields. Explain missing fields and distinguish an unknown transfer size from a cached value. Keep the estimate current when the selected variables or connection policy changes.
 
 ## 30. One-tap HRRR presets and a radar-to-forecast timeline
 
@@ -152,7 +152,7 @@ Build a Station Models workflow that takes the user from the latest observed rad
 
 Implement an observation-to-guidance timeline with a visible boundary, unique labels and actual source timestamps for every frame. Show a real gap where no valid sample exists. Never interpolate across the boundary or label simulated reflectivity as an observation. Offer a split view for the valid time of an older forecast beside the corresponding observation. Keep each pane's product, probe and time independent. Prioritize the selected frame, cancel superseded requests, cap adjacent prefetch and keep the normal 48-point row. Own the map model UI and timeline. Leave point guidance to 29. Demonstrate actual model and radar layers, including a late run, unavailable lead, midnight and returning to live.
 
-Fix a visible phone regression while integrating this flow. In the 390 × 844 Station model browser a network failure toast can cover the radar product selector. Anchor service errors clear of the selector, system insets and playback controls. Group repeats into an expandable status entry. Keep official warnings separate and reachable. Exercise the same case with Forecast open, at 320 × 568 and in landscape.
+Integrate model provider failures with Station’s existing Recent service errors view. Preserve the radar selector, scan age, system insets and playback controls. Route model-specific retry actions back to the affected run without changing the selected reference. Keep official warnings separate and reachable. Exercise Forecast and Models at 390 × 844, at 320 × 568 and in landscape.
 
 ## 31. Storm-relative 3D sections and vertical history
 

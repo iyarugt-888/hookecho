@@ -827,6 +827,8 @@ impl HookEchoApp {
             tornado_alerted: None,
             warning_banners: Vec::new(),
             toasts: Vec::new(),
+            service_failures: Vec::new(),
+            service_details: false,
             feed_errors_told: std::collections::HashMap::new(),
             show_alert_panel: false,
             region: Default::default(),

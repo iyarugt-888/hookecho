@@ -10,12 +10,12 @@ fn provider_failure(t: &Toast) -> bool {
         && (t.text.contains(" — ") || t.text.contains("https://") || t.text.contains("list_files("))
 }
 
-fn provider_notice(toasts: &[&Toast]) -> String {
+fn provider_title(toasts: &[&Toast]) -> String {
     let alerts = toasts.iter().any(|t| {
         let text = t.text.to_ascii_lowercase();
         text.contains("alert") || text.contains("warning") || text.contains("watch box")
     });
-    let title = if alerts {
+    if alerts {
         "Alert coverage incomplete".to_owned()
     } else if toasts.len() == 1 {
         let text = &toasts[0].text;
@@ -30,8 +30,37 @@ fn provider_notice(toasts: &[&Toast]) -> String {
         }
     } else {
         "Some weather data unavailable".to_owned()
-    };
-    format!("{title} · tap to copy details ({})", toasts.len())
+    }
+}
+
+fn provider_notice(toasts: &[&Toast]) -> String {
+    format!(
+        "{} · tap to copy details ({})",
+        provider_title(toasts),
+        toasts.len()
+    )
+}
+
+fn record_failure(recent: &mut Vec<Toast>, failure: Toast) {
+    recent.retain(|old| old.text != failure.text);
+    recent.push(failure);
+    if recent.len() > 12 {
+        recent.remove(0);
+    }
+}
+
+// The map rectangle already excludes insets, the open sheet and playback.
+// Never let egui push an oversized toast back up across the radar selector.
+fn service_slot(map: egui::Rect, tools: f32) -> Option<egui::Rect> {
+    let width = (map.width() - tools - 20.0).min(270.0);
+    // The pane's scan freshness label starts immediately below the pill.
+    let top = map.top() + super::PHONE_PILL_CLEAR + 36.0;
+    (width >= 176.0 && top + 48.0 + 24.0 <= map.bottom()).then(|| {
+        egui::Rect::from_min_size(
+            egui::pos2(map.right() - width - 10.0, top),
+            egui::vec2(width, 48.0),
+        )
+    })
 }
 
 impl HookEchoApp {
@@ -87,11 +116,104 @@ impl HookEchoApp {
 
     /// Say something happened. Operation results used to reach the user only through the log.
     pub(crate) fn toast(&mut self, kind: ToastKind, text: impl Into<String>) {
-        self.toasts.push(Toast {
+        let toast = Toast {
             text: text.into(),
             kind,
             at: Instant::now(),
-        });
+        };
+        if self.phone_station() && !self.mobile_chrome_hidden && provider_failure(&toast) {
+            record_failure(&mut self.service_failures, toast);
+        } else {
+            self.toasts.push(toast);
+        }
+    }
+
+    pub(crate) fn station_services(&mut self, ctx: &egui::Context) {
+        if !self.service_details {
+            self.service_failures
+                .retain(|t| t.at.elapsed().as_secs() < 60);
+        }
+        let Some(latest) = self.service_failures.last() else {
+            self.service_details = false;
+            return;
+        };
+        let age = latest.at.elapsed().as_secs_f32();
+        let recent: Vec<_> = self.service_failures.iter().collect();
+        let title = provider_title(&recent);
+        let id = egui::Id::new("station_services");
+        if age < 6.0 {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            crate::ui::reader::announce(
+                ctx,
+                id,
+                &format!("{title}. Details in the logo menu"),
+                false,
+            );
+        }
+        if age < 6.0
+            && !self.service_details
+            && self.warning_banners.is_empty()
+            && self.archive.bar_h <= 0.0
+            && self.toasts.is_empty()
+            && !super::phone_tools_open(ctx)
+        {
+            if let Some(slot) = service_slot(self.chrome_rect, super::phone_tools_width(ctx)) {
+                egui::Area::new(id)
+                    .fixed_pos(slot.min)
+                    .constrain(false)
+                    .show(ctx, |ui| {
+                        ui.set_max_size(slot.size());
+                        let button = egui::Button::new(format!("{title} ({}) ›", recent.len()))
+                            .fill(egui::Color32::from_rgb(53, 33, 24))
+                            .stroke(egui::Stroke::new(
+                                1.0,
+                                egui::Color32::from_rgb(255, 177, 62),
+                            ))
+                            .corner_radius(12)
+                            .truncate();
+                        if ui.add_sized(slot.size(), button).clicked() {
+                            self.service_details = true;
+                        }
+                    });
+            }
+        }
+        if self.service_details {
+            let screen = ctx.content_rect();
+            let mut clear = false;
+            egui::Window::new("Recent service errors")
+                .open(&mut self.service_details)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.set_width((screen.width() - 52.0).clamp(140.0, 380.0));
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Copy details").clicked() {
+                            ctx.copy_text(
+                                recent
+                                    .iter()
+                                    .map(|t| t.text.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("\n"),
+                            );
+                        }
+                        clear = ui.button("Clear history").clicked();
+                    });
+                    egui::ScrollArea::vertical()
+                        .max_height(screen.height() * 0.45)
+                        .show(ui, |ui| {
+                            for failure in recent.iter().rev() {
+                                ui.separator();
+                                ui.label(format!("{} s ago", failure.at.elapsed().as_secs()));
+                                ui.add(egui::Label::new(&failure.text).wrap());
+                            }
+                        });
+                });
+            if clear {
+                self.service_failures.clear();
+                self.service_details = false;
+            }
+        }
     }
 
     /// Say something once, ever. A hint is for the thing that is discoverable only if somebody
@@ -517,6 +639,15 @@ impl HookEchoApp {
         }
         if let Some(e) = self.views[self.active].error.clone() {
             if self.error_chip.as_ref().is_none_or(|(prev, _)| *prev != e) {
+                if self.phone_station()
+                    && !self.mobile_chrome_hidden
+                    && e.starts_with("list_files(")
+                {
+                    self.toast(ToastKind::Error, format!("Radar list unavailable — {e}"));
+                    // Keep the source key so this frame's persistent error is only recorded once.
+                    self.error_chip = Some((e, now - HOLD_SECS - 1.0));
+                    return;
+                }
                 self.error_chip = Some((e, now));
             }
         }
@@ -587,6 +718,45 @@ impl HookEchoApp {
 #[cfg(test)]
 mod phone_notice_tests {
     use super::*;
+
+    #[test]
+    fn status_fits_the_map_or_moves_to_the_menu() {
+        for (w, h) in [(320.0, 568.0), (390.0, 844.0), (844.0, 390.0)] {
+            for height in [58.0, 96.0, 145.0, h - 48.0] {
+                let map = egui::Rect::from_min_size(egui::pos2(24.0, 46.0), egui::vec2(w, height));
+                let slot = service_slot(map, 64.0);
+                assert_eq!(
+                    slot.is_some(),
+                    height >= super::super::PHONE_PILL_CLEAR + 108.0
+                );
+                if let Some(r) = slot {
+                    assert!(r.left() >= map.left() + 64.0);
+                    assert!(r.top() >= map.top() + super::super::PHONE_PILL_CLEAR + 36.0);
+                    assert!(r.bottom() <= map.bottom() - 24.0);
+                    assert_eq!(r.height(), 48.0);
+                }
+                assert!(service_slot(map, w - 100.0).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn service_history_is_bounded_and_repeats_move_to_the_end() {
+        let mut recent = Vec::new();
+        for i in (0..16).chain([9]) {
+            record_failure(
+                &mut recent,
+                Toast {
+                    kind: ToastKind::Error,
+                    text: format!("Feed {i} unavailable — timeout"),
+                    at: Instant::now(),
+                },
+            );
+        }
+        assert_eq!(recent.len(), 12);
+        assert!(recent[0].text.starts_with("Feed 4 "));
+        assert!(recent[11].text.starts_with("Feed 9 "));
+    }
 
     #[test]
     fn failures_preserve_alert_priority_without_drawing_urls() {

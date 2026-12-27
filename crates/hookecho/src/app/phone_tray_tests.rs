@@ -269,3 +269,52 @@ fn gpu_tray_by_keyboard() {
     assert!(p.find("Close the map tools").is_none());
     assert_eq!(on(&p), "All map tools", "and back to where it was");
 }
+
+#[test]
+#[ignore = "GPU + HOOKECHO_PHONE: run in its own process"]
+fn gpu_station_service_status() {
+    let _f = Feeds::start();
+    let mut p = Phone::new(390.0, 844.0);
+    scans(&mut p);
+    p.rest(8);
+    p.rig.app.toasts.clear();
+    p.rig.app.service_failures.clear();
+    for _ in 0..2 {
+        p.rig
+            .app
+            .toast(ToastKind::Error, "Radar list unavailable — test timeout");
+    }
+    p.rest(3);
+    let status = p
+        .find("Radar list unavailable (1)")
+        .expect("one grouped status");
+    assert!(
+        status.rect.top() >= p.rig.app.chrome_rect.top() + crate::app::chrome::PHONE_PILL_CLEAR
+    );
+    assert!(status.rect.bottom() <= p.rig.app.chrome_rect.bottom());
+    p.shot("service-status");
+    p.tap("Radar list unavailable (1)");
+    assert!(p.hears("Copy details"));
+    p.shot("service-details");
+    p.back();
+    assert!(!p.hears("Copy details"));
+    p.tap("Settings, tools, share and help");
+    p.tap("Recent service errors");
+    p.tap("Clear history");
+    assert!(!p.hears("Copy details"));
+    p.tap("Forecast models and products");
+    p.rig.app.dock.sheet = crate::app::chrome::Sheet::Full;
+    p.rest(18);
+    p.rig.app.toast(
+        ToastKind::Error,
+        "Weather alerts unavailable — test timeout",
+    );
+    p.rest(4);
+    assert!(!p.hears("Alert coverage incomplete ("));
+    p.shot("service-models");
+    p.tap("Settings, tools, share and help");
+    p.tap("Recent service errors");
+    assert!(p.hears("Copy details"));
+    p.tap("Clear history");
+    assert!(p.rig.app.service_failures.is_empty());
+}

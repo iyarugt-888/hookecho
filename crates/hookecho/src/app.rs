@@ -2241,6 +2241,9 @@ pub struct HookEchoApp {
     /// Transient results of things the user just did (export saved, encode failed). The third
     /// lane, distinct from the warning banners (weather) and the error chip (radar feed).
     toasts: Vec<Toast>,
+    /// Recent Station provider errors stay available after the transient chip fades.
+    service_failures: Vec<Toast>,
+    service_details: bool,
     /// Auxiliary feeds already reported to the user; see [`HookEchoApp::drain_feed_errors`].
     feed_errors_told: std::collections::HashMap<String, Instant>,
     /// Right-dock active-alerts panel toggle.

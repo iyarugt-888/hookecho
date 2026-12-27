@@ -41,6 +41,24 @@ pub(super) fn size_text(bytes: u64) -> String {
 }
 
 impl Estimate {
+    // Count outstanding model/lead pairs, not HTTP requests. Models may
+    // publish fewer hours than the requested sampling interval allows.
+    fn transfer(&self) -> String {
+        match self.leads {
+            0 => self.text(),
+            1 => format!("1 sample · {}", self.text()),
+            n => format!("{n} samples · {}", self.text()),
+        }
+    }
+
+    fn choice(&self, span: Span) -> String {
+        let interval = match span.step() {
+            1 => "hourly".to_owned(),
+            n => format!("every {n} h"),
+        };
+        format!("{} · {interval}\n{}", span.label(), self.transfer())
+    }
+
     /// In a few words: a size, a lower bound with what is not in it, or that it is not known.
     pub(super) fn text(&self) -> String {
         match (self.leads, self.bytes, self.unknown.len()) {
@@ -317,7 +335,7 @@ impl PointModels {
                 let so_far = size_text(self.cost().1);
                 ui.label(match of {
                     0 => "Finding the newest runs\u{2026}".to_owned(),
-                    _ => format!("{got} of {of} hours \u{b7} {so_far}"),
+                    _ => format!("{got} of {of} samples \u{b7} {so_far}"),
                 });
                 if button(ui, "Cancel") {
                     self.halt();
@@ -334,7 +352,7 @@ impl PointModels {
                 if button(ui, update) {
                     load = Some(Span::H6);
                 }
-                ui.weak(format!("{}{over}", e.text()));
+                ui.weak(format!("{}{over}", e.transfer()));
             });
         }
         // What is read already is a matter of how much of it to show.
@@ -360,8 +378,8 @@ impl PointModels {
                     if done.is_none() && matches!(s, Span::H48 | Span::D5) {
                         continue;
                     }
-                    let e = self.estimate(at, s, now).text();
-                    if button(ui, &format!("{} \u{b7} {e}", s.label())) {
+                    let estimate = self.estimate(at, s, now);
+                    if button(ui, &estimate.choice(s)) {
                         load = Some(s);
                     }
                 }

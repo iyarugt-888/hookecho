@@ -128,3 +128,17 @@ fn closing_stops_the_readings_and_keeps_what_they_sent() {
     );
     assert_eq!(pm.series(HRRR, now).len(), 1);
 }
+
+#[test]
+fn range_choices_show_cadence_and_only_uncached_samples() {
+    let mut estimate = Estimate::default();
+    assert_eq!(estimate.choice(Span::H48), "48 hours · hourly\nnothing to download");
+    estimate.leads = 1;
+    estimate.bytes = 1_000_000;
+    assert_eq!(estimate.choice(Span::D5), "5 days · every 3 h\n1 sample · about 1.0 MB");
+    estimate.leads = 2;
+    estimate.unknown.push("GFS");
+    let full = estimate.choice(Span::D10);
+    assert!(full.starts_with("Full range · every 6 h\n2 samples"));
+    assert!(full.ends_with("+ GFS (size not known)"));
+}

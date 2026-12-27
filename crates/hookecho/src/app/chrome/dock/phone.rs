@@ -543,6 +543,7 @@ impl HookEchoApp {
         }
         let t = self.ws_tokens();
         let map = self.chrome_rect;
+        self.station_services(ctx);
         self.phone_pill(ctx, &t, map);
         self.phone_quick_panel(ctx);
         // Under the pill, and under a new warning's banner when one is out.
@@ -895,6 +896,13 @@ impl HookEchoApp {
                         ui.horizontal_centered(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
                             let menu = logo_button(ui, t).named("Settings, tools, share and help");
+                            if !self.service_failures.is_empty() {
+                                ui.painter().circle_filled(
+                                    menu.rect.right_top() + egui::vec2(-6.0, 6.0),
+                                    4.0,
+                                    Color32::from_rgb(255, 177, 62),
+                                );
+                            }
                             egui::Popup::menu(&menu).show(|ui| {
                                 ws::menu_scope(ui, t);
                                 menu_width(ui, map, 260.0);
@@ -902,6 +910,12 @@ impl HookEchoApp {
                                 egui::ScrollArea::vertical()
                                     .max_height(menu_h)
                                     .show(ui, |ui| {
+                                        if !self.service_failures.is_empty()
+                                            && ui.button("Recent service errors").clicked()
+                                        {
+                                            self.service_details = true;
+                                            ui.close();
+                                        }
                                         if let Some(p) = menu_rows(ui, t, &workspaces) {
                                             pick = Some(p);
                                         }

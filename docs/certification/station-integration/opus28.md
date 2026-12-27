@@ -29,7 +29,9 @@ A local optimized Rust comparison used one synthetic reflectivity sweep of 720 r
 
 ## Follow-up from the phone captures
 
-In the 390 × 844 simulation a network error can cover the radar selector with Models or Forecast open. The transfer choices can also show a lower estimate for five days than for 48 hours without explaining the sampling change. Assignments 29 and 30 cover these issues.
+On Station, tap the service status under the scan age or open **Recent service errors** behind the logo. The status appears for up to six seconds when there is room. The logo menu retains up to 12 distinct recent failures for a minute, with expiry paused while reading. The retained messages are local to this session. Copy details explicitly or clear the list. Back closes the reader. On a short map or during a warning banner the menu remains available without a floating service button.
+
+In **Compare models**, the extension buttons show requested sampling frequency and the estimate of remaining model samples and bytes. The 48-hour option requests hourly values, five days requests three-hour spacing and Full range requests six-hour spacing. Individual runs can publish fewer values. Downloaded samples are reused. Sample counts differ from HTTP requests because inventories, retries and field reads also consume requests.
 
 ## Integration runs
 
