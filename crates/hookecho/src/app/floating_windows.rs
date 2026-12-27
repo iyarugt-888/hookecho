@@ -846,6 +846,7 @@ impl HookEchoApp {
         }
         self.feature_track_window(ctx);
         self.storm_inspector_window(ctx);
+        self.library_window(ctx);
         self.tornado_history_window(ctx);
         self.tornado_log_window(ctx);
         self.field_series_window(ctx);
@@ -1000,6 +1001,7 @@ impl HookEchoApp {
             );
         }
         self.archive_bar(ctx);
+        self.returned_strip(ctx);
         self.show_warning_banners(ctx);
         self.show_toasts(ctx);
 

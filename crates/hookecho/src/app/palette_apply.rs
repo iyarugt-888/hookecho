@@ -440,21 +440,14 @@ impl HookEchoApp {
                 }
             }
             PaletteAction::SaveWorkspace => {
-                let ws = self.capture_workspace();
-                let name = ws.name.clone();
-                self.settings.workspaces.push(ws);
-                self.settings.save();
-                // ponytail: auto-named, renamed in Settings. A naming dialog mid-storm is the
-                // last thing anyone wants.
-                self.toast(
-                    ToastKind::Success,
-                    format!("Saved \u{2014} rename \"{name}\" in Settings"),
-                );
+                // Named after the count: a naming dialog mid-storm is the last thing anyone
+                // wants. Saved views renames it.
+                self.save_view(false, "", false, ctx);
             }
             PaletteAction::ApplyWorkspace(i) => {
-                if let Some(ws) = self.settings.workspaces.get(i).cloned() {
-                    self.apply_workspace(&ws, ctx);
-                    self.toast(ToastKind::Info, format!("Workspace: {}", ws.name));
+                let id = self.settings.workspaces.get(i).and_then(|w| w.id());
+                if let Some(id) = id.map(str::to_string) {
+                    self.open_view(&id, ctx);
                 }
             }
             PaletteAction::OpenInWindy => {
@@ -554,6 +547,7 @@ impl HookEchoApp {
                 W::StormInspector => self.open_storm_inspector(),
                 W::TornadoLog => self.open_tornado_log(),
                 W::Observation => self.open_observe(),
+                W::SavedViews => self.open_library(),
                 W::Cappi => {
                     self.show_cappi = true;
                     self.cappi_key = None; // force a re-slice on open

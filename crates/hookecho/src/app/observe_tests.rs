@@ -209,7 +209,7 @@ fn gpu_observe_phone_through_sunset() {
     assert_eq!(after.link_times, before.link_times);
 
     // Opened again as it was saved.
-    let ws = p.rig.app.settings.workspaces.last().unwrap().clone();
+    let ws = p.rig.app.settings.workspaces.first().unwrap().clone();
     assert_eq!(ws.name, "Radar and satellite 1");
     let ws: crate::workspace::Workspace =
         serde_json::from_str(&serde_json::to_string(&ws).unwrap()).unwrap();

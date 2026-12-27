@@ -827,14 +827,18 @@ pub struct Settings {
     /// User-saved view bookmarks (time-machine library, alongside the curated events).
     #[serde(default)]
     pub bookmarks: Vec<Bookmark>,
-    /// The archive browser: its clock and matching, events opened lately, and the screen to go
-    /// back to from a replay (`crate::archive_events`).
-    #[serde(default)]
     /// Storms and places watched by the storm inspector.
     pub watchlist: crate::storm_scans::Watchlist,
     /// The places its storms are read against.
     pub impact: crate::app::storm_impact_ui::ImpactPrefs,
+    /// The archive browser: its clock and matching, events opened lately, and the screen to go
+    /// back to from a replay (`crate::archive_events`).
     pub archive: crate::archive_events::ArchivePrefs,
+    /// The saved view to open with, by its id (`crate::library`); `None` starts where the app was
+    /// left.
+    pub startup_view: Option<String>,
+    /// The briefing being put together.
+    pub briefing: crate::briefing::Draft,
     /// The combined radar, satellite and lightning view.
     #[serde(default)]
     pub observe: crate::app::ObservePrefs,
@@ -2270,6 +2274,8 @@ impl Default for Settings {
             bookmarks: Vec::new(),
             watchlist: Default::default(),
             impact: Default::default(),
+            startup_view: None,
+            briefing: Default::default(),
             archive: Default::default(),
             observe: Default::default(),
             anthropic_key: String::new(),
@@ -2858,12 +2864,12 @@ pub fn atomic_write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()>
 }
 
 #[cfg(not(target_os = "windows"))]
-fn replace_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+pub(crate) fn replace_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     std::fs::rename(from, to)
 }
 
 #[cfg(target_os = "windows")]
-fn replace_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+pub(crate) fn replace_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
         MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
@@ -3778,6 +3784,8 @@ mod tests {
             close_to_tray: true,
             watchlist: Default::default(),
             impact: Default::default(),
+            startup_view: None,
+            briefing: Default::default(),
             archive: Default::default(),
             observe: Default::default(),
             bookmarks: vec![Bookmark {

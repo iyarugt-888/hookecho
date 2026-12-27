@@ -99,10 +99,11 @@ impl HookEchoApp {
                 self.arrange_observe();
                 self.settings.save();
             }
-            Some(Act::Save) => self.save_observe(),
+            Some(Act::Save) => self.save_observe(ctx),
             Some(Act::Open(i)) => {
-                if let Some(ws) = self.settings.workspaces.get(i).cloned() {
-                    self.apply_workspace(&ws, ctx);
+                let id = self.settings.workspaces.get(i).and_then(|w| w.id());
+                if let Some(id) = id.map(str::to_string) {
+                    self.open_view(&id, ctx);
                 }
             }
             Some(Act::End) => self.end_observe(),
@@ -555,15 +556,10 @@ impl HookEchoApp {
         }
     }
 
-    fn save_observe(&mut self) {
-        let mut ws = self.capture_workspace();
+    fn save_observe(&mut self, ctx: &egui::Context) {
         let n = self.settings.workspaces.iter();
         let n = n.filter(|w| w.extra.contains_key("observe")).count() + 1;
-        ws.name = format!("Radar and satellite {n}");
-        let said = format!("Saved as \u{201c}{}\u{201d}", ws.name);
-        self.settings.workspaces.push(ws);
-        self.settings.save();
-        self.toast(ToastKind::Success, said);
+        self.save_view(false, &format!("Radar and satellite {n}"), false, ctx);
     }
 
     /// Say on each map with imagery which scan it is, and why when there is none.

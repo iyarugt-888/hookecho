@@ -57,6 +57,8 @@ pub(crate) enum AppWindow {
     StormInspector,
     /// Radar, satellite and lightning on one clock.
     Observation,
+    /// Layouts and snapshots, and briefings made from them.
+    SavedViews,
 }
 
 /// A step through the analysis: tilt, frame, an hour, product, or play/pause the loop. The keys

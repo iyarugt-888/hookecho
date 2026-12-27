@@ -40,6 +40,8 @@ mod impact;
 mod storms;
 #[path = "phone_tray_tests.rs"]
 mod tray;
+#[path = "view_library_tests.rs"]
+mod views;
 #[path = "volume_inspect_tests.rs"]
 mod volume_cut;
 
@@ -273,6 +275,7 @@ pub(super) struct Phone {
     /// What the frame asked a screen reader to say by itself.
     pub focus: Option<NodeId>,
     out: Option<egui::FullOutput>,
+    picture: Option<Arc<egui::ColorImage>>,
 }
 
 fn gather(shape: &egui::Shape, clip: egui::Rect, p: &mut Phone) {
@@ -333,6 +336,7 @@ impl Phone {
             texts: Vec::new(),
             focus: None,
             out: None,
+            picture: None,
         };
         me.rest(60);
         me
@@ -343,7 +347,14 @@ impl Phone {
         self.rest(20);
     }
 
-    pub fn frame(&mut self, events: Vec<egui::Event>) {
+    pub fn frame(&mut self, mut events: Vec<egui::Event>) {
+        if let Some(image) = self.picture.take() {
+            events.push(egui::Event::Screenshot {
+                viewport_id: egui::ViewportId::ROOT,
+                user_data: Default::default(),
+                image,
+            });
+        }
         self.now += 1.0 / 30.0;
         let [l, t, r, b] = self.insets;
         let mut input = egui::RawInput {
@@ -405,6 +416,15 @@ impl Phone {
             let mut renderer = self.rig.state.renderer.write();
             let more = renderer.update_buffers(device, queue, &mut encoder, &jobs, &screen);
             queue.submit(more.into_iter().chain([encoder.finish()]));
+        }
+        // A picture of the window that the app asked for comes with the next frame.
+        let root = out.viewport_output.get(&egui::ViewportId::ROOT);
+        let asked = |c: &egui::ViewportCommand| matches!(c, egui::ViewportCommand::Screenshot(_));
+        if root.is_some_and(|v| v.commands.iter().any(asked)) {
+            let rgba = self.pixels(out.shapes.clone());
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let image = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+            self.picture = Some(Arc::new(image));
         }
         self.out = Some(out);
     }
@@ -570,9 +590,18 @@ impl Phone {
 
     /// The last frame, in `target/phone-review/{name}.png`.
     pub fn shot(&mut self, name: &str) {
-        use eframe::egui_wgpu::ScreenDescriptor;
         self.rest(2);
         let out = self.out.take().unwrap();
+        let rgba = self.pixels(out.shapes);
+        let dir = out_dir().join("../phone-review");
+        std::fs::create_dir_all(&dir).unwrap();
+        rgba.save(dir.join(format!("{name}.png"))).unwrap();
+        self.rest(1);
+    }
+
+    /// The window as the GPU draws it.
+    fn pixels(&mut self, shapes: Vec<egui::epaint::ClippedShape>) -> image::RgbaImage {
+        use eframe::egui_wgpu::ScreenDescriptor;
         let px = [
             (self.size.x * self.scale) as u32,
             (self.size.y * self.scale) as u32,
@@ -581,7 +610,7 @@ impl Phone {
         let state = &self.rig.state;
         let (device, queue) = (&state.device, &state.queue);
         let mut renderer = state.renderer.write();
-        let jobs = self.rig.ctx.tessellate(out.shapes, self.scale);
+        let jobs = self.rig.ctx.tessellate(shapes, self.scale);
         let screen = ScreenDescriptor {
             size_in_pixels: [side, side],
             pixels_per_point: self.scale,
@@ -613,13 +642,7 @@ impl Phone {
         let rgba: Vec<u8> = rows
             .flat_map(|r| r[..(px[0] * 4) as usize].to_vec())
             .collect();
-        let dir = out_dir().join("../phone-review");
-        std::fs::create_dir_all(&dir).unwrap();
-        image::RgbaImage::from_raw(px[0], px[1], rgba)
-            .unwrap()
-            .save(dir.join(format!("{name}.png")))
-            .unwrap();
-        self.rest(1);
+        image::RgbaImage::from_raw(px[0], px[1], rgba).unwrap()
     }
 }
 

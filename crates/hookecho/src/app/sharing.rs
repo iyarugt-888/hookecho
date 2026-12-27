@@ -251,6 +251,7 @@ impl HookEchoApp {
                 ShotDest::Figure(path, preset) => {
                     self.save_figure(&image, &path, preset, ctx.pixels_per_point())
                 }
+                ShotDest::View(id) => self.store_view_picture(ctx, &id, &image),
                 ShotDest::SceneThumb(name) => self.store_scene_thumbnail(ctx, &name, &image),
                 #[cfg(not(target_arch = "wasm32"))]
                 ShotDest::Api(reply) => Self::answer_api_snapshot(&reply, &image),

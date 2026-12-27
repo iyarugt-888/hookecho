@@ -131,6 +131,8 @@ mod route_frame;
 mod self_update_ui;
 mod spatial_groups;
 pub(crate) mod storm_impact_ui;
+pub(crate) mod view_library;
+mod view_library_ui;
 mod storm_inspector;
 mod tornado_history;
 mod tornado_history_projection;
@@ -1690,6 +1692,8 @@ pub struct HookEchoApp {
     /// A feature the analyst picked, followed through the loop (ROADMAP_NEW R4).
     feature_tracking: feature_tracking::FeatureTracking,
     storm_inspector: storm_inspector::StormInspector,
+    /// Saved views, briefings and the snapshot opened last.
+    library: view_library::ViewLibrary,
     /// The cross-section's nearby radars, when its switch is on (ROADMAP_NEW R1).
     xs_fusion: xsection_fuse::XsFusion,
     /// The 3D window's box fused from nearby radars (1010.md V18).
@@ -7990,6 +7994,7 @@ impl HookEchoApp {
         self.drive_snapshot_push(ctx);
         self.drive_widget_snapshot(ctx);
         self.save_pending_screenshot(ctx);
+        self.drive_library(ctx);
         self.load_marker_icons(ctx);
         self.drive_loop_export(ctx);
         self.apply_chase();
@@ -8061,7 +8066,7 @@ impl HookEchoApp {
         // Embedded panes keep their chrome: without it there is no play button, no site picker and
         // no product menu, and an iframe is exactly where a user can't reach those any other way.
         // `embed` still buys the idle heartbeat and the state postMessage.
-        let bare = self.obs_mode;
+        let bare = self.obs_mode || self.library.shooting();
 
         // The WSV3 ribbon layout: desktop/web only, off under OBS. Docked before `chrome_rect` is
         // read so the floating windows and the scrubber constrain to the map area between the
@@ -8287,10 +8292,15 @@ impl HookEchoApp {
         }
 
         // Floating windows (`app/floating_windows.rs`).
-        self.floating_windows(ctx, root, dock_layout);
+        // None of them stands over the map while a saved view's picture is taken.
+        if !self.library.shooting() {
+            self.floating_windows(ctx, root, dock_layout);
+        }
 
         self.sync_model_groups();
+        let private = self.hide_private();
         self.draw_panes(ctx, root);
+        self.show_private(private);
 
         self.frame_end(ctx, root);
         figure::clean_if_figure_frame(ctx);

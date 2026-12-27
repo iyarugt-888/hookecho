@@ -22,6 +22,7 @@ pub mod cam;
 pub mod capture_manifest;
 pub mod case;
 /// Dead reckoning ahead of the car, for the next radar handoff.
+pub mod briefing;
 pub mod chase;
 pub mod chaselog;
 /// Caption, color bar and city labels blitted onto an off-screen render.
@@ -159,6 +160,7 @@ pub mod status;
 pub mod storage;
 pub mod storm_brief;
 mod storm_impact;
+pub mod library;
 pub mod storm_scans;
 pub mod textview;
 /// ROADMAP_NEW B6.11 step 10: `Level2LiveProvider` for NOAA's TGFTP completed-volume mirror, the

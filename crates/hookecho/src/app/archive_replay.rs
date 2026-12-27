@@ -378,6 +378,11 @@ impl HookEchoApp {
         self.archive.session.as_ref()?.event.offline.as_deref()
     }
 
+    /// What the event on screen is called.
+    pub(crate) fn replay_name(&self) -> Option<String> {
+        Some(self.archive.session.as_ref()?.event.name.clone())
+    }
+
     pub(crate) fn replaying(&self) -> bool {
         self.archive.session.is_some()
     }

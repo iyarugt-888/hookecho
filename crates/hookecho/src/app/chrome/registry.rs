@@ -1746,6 +1746,12 @@ impl HookEchoApp {
                 false,
             ),
             (
+                W::SavedViews,
+                "Saved views and briefings\u{2026}",
+                "Layouts and snapshots you saved, and a briefing made from them",
+                false,
+            ),
+            (
                 W::Events,
                 "Event library…",
                 "Jump to a famous storm and watch it replay",

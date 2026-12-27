@@ -61,6 +61,8 @@ pub(crate) enum ShotDest {
     Report,
     /// The thumbnail of the scene just saved under this name (`app/scenes.rs`).
     SceneThumb(String),
+    /// The picture of the saved view with this id (`app/view_library.rs`).
+    View(String),
     /// The window for the local API's snapshot endpoint, sent back to the waiting request.
     /// A publication figure: the active pane at a preset size, with its source on record.
     Figure(std::path::PathBuf, FigurePreset),
