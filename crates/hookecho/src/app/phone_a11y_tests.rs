@@ -3,7 +3,7 @@
 use super::*;
 use egui::accesskit::{Live, Toggled};
 
-fn stops(p: &Phone) -> Vec<&Item> {
+pub(super) fn stops(p: &Phone) -> Vec<&Item> {
     p.items
         .iter()
         .filter(|i| i.clickable() || i.role == Role::Slider)
@@ -15,7 +15,7 @@ fn glyph(s: &str) -> bool {
 }
 
 /// What is wrong with the stops on screen: no name, a glyph read out, or cut off by an edge.
-fn faults(p: &Phone, what: &str) -> Vec<String> {
+pub(super) fn faults(p: &Phone, what: &str) -> Vec<String> {
     let [l, t, r, b] = p.insets;
     let safe = egui::Rect::from_min_max(egui::pos2(l, t), egui::pos2(p.size.x - r, p.size.y - b))
         .expand(1.0);
@@ -43,7 +43,7 @@ fn is_on(p: &Phone, name: &str) -> Option<bool> {
 }
 
 /// Twelve scans, five minutes apart, the last one shown.
-fn scans(p: &mut Phone) {
+pub(super) fn scans(p: &mut Phone) {
     let day = chrono::NaiveDate::from_ymd_opt(2013, 5, 20).unwrap();
     let frames = (0..12)
         .map(|i| {
@@ -80,7 +80,7 @@ fn warning(event: &str) -> wxdata::overlay::AlertInfo {
     }
 }
 
-const SIZES: [(f32, f32, [f32; 4]); 8] = [
+pub(super) const SIZES: [(f32, f32, [f32; 4]); 8] = [
     (320.0, 568.0, [0.0, 20.0, 0.0, 0.0]),
     (360.0, 640.0, [0.0, 24.0, 0.0, 48.0]),
     (390.0, 844.0, [0.0, 47.0, 0.0, 34.0]),

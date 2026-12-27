@@ -492,6 +492,9 @@ pub struct Settings {
     /// The touch chrome's look on a phone; see [`PhoneDesign`].
     #[serde(default)]
     pub phone_design: PhoneDesign,
+    /// The Station phone's own tray of map tools.
+    #[serde(default)]
+    pub phone_tools: crate::app::QuickTray,
     /// User accent override as RGB. `None` keeps the theme's own accent.
     pub accent: Option<[u8; 3]>,
     /// Hold every animation at its endpoint. The app also sets this for itself when frames get
@@ -2147,6 +2150,7 @@ impl Default for Settings {
             watch_relay: true,
             watch_forecast_hours: 0,
             phone_design: PhoneDesign::default(),
+            phone_tools: Default::default(),
             accent: None,
             reduce_motion: false,
             hide_far_3d: true,
@@ -3613,6 +3617,7 @@ mod tests {
             watch_relay: false,
             watch_forecast_hours: 0,
             phone_design: PhoneDesign::Carbon,
+            phone_tools: Default::default(),
             presets: vec!["KTLX".to_string(), "KOUN".to_string()],
             palettes: BTreeMap::from([("REF".to_string(), "/tmp/foo.pal".to_string())]),
             velocity_unit: VelocityUnit::Mph,

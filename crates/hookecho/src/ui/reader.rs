@@ -63,6 +63,50 @@ pub fn tidy(update: &mut TreeUpdate) {
     }
 }
 
+/// While this is called, only what is in `id` is read: a panel the rest of the screen waits for.
+pub fn only(ctx: &egui::Context, id: egui::Id) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("reader_only"), (pass, id)));
+}
+
+/// Hide everything beside the way down to `keep`, if it is in the tree. Not what cuts in by
+/// itself: a new warning is read whatever is open.
+fn contain(update: &mut TreeUpdate, keep: NodeId) {
+    let mut above = std::collections::HashMap::new();
+    for (id, node) in &update.nodes {
+        for child in node.children() {
+            above.insert(*child, *id);
+        }
+    }
+    if !update.nodes.iter().any(|(id, _)| *id == keep) {
+        return;
+    }
+    let mut way = vec![keep];
+    while let Some(up) = above.get(way.last().unwrap()) {
+        way.push(*up);
+    }
+    let mut urgent = Vec::new();
+    for (id, node) in &update.nodes {
+        if node.live() == Some(egui::accesskit::Live::Assertive) {
+            urgent.push(*id);
+            while let Some(up) = above.get(urgent.last().unwrap()) {
+                urgent.push(*up);
+            }
+        }
+    }
+    let beside: Vec<NodeId> = way[1..]
+        .iter()
+        .filter_map(|id| update.nodes.iter().find(|(n, _)| n == id))
+        .flat_map(|(_, node)| node.children().to_vec())
+        .filter(|child| !way.contains(child) && !urgent.contains(child))
+        .collect();
+    for (id, node) in &mut update.nodes {
+        if beside.contains(id) {
+            node.set_hidden();
+        }
+    }
+}
+
 /// Say `label` with a value of its own ("3 of 12, 2:40 PM"), which `WidgetInfo` cannot.
 pub fn describe(ctx: &egui::Context, id: egui::Id, role: Role, label: &str, value: &str) {
     ctx.accesskit_node_builder(id, |node| {
@@ -158,6 +202,11 @@ impl egui::Plugin for Reader {
             return;
         };
         tidy(update);
+        let only: Option<(u64, egui::Id)> = _ctx.data(|d| d.get_temp(egui::Id::new("reader_only")));
+        // The pass just ended is one behind the count.
+        if let Some((_, id)) = only.filter(|(pass, _)| pass + 1 >= _ctx.cumulative_pass_nr()) {
+            contain(update, id.accesskit_id());
+        }
         let changed = update.nodes != self.sent;
         if changed {
             self.sent = update.nodes.clone();

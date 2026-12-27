@@ -22,6 +22,8 @@ mod a11y;
 mod forecast;
 #[path = "run_compare_tests.rs"]
 mod runs;
+#[path = "phone_tray_tests.rs"]
+mod tray;
 #[path = "volume_inspect_tests.rs"]
 mod volume_cut;
 

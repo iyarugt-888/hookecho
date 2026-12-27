@@ -40,7 +40,9 @@ impl HookEchoApp {
         // On a phone both have the one corner, and a notice says more.
         let cut = &self.views[self.active].map_3d;
         let taken = crate::platform::phone_layout()
-            && (!self.toasts.is_empty() || (cut.enabled && cut.inspect));
+            && (!self.toasts.is_empty()
+                || self.chrome_rect.height() < 170.0
+                || (cut.enabled && cut.inspect));
         if !crate::ui::motion::degraded() || taken {
             return;
         }
@@ -163,7 +165,8 @@ impl HookEchoApp {
                         .stroke(egui::Stroke::new(1.0, stripe.gamma_multiply(alpha)))
                         .show(ui, |ui| {
                             ui.set_max_width(if phone {
-                                (self.chrome_rect.width() - 100.0).clamp(100.0, 320.0)
+                                let tools = super::phone_tools_width(ctx);
+                                (self.chrome_rect.width() - tools - 80.0).clamp(100.0, 320.0)
                             } else {
                                 320.0
                             });
@@ -522,12 +525,16 @@ impl HookEchoApp {
             return;
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        // On a phone it stands beside the round buttons, not over them.
+        let (align, x) = if phone {
+            (egui::Align2::RIGHT_BOTTOM, -10.0)
+        } else {
+            (egui::Align2::CENTER_BOTTOM, 0.0)
+        };
+        let beside = self.chrome_rect.width() - super::phone_tools_width(ctx) - 46.0;
         let chip = egui::Area::new(egui::Id::new("error_chip"))
             .constrain_to(self.chrome_rect)
-            .anchor(
-                egui::Align2::CENTER_BOTTOM,
-                egui::vec2(0.0, crate::ui::style::LANE_BOTTOM_CHASE),
-            )
+            .anchor(align, egui::vec2(x, crate::ui::style::LANE_BOTTOM_CHASE))
             // Interactable so the message can be read and copied: six seconds is not long enough
             // to transcribe a URL out of a failure. The chip is small and sits in the bottom lane,
             // so what it costs the map underneath is that strip.
@@ -540,7 +547,7 @@ impl HookEchoApp {
                     ))
                     .show(ui, |ui| {
                         if phone {
-                            ui.set_max_width((self.chrome_rect.width() - 100.0).max(100.0));
+                            ui.set_max_width(beside.max(100.0));
                         }
                         let label = if phone && msg.starts_with("list_files(") {
                             "Radar list unavailable · tap to copy details"

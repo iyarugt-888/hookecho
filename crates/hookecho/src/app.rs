@@ -165,6 +165,7 @@ mod time_layers;
 mod touch_hover;
 mod view3d_state;
 mod volume_inspect;
+pub use chrome::QuickTray;
 pub use volume_inspect::{CutPoint, SavedVolumeView};
 mod workspace_apply;
 pub(crate) use overlay_toggle::OverlayToggle;
@@ -8014,7 +8015,8 @@ impl HookEchoApp {
         // Bindings are polled once, globally: a hotkey works the same in OBS mode, on mobile, and
         // with the drawer open. `capture_key` suppresses the table while the Hotkeys tab is
         // listening for the next keypress.
-        if !self.capture_key {
+        // Neither does the phone's panel of map tools share its keys with the map behind it.
+        if !self.capture_key && !chrome::panel_open(ctx) {
             self.storm_track_keys(ctx);
             self.measure_tilt_keys(ctx);
             let bindings = hotkeys::active(&self.settings).into_owned();

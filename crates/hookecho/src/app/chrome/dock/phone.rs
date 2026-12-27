@@ -17,6 +17,9 @@
 
 use super::app_bar::{pane_items, share_rows, table_items, Follow};
 use super::menus::{window_rows, Menu, MenuPick};
+use super::phone_tray::{
+    clear_below, open_panel, tray_folded, tray_stays, Page, QuickTool, QuickTray,
+};
 use super::*;
 use crate::ui::a11y::Named as _;
 use egui::{Color32, FontId, Rect, Sense, Stroke};
@@ -62,44 +65,38 @@ fn glide(now: f32, target: f32, dt: f32) -> f32 {
     }
 }
 
-/// What a map tool button does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Rail {
-    Center,
-    Layers,
-    Dim,
-    Display,
-    Measure,
-    Tools,
-    FullScreen,
-}
+/// Most buttons in one column over the map: as far up as a thumb goes.
+const RAIL_ROWS: usize = 8;
 
-/// The expanded tool menu, nearest the thumb first (see [`rail_slots`]).
-const RAIL: [(Rail, &str, &str); 7] = [
-    (Rail::Layers, ph::STACK, "Layers"),
-    (
-        Rail::Display,
-        ph::STACK_SIMPLE,
-        "Display: smoothing, colours, overlays, map",
-    ),
-    (Rail::Dim, ph::CUBE, "3D map"),
-    (Rail::Center, ph::CROSSHAIR, "Center on the radar"),
-    (Rail::Measure, ph::RULER, "Measure distance"),
-    (Rail::Tools, ph::WRENCH, "Map tools"),
-    (Rail::FullScreen, ph::ARROWS_OUT, "Full-screen map"),
-];
-
-/// Where each of the expanded menu's buttons goes on a map this tall, as (column, row) from the
-/// bottom left: up the first column above the locate and menu buttons that always show, then up
-/// the next column from the bottom, and so on, staying under the pill and above the attribution
-/// line. So a map shortened by the sheet still reaches every tool; past three columns the last
-/// ones are left off (each is also in a menu).
-fn rail_slots(map_h: f32) -> Vec<(usize, usize)> {
+/// Where each of `n` buttons goes on a map this tall, as (column, row) from the bottom left: up
+/// the first column above the locate and menu buttons that always show, then up the next column
+/// from the bottom, and so on, staying under the pill and above the attribution line. So a map
+/// shortened by the sheet still reaches every tool; past three columns the last ones are left
+/// off (each is also in the panel of all of them).
+fn rail_slots(map_h: f32, n: usize) -> Vec<(usize, usize)> {
     let room = map_h - 10.0 - PILL_H - 10.0 - ATTRIBUTION_H - 4.0 + 8.0;
-    let rows = ((room / (RAIL_BTN + 8.0)).floor().max(0.0) as usize).max(2);
+    let rows = ((room / (RAIL_BTN + 8.0)).floor().max(0.0) as usize).clamp(2, RAIL_ROWS);
     (0..3)
         .flat_map(|col| (if col == 0 { 2 } else { 0 }..rows).map(move |row| (col, row)))
-        .take(RAIL.len())
+        .take(n)
+        .collect()
+}
+
+/// What stands on the map, each in its slot: the unfolded tray with the button for all the tools
+/// last (`None`), or folded, the tools kept there.
+fn rail_shown(
+    tray: &QuickTray,
+    open: bool,
+    map_h: f32,
+) -> Vec<((usize, usize), Option<QuickTool>)> {
+    let tools = if open { &tray.tools } else { &tray.pinned };
+    let slots = rail_slots(map_h, tools.len() + usize::from(open));
+    let last = slots.len().saturating_sub(1);
+    slots
+        .into_iter()
+        .enumerate()
+        .filter(|(_, slot)| open || slot.0 == 0)
+        .map(|(i, slot)| (slot, tools.get(i).copied().filter(|_| !open || i < last)))
         .collect()
 }
 
@@ -325,9 +322,31 @@ fn rail_button(ui: &mut egui::Ui, t: &ws::Tokens, glyph: &str, on: bool) -> egui
     resp
 }
 
+/// A round button's menu, beside it, open until something outside it is pressed.
+fn rail_menu(
+    button: &egui::Response,
+    t: &ws::Tokens,
+    map: Rect,
+    width: f32,
+    rows: impl FnOnce(&mut egui::Ui),
+) {
+    egui::Popup::menu(button)
+        .align(egui::RectAlign::RIGHT_END)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ws::menu_scope(ui, t);
+            menu_width(ui, map, width);
+            ui.spacing_mut().interact_size.y = 40.0;
+            ui.spacing_mut().button_padding = egui::vec2(10.0, 8.0);
+            egui::ScrollArea::vertical()
+                .max_height(map.height().max(260.0))
+                .show(ui, rows);
+        });
+}
+
 /// A step of the map for whoever does not drag or pinch it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Nudge {
+pub(super) enum Nudge {
     Zoom(f64),
     /// Screens to the right and down, in thirds.
     Pan(f32, f32),
@@ -365,13 +384,64 @@ fn move_rows(ui: &mut egui::Ui) -> Option<Nudge> {
     hit
 }
 
+/// What a press on the map does, with the map's own gestures as buttons above it: the gesture
+/// pressed and the tool picked.
+pub(super) fn tool_rows(ui: &mut egui::Ui, armed: MapTool) -> (Option<Nudge>, Option<MapTool>) {
+    let nudge = move_rows(ui);
+    let mut pick = None;
+    for group in super::rail::GROUPS.iter() {
+        ui.separator();
+        for &(tool, g, name) in group.iter() {
+            if ui
+                .selectable_label(armed == tool, format!("{g}   {name}"))
+                .clicked()
+            {
+                pick = Some(tool);
+            }
+        }
+    }
+    (nudge, pick)
+}
+
+/// Every product of a radar scan; the one pressed.
+pub(super) fn product_rows(ui: &mut egui::Ui, moment: Moment, srv: bool) -> Option<PaletteAction> {
+    let mut pick = None;
+    for m in Moment::ALL {
+        let on = m == moment && !(srv && m == Moment::Velocity);
+        if ui
+            .selectable_label(on, crate::products::info(m).name)
+            .clicked()
+        {
+            pick = Some(PaletteAction::SetMoment(m, false));
+        }
+        if m == Moment::Velocity
+            && ui
+                .selectable_label(moment == m && srv, crate::products::name(m, true))
+                .clicked()
+        {
+            pick = Some(PaletteAction::SetMoment(m, true));
+        }
+    }
+    pick
+}
+
 /// Whether the map tools are out.
 fn tools_open_id() -> egui::Id {
     egui::Id::new("phone_tools_open")
 }
 
+fn tools_width_id() -> egui::Id {
+    egui::Id::new("phone_tools_width")
+}
+
+/// How much of the map's left side the round buttons take, as last drawn.
+pub(crate) fn tools_width(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp(tools_width_id())).unwrap_or(64.0)
+}
+
 /// Put the map tools away, if they are out: Back does.
 pub(crate) fn close_tools(ctx: &egui::Context) -> bool {
+    tray_folded(ctx);
     ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default::<bool>(tools_open_id())))
 }
 
@@ -385,6 +455,12 @@ fn menu_rows(ui: &mut egui::Ui, t: &ws::Tokens, workspaces: &[String]) -> Option
     let head = |ui: &mut egui::Ui, s: &str| {
         ui.label(ws::text(s, 10.5, t.text_faint));
     };
+    head(ui, "MAP");
+    if ui.button("All map tools").clicked() {
+        open_panel(ui.ctx(), Page::All, false);
+        ui.close();
+    }
+    ui.separator();
     head(ui, "SETTINGS");
     if ui.button("Preferences").clicked() {
         pick = Some(MenuPick::Prefs(PrefsPage::App, None));
@@ -455,7 +531,8 @@ impl HookEchoApp {
         }
     }
 
-    /// Over the map: the pill at the top left and the expandable tools at the bottom left.
+    /// Over the map: the pill at the top left, the user's tray at the bottom left, and the panel
+    /// of every tool when it is open.
     pub(crate) fn phone_overlay(&mut self, ctx: &egui::Context) {
         if self.mobile_chrome_hidden {
             return;
@@ -463,35 +540,44 @@ impl HookEchoApp {
         let t = self.ws_tokens();
         let map = self.chrome_rect;
         self.phone_pill(ctx, &t, map);
-        // A tall bottom sheet can leave less map than the two permanent rail
-        // buttons need. Keep their hit targets off the site picker and handle.
-        let rail_clearance = PHONE_PILL_CLEAR + 2.0 * RAIL_BTN + 8.0 + ATTRIBUTION_H + 4.0;
-        if self.dock.sheet != Sheet::Peek && !sideways(ctx) && map.height() < rail_clearance {
+        self.phone_quick_panel(ctx);
+        // Under the pill, and under a new warning's banner when one is out.
+        let banner = clear_below(
+            ctx,
+            map,
+            !self.warning_banners.is_empty(),
+            map.left() + 172.0,
+        );
+        let map_h = (map.bottom() - banner + PHONE_PILL_CLEAR).min(map.height());
+        // A sheet pulled up, a split screen or a keyboard can leave less map than the two
+        // permanent buttons need. Then none float: the menu behind the logo opens them all.
+        let clearance = PHONE_PILL_CLEAR + 2.0 * RAIL_BTN + 8.0 + ATTRIBUTION_H + 4.0;
+        if map_h < clearance || ctx.text_edit_focused() {
             close_tools(ctx);
             return;
         }
+        let tray = self.settings.phone_tools.clone();
         let open_id = tools_open_id();
         let mut open: bool = ctx.data(|d| d.get_temp(open_id)).unwrap_or(false);
+        open = open && tray_stays(ctx, tray.stay_open);
         // The tools' places, and each column's height in buttons (the first column also holds
         // the two buttons that always show); shorter columns are padded at the top so every
         // column sits on the same bottom line.
-        let slots = if open {
-            rail_slots(map.height())
-        } else {
-            Vec::new()
+        let shown = rail_shown(&tray, open, map_h);
+        let cols = shown.iter().map(|(s, _)| s.0 + 1).max().unwrap_or(1);
+        // Notices keep to what the tools leave (`show_toasts`).
+        let right = 10.0 + cols as f32 * (RAIL_BTN + 8.0);
+        ctx.data_mut(|d| d.insert_temp(tools_width_id(), right));
+        let col_rows = |col: usize| {
+            shown.iter().filter(|(s, _)| s.0 == col).count() + if col == 0 { 2 } else { 0 }
         };
-        let cols = slots.iter().map(|s| s.0 + 1).max().unwrap_or(1);
-        let col_rows =
-            |col: usize| slots.iter().filter(|s| s.0 == col).count() + if col == 0 { 2 } else { 0 };
         let tallest = (0..cols).map(col_rows).max().unwrap_or(2);
         let armed = self.tool;
-        let has_site = self.views[self.active].site.is_some();
-        let layers_on = self.dock.shown(DockWin::Layers);
-        let map_3d = self.views[self.active].map_3d.enabled;
         let mut hit = None;
         let mut tool_pick = None;
         let mut nudge = None;
         let mut locate = false;
+        let mut all = false;
         egui::Area::new(egui::Id::new("phone_rail"))
             .order(egui::Order::Middle)
             .pivot(egui::Align2::LEFT_BOTTOM)
@@ -504,121 +590,33 @@ impl HookEchoApp {
                         ui.vertical(|ui| {
                             ui.add_space((tallest - col_rows(col)) as f32 * (RAIL_BTN + 8.0));
                             // This column's tools, top down.
-                            let mut mine: Vec<(usize, usize)> = slots
-                                .iter()
-                                .enumerate()
-                                .filter(|(_, s)| s.0 == col)
-                                .map(|(i, s)| (s.1, i))
-                                .collect();
-                            mine.sort_by_key(|m| std::cmp::Reverse(m.0));
-                            for (_, i) in mine {
-                                let (what, glyph, name) = RAIL[i];
-                                let on = match what {
-                                    Rail::Measure => armed == MapTool::Measure,
-                                    Rail::Tools => {
-                                        !matches!(armed, MapTool::Interrogate | MapTool::Measure)
-                                    }
-                                    Rail::Layers => layers_on,
-                                    Rail::Dim => map_3d,
-                                    _ => false,
+                            for (_, tool) in shown.iter().rev().filter(|(s, _)| s.0 == col) {
+                                let Some(tool) = *tool else {
+                                    all = rail_button(ui, &t, ph::DOTS_THREE, false)
+                                        .named("All map tools")
+                                        .clicked();
+                                    continue;
                                 };
-                                // The tools button wears the armed tool's glyph, so it says
-                                // what a tap on the map will do.
-                                let glyph = if what == Rail::Tools && on {
-                                    super::rail::GROUPS
-                                        .iter()
-                                        .flat_map(|g| g.iter())
-                                        .find(|(tool, ..)| *tool == armed)
-                                        .map_or(glyph, |(_, g, _)| *g)
-                                } else {
-                                    glyph
-                                };
-                                let resp = ui
-                                    .add_enabled_ui(what != Rail::Center || has_site, |ui| {
-                                        rail_button(ui, &t, glyph, on)
-                                    })
-                                    .inner;
-                                let resp = if what == Rail::Tools {
-                                    let tool = super::rail::GROUPS.iter().flat_map(|g| g.iter());
-                                    let mut tool = tool.filter(|(t, ..)| *t == armed).map(|t| t.2);
-                                    let tool = tool.next().unwrap_or(name);
-                                    let said = format!("What a press on the map does: {tool}");
-                                    resp.named(&said)
-                                } else if matches!(
-                                    what,
-                                    Rail::Display | Rail::Center | Rail::FullScreen
-                                ) {
-                                    resp.named(name)
-                                } else {
-                                    resp.named_toggle(name, on)
-                                };
-                                match what {
-                                    Rail::Display => {
-                                        egui::Popup::menu(&resp)
-                                            .align(egui::RectAlign::RIGHT_END)
-                                            .close_behavior(
-                                                egui::PopupCloseBehavior::CloseOnClickOutside,
-                                            )
-                                            .show(|ui| {
-                                                ws::menu_scope(ui, &t);
-                                                menu_width(ui, map, 250.0);
-                                                ui.spacing_mut().item_spacing.y = 2.0;
-                                                ui.spacing_mut().interact_size.y = 40.0;
-                                                ui.spacing_mut().button_padding =
-                                                    egui::vec2(10.0, 7.0);
-                                                egui::ScrollArea::vertical()
-                                                    .max_height(map.height().max(260.0))
-                                                    .show(ui, |ui| {
-                                                        self.phone_display_items(ui, &t, ctx)
-                                                    });
-                                            });
+                                let resp = self.rail_tool(ui, &t, tool);
+                                match tool {
+                                    QuickTool::Display => {
+                                        rail_menu(&resp, &t, map, 250.0, |ui| {
+                                            ui.spacing_mut().item_spacing.y = 2.0;
+                                            self.phone_display_items(ui, &t, ctx);
+                                        });
                                     }
-                                    Rail::Tools => {
-                                        egui::Popup::menu(&resp)
-                                            .align(egui::RectAlign::RIGHT_END)
-                                            // Open while the map is moved from it.
-                                            .close_behavior(
-                                                egui::PopupCloseBehavior::CloseOnClickOutside,
-                                            )
-                                            .show(|ui| {
-                                                ws::menu_scope(ui, &t);
-                                                menu_width(ui, map, 240.0);
-                                                ui.style_mut().spacing.button_padding =
-                                                    egui::vec2(10.0, 9.0);
-                                                let room = map.height().max(260.0);
-                                                egui::ScrollArea::vertical().max_height(room).show(
-                                                    ui,
-                                                    |ui| {
-                                                        nudge = move_rows(ui);
-                                                        ui.separator();
-                                                        for (gi, group) in
-                                                            super::rail::GROUPS.iter().enumerate()
-                                                        {
-                                                            if gi > 0 {
-                                                                ui.separator();
-                                                            }
-                                                            for &(tool, g, name) in group.iter() {
-                                                                if ui
-                                                                    .selectable_label(
-                                                                        armed == tool,
-                                                                        format!("{g}   {name}"),
-                                                                    )
-                                                                    .clicked()
-                                                                {
-                                                                    tool_pick = Some(tool);
-                                                                    ui.close();
-                                                                }
-                                                            }
-                                                        }
-                                                    },
-                                                );
-                                            });
+                                    QuickTool::Tools => {
+                                        rail_menu(&resp, &t, map, 240.0, |ui| {
+                                            let (n, pick) = tool_rows(ui, armed);
+                                            nudge = n;
+                                            if pick.is_some() {
+                                                tool_pick = pick;
+                                                ui.close();
+                                            }
+                                        });
                                     }
-                                    _ => {
-                                        if resp.clicked() {
-                                            hit = Some(what);
-                                        }
-                                    }
+                                    _ if resp.clicked() => hit = Some(tool),
+                                    _ => {}
                                 }
                             }
                             if col == 0 {
@@ -647,42 +645,55 @@ impl HookEchoApp {
             self.locate_me();
         }
         if let Some(n) = nudge {
-            let v = &mut self.views[self.active];
-            let vp = (map.width(), map.height());
-            match n {
-                Nudge::Zoom(by) => v.camera.zoom_at(by, (vp.0 / 2.0, vp.1 / 2.0), vp),
-                Nudge::Pan(x, y) => {
-                    v.camera.pan_pixels(-x * vp.0 / 3.0, -y * vp.1 / 3.0, vp);
-                    self.follow_cell = None;
-                }
-            }
+            self.quick_nudge(n, map);
         }
-        match hit {
-            Some(Rail::Center) => self.dock_center_on_radar(),
-            Some(Rail::Layers) => self.dock.toggle(DockWin::Layers),
-            Some(Rail::Dim) => self.views[self.active].set_map_3d(!map_3d),
-            Some(Rail::Measure) => {
-                let tool = if armed == MapTool::Measure {
-                    MapTool::Interrogate
-                } else {
-                    MapTool::Measure
-                };
-                self.apply_palette(crate::app::PaletteAction::Tool(tool), ctx);
-            }
-            Some(Rail::FullScreen) => {
-                self.mobile_chrome_hidden = true;
-                open = false;
-            }
-            _ => {}
+        if let Some(tool) = hit {
+            open &= tool != QuickTool::FullScreen;
+            self.quick_run(tool, ctx);
+        }
+        if all {
+            open_panel(ctx, Page::All, false);
         }
         if let Some(tool) = tool_pick {
-            self.apply_palette(crate::app::PaletteAction::Tool(tool), ctx);
+            self.apply_palette(PaletteAction::Tool(tool), ctx);
+        }
+        if !open {
+            tray_folded(ctx);
         }
         ctx.data_mut(|d| d.insert_temp(open_id, open));
     }
 
+    /// One tool's round button, lit when it is on.
+    fn rail_tool(&self, ui: &mut egui::Ui, t: &ws::Tokens, tool: QuickTool) -> egui::Response {
+        let armed = self.tool;
+        let (usable, on) = self.quick_state(tool);
+        // The tools button wears the armed tool's glyph, so it says what a tap on the map does.
+        let press = tool == QuickTool::Tools;
+        let other = press && !matches!(armed, MapTool::Interrogate | MapTool::Measure);
+        let mut every = super::rail::GROUPS.iter().flat_map(|g| g.iter());
+        let entry = every.find(|(tool, ..)| *tool == armed);
+        let glyph = entry.filter(|_| other).map_or(tool.glyph(), |e| e.1);
+        let lit = on == Some(true) || other;
+        let resp = ui
+            .add_enabled_ui(usable, |ui| rail_button(ui, t, glyph, lit))
+            .inner;
+        if press {
+            let does = entry.map_or(tool.name(), |e| e.2);
+            return resp.named(&format!("What a press on the map does: {does}"));
+        }
+        match on {
+            Some(on) => resp.named_toggle(tool.name(), on),
+            None => resp.named(tool.name()),
+        }
+    }
+
     /// The Display menu: what the desktop toolbar carries past Site, Product and Tilt.
-    fn phone_display_items(&mut self, ui: &mut egui::Ui, t: &ws::Tokens, ctx: &egui::Context) {
+    pub(super) fn phone_display_items(
+        &mut self,
+        ui: &mut egui::Ui,
+        t: &ws::Tokens,
+        ctx: &egui::Context,
+    ) {
         use crate::app::{OverlayToggle as T, PaletteAction as A};
         let mut action = None;
         let v = &mut self.views[self.active];
@@ -936,24 +947,8 @@ impl HookEchoApp {
                                         }
                                         ui.separator();
                                         head(ui, "PRODUCT");
-                                        for m in Moment::ALL {
-                                            let on = m == moment && !(srv && m == Moment::Velocity);
-                                            if ui
-                                                .selectable_label(on, crate::products::info(m).name)
-                                                .clicked()
-                                            {
-                                                action = Some(A::SetMoment(m, false));
-                                            }
-                                            if m == Moment::Velocity
-                                                && ui
-                                                    .selectable_label(
-                                                        moment == m && srv,
-                                                        crate::products::name(m, true),
-                                                    )
-                                                    .clicked()
-                                            {
-                                                action = Some(A::SetMoment(m, true));
-                                            }
+                                        if let Some(a) = product_rows(ui, moment, srv) {
+                                            action = Some(a);
                                         }
                                         ui.separator();
                                         head(ui, "TILT");
@@ -1388,26 +1383,47 @@ mod tests {
 
     #[test]
     fn the_rail_keeps_what_fits() {
-        // A tall map: one column above locate and the menu button.
-        let tall = rail_slots(2000.0);
-        assert_eq!(tall.len(), RAIL.len());
-        assert!(tall.iter().all(|s| s.0 == 0));
+        // A tall map: up the first column as far as a thumb goes, then the next.
+        let tall = rail_slots(2000.0, 7);
+        assert_eq!(tall.len(), 7);
+        assert_eq!(tall.iter().filter(|s| s.0 == 0).count(), RAIL_ROWS - 2);
         assert_eq!(
             tall[0],
             (0, 2),
             "the first tool sits right above the two fixed buttons"
         );
         // A half sheet on a phone leaves about 410 points of map: three above, the rest beside.
-        let half = rail_slots(410.0);
-        assert_eq!(half.len(), RAIL.len());
+        let half = rail_slots(410.0, 7);
+        assert_eq!(half.len(), 7);
         assert_eq!(half.iter().filter(|s| s.0 == 0).count(), 3);
         // Every slot stays under the pill.
         let rows = |h: f32| ((h - 90.0) / (RAIL_BTN + 8.0)).floor() as usize;
         assert!(half.iter().all(|s| s.1 < rows(410.0)));
         // The shortest map the sheet leaves holds four beside the two fixed buttons, and a
-        // quarter of a phone every one.
-        assert_eq!(rail_slots(MAP_MIN_H).len(), 4);
-        assert_eq!(rail_slots(260.0).len(), RAIL.len());
+        // quarter of a phone seven.
+        assert_eq!(rail_slots(MAP_MIN_H, 7).len(), 4);
+        assert_eq!(rail_slots(260.0, 7).len(), 7);
+        // Whatever is left off, the last button is the way to it.
+        let tray = QuickTray::default();
+        for h in [MAP_MIN_H, 180.0, 260.0, 410.0, 2000.0] {
+            let shown = rail_shown(&tray, true, h);
+            assert_eq!(shown.last().unwrap().1, None, "{h}");
+            assert!(shown[..shown.len() - 1].iter().all(|s| s.1.is_some()));
+        }
+        assert!(
+            rail_shown(&tray, false, 700.0).is_empty(),
+            "nothing kept, nothing shown"
+        );
+        let kept = QuickTray {
+            pinned: vec![QuickTool::TiltUp, QuickTool::Site],
+            ..tray
+        };
+        let shown = rail_shown(&kept, false, 700.0);
+        assert_eq!(shown[1], ((0, 3), Some(QuickTool::Site)));
+        assert!(
+            rail_shown(&kept, false, 180.0).is_empty(),
+            "no room above the two"
+        );
         let tools: usize = super::super::rail::GROUPS.iter().map(|g| g.len()).sum();
         assert!(tools >= 13);
     }

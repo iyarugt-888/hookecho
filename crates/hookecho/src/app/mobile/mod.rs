@@ -256,6 +256,8 @@ impl super::HookEchoApp {
         {
             if self.phone_station() && egui::Popup::is_any_open(ctx) {
                 egui::Popup::close_all(ctx);
+            } else if self.phone_station() && crate::app::chrome::panel_back(ctx) {
+                // The panel of map tools stands over everything.
             } else if !(self.phone_station() && self.close_phone_tools(ctx)) {
                 self.mobile_back();
             }
@@ -266,6 +268,7 @@ impl super::HookEchoApp {
             self.mobile_has_dismissable()
                 || (self.phone_station()
                     && (egui::Popup::is_any_open(ctx)
+                        || crate::app::chrome::panel_open(ctx)
                         || crate::app::chrome::phone_tools_open(ctx))),
         );
     }
@@ -275,8 +278,9 @@ impl super::HookEchoApp {
         self.phone_station()
             && !ctx.text_edit_focused()
             && !egui::Popup::is_any_open(ctx)
-            && self.tool == crate::app::MapTool::Interrogate
-            && (self.mobile_has_dismissable() || crate::app::chrome::phone_tools_open(ctx))
+            && (crate::app::chrome::panel_open(ctx)
+                || self.tool == crate::app::MapTool::Interrogate
+                    && (self.mobile_has_dismissable() || crate::app::chrome::phone_tools_open(ctx)))
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     }
 
