@@ -46,6 +46,8 @@ pub mod digest;
 pub mod elevation;
 pub mod ensemble_layer;
 pub mod archive_events;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod offline_case;
 pub mod events;
 /// ROADMAP_NEW B6.11 step 8: the per-site failover decision state machine. Pure logic (no
 /// network, no platform dependency), so unlike `relay_provider`/`provider_health` this one builds

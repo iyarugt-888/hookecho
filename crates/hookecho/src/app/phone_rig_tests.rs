@@ -22,6 +22,8 @@ mod a11y;
 mod archive;
 #[path = "forecast_phone_tests.rs"]
 mod forecast;
+#[path = "offline_cases_tests.rs"]
+mod offline;
 #[path = "storm_inspector_tests.rs"]
 mod storms;
 #[path = "run_compare_tests.rs"]
@@ -404,7 +406,11 @@ impl Phone {
     }
 
     /// Frames until `done`, waiting for what the network threads bring, at most ten seconds.
-    pub fn until(&mut self, what: &str, mut done: impl FnMut(&Self) -> bool) {
+    pub fn until(&mut self, what: &str, done: impl FnMut(&Self) -> bool) {
+        self.until_long(what, 10, done);
+    }
+
+    pub fn until_long(&mut self, what: &str, secs: u64, mut done: impl FnMut(&Self) -> bool) {
         let t = wxdata::clock::Instant::now();
         loop {
             self.frame(Vec::new());
@@ -412,7 +418,7 @@ impl Phone {
                 return;
             }
             assert!(
-                t.elapsed().as_secs() < 10,
+                t.elapsed().as_secs() < secs,
                 "{what}: never, on {:#?}",
                 self.texts
             );

@@ -186,7 +186,7 @@ impl HookEchoApp {
         // Past the newest scan (the forecast tail) the last one stays up, as in fluid mode.
         (!v.timeline.following || v.timeline.playing)
             && v.timeline.forecast_hour().is_none()
-            && v.site.as_deref().is_some_and(wxdata::sites::is_nexrad)
+            && v.on_archive_axis()
     }
 
     /// The panes that hold each other to one set. A lone flat map has nothing to wait for and

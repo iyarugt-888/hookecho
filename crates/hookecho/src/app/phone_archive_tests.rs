@@ -4,7 +4,7 @@
 use super::*;
 use wxdata::clock::Instant;
 
-fn moore(site: &str) -> Vec<(String, Vec<u8>)> {
+pub(super) fn moore(site: &str) -> Vec<(String, Vec<u8>)> {
     let dir = std::env::var("HOOKECHO_MOORE_DIR").expect("HOOKECHO_MOORE_DIR");
     let mut out: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
@@ -67,7 +67,7 @@ pub(super) fn shown(p: &Phone, pane: usize) -> Option<String> {
     Some(v.name[13..19].to_string())
 }
 
-fn selected(p: &Phone, pane: usize) -> String {
+pub(super) fn selected(p: &Phone, pane: usize) -> String {
     let id = p.rig.app.views[pane].timeline.current();
     id.map_or("none".into(), |id| id.name()[13..19].to_string())
 }
@@ -109,7 +109,7 @@ fn same_view(a: &crate::workspace::Workspace, b: &crate::workspace::Workspace) {
     );
 }
 
-fn browse(p: &mut Phone) {
+pub(super) fn browse(p: &mut Phone) {
     p.tap("Settings, tools, share and help");
     p.rest(5);
     p.tap("Archive events");
@@ -119,7 +119,11 @@ fn browse(p: &mut Phone) {
 
 /// Bring `name` into view on the page and press it.
 pub(super) fn press(p: &mut Phone, name: &str) {
-    let mid = p.screen().center();
+    let mut mid = p.screen().center();
+    let desk = p.screen().width() > 800.0;
+    if let Some(page) = p.find("Event Library").filter(|_| desk) {
+        mid.x = page.rect.center().x; // a page beside the map
+    }
     let there = |p: &Phone| p.items.iter().any(|i| i.name.contains(name));
     for _ in 0..12 {
         if there(p) {
@@ -128,8 +132,10 @@ pub(super) fn press(p: &mut Phone, name: &str) {
         p.scroll(mid, 500.0); // from the top down
     }
     for _ in 0..40 {
-        let mut room = p.screen().shrink2(egui::vec2(0.0, 70.0));
-        *room.top_mut() = 190.0;
+        let mut room = p
+            .screen()
+            .shrink2(egui::vec2(0.0, if desk { 180.0 } else { 70.0 }));
+        *room.top_mut() = if desk { 120.0 } else { 190.0 };
         let at = p
             .items
             .iter()
@@ -336,6 +342,7 @@ fn gpu_archive_first_frame_on_a_slow_link() {
         lon: -97.48,
         lat: 35.34,
         zoom: 9.0,
+        offline: None,
     };
     for (rate, partner) in [
         (1_250_000, None),
@@ -404,6 +411,7 @@ fn gpu_archive_replays_opened_files() {
         lon: -97.48,
         lat: 35.34,
         zoom: 9.0,
+        offline: None,
     };
     p.rig.app.start_replay(event, false, &ctx);
     p.rest(3);

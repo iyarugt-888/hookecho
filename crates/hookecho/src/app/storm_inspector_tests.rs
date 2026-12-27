@@ -21,6 +21,7 @@ fn moore_event(partner: Option<&str>) -> crate::archive_events::Event {
         lon: -97.6,
         lat: 35.3,
         zoom: 9.0,
+        offline: None,
     }
 }
 

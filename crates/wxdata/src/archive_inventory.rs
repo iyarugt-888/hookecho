@@ -87,6 +87,12 @@ fn page(xml: &str) -> anyhow::Result<Page> {
     Ok(Page { volumes, more })
 }
 
+/// Where the archive keeps the volume `name`.
+pub fn volume_url(name: &str) -> Option<String> {
+    let day = volume_time(name)?.format("%Y/%m/%d");
+    Some(format!("{BUCKET}/{day}/{}/{name}", name.get(..4)?))
+}
+
 /// Every volume the archive holds for `site` on the UTC day `day`, oldest first. An empty answer
 /// means the archive has none; anything that went wrong is an error.
 pub async fn list_day(

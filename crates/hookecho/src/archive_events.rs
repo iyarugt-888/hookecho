@@ -32,6 +32,9 @@ pub struct Event {
     pub lon: f64,
     pub lat: f64,
     pub zoom: f64,
+    /// The saved case it is played from, never the network.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offline: Option<String>,
 }
 
 fn tolerance() -> u16 {
@@ -77,13 +80,15 @@ impl Event {
         self.partner = self
             .partner
             .map(|p| p.to_ascii_uppercase())
-            .filter(|p| *p != self.site && wxdata::sites::is_nexrad(p));
+            .filter(|p| *p != self.site)
+            .filter(|p| wxdata::sites::is_nexrad(p) || wxdata::sites::is_local(p));
         self
     }
 
     /// The same stretch of the same radars, whatever it is called and wherever it was left.
     fn same_place(&self, o: &Self) -> bool {
-        (&self.site, &self.partner, self.from, self.to) == (&o.site, &o.partner, o.from, o.to)
+        (&self.site, &self.partner, self.from, self.to, &self.offline)
+            == (&o.site, &o.partner, o.from, o.to, &o.offline)
     }
 }
 
@@ -105,6 +110,8 @@ pub struct ArchivePrefs {
     pub speed: f32,
     /// Newest first. The first is the one to resume, at its `at`.
     pub recent: Vec<Event>,
+    /// The most the saved cases may take, in gigabytes.
+    pub offline_gb: u16,
     /// Set while a replay is up. Still here at start, the app was closed during one.
     pub before: Option<Box<Before>>,
 }
@@ -117,6 +124,7 @@ impl Default for ArchivePrefs {
             looped: true,
             speed: 4.0,
             recent: Vec::new(),
+            offline_gb: if cfg!(target_os = "android") { 2 } else { 5 },
             before: None,
         }
     }
@@ -360,6 +368,7 @@ mod tests {
             lon: -97.5,
             lat: 35.3,
             zoom: 9.0,
+            offline: None,
         }
     }
 

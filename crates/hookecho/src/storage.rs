@@ -73,6 +73,12 @@ pub fn report() -> Vec<Entry> {
         path,
         cap,
     })
+    .chain(crate::offline_case::with(|l| Entry {
+        label: "Radar cases saved offline (in the Event Library)",
+        path: PathBuf::new(),
+        bytes: l.used(),
+        cap: None,
+    }))
     // Everything else directly in the root: the alert snapshot, the tornado climatology CSV, and
     // whatever a future feature drops there. One row rather than a name each — they are kilobytes.
     .chain(std::iter::once_with(|| {

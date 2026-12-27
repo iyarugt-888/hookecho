@@ -20,10 +20,19 @@ impl HookEchoApp {
             (Some(_), 0) => 60,
             (Some(_), s) => s,
         };
-        let sites: Vec<String> = self.views.iter().filter_map(|v| v.site.clone()).collect();
+        // A radar of a saved case by its archive name, which is the one that means something later.
+        let named = |s: &String| self.archive_name(s);
+        let sites: Vec<String> = self
+            .views
+            .iter()
+            .filter_map(|v| v.site.as_ref().map(named))
+            .collect();
         let name = crate::case::default_name(&sites, time);
         let mut workspace = self.capture_workspace();
         workspace.name = name.clone();
+        for p in &mut workspace.panes {
+            p.site = p.site.as_ref().map(|s| self.archive_name(s));
+        }
         CaseManifest {
             format: FORMAT,
             name,
@@ -89,6 +98,10 @@ impl HookEchoApp {
     /// Open a picked case file: restore its panes, send every one of them to its analysis time
     /// with its replay window, and add its annotations and bookmarks to the ones already here.
     pub(crate) fn open_case(&mut self, import: &crate::dialog::Import, ctx: &egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.import_offline(&import.path, ctx) {
+            return;
+        }
         let case = match import.text().and_then(|t| CaseManifest::from_json(&t)) {
             Ok(c) => c,
             Err(e) => {

@@ -214,7 +214,8 @@ impl HookEchoApp {
         let Some(site) = v.site.clone().filter(|_| local) else {
             return;
         };
-        if v.loaded_site != v.site {
+        // A saved case's stretch of them is listed as any other stretch is.
+        if v.loaded_site != v.site || v.timeline.window().is_some() {
             return;
         }
         let ids = ov::identifiers(&site);

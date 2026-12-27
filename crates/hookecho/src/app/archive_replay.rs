@@ -66,6 +66,9 @@ pub(crate) struct Archive {
     chrome: Option<crate::workspace::Chrome>,
     /// The bar's height, for what goes under it.
     pub(crate) bar_h: f32,
+    /// Work under way on the cases saved on this device.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) offline: super::offline_cases::Desk,
 }
 
 impl Default for Archive {
@@ -82,6 +85,8 @@ impl Default for Archive {
             browsing: false,
             chrome: None,
             bar_h: 0.0,
+            #[cfg(not(target_arch = "wasm32"))]
+            offline: Default::default(),
         }
     }
 }
@@ -264,6 +269,20 @@ impl HookEchoApp {
     /// one replay to the next keeps the first one's.
     pub(crate) fn start_replay(&mut self, event: Event, play: bool, ctx: &egui::Context) {
         let e = event.tidy(Utc::now());
+        // A saved case is played from this device's files as opened files are, so that nothing it
+        // lacks is ever fetched in its place.
+        let kept = e.clone();
+        let offline = e.offline.is_some();
+        #[cfg(not(target_arch = "wasm32"))]
+        let (e, saved_moment) = match e.offline.is_some() {
+            false => (e, None),
+            true => match super::offline_cases::on_files(e) {
+                Ok(got) => got,
+                Err(why) => return self.toast(ToastKind::Error, why),
+            },
+        };
+        #[cfg(target_arch = "wasm32")]
+        let saved_moment = None;
         if self.settings.archive.before.is_none() {
             let mut workspace = self.capture_workspace();
             if let Some(chrome) = self.archive.chrome.take() {
@@ -290,10 +309,10 @@ impl HookEchoApp {
             pitch: 0.0,
             bearing: 0.0,
         };
-        let moment = self.views[0].moment;
+        let moment = saved_moment.unwrap_or(self.views[0].moment);
         let (looped, speed) = (self.settings.archive.looped, self.settings.archive.speed);
         for (i, (v, site)) in self.views.iter_mut().zip(sites).enumerate() {
-            let local = wxdata::sites::is_local(&site);
+            let local = wxdata::sites::is_local(&site) && !offline;
             v.site = Some(site);
             v.camera = camera;
             v.camera_placed = true;
@@ -331,16 +350,32 @@ impl HookEchoApp {
         self.filters.show_alerts = true;
         self.show_storm_reports = true;
         self.rebuild_overlays();
-        self.settings.archive.opened(e.clone());
+        self.settings.archive.opened(kept);
         self.archive.session = Some(Session {
             asked: Some(e.at()),
             at: None,
-            mark: wxdata::sites::is_local(&e.site),
+            mark: wxdata::sites::is_local(&e.site) && !offline,
             play,
             event: e,
         });
         self.settings.save();
         ctx.request_repaint();
+    }
+
+    /// What the archive calls the radar `site` of a replay from a saved case: `KTLX` for
+    /// `KTLX-F`. Any other is as it is.
+    pub(crate) fn archive_name(&self, site: &str) -> String {
+        let s = self.archive.session.as_ref();
+        let saved = s.is_some_and(|s| s.event.offline.is_some());
+        match site.split_once(wxdata::sites::LOCAL_SUFFIX) {
+            Some((code, _)) if saved => code.to_string(),
+            _ => site.to_string(),
+        }
+    }
+
+    /// The saved case on screen.
+    pub(crate) fn offline_replay(&self) -> Option<&str> {
+        self.archive.session.as_ref()?.event.offline.as_deref()
     }
 
     pub(crate) fn replaying(&self) -> bool {
@@ -393,6 +428,8 @@ impl HookEchoApp {
         } else {
             self.note_replay();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.drive_offline(ctx);
         let (spawner, http) = (self.spawner.clone(), self.http.clone());
         self.archive.run(&spawner, &http, ctx);
     }
@@ -461,7 +498,7 @@ impl HookEchoApp {
         let (Some(w), Some(site)) = (v.timeline.window(), v.site.clone()) else {
             return false;
         };
-        if !wxdata::sites::is_nexrad(&site) {
+        if !wxdata::sites::is_nexrad(&site) && !wxdata::sites::is_local(&site) {
             return false;
         }
         let key = (site.clone(), v.timeline.date);
@@ -500,7 +537,8 @@ impl HookEchoApp {
     fn held(&self, idx: usize, asked: Option<DateTime<Utc>>, tz: Option<wxdata::tz::Tz>) -> Held {
         let v = &self.views[idx];
         let tl = &v.timeline;
-        let site = v.site.clone().unwrap_or_default();
+        let site = v.site.as_deref().map(|s| self.archive_name(s));
+        let site = site.unwrap_or_default();
         let whole = tl.window().is_none_or(|w| w.whole);
         let said = |words: String, missing| Held {
             words: format!("{site} {words}"),
@@ -538,7 +576,11 @@ impl HookEchoApp {
         let up = v.volume.as_ref().is_some_and(|s| s.name == id.name());
         if let Some(e) = v.error.as_ref().filter(|_| !up) {
             log::debug!("{site}: {e}");
-            words += ", could not be loaded, retrying";
+            words += match e.find("the saved file is") {
+                Some(_) if e.ends_with("damaged") => ", the saved file is damaged",
+                Some(_) => ", the saved file is gone",
+                None => ", could not be loaded, retrying",
+            };
         } else if !up {
             words += ", loading\u{2026}";
         }
@@ -562,7 +604,10 @@ impl HookEchoApp {
             .len()
             .min(1 + usize::from(s.event.partner.is_some()));
         Some(Status {
-            name: s.event.name.clone(),
+            name: match s.event.offline {
+                Some(_) => format!("{} (saved offline)", s.event.name),
+                None => s.event.name.clone(),
+            },
             time: asked.or_else(|| self.views[0].displayed_radar_time()),
             held: panes.map(|i| self.held(i, asked, tz)).collect(),
             playing: tl.playing,
@@ -590,6 +635,7 @@ impl HookEchoApp {
             return;
         }
         let phone = crate::platform::phone_layout();
+        let saved = self.offline_replay().is_some();
         let site = self.views[0].site.clone().unwrap_or_default();
         let tz = self.replay_tz(&site);
         let top = if self.phone_station() {
@@ -626,7 +672,8 @@ impl HookEchoApp {
                                 ui.spacing_mut().item_spacing.y = 1.0;
                                 let when = st.time.map(|t| crate::archive_events::stamp(t, tz));
                                 let when = when.unwrap_or_default();
-                                let head = egui::RichText::new(format!("ARCHIVE  {when}"));
+                                let of = if saved { "SAVED ARCHIVE" } else { "ARCHIVE" };
+                                let head = egui::RichText::new(format!("{of}  {when}"));
                                 ui.add(egui::Label::new(head.strong().color(amber)).wrap());
                                 for h in &st.held {
                                     let color = if h.missing {
@@ -659,7 +706,7 @@ impl HookEchoApp {
     }
 
     /// Give the screen back to the map.
-    fn close_browser(&mut self) {
+    pub(super) fn close_browser(&mut self) {
         self.event_window.open = false;
         self.panel_open = false;
         if self.phone_station() {
@@ -689,11 +736,14 @@ impl HookEchoApp {
         let status = self.replay_status();
         let c = self.views[self.active].camera.center;
         let (lon, lat) = crate::render::mercator::world_to_lonlat(c.0, c.1);
+        let here = self.views[self.active].site.as_ref();
+        let here = here.map(|s| self.archive_name(s));
         let here = crate::ui::event_window::Here {
-            site: self.views[self.active].site.clone(),
+            site: here,
             lon,
             lat,
             zoom: self.views[self.active].camera.zoom,
+            moment: self.views[self.active].moment,
             time: self.views[self.active].displayed_radar_time(),
             now: Utc::now(),
         };
@@ -720,6 +770,8 @@ impl HookEchoApp {
                 }
                 self.goto_view(&b.site, lon, lat, b.zoom, time);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            A::Offline(what) => self.offline_action(what, ctx),
             A::Live => {
                 self.close_browser();
                 self.end_replay(ctx);

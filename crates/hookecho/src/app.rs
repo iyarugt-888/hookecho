@@ -63,6 +63,8 @@ mod alerts_watch;
 mod archive_fetch;
 mod archive_loads;
 mod archive_replay;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod offline_cases;
 mod beam_tools;
 pub(crate) mod camera_flight;
 mod capture_upload;

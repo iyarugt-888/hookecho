@@ -160,21 +160,26 @@ impl CaseManifest {
 
     /// A file name for this case: its name reduced to letters, digits and dashes.
     pub fn file_name(&self) -> String {
-        let mut slug = String::new();
-        for c in self.name.chars() {
-            if c.is_ascii_alphanumeric() {
-                slug.push(c.to_ascii_lowercase());
-            } else if !slug.ends_with('-') && !slug.is_empty() {
-                slug.push('-');
-            }
-        }
-        let slug = slug.trim_end_matches('-');
+        let slug = slug(&self.name);
         if slug.is_empty() {
             "case.hookecho.json".to_string()
         } else {
             format!("{slug}.hookecho.json")
         }
     }
+}
+
+/// `name` in small letters, digits and single dashes.
+pub fn slug(name: &str) -> String {
+    let mut slug = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c.to_ascii_lowercase());
+        } else if !slug.ends_with('-') && !slug.is_empty() {
+            slug.push('-');
+        }
+    }
+    slug.trim_end_matches('-').to_string()
 }
 
 /// The default name for a case: the first pane's radar and the analysis time, or "live".

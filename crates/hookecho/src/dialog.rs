@@ -117,7 +117,7 @@ impl ImportKind {
             ImportKind::AlertSound => &["wav", "mp3", "ogg", "flac"],
             ImportKind::ChaseGpx => &["gpx"],
             ImportKind::GisFile => &["json", "geojson", "shp", "zip", "kml", "kmz"],
-            ImportKind::Case => &["json"],
+            ImportKind::Case => &["json", "hookcase"],
             ImportKind::UdpProducts => &["json"],
             ImportKind::RadarVolume => &[
                 "ar2v", "gz", "bz2", "h5", "hdf", "hdf5", "odim", "V06", "nc", "cdf", "uf", "RAW",
@@ -141,7 +141,8 @@ impl ImportKind {
             // `.geojson` has no MIME either most pickers register (`application/geo+json` is
             // rarely wired up), and plain GeoJSON is often served/saved as `.json` anyway.
             ImportKind::GisFile => "*/*",
-            ImportKind::Case => "application/json",
+            // An offline case is a type of file no picker knows.
+            ImportKind::Case => "*/*",
             ImportKind::UdpProducts => "application/json",
             // Archive objects often have no extension and no type; the content decides.
             ImportKind::RadarVolume => "*/*",

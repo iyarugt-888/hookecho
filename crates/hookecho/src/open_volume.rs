@@ -48,6 +48,8 @@ pub struct Source {
     pub parts: Vec<Source>,
     /// What joining [`Self::parts`] found (range, gaps, end), for the record's notes.
     pub join: Option<radar_file::ChunkJoin>,
+    /// The hash of a file of a saved case, checked on every read.
+    pub sha256: Option<String>,
     /// Other notes on how [`Self::parts`] were joined (DORADE sweep files of one volume).
     pub joined: Vec<String>,
 }
@@ -64,6 +66,7 @@ impl Source {
             member: None,
             parts: Vec::new(),
             join: None,
+            sha256: None,
             joined: Vec::new(),
         }
     }
@@ -76,6 +79,7 @@ impl Source {
             member: None,
             parts: Vec::new(),
             join: None,
+            sha256: None,
             joined: Vec::new(),
         }
     }
@@ -141,6 +145,10 @@ impl Source {
             .path
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("nothing to read"))?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(sha) = &self.sha256 {
+            return crate::offline_case::read_checked(path, sha);
+        }
         let len = std::fs::metadata(path)
             .map_err(|e| anyhow::anyhow!("cannot read: {e}"))?
             .len();
@@ -264,6 +272,71 @@ pub fn set_position(site: &str, position: Option<(f64, f64, f64)>) -> Option<&'s
         f.name = format!("{stem}_F{}", SEQ.fetch_add(1, Ordering::Relaxed));
     }
     Some(new_site)
+}
+
+/// Put a saved case's volumes of the archive radar `site` on a local timeline, without reading
+/// them: what they are is known. Ones already there are left. Returns the local radar.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn add_saved(
+    site: &str,
+    saved: impl IntoIterator<Item = (crate::offline_case::Item, PathBuf)>,
+) -> Option<&'static str> {
+    let at = wxdata::sites::site_by_id(site)?;
+    let label = format!("{site} (saved offline)");
+    let (lat, lon) = (f64::from(at.latitude), f64::from(at.longitude));
+    let height = f64::from(at.elevation_meters);
+    let local = wxdata::sites::register_local(site, &label, lat, lon, height);
+    let mut all = frames();
+    for (item, path) in saved {
+        let there = |f: &LocalFrame| {
+            f.site == local && f.sources.iter().any(|s| s.path.as_ref() == Some(&path))
+        };
+        if all.iter().any(there) {
+            continue;
+        }
+        let mut source = Source::path(path);
+        source.name = item.name.clone();
+        source.sha256 = item.sha256.clone();
+        let mut attributes = vec![("Archive file".to_string(), item.source.clone())];
+        attributes.extend(item.sha256.map(|s| ("SHA-256".to_string(), s)));
+        attributes.extend(item.saved.map(|t| ("Saved".to_string(), t.to_rfc3339())));
+        all.push(LocalFrame {
+            name: format!(
+                "{site}{}_F{}",
+                item.time.format("%Y%m%d_%H%M%S"),
+                SEQ.fetch_add(1, Ordering::Relaxed)
+            ),
+            site: local,
+            time: item.time,
+            sources: vec![source],
+            records: vec![SourceRecord {
+                format: radar_file::Format::NexradLevel2,
+                file_name: item.name,
+                size_bytes: item.bytes,
+                source_id: site.into(),
+                site_code: site.into(),
+                lat,
+                lon,
+                height_m: height,
+                time: item.time,
+                end: None,
+                object: "VOLUME".into(),
+                sweeps: Vec::new(),
+                attributes,
+                missing: Vec::new(),
+                notes: Vec::new(),
+            }],
+            position: None,
+        });
+    }
+    Some(local)
+}
+
+/// Forget the frames read from any of `paths`, which are gone.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn forget(paths: &[PathBuf]) {
+    let gone = |s: &Source| s.path.as_ref().is_some_and(|p| paths.contains(p));
+    frames().retain(|f| !f.sources.iter().any(gone));
 }
 
 /// Forget every frame of `site` (the page's Close). Panes still showing it keep what they hold.
@@ -660,6 +733,7 @@ fn join_sweep_files(sources: Vec<Source>) -> Vec<Source> {
             path: None,
             bytes: None,
             member: None,
+            sha256: None,
             joined: vec![format!(
                 "joined from {n} DORADE sweep files of {radar} volume {vol}, in the time order \
                  their names give: {}",
@@ -859,6 +933,7 @@ impl Run {
                         member: None,
                         parts,
                         join: Some(join),
+                        sha256: None,
                         joined: Vec::new(),
                     });
                 }
@@ -1099,6 +1174,9 @@ impl Run {
 /// what radar as the file names it, and the observation time. `None` for a non-local frame.
 pub fn stamp(frame_name: &str) -> Option<String> {
     let f = frame(frame_name)?;
+    if f.sources.iter().all(|s| s.sha256.is_some()) {
+        return None; // a saved case: the archive's own scan, said on its bar
+    }
     let r = f.records.first()?;
     let files = match f.records.len() {
         1 => r.file_name.clone(),

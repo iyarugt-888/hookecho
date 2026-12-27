@@ -121,12 +121,19 @@ pub fn parse(json: &str) -> anyhow::Result<Vec<GeoFeature>> {
     Ok(out)
 }
 
+/// Where the warnings valid at `ts` (an RFC3339 UTC instant) are.
+pub fn url(ts: &str) -> String {
+    format!(
+        "{SBW_URL}?ts={}",
+        ts.replace(':', "%3A").replace('+', "%2B")
+    )
+}
+
 /// Fetch the storm-based warnings valid at `ts` (an RFC3339 UTC instant).
 pub async fn fetch(client: &reqwest::Client, ts: &str) -> anyhow::Result<Vec<GeoFeature>> {
     let body = client
-        .get(crate::net::fetch_url(SBW_URL))
+        .get(crate::net::fetch_url(&url(ts)))
         .timeout(crate::net::FEED_TIMEOUT)
-        .query(&[("ts", ts)])
         .header("User-Agent", alerts::USER_AGENT)
         .send()
         .await?

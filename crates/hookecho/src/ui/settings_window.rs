@@ -420,7 +420,9 @@ impl SettingsWindow {
             return;
         };
 
-        let total: u64 = rows.iter().map(|r| r.bytes).sum();
+        // The saved cases are no cache: they have no path here and are removed in their own place.
+        let caches = rows.iter().filter(|r| !r.path.as_os_str().is_empty());
+        let total: u64 = caches.map(|r| r.bytes).sum();
         let mut recheck = false;
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("{} in caches", crate::storage::human(total)));

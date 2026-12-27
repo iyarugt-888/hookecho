@@ -157,6 +157,12 @@ pub fn install_apk(_path: &str) -> Result<(), String> {
     }
 }
 
+/// Hand a file to Android's share sheet (`ShareFile.kt`), from the one folder it may share.
+#[cfg(target_os = "android")]
+pub fn share_file(path: &std::path::Path) -> Result<(), String> {
+    android_alerts::share_file(&path.to_string_lossy())
+}
+
 /// Start or stop the Android background alert service (`AlertService.kt`). No-op elsewhere —
 /// desktop already keeps watching because the window is still open.
 pub fn set_background_alerts(_enabled: bool) {
@@ -890,6 +896,23 @@ mod android_alerts {
     /// first has to allow HookEcho to install apps (that settings page is opened); 2 or 3 when
     /// Android would refuse the APK (another signing key, an older version) with only "App not
     /// installed", so nothing was started and this says why.
+    pub(super) fn share_file(path: &str) -> Result<(), String> {
+        with_class("io.hookecho.HookEcho.ShareFile", |env, class, activity| {
+            let jpath = env.new_string(path)?;
+            let res = env.call_static_method(
+                class,
+                "share",
+                "(Landroid/content/Context;Ljava/lang/String;)V",
+                &[JValue::Object(activity), (&jpath).into()],
+            );
+            if res.is_err() {
+                let _ = env.exception_clear();
+            }
+            res.map(|_| ())
+        })
+        .map_err(|e| e.to_string())
+    }
+
     pub(super) fn install_apk(path: &str) -> Result<(), String> {
         let out = with_class("io.hookecho.HookEcho.Updater", |env, class, activity| {
             let jpath = env.new_string(path)?;

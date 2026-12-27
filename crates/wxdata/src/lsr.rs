@@ -75,20 +75,23 @@ pub fn parse(json: &str) -> Vec<StormReport> {
     out
 }
 
+/// Where the reports of a UTC window (`2013-05-20T20:00Z`) are.
+pub fn url(from: &str, to: &str) -> String {
+    let safe = |t: &str| t.replace(':', "%3A");
+    format!("{LSR_URL}?sts={}&ets={}", safe(from), safe(to))
+}
+
 /// Fetch LSRs: `window = None` pulls the trailing 6 h (live); `Some((sts, ets))` pulls an
 /// explicit UTC window (RFC3339-ish `YYYY-MM-DDTHH:MMZ`) for archive scrubbing.
 pub async fn fetch(
     client: &reqwest::Client,
     window: Option<(&str, &str)>,
 ) -> anyhow::Result<Vec<StormReport>> {
-    let mut req = client
-        .get(crate::net::fetch_url(LSR_URL))
+    let url = window.map_or_else(|| format!("{LSR_URL}?hours=6"), |(from, to)| url(from, to));
+    let req = client
+        .get(crate::net::fetch_url(&url))
         .timeout(crate::net::FEED_TIMEOUT)
         .header("User-Agent", USER_AGENT);
-    req = match window {
-        Some((sts, ets)) => req.query(&[("sts", sts), ("ets", ets)]),
-        None => req.query(&[("hours", "6")]),
-    };
     let body = req.send().await?.error_for_status()?.text().await?;
     // Anything but a feature collection (an error page, an empty reply) is a failed fetch, not "no
     // reports" — read as empty it would pass for a healthy feed (tests/network_injection.rs).

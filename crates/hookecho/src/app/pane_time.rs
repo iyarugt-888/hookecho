@@ -269,7 +269,7 @@ fn sync_time_group(
         retarget_active,
         pending,
         source.timeline.following,
-        source.site.as_deref().is_some_and(wxdata::sites::is_nexrad),
+        source.on_archive_axis(),
         observed,
     ) {
         state.lock_to_source(active, source.site.as_deref(), source_time);
@@ -280,7 +280,7 @@ fn sync_time_group(
     for (idx, view) in views.iter_mut().enumerate() {
         if !members.contains(&idx)
             || (idx == active && !retarget_active)
-            || !view.site.as_deref().is_some_and(wxdata::sites::is_nexrad)
+            || !view.on_archive_axis()
         {
             continue;
         }

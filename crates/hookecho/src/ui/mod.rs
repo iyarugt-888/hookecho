@@ -106,6 +106,8 @@ pub mod detail_window;
 pub mod digest_window;
 pub mod drawer;
 pub mod event_window;
+#[cfg(not(target_arch = "wasm32"))]
+mod offline_cases;
 pub mod firstrun;
 pub mod forecast_window;
 pub(crate) mod freshness;

@@ -625,6 +625,13 @@ impl OverlaySource {
             }
             OverlaySource::StormReports(bucket) => {
                 // Archive bucket: the 6 h of reports ending at the bucket's close; live: last 6 h.
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(b) = bucket {
+                    use crate::offline_case::{feed, Kind};
+                    if let Some(json) = feed(Kind::Reports, b) {
+                        return Ok(OverlayMsg::StormReports(bucket, wxdata::lsr::parse(&json)));
+                    }
+                }
                 let reports = match bucket {
                     Some(b) => {
                         let end =
@@ -1235,6 +1242,15 @@ impl OverlaySource {
                 OverlayMsg::Vwp(site, levels)
             }
             OverlaySource::ArchiveWarnings(bucket) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    use crate::offline_case::{feed, Kind};
+                    let saved = feed(Kind::Warnings, bucket);
+                    let saved = saved.and_then(|j| wxdata::archive_warnings::parse(&j).ok());
+                    if let Some(feats) = saved {
+                        return Ok(OverlayMsg::ArchiveWarnings(bucket, feats));
+                    }
+                }
                 let ts = chrono::DateTime::from_timestamp(bucket * 300, 0)
                     .unwrap_or_default()
                     .to_rfc3339();

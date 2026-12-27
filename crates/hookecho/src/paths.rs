@@ -53,6 +53,16 @@ pub fn data_dir() -> Option<PathBuf> {
     root("data")
 }
 
+/// Where saved cases are. On Android outside what the system backs up: a library past its backup
+/// quota would take the settings' backup down with it.
+pub fn offline_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "android")]
+    if let Some(files) = BASE.get().and_then(|b| b.parent()) {
+        return Some(files.join("no_backup").join("offline-cases"));
+    }
+    data_dir().map(|d| d.join("offline-cases"))
+}
+
 /// Deep-link drop box: the Android alert service's notification tap writes `SITE,lon,lat,zoom`
 /// here (see `MainActivity.kt`) and the app consumes it at startup and on resume. On desktop a
 /// second launch carrying a `hookecho://` link writes the same file for the running instance

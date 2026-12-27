@@ -374,7 +374,8 @@ impl HookEchoApp {
                     .on_hover_text(
                         "A small file that reopens this analysis anywhere: the panes and their \
                          products, this moment with an hour's replay around it, and your \
-                         bookmarks, markers, zones and drawings. Radar data is refetched.",
+                         bookmarks, markers, zones and drawings. Radar data is refetched; to keep \
+                         that too, use Save offline in the Event Library.",
                     )
                     .clicked()
                 {

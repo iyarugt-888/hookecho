@@ -14,7 +14,7 @@ use wxdata::tz::Tz;
 
 /// The interval a new selection starts with.
 const FIRST_SPAN: Duration = Duration::hours(1);
-const GAP: egui::Color32 = egui::Color32::from_rgb(214, 106, 92);
+pub(super) const GAP: egui::Color32 = egui::Color32::from_rgb(214, 106, 92);
 
 /// What the app should do after the window is shown.
 pub enum EventAction {
@@ -29,6 +29,9 @@ pub enum EventAction {
     Loop(bool),
     Speed(f32),
     Bookmark(Bookmark),
+    /// Something to do with the cases saved on this device.
+    #[cfg(not(target_arch = "wasm32"))]
+    Offline(crate::app::offline_cases::Action),
     /// Look a place up by name; the answer comes to [`EventWindow::place_found`].
     FindPlace(String),
 }
@@ -39,6 +42,7 @@ pub struct Here {
     pub lon: f64,
     pub lat: f64,
     pub zoom: f64,
+    pub moment: wxdata::level2::Moment,
     pub time: Option<DateTime<Utc>>,
     pub now: DateTime<Utc>,
 }
@@ -122,6 +126,8 @@ pub struct EventWindow {
     stopped: bool,
     grip: Option<Grip>,
     calendar: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    offline: crate::ui::offline_cases::Offline,
 }
 
 fn curated(e: &crate::events::RadarEvent) -> Event {
@@ -137,6 +143,7 @@ fn curated(e: &crate::events::RadarEvent) -> Event {
         lon: e.lon,
         lat: e.lat,
         zoom: e.zoom,
+        offline: None,
     }
 }
 
@@ -162,6 +169,7 @@ fn event_of(b: &Bookmark) -> Option<Event> {
         lon,
         lat,
         zoom: b.zoom,
+        offline: None,
     })
 }
 
@@ -255,6 +263,10 @@ impl EventWindow {
                 self.finder(ui, settings, archive, here, &mut action);
             });
             ui.add_space(6.0);
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(a) = self.offline.list(ui, settings, &archive.offline, here.now) {
+                action = Some(EventAction::Offline(a));
+            }
             self.lists(ui, settings, replay.is_some(), here, &mut action);
         });
         self.open = open;
@@ -626,6 +638,7 @@ impl EventWindow {
                 lon,
                 lat,
                 zoom,
+                offline: None,
             }
         };
         ui.horizontal_wrapped(|ui| {
@@ -641,7 +654,18 @@ impl EventWindow {
             if ui.button(save).clicked() {
                 *action = Some(EventAction::Bookmark(bookmark(event())));
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            self.offline.button(ui, scans > 0 && known, &pick.site);
         });
+        #[cfg(not(target_arch = "wasm32"))]
+        if known {
+            let volumes = |i: usize| rows.get(i).map_or(&[][..], |r| r.1);
+            let listed = [volumes(0), volumes(1)];
+            let do_ = self.offline.panel(ui, settings, &event(), listed, here);
+            if let Some(a) = do_ {
+                *action = Some(EventAction::Offline(a));
+            }
+        }
     }
 
     /// Radar id, city or place.
@@ -892,7 +916,7 @@ fn bookmark(e: Event) -> Bookmark {
 }
 
 /// The clock `site`'s times are read by: its own, or UTC.
-fn site_clock(settings: &Settings, site: &str) -> Option<Tz> {
+pub(super) fn site_clock(settings: &Settings, site: &str) -> Option<Tz> {
     let code = site.split('-').next().unwrap_or(site);
     (!settings.archive.utc)
         .then(|| wxdata::tz::site_tz(code))

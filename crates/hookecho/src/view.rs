@@ -1229,6 +1229,14 @@ pub struct MapView {
 }
 
 impl MapView {
+    /// Whether its scans stand on an archive's axis, which times link and strict sets go by: a
+    /// NEXRAD's, or a saved case's stretch of one.
+    pub(crate) fn on_archive_axis(&self) -> bool {
+        let saved = |s: &str| wxdata::sites::is_local(s) && self.timeline.window().is_some();
+        let site = self.site.as_deref();
+        site.is_some_and(|s| wxdata::sites::is_nexrad(s) || saved(s))
+    }
+
     /// Time of the radar data actually retained on screen, independent of a pending playhead move:
     /// an earlier SAILS visit's own time when one is shown ([`Self::shown_visit`]).
     pub(crate) fn displayed_radar_time(&self) -> Option<DateTime<Utc>> {
