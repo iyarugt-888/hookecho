@@ -5,7 +5,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -156,6 +158,17 @@ object ChartMath {
     }
 }
 
+/** What a chart can say at the cursor besides its lines' values, and add to its controls. */
+internal class ChartLead(
+    /** The largest words on the chart, for the cursor's time. */
+    val headline: (Long) -> String,
+    /** The cursor's time, in words of its own. */
+    val clock: (Long) -> String,
+    val onCursor: (Long) -> Unit,
+    val jumps: List<ChartJump> = emptyList(),
+    val rows: (close: () -> Unit) -> List<Row> = { emptyList() },
+)
+
 /**
  * A chart filling the round screen, read with the crown: each detent moves the cursor one step
  * (a model lead, a radar volume) and the readout under it gives the time and every line's value
@@ -163,7 +176,7 @@ object ChartMath {
  * the readout (switch models).
  */
 @Composable
-fun ChartScreen(
+internal fun ChartScreen(
     title: String,
     subtitle: String?,
     series: List<ChartSeries>,
@@ -175,11 +188,14 @@ fun ChartScreen(
     action: Pair<String, () -> Unit>? = null,
     comparison: List<ForecastLine> = emptyList(),
     tilePanel: Boolean = false,
+    lead: ChartLead? = null,
+    extra: (close: () -> Unit) -> List<Row> = { emptyList() },
 ) {
     val times = remember(series) { ChartMath.times(series) }
     var cursor by remember(times.size, title) {
         mutableIntStateOf(if (startAt != null) ChartMath.nearest(times, startAt) else maxOf(0, times.size - 1))
     }
+    LaunchedEffect(cursor, times) { times.getOrNull(cursor)?.let { lead?.onCursor?.invoke(it) } }
     val tick = rememberTick()
     val buzz = rememberExitBuzz()
     val steps = remember { CrownSteps(CHART_STEP_PX) }
@@ -204,14 +220,18 @@ fun ChartScreen(
         fun close() { controls = false }
         androidx.activity.compose.BackHandler { close() }
         val spreads = spreadJumps(comparison, times.getOrNull(cursor), now)
-        val rows = jumpRows(spreads + chartJumps(visible, now), unit, decimals,
+        val jumps = jumpRows(lead?.jumps.orEmpty() + spreads + chartJumps(visible, now), unit, decimals,
             modelAction?.let { (label, go) -> label to { close(); go() } },
             { at -> cursor = ChartMath.nearest(times, at); close() }, ::close)
+        // Its own rows come right after the heading and the changes, before each line's highs and lows.
+        val at = 1 + lead?.jumps.orEmpty().size
+        val own = (lead?.rows ?: extra)(::close)
+        val rows = jumps.take(at) + own + jumps.drop(at)
         WeatherMenu("chart-controls", rows, ::close)
         return
     }
     val activate: (() -> Unit)? = when {
-        times.size > 1 || comparison.size > 1 -> ({ steps.reset(); exit.reset(); controls = true })
+        times.size > 1 || comparison.size > 1 || lead != null -> ({ steps.reset(); exit.reset(); controls = true })
         else -> modelAction?.second
     }
     CrownInput(onSelect = activate, onPinch = { gesture ->
@@ -259,10 +279,13 @@ fun ChartScreen(
                 Text(it, Modifier.fillMaxWidth(0.84f), fontSize = 10.sp, lineHeight = 12.sp, color = Ink.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             }
             if (t == null) {
-                Text("No values yet", Modifier.weight(1f).padding(top = 20.dp), fontSize = 13.sp, color = Ink.quiet)
+                Text(lead?.headline?.invoke(0) ?: "No values yet", Modifier.weight(1f).padding(top = 20.dp), fontSize = 13.sp,
+                    color = Ink.quiet, textAlign = TextAlign.Center)
             } else {
                 // One line's value is the answer, so it is the largest thing here. Several share a row under the plot.
-                visible.singleOrNull()?.let { s ->
+                if (lead != null) Text(lead.headline(t), fontSize = 20.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium,
+                    color = Ink.text, maxLines = 1)
+                else visible.singleOrNull()?.let { s ->
                     val v = ChartMath.valueAt(s, t)
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(v?.let { ChartMath.format(it, unit, decimals) } ?: "No value", fontSize = if (v == null) 15.sp else 22.sp,
@@ -274,7 +297,7 @@ fun ChartScreen(
                 val rel = now?.let { " · ${ChartMath.relative(t, it)}" } ?: ""
                 val label = if (times.last() - times.first() >= 7 * 86400L) ChartMath.datedTime(t)
                     else ChartMath.timeLabel(t)
-                Text(label + rel, fontSize = 12.sp, lineHeight = 14.sp, color = Ink.text)
+                Text(lead?.clock?.invoke(t) ?: (label + rel), fontSize = if (lead == null) 12.sp else 11.sp, lineHeight = 14.sp, color = Ink.text, maxLines = 1)
                 Box(Modifier.fillMaxWidth().weight(1f).padding(top = 3.dp)) {
                     fun seek(x: Float, width: Int) {
                         if (times.isEmpty() || width <= 0) return
@@ -292,7 +315,7 @@ fun ChartScreen(
                         cursor = t,
                         now = now,
                         modifier = Modifier.fillMaxSize().semantics {
-                            contentDescription = "$title chart. $label. " + visible.joinToString { s ->
+                            contentDescription = "$title chart. ${lead?.clock?.invoke(t) ?: label}. ${lead?.headline?.invoke(t).orEmpty()} " + visible.joinToString { s ->
                                 s.label + " " + (ChartMath.valueAt(s, t)?.let { ChartMath.format(it, unit, decimals) } ?: "no value")
                             }
                         }.pointerInput(times) {
@@ -305,7 +328,7 @@ fun ChartScreen(
                         },
                     )
                 }
-                if (visible.size > 1) for (pair in visible.chunked(2)) Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                if (visible.size > 1 || lead != null) for (pair in visible.chunked(2)) Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     for (s in pair) Text(
                         "${s.label} ${ChartMath.valueAt(s, t)?.let { ChartMath.format(it, unit, decimals) } ?: "—"}",
                         fontSize = 11.sp,
@@ -318,17 +341,31 @@ fun ChartScreen(
             }
             activate?.let { open ->
                 val label = when {
+                    lead != null -> "More"
                     times.size < 2 && comparison.size < 2 -> modelAction?.first.orEmpty()
                     modelAction == null -> "Jump to…"
                     tilePanel -> "Jump / Tiles"
                     else -> "Jump / Models"
                 }
-                CompactChip(onClick = open, label = { Text(label, fontSize = 11.sp) }, colors = rowColors())
+                fun nudge(n: Int) { cursor = (cursor + n).coerceIn(0, maxOf(0, times.lastIndex)); tick() }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (lead != null) StepButton("‹", "Earlier hour", cursor > 0) { nudge(-1) }
+                    CompactChip(onClick = open, label = { Text(label, fontSize = 11.sp) }, colors = rowColors())
+                    if (lead != null) StepButton("›", "Later hour", cursor < times.lastIndex) { nudge(1) }
+                }
             }
         }
         ExitArc(leaving)
     }
 }
+
+/** One hour along, for a finger: what a crown detent does. */
+@Composable
+private fun StepButton(mark: String, name: String, on: Boolean, step: () -> Unit) = Box(
+    Modifier.size(width = 38.dp, height = 36.dp).clickable(enabled = on, onClickLabel = name, onClick = step)
+        .semantics { contentDescription = name },
+    contentAlignment = Alignment.Center,
+) { Text(mark, fontSize = 20.sp, color = if (on) Ink.text else Ink.line) }
 
 /** Fractions of the width the value labels and the right margin take. */
 private const val CHART_LEFT = 0.16f

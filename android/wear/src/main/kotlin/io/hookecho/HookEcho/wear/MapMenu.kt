@@ -50,6 +50,7 @@ enum class MapAction(val label: String) {
     Centre("Centre here"),
     Today("Today here"),
     Forecast("Forecast here"),
+    Models("Models on watch"),
     Observations("METAR here"),
     Rivers("Flood gauges"),
     Places("Saved places"),

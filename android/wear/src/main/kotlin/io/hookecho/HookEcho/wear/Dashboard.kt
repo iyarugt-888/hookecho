@@ -179,6 +179,7 @@ internal fun Dashboard(
         }
         rows += { ValueChip("Today", "Hourly · rain · daily") { go(MapAction.Today) } }
         rows += { ValueChip("Forecasts", "HRRR · RAP · NAM · GFS") { go(MapAction.Forecast) } }
+        rows += { ValueChip("Models on watch", "Runs compared · no phone") { go(MapAction.Models) } }
         rows += { ValueChip("Environment", "CAPE · moisture · heights", environment) }
         rows += { ValueChip("Phone analysis", "Maps · profiles · SPC") { go(MapAction.Weather) } }
         rows += { ValueChip("Observations", "Nearby METARs") { go(MapAction.Observations) } }

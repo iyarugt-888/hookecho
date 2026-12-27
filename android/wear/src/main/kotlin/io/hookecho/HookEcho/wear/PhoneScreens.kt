@@ -277,6 +277,7 @@ fun ForecastScreen(
     onHours: () -> Unit,
     onWhere: () -> Unit,
     onAgain: () -> Unit,
+    onWatch: () -> Unit,
     onDismiss: () -> Unit,
     backgroundForecast: PhoneForecast? = null,
     onBackground: (String) -> Unit = {},
@@ -312,6 +313,7 @@ fun ForecastScreen(
             { Setting("Span", hoursLabel(ask.hours), onHours) },
             { Setting("Where", whereLabel, onWhere) },
             { Setting("Ask phone again", "%.2f, %.2f".format(ask.lat, ask.lon), onAgain) },
+            { Setting("Models on this watch", "Runs compared · no phone", onWatch) },
         )
         // The phone's background forecast (the tile's): at its own place, every few hours.
         val bg: List<Row> = backgroundForecast?.takeIf { it.lines.isNotEmpty() }?.let { b ->

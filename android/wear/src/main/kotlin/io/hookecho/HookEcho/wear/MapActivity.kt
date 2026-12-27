@@ -239,7 +239,7 @@ class MapActivity : CrownActivity() {
     }
 }
 
-private enum class Screen { Wheel, PhoneView, Today, Map, Dashboard, Places, Place, Observations, Rivers, Rain, Pinch, Crown, Tiles, Settings, Sites, Alerts, Alert, Storms, Track, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather }
+private enum class Screen { Wheel, PhoneView, Today, Map, Dashboard, Places, Place, Observations, Rivers, Rain, Pinch, Crown, Tiles, Settings, Sites, Alerts, Alert, Storms, Track, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather, Models }
 
 @Composable
 private fun WatchApp(
@@ -555,6 +555,20 @@ private fun WatchApp(
         }
     }
     // Centre the map on a point (a storm, an alert, me) and go back to it, zoomed in at least to 8.
+    // Each opening starts afresh; a rebuilt activity keeps the one that was up.
+    var modelVisit by rememberSaveable { mutableIntStateOf(0) }
+    var modelStart by rememberSaveable { mutableStateOf<String?>(null) }
+    fun models(start: ModelView?) {
+        modelStart = start?.json()?.toString()
+        modelVisit++
+        open(Screen.Models)
+    }
+    /** The watch's own chart of what the phone's shows, where the watch can read it. */
+    fun watchCharts(product: String?, lat: Double, lon: Double, place: String) {
+        val model = PointModel.entries.firstOrNull { it.name.equals(group.model, true) } ?: PointModel.Hrrr
+        val field = PointField.entries.firstOrNull { it.phone == product && it in model.fields }
+        models(ModelView(lat, lon, place, model, field ?: PointField.Temp).takeIf { field != null || product == null })
+    }
     val showOnMap: (Double, Double) -> Unit = { lat, lon ->
         view = View(lat, lon, maxOf(view.zoom, 8.0))
         open(Screen.Map)
@@ -599,6 +613,7 @@ private fun WatchApp(
                 forecastPin = doubleArrayOf(lat, lon)
                 open(Screen.Forecast)
             }
+            MapAction.Models -> models(if (ModelShelf.last(context) == null) ModelView(lat, lon) else null)
             MapAction.Home -> setHome(lat, lon)
             MapAction.NearestRadar -> Sites.nearest(sites, lat, lon, 1).firstOrNull()?.let { s ->
                 update(settings.copy(site = s.id, lat = lat, lon = lon))
@@ -664,6 +679,16 @@ private fun WatchApp(
                         else { savePlaces(places - p); dismiss() }
                     },
                     today = { today(DailyPoint.of(p.lat, p.lon)) },
+                )
+            }
+            Screen.Models -> androidx.compose.runtime.key(modelVisit) {
+                val at = here ?: doubleArrayOf(view.lat, view.lon)
+                ModelWorkspace(
+                    start = ModelView.parse(modelStart?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }),
+                    fallback = ModelView(at[0], at[1], if (here != null) "My location" else ""),
+                    places = listOfNotNull(here?.let { "My location" to it }, "Map centre" to doubleArrayOf(view.lat, view.lon)) +
+                        places.map { it.radar + " " + it.point to doubleArrayOf(it.lat, it.lon) },
+                    settings = settings, radar = { open(Screen.Map) }, dismiss = dismiss,
                 )
             }
             Screen.Rain -> WeatherStudio(analysisView, site.id, settings.basemap, dismiss, rainFirst = true)
@@ -989,6 +1014,8 @@ private fun WatchApp(
                     if (forecastPin != null) forecastPin = null else forecastAtMap = !forecastAtMap
                 },
                 onAgain = { askAgain++ },
+                onWatch = { watchCharts(null, forecastPoint[0], forecastPoint[1],
+                    if (forecastPin == null && !forecastAtMap && here != null) "My location" else "") },
                 onDismiss = dismiss,
             )
             Screen.Comparison -> CompareScreen(chartProduct, dismiss) {
@@ -1024,6 +1051,9 @@ private fun WatchApp(
                     now = Instant.now().epochSecond,
                     onDismiss = dismiss,
                     comparison = if (compare && lines.size == expected) lines else emptyList(),
+                    extra = { close -> buildList { pick("Compare runs", "Read by this watch") {
+                        close(); watchCharts(chartProduct, source?.lat ?: ask.lat, source?.lon ?: ask.lon, "")
+                    } } },
                     action = if (chartProduct == HOURLY_PRECIP) null else (if (compare && chartFromBackground) "HRRR" else if (compare) group.model.uppercase() else "Compare…") to {
                         if (compare) compare = false else open(Screen.Comparison)
                     },

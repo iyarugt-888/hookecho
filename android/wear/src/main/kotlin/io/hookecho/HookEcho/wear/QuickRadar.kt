@@ -22,7 +22,7 @@ internal val wheelGroups = mapOf(
         MapAction.Sites, MapAction.Frames, MapAction.Loop, MapAction.Archive, MapAction.Earlier,
         MapAction.Later, MapAction.Live),
     MapAction.Analysis to listOf(MapAction.Layers, MapAction.Storms, MapAction.Cells, MapAction.Alerts,
-        MapAction.Today, MapAction.Forecast, MapAction.Observations, MapAction.Rivers, MapAction.Weather,
+        MapAction.Today, MapAction.Forecast, MapAction.Models, MapAction.Observations, MapAction.Rivers, MapAction.Weather,
         MapAction.OpenOnPhone, MapAction.Dashboard, MapAction.Settings),
 )
 internal fun wheelPins(text: String?) = text?.split(',')?.mapNotNull { name ->

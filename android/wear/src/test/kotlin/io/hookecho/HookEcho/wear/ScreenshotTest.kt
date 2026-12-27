@@ -814,6 +814,33 @@ class ScreenshotTest {
     @Test fun pinchTest() = round { WatchList(pinchRows(2, 1, null, WatchSettings(pinchSensitivity=2, pinchDouble=PinchAction.Select, pinchTriple=PinchAction.Back), {}, {}), static = true) }
     @Test fun smallPinchTest() { smallRound(); pinchTest() }
 
+    private fun runs(field: PointField, seattle: Boolean = false, last: Int = 32): Pair<RunLine, RunLine> {
+        val base = (if (seattle) Recorded.seattle else Recorded.okc).copy(field = field)
+        fun line(run: Long, day: String, hours: IntRange) = RunLine(base.copy(run = run), hours.toList(), hours.associateWith {
+            pointSample(base.copy(run = run), it, Recorded.files.getValue("${if (seattle) "rain" else "t2m"}-$day-%02d".format(it)))
+        }, read = Recorded.NEW + 9000)
+        return line(Recorded.NEW, "2026122700", (if (seattle) 1 else 0)..last) to line(Recorded.OLD, "2026122618", (if (seattle) 1 else 0)..if (seattle) 24 else 48)
+    }
+    private fun runChart(field: PointField, seattle: Boolean = false, compare: Boolean = true, status: String? = null, gap: Boolean = false) {
+        var (line, pinned) = runs(field, seattle, if (seattle) 18 else 32)
+        if (gap) line = line.copy(samples = line.samples - setOf(9, 10, 11), missing = mapOf(9 to "not published", 10 to "not published", 11 to "not published"))
+        val hour = if (gap) 10 else 6
+        round(500) {
+            RunChart(ModelView(line.key.lat, line.key.lon, field = field), line, pinned.takeIf { compare }, status, WatchSettings(),
+                Recorded.NEW + 9900, line.key.run + hour * 3600L, {}, {}) { emptyList() }
+        }
+    }
+    private val shelf = listOf(ModelView(35.33, -97.6, "Home", lead = 12, pinRun = Recorded.OLD, name = "Home temperature"),
+        ModelView(47.6, -122.3, "Seattle", PointModel.Hrrr, PointField.Rain, 6, name = "Seattle rain"))
+    @Test fun runFavorites() { smallRound(); round(500) { WatchList(modelHome(shelf[0], shelf, { _, _ -> }, {}), static = true) } }
+    @Test fun runAlone() = runChart(PointField.Temp, compare = false)
+    @Test fun runChange() = runChart(PointField.Temp)
+    @Test fun smallRunChange() { smallRound(); runChange() }
+    @Test fun runChangeGap() { smallRound(); runChart(PointField.Temp, gap = true) }
+    @Test fun runChangeRain() = runChart(PointField.Rain, seattle = true)
+    @Test fun runChangeRejected() = runChart(PointField.Total, seattle = true)
+    @Test fun runOffline() { smallRound(); runChart(PointField.Temp, status = "No connection · read 3 h ago") }
+
     private fun smallRound() {
         paparazzi.unsafeUpdateConfig(deviceConfig = DeviceConfig.WEAR_OS_SMALL_ROUND.copy(
             screenWidth = 384, screenHeight = 384, xdpi = 320, ydpi = 320, density = Density.XHIGH, screenRound = ScreenRound.ROUND,
