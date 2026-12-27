@@ -160,8 +160,12 @@ data class RunLine(
     val samples: Map<Int, PointSample>,
     val missing: Map<Int, String> = emptyMap(),
     val read: Long = 0,
+    /** Only some of the run's hours were asked for (a dashboard pin). It is not the run's whole line. */
+    val part: Boolean = false,
 ) {
-    val complete get() = published.isNotEmpty() && published.all { it in samples || it in missing }
+    val complete get() = !part && settled
+    /** Every hour asked for has an answer. */
+    val settled get() = published.isNotEmpty() && published.all { it in samples || it in missing }
     val times get() = published.map { key.run + it * HOUR }
 
     fun series(label: String, color: Long, show: (Double) -> Double): ChartSeries {
@@ -176,7 +180,7 @@ data class RunLine(
         .put("x", JSONArray(samples.entries.sortedBy { it.key }.map { (h, s) ->
             JSONArray(listOf(h, s.at, s.from, s.value))
         }))
-        .put("gone", JSONObject(missing.mapKeys { it.key.toString() }))
+        .put("gone", JSONObject(missing.mapKeys { it.key.toString() })).put("part", part)
         .toString()
 
     companion object {
@@ -194,7 +198,7 @@ data class RunLine(
             }
             val gone = o.getJSONObject("gone")
             require(hours.size <= PointModel.MAX_LEAD + 1 && hours == hours.distinct().sorted())
-            RunLine(key, hours, samples, gone.keys().asSequence().associate { it.toInt() to gone.getString(it) }, o.getLong("read"))
+            RunLine(key, hours, samples, gone.keys().asSequence().associate { it.toInt() to gone.getString(it) }, o.getLong("read"), o.optBoolean("part"))
         }.getOrNull()
     }
 }
@@ -394,13 +398,12 @@ class PointRuns(
     /** What a model's listings said, when, and whether all of them were asked. */
     private class Listed(val at: Long, val all: List<Cycle>, val whole: Boolean)
     private val listed = HashMap<PointModel, Listed>()
-    private var last = 0L
 
     /** At most about a hundred requests a minute, under what the server allows one address. */
     private suspend fun read(url: String): ByteArray {
-        val wait = last + gapMs - System.nanoTime() / 1_000_000
-        if (last != 0L && wait > 0) delay(wait)
-        last = System.nanoTime() / 1_000_000
+        val wait = lastAsked + gapMs - System.nanoTime() / 1_000_000
+        if (lastAsked != 0L && wait > 0) delay(wait)
+        lastAsked = System.nanoTime() / 1_000_000
         return runInterruptible(Dispatchers.IO) { get(url) }
     }
 
@@ -454,10 +457,11 @@ class PointRuns(
      * is missing and asked for again next time.
      */
     suspend fun load(key: RunKey, hours: List<Int>, first: Int, keep: Set<RunKey> = emptySet(),
-        progress: suspend (RunLine) -> Unit = {}): RunLine {
+        part: Boolean = false, progress: suspend (RunLine) -> Unit = {}): RunLine {
         if (!key.model.covers(key.lat, key.lon)) throw IOException("Outside the ${key.model.label} area")
         val old = saved(key)
-        var line = RunLine(key, (hours + old?.published.orEmpty()).distinct().sorted(), old?.samples.orEmpty(), read = old?.read ?: 0)
+        var line = RunLine(key, (hours + old?.published.orEmpty()).distinct().sorted(), old?.samples.orEmpty(), read = old?.read ?: 0,
+            part = part && old?.part != false)
         val wanted = line.published.filter { it !in line.samples && !(it == 0 && key.field.accumulates) }
             .sortedBy { if (it == first) -1 else it }
         if (key.field.accumulates && 0 in line.published) line = line.copy(published = line.published - 0)
@@ -491,8 +495,8 @@ class PointRuns(
         } finally {
             if (fresh > 0) save(line, keep)
         }
-        if (line.samples.isEmpty() && line.complete) throw IOException("No values in this run")
-        if (!line.complete) throw IOException("Some hours did not arrive")
+        if (line.samples.isEmpty() && line.settled) throw IOException("No values in this run")
+        if (!line.settled) throw IOException("Some hours did not arrive")
         return line
     }
 
@@ -501,5 +505,7 @@ class PointRuns(
     companion object {
         /** A two-day line is about 3 kB. */
         const val MAX_FILES = 24
+        /** Shared, because the dashboard's reader and an open chart go to the same server. */
+        @Volatile private var lastAsked = 0L
     }
 }

@@ -95,7 +95,7 @@ data class WatchSettings(
     val compact: Boolean = false,
     val still: Boolean = false,
     /** The dashboard's cards, in order. The tools under them always show. */
-    val cards: List<DashCard> = DashCard.entries,
+    val cards: List<Card> = DashCard.entries,
 ) {
     /** Whether a position (by hand or the watch's own) may stand for "me". */
     val useLocation: Boolean get() = locationMode != LocationMode.Off

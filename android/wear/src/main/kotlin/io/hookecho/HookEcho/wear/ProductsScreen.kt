@@ -41,7 +41,7 @@ fun productRowIndex(current: Product): Int {
 
 /** The radar products, grouped, the current one highlighted; the crown scrolls them. */
 @Composable
-fun ProductsScreen(current: Product, onPick: (Product) -> Unit, onDismiss: () -> Unit) {
+fun ProductsScreen(current: Product, onPick: (Product) -> Unit, onDismiss: () -> Unit, pin: Pair<String, () -> Unit>? = null) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
         val rows = mutableListOf<Row>()
@@ -59,6 +59,7 @@ fun ProductsScreen(current: Product, onPick: (Product) -> Unit, onDismiss: () ->
                 }
             }
         }
+        pin?.let { (what, add) -> rows += { ValueChip("Pin to dashboard", what, add) } }
         WatchList(rows, centre = productRowIndex(current))
     }
 }

@@ -63,8 +63,9 @@ internal fun tileTargets(pkg: String, zones: List<TileZone>): LayoutElementBuild
         val activity = if (panel) TilePanelActivity::class.java else MapActivity::class.java
         val launch = ActionBuilders.AndroidActivity.Builder().setPackageName(pkg).setClassName(activity.name)
             .addKeyToExtraMapping(MapActivity.EXTRA_SCREEN, ActionBuilders.stringExtra(zone.target)).build()
-        val click = ModifiersBuilders.Clickable.Builder().setId(zone.target)
-            .setOnClick(ActionBuilders.LaunchAction.Builder().setAndroidActivity(launch).build()).build()
+        val action = if (zone.target == ModelTileService.REFRESH) ActionBuilders.LoadAction.Builder().build()
+            else ActionBuilders.LaunchAction.Builder().setAndroidActivity(launch).build()
+        val click = ModifiersBuilders.Clickable.Builder().setId(zone.target).setOnClick(action).build()
         val modifiers = ModifiersBuilders.Modifiers.Builder().setClickable(click)
             .setSemantics(ModifiersBuilders.Semantics.Builder().setContentDescription(zone.label).build()).build()
         column.addContent(LayoutElementBuilders.Box.Builder().setWidth(expand()).setHeight(weight(zone.height))

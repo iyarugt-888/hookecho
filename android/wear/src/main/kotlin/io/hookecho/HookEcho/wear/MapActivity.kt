@@ -156,8 +156,9 @@ class MapActivity : CrownActivity() {
             SCREEN_TEMPERATURE -> openTemperature.intValue++
             SCREEN_TODAY -> openToday.intValue++
             SCREEN_ALERTS -> openAlerts.intValue++
-            "rules", "layers", "tiles", SCREEN_RADAR, SCREEN_RAIN, SCREEN_GAUGES, SCREEN_PRECIP ->
+            "rules", "layers", "tiles", "dashboard", SCREEN_RADAR, SCREEN_RAIN, SCREEN_GAUGES, SCREEN_PRECIP ->
                 mapLaunch.value = (mapLaunch.value.first + 1) to target
+            else -> if (target?.startsWith("pin/") == true) mapLaunch.value = (mapLaunch.value.first + 1) to target
         }
     }
 
@@ -268,6 +269,7 @@ private fun WatchApp(
         val dailyChanged = settings.rainThreshold != s.rainThreshold || settings.fahrenheit != s.fahrenheit || unitsChanged
         val tileChanged = settings.tileMetric != s.tileMetric || settings.tileHours != s.tileHours ||
             settings.tilePlots != s.tilePlots || settings.radarPanel != s.radarPanel || settings.tileProducts != s.tileProducts
+        val accentChanged = settings.accent != s.accent
         settings = if (s.product == settings.product) s else s.copy(previousProduct = settings.product)
         save(settings)
         // Invalidate the host's old reading even when a replacement needs connectivity.
@@ -275,6 +277,7 @@ private fun WatchApp(
         if (radarChanged || unitsChanged) tileScope.launch(Dispatchers.IO) {
             RefreshWorker.notifySurfaces(context)
         }
+        if (dailyChanged || accentChanged) PinTile.refresh(context)
         if (dailyChanged || tileChanged) TodayStore.refresh(context)
         if (tileChanged) tileScope.launch(Dispatchers.IO) {
             androidx.wear.tiles.TileService.getUpdater(context).requestUpdate(RadarTileService::class.java)
@@ -524,6 +527,44 @@ private fun WatchApp(
     LaunchedEffect(openToday){ if(openToday>0) today() }
     var quickLayer by rememberSaveable(site.id) { mutableStateOf(false) }
     var layersOpen by rememberSaveable(site.id) { mutableStateOf(false) }
+    // Each opening starts afresh; a rebuilt activity keeps the one that was up.
+    var modelVisit by rememberSaveable { mutableIntStateOf(0) }
+    var modelStart by rememberSaveable { mutableStateOf<String?>(null) }
+    fun models(start: ModelView?) {
+        modelStart = start?.json()?.toString()
+        modelVisit++
+        open(Screen.Models)
+    }
+    /** The very view a pin names. A model line opens on the runs its card or tile was read from. */
+    suspend fun openPin(p: Pin) {
+        when (p) {
+            is ModelPin -> {
+                val r = withContext(Dispatchers.IO) { PinStore.model(context, p) }
+                models(if (r == null) p.view else p.view.copy(run = r.line.key.run,
+                    pinModel = r.ref?.key?.model ?: p.view.pinModel, pinRun = r.ref?.key?.run ?: p.view.pinRun))
+            }
+            is RadarPin -> {
+                view = View(p.lat, p.lon, p.zoom)
+                update(settings.copy(site = p.site, product = p.product, tilt = p.tilt, lat = p.lat, lon = p.lon, zoom = p.zoom,
+                    archiveAt = 0, followPhone = false))
+                open(Screen.Map)
+            }
+        }
+    }
+    fun pinned(p: Pin?) {
+        if (p == null) { toast(context, "Six pins at most. Remove one first"); return }
+        update(settings.withCard(PinCard(p.id)))
+        toast(context, "Pinned to the dashboard")
+        PinWorker.now(context, p.id)
+    }
+    val pinsStored by PinStore.changes.collectAsState()
+    val board by androidx.compose.runtime.produceState(PinBoard(), pinsStored, screen == Screen.Dashboard) {
+        if (screen == Screen.Dashboard) value = withContext(Dispatchers.IO) { PinBoard.load(context) }
+    }
+    // Opening the dashboard, and each five minutes on it, asks for what has gone old.
+    LaunchedEffect(screen == Screen.Dashboard, clock.epochSecond / 300) {
+        if (screen == Screen.Dashboard) withContext(Dispatchers.IO) { PinWorker.stale(context, radar = true) }
+    }
     LaunchedEffect(mapLaunch) {
         if (mapLaunch.first == 0) return@LaunchedEffect
         layersOpen = false
@@ -541,6 +582,12 @@ private fun WatchApp(
             MapActivity.SCREEN_GAUGES -> open(Screen.Rivers)
             MapActivity.SCREEN_RAIN -> open(Screen.Rain)
             MapActivity.SCREEN_PRECIP -> today(precip=true)
+            "dashboard" -> open(Screen.Dashboard)
+            else -> {
+                val id = mapLaunch.second.removePrefix("pin/").toIntOrNull()
+                val p = PinStore.find(context, id)
+                if (p != null) openPin(p) else { toast(context, "That pin was removed"); open(Screen.Dashboard) }
+            }
         }
     }
     LaunchedEffect(screen) { if (screen != Screen.Map) layersOpen = false }
@@ -555,14 +602,6 @@ private fun WatchApp(
         }
     }
     // Centre the map on a point (a storm, an alert, me) and go back to it, zoomed in at least to 8.
-    // Each opening starts afresh; a rebuilt activity keeps the one that was up.
-    var modelVisit by rememberSaveable { mutableIntStateOf(0) }
-    var modelStart by rememberSaveable { mutableStateOf<String?>(null) }
-    fun models(start: ModelView?) {
-        modelStart = start?.json()?.toString()
-        modelVisit++
-        open(Screen.Models)
-    }
     /** The watch's own chart of what the phone's shows, where the watch can read it. */
     fun watchCharts(product: String?, lat: Double, lon: Double, place: String) {
         val model = PointModel.entries.firstOrNull { it.name.equals(group.model, true) } ?: PointModel.Hrrr
@@ -689,6 +728,7 @@ private fun WatchApp(
                     places = listOfNotNull(here?.let { "My location" to it }, "Map centre" to doubleArrayOf(view.lat, view.lon)) +
                         places.map { it.radar + " " + it.point to doubleArrayOf(it.lat, it.lon) },
                     settings = settings, radar = { open(Screen.Map) }, dismiss = dismiss,
+                    pin = { v -> pinned(PinStore.add(context) { ModelPin(it, v.copy(name = ""), before = v.pin == null) }) },
                 )
             }
             Screen.Rain -> WeatherStudio(analysisView, site.id, settings.basemap, dismiss, rainFirst = true)
@@ -706,6 +746,18 @@ private fun WatchApp(
                 here = here,
                 phone = phoneLinkText(relayed, clock),
                 precip = { today(precip = true) },
+                board = PinBoard(board.pins, board.models, board.scans, board.face, board.every,
+                    open = { p -> scope.launch { openPin(p) } },
+                    refresh = { PinWorker.now(context); toast(context, "Reading the pins") },
+                    remove = { p ->
+                        PinStore.save(context, PinStore.all(context) - p)
+                        update(settings.copy(cards = settings.cards - PinCard(p.id)))
+                    },
+                    toFace = { PinStore.face(context, it.id) },
+                    setEvery = { PinStore.every(context, it) },
+                    addModel = { models(null) },
+                    addRadar = { open(Screen.Products) },
+                ),
                 go = { action ->
                     if(action==MapAction.Today) today() else if (action == MapAction.Forecast) {
                         forecastPin = null
@@ -900,6 +952,12 @@ private fun WatchApp(
                     open(Screen.Map)
                 },
                 onDismiss = dismiss,
+                pin = "${site.id} ${settings.product.short}" + (if (settings.tilt > 0) " · ${tiltLabel(settings.tilt)}" else "") to {
+                    pinned(PinStore.add(context) {
+                        RadarPin(it, site.id, settings.product, settings.tilt.coerceIn(0, settings.product.tilts - 1), view.lat, view.lon, view.zoom)
+                    })
+                    open(Screen.Dashboard)
+                },
             )
             Screen.Track -> if (selectedTrack == null) {
                 val key = TrackKey.decode(trackKey)
