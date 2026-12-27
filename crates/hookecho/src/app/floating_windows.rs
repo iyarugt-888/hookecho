@@ -823,7 +823,7 @@ impl HookEchoApp {
         }
         if let Some(popup) = &self.gate_popup {
             let tz = self.active_tz();
-            let (open, follow) = ui::gate_inspector::show(
+            let (open, follow, inspect) = ui::gate_inspector::show(
                 ctx,
                 popup,
                 tz,
@@ -836,8 +836,15 @@ impl HookEchoApp {
             if let Some(kind) = follow {
                 self.start_feature_track(kind);
             }
+            // The gate opened on its last click (`feature_tracking`).
+            if let Some((pane, ll)) = self.feature_tracking.inspected.filter(|_| inspect) {
+                self.gate_popup = None;
+                self.active = pane.min(self.views.len() - 1);
+                self.inspect_storm(ll, None);
+            }
         }
         self.feature_track_window(ctx);
+        self.storm_inspector_window(ctx);
         self.tornado_history_window(ctx);
         self.tornado_log_window(ctx);
         self.field_series_window(ctx);

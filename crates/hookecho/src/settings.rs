@@ -830,6 +830,8 @@ pub struct Settings {
     /// The archive browser: its clock and matching, events opened lately, and the screen to go
     /// back to from a replay (`crate::archive_events`).
     #[serde(default)]
+    /// Storms and places watched by the storm inspector.
+    pub watchlist: crate::storm_scans::Watchlist,
     pub archive: crate::archive_events::ArchivePrefs,
     /// Anthropic API key for the optional plain-language storm digest (held locally only). Used
     /// when `ai_provider` is Anthropic; empty = the built-in templated summary.
@@ -2240,6 +2242,7 @@ impl Default for Settings {
             plugins: Vec::new(),
             close_to_tray: false,
             bookmarks: Vec::new(),
+            watchlist: Default::default(),
             archive: Default::default(),
             anthropic_key: String::new(),
             gemini_key: String::new(),
@@ -3737,6 +3740,7 @@ mod tests {
             alert_polygons: Vec::new(),
             plugins: Vec::new(),
             close_to_tray: true,
+            watchlist: Default::default(),
             archive: Default::default(),
             bookmarks: vec![Bookmark {
                 name: "Storm".to_string(),

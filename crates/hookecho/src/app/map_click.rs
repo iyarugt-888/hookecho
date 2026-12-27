@@ -37,6 +37,11 @@ impl HookEchoApp {
             if self.correct_feature_fix(idx, [lon, lat]) {
                 return false;
             }
+            if (tool == MapTool::Interrogate || self.storm_inspector.picking)
+                && self.storm_inspector_click(idx, [lon, lat], pos, prect, vp, ctx)
+            {
+                return false;
+            }
             // With the Tornado ID history explorer open, a marker picks that tornado in it.
             if tool == MapTool::Interrogate && self.tornado_history_click(idx, pos, cam, prect, vp)
             {

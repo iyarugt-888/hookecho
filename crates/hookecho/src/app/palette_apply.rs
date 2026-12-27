@@ -542,6 +542,7 @@ impl HookEchoApp {
                 }
                 W::Tropical => self.tropical_window.open = true,
                 W::TornadoHistory => self.open_tornado_history(None),
+                W::StormInspector => self.open_storm_inspector(),
                 W::TornadoLog => self.open_tornado_log(),
                 W::Cappi => {
                     self.show_cappi = true;

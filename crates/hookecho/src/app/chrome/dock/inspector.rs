@@ -503,6 +503,12 @@ impl HookEchoApp {
                     {
                         storm_act = Some(StormAct::Details);
                     }
+                    if ws::button(ui, &t, "Scans", 0.0)
+                        .named("Inspect it in every scan and keep it on your list")
+                        .clicked()
+                    {
+                        storm_act = Some(StormAct::Scans);
+                    }
                     if ws::button(ui, &t, "Clear", 0.0)
                         .named("Deselect the storm")
                         .clicked()
@@ -627,6 +633,7 @@ impl HookEchoApp {
                 self.cell_popup = None;
                 self.cell_details = false;
             }
+            (Some(StormAct::Scans), Some(c)) => self.inspect_storm([c.lon, c.lat], None),
             (Some(StormAct::Details), _) => self.cell_details = true,
             _ => {}
         }
@@ -680,6 +687,7 @@ enum StormAct {
     Center,
     Link,
     Details,
+    Scans,
     Clear,
 }
 

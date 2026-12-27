@@ -525,6 +525,7 @@ impl HookEchoApp {
             ),
             route_forecast: Default::default(),
             feature_tracking: Default::default(),
+            storm_inspector: Default::default(),
             xs_fusion: Default::default(),
             vol3d_fusion: Default::default(),
             field_series: Default::default(),

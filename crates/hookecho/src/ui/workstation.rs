@@ -1540,6 +1540,8 @@ pub fn series_chart(
         [one] => {
             let n = one.points.len();
             let last = one.points[n - 1].1;
+            // A ratio, such as correlation, moves in the second place.
+            let places = if unit.is_empty() && last.abs() <= 1.5 { 2 } else { 1 };
             match n.checked_sub(2).map(|i| one.points[i].1) {
                 Some(prev) => {
                     let d = last - prev;
@@ -1550,9 +1552,9 @@ pub fn series_chart(
                     } else {
                         "="
                     };
-                    format!("{last:.1} {unit}  {arrow}{:.1}", d.abs())
+                    format!("{last:.places$} {unit}  {arrow}{:.places$}", d.abs())
                 }
-                None => format!("{last:.1} {unit}"),
+                None => format!("{last:.places$} {unit}"),
             }
         }
         [] => "\u{2014}".into(),

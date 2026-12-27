@@ -85,6 +85,7 @@ mod digest_brief;
 mod draw_panes;
 mod feature_chooser;
 mod feature_tracking;
+mod storm_inspector;
 mod fetch_schedule;
 mod field_series;
 mod floating_windows;
@@ -1667,6 +1668,7 @@ pub struct HookEchoApp {
     route_forecast: route_frame::RouteForecast,
     /// A feature the analyst picked, followed through the loop (ROADMAP_NEW R4).
     feature_tracking: feature_tracking::FeatureTracking,
+    storm_inspector: storm_inspector::StormInspector,
     /// The cross-section's nearby radars, when its switch is on (ROADMAP_NEW R1).
     xs_fusion: xsection_fuse::XsFusion,
     /// The 3D window's box fused from nearby radars (1010.md V18).
@@ -6448,6 +6450,7 @@ impl HookEchoApp {
         self.paint_measure(&painter, prect, cam, vp, idx, &readings);
         // A feature followed through the loop (ROADMAP_NEW R4).
         self.paint_feature_track(&painter, prect, cam, vp, idx);
+        self.paint_watched_storms(&painter, prect, cam, vp, idx);
         // The Tornado ID log's tornadoes, beneath the explorer's pick.
         self.paint_tornado_log(&painter, prect, cam, vp, idx);
         // The Tornado ID history explorer's picked tornado.

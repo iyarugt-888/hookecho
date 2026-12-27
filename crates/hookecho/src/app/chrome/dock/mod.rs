@@ -19,6 +19,7 @@ use crate::workspace::{Place, WindowChrome, WorkstationChrome};
 mod alerts;
 mod app_bar;
 mod cell;
+pub(crate) use cell::{core_reading, BesidePlace};
 mod footer;
 mod gauges;
 mod inspector;

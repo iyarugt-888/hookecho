@@ -35,7 +35,7 @@ fn listing(site: &str, files: &[(String, Vec<u8>)]) -> String {
 const LIST: &str = "prefix=2013/05/20/";
 
 /// The feeds, with the radar archive's own client brought to them too.
-fn archive_feeds() -> Feeds {
+pub(super) fn archive_feeds() -> Feeds {
     wxdata::net::install_s3_proxy_rewriter();
     Feeds::start()
 }
@@ -47,7 +47,7 @@ fn next_day(f: &Feeds) {
 
 /// KTLX whole, KINX without the scans between 20:04 and 20:17: the tornado is on the ground and
 /// the second radar is not there.
-fn serve(f: &Feeds) {
+pub(super) fn serve(f: &Feeds) {
     next_day(f);
     for site in ["KTLX", "KINX"] {
         let mut files = moore(site);
@@ -62,7 +62,7 @@ fn serve(f: &Feeds) {
     }
 }
 
-fn shown(p: &Phone, pane: usize) -> Option<String> {
+pub(super) fn shown(p: &Phone, pane: usize) -> Option<String> {
     let v = p.rig.app.views.get(pane)?.volume.as_ref()?;
     Some(v.name[13..19].to_string())
 }
@@ -80,7 +80,7 @@ fn settled(p: &Phone) -> bool {
     })
 }
 
-fn settle(p: &mut Phone, what: &str) {
+pub(super) fn settle(p: &mut Phone, what: &str) {
     p.rest(3);
     p.until(what, settled);
     p.rest(3);
@@ -118,7 +118,7 @@ fn browse(p: &mut Phone) {
 }
 
 /// Bring `name` into view on the page and press it.
-fn press(p: &mut Phone, name: &str) {
+pub(super) fn press(p: &mut Phone, name: &str) {
     let mid = p.screen().center();
     let there = |p: &Phone| p.items.iter().any(|i| i.name.contains(name));
     for _ in 0..12 {

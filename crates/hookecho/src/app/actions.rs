@@ -53,6 +53,8 @@ pub(crate) enum AppWindow {
     TornadoHistory,
     /// Every fused Tornado ID verdict logged, kept across sessions, grouped into tornadoes.
     TornadoLog,
+    /// A storm picked on the map, measured in every scan, and the ones watched.
+    StormInspector,
 }
 
 /// A step through the analysis: tilt, frame, an hour, product, or play/pause the loop. The keys

@@ -22,6 +22,8 @@ mod a11y;
 mod archive;
 #[path = "forecast_phone_tests.rs"]
 mod forecast;
+#[path = "storm_inspector_tests.rs"]
+mod storms;
 #[path = "run_compare_tests.rs"]
 mod runs;
 #[path = "phone_tray_tests.rs"]

@@ -239,12 +239,12 @@ pub fn associate(
     out
 }
 
-/// Direction and speed over the last few points.
+/// Direction (degrees toward) and speed (kt) over the last few points.
 ///
 /// Endpoint-to-endpoint over the fit window rather than a per-step average: centroid jitter is
 /// the dominant error here, and a straight line between the ends of the window divides that error
 /// by the whole elapsed time instead of by one scan interval.
-fn fit_motion(points: &[(f64, f64, chrono::DateTime<chrono::Utc>)]) -> (f64, f64) {
+pub fn fit_motion(points: &[(f64, f64, chrono::DateTime<chrono::Utc>)]) -> (f64, f64) {
     let n = points.len();
     if n < 2 {
         return (0.0, 0.0);

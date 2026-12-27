@@ -85,9 +85,10 @@ pub fn show(
     tz: Option<wxdata::tz::Tz>,
     udp_products: &[wxdata::udp::ProductDef],
     drawer: &mut crate::ui::drawer::Drawer,
-) -> (bool, Option<wxdata::feature_track::FeatureKind>) {
+) -> (bool, Option<wxdata::feature_track::FeatureKind>, bool) {
     let mut open = true;
     let mut follow = None;
+    let mut inspect = false;
     // What a click here can be followed as through the loop (ROADMAP_NEW R4).
     let followable: &[(wxdata::feature_track::FeatureKind, &str, &str)] = match popup.moment {
         Moment::Velocity => &[(
@@ -147,6 +148,10 @@ pub fn show(
             ),
     ) {
         window.show(ctx, |ui| {
+            inspect = ui
+                .button("Inspect this storm")
+                .on_hover_text("Measures it in each scan and keeps it on your list")
+                .clicked();
             if !followable.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     for (kind, what, why) in followable {
@@ -167,7 +172,7 @@ pub fn show(
             attributes(ui, popup, tz, udp_products)
         });
     }
-    (open, follow)
+    (open, follow, inspect)
 }
 
 /// The gate's value. Where the radar sent a value past the colour scale's end, the 8-bit display

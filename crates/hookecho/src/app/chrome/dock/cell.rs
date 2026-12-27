@@ -44,6 +44,8 @@ enum CellAct {
     Follow,
     View3d,
     Center,
+    /// Its measurements scan by scan (`storm_inspector`).
+    History,
     /// Start a manual storm-motion track from SCIT's motion, to adjust by hand.
     TrackManually,
     /// Show this open storm (select it on the map).
@@ -1051,6 +1053,12 @@ impl HookEchoApp {
                                 if ws::button(ui, &t, "Center", 0.0).clicked() {
                                     act = Some(CellAct::Center);
                                 }
+                                if ws::button(ui, &t, "Scan by scan", 0.0)
+                                    .named("Inspect it in every scan and keep it on your list")
+                                    .clicked()
+                                {
+                                    act = Some(CellAct::History);
+                                }
                                 if c.mvt_deg.is_some()
                                     && c.mvt_kt.is_some()
                                     && ws::button(ui, &t, "Track manually", 0.0)
@@ -1088,6 +1096,7 @@ impl HookEchoApp {
         self.dock.apply_header(DockWin::Cell, header);
         match act {
             Some(CellAct::Follow) => self.cell_follow_toggle = true,
+            Some(CellAct::History) => self.inspect_storm([c.lon, c.lat], None),
             Some(CellAct::View3d) => self.cell_view3d = true,
             Some(CellAct::TrackManually) => {
                 self.track_cell_manually(&c);
@@ -1382,6 +1391,83 @@ fn arrivals(
         .collect();
     out.sort_by(|a, b| b.3.cmp(&a.3).then(a.0.total_cmp(&b.0)));
     out
+}
+
+/// What other sources have at a place in the active pane's scan.
+pub(crate) struct BesidePlace {
+    pub warnings_loaded: bool,
+    /// Official warnings whose polygon covers it.
+    pub warnings: Vec<String>,
+    pub detectors_ran: bool,
+    /// The experimental marker nearest it and no other storm.
+    pub marker: Option<String>,
+    pub ambiguous: usize,
+}
+
+/// The core's numbers for the storm inspector: the card's own, without its thresholds.
+pub(crate) fn core_reading(s: &RegionSamples) -> crate::storm_scans::Reading {
+    let n = CoreNumbers::of(s);
+    let z = s.index_of(Moment::Reflectivity).and_then(|i| s.summary(i));
+    crate::storm_scans::Reading {
+        dbz: z.map(|z| z.max),
+        delta_v: n.delta_v,
+        delta_v_tilt: couplet_spread(s).map(|c| c.2),
+        zdr: n.zdr,
+        kdp: n.kdp,
+        cc: n.cc,
+        ..Default::default()
+    }
+}
+
+impl HookEchoApp {
+    /// The warnings over a storm's centre and the marker nearest it, by the card's own rules.
+    pub(crate) fn beside_place(&self, ll: [f64; 2]) -> BesidePlace {
+        let vol = self.views[self.active].volume.as_ref();
+        let name = vol.map(|v| v.name.clone()).unwrap_or_default();
+        let t0 = vol.map(|v| v.time).unwrap_or_else(chrono::Utc::now);
+        let rot = self.rot_shown_cache.peek(&name);
+        let tds = self.tds_shown_cache.peek(&name);
+        let detectors_ran = rot.is_some() || tds.is_some();
+        let circulations = self.cached_circulations(
+            &name,
+            &rot.cloned().unwrap_or_default(),
+            &tds.cloned().unwrap_or_default(),
+        );
+        let place = Cell {
+            lon: ll[0],
+            lat: ll[1],
+            ..Default::default()
+        };
+        // The same storm in the table must not claim its marker against itself.
+        let near = |c: &&Cell| crate::geo::great_circle(ll, [c.lon, c.lat]).0 > 5.0;
+        let others: Vec<Cell> = self
+            .active_storm_cells()
+            .iter()
+            .filter(near)
+            .cloned()
+            .collect();
+        let threat = threat_for(
+            &place,
+            &super::storm_associations::Evidence {
+                cells: &others,
+                circulations: &circulations,
+                warnings: self.active_alert_features(),
+                probsevere: &[],
+            },
+            &[],
+            t0,
+            false,
+            None,
+            (&[], 0),
+        );
+        BesidePlace {
+            warnings_loaded: self.warnings_beside_markers().0.is_some(),
+            warnings: threat.warnings,
+            detectors_ran,
+            marker: threat.tornado,
+            ambiguous: threat.ambiguous,
+        }
+    }
 }
 
 impl Threat {
