@@ -41,6 +41,15 @@ pub struct Reading {
     pub absent: Vec<String>,
 }
 
+/// One beam over a place, in one moment.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Over {
+    pub moment: wxdata::level2::Moment,
+    pub beam: wxdata::columns::Beam,
+    /// The most telling value on that tilt within the storm's core around the place.
+    pub strongest: Option<f32>,
+}
+
 /// What was read of one scan.
 #[derive(Debug, Clone, Default)]
 pub struct Record {
@@ -50,6 +59,8 @@ pub struct Record {
     pub cells: Vec<Blob>,
     /// Places measured. `None`: no gate of it reached there.
     pub readings: Vec<([f64; 2], Option<Reading>)>,
+    /// The beams over the same places, in the same order.
+    pub columns: Vec<Vec<Over>>,
 }
 
 impl Record {
@@ -57,6 +68,13 @@ impl Record {
         // A place read back from the settings file can differ in its last digit.
         let same = |a: [f64; 2]| (a[0] - at[0]).abs().max((a[1] - at[1]).abs()) < 1e-9;
         self.readings.iter().find(|r| same(r.0)).map(|r| &r.1)
+    }
+
+    /// The beams over a place that was measured.
+    pub fn column(&self, at: [f64; 2]) -> Option<&[Over]> {
+        let same = |a: [f64; 2]| (a[0] - at[0]).abs().max((a[1] - at[1]).abs()) < 1e-9;
+        let i = self.readings.iter().position(|r| same(r.0))?;
+        self.columns.get(i).map(Vec::as_slice)
     }
 }
 
@@ -528,6 +546,7 @@ mod tests {
             volume: format!("V{i}"),
             cells: c.iter().map(|&(x, y)| cell(x, y)).collect(),
             readings: Vec::new(),
+            columns: Vec::new(),
         };
         cells.iter().enumerate().map(scan).collect()
     }

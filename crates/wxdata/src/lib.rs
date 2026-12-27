@@ -20,6 +20,7 @@ pub mod census;
 pub mod cfradial;
 pub mod cfradial_read;
 pub mod clock;
+pub mod columns;
 pub mod confirm;
 pub mod continuation;
 pub mod contour;

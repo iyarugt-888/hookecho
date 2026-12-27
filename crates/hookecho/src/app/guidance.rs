@@ -762,7 +762,10 @@ mod tests {
         // Midnight in Oklahoma is 05Z: the day is said on either side of it.
         let l = line(39, Some(240), |_| None);
         let at = |i: usize| l.label(l.frames[i], Some(central));
-        assert_eq!(at(l.at), "Forecast HRRR 01Z F+4h \u{b7} May 7, 12:00 AM CDT");
+        assert_eq!(
+            at(l.at),
+            "Forecast HRRR 01Z F+4h \u{b7} May 7, 12:00 AM CDT"
+        );
         assert!(
             at(l.at - 1).contains("May 6, 11:00 PM CDT"),
             "{}",

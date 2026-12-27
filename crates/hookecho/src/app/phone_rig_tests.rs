@@ -26,10 +26,12 @@ mod forecast;
 mod guidance;
 #[path = "offline_cases_tests.rs"]
 mod offline;
-#[path = "storm_inspector_tests.rs"]
-mod storms;
 #[path = "run_compare_tests.rs"]
 mod runs;
+#[path = "section_tests.rs"]
+mod section;
+#[path = "storm_inspector_tests.rs"]
+mod storms;
 #[path = "phone_tray_tests.rs"]
 mod tray;
 #[path = "volume_inspect_tests.rs"]

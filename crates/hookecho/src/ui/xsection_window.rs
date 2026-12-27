@@ -20,52 +20,28 @@ pub fn to_image(xs: &CrossSection, table: &ColorTable) -> egui::ColorImage {
     egui::ColorImage::from_rgba_unmultiplied([xs.cols, xs.rows], &buf)
 }
 
-/// What to show for the pixel under `pos` within the drawn panel `rect`: its position (distance
-/// along the cut, height), its value if any, and — ROADMAP_NEW C3's "warn when a sampled feature
-/// is below/above sampled beam coverage" — an explicit note when that value is only there because
-/// [`wxdata::xsection::sample_profile`] held the nearest real beam sample over past the true
-/// coverage boundary, which otherwise reads indistinguishably from a real sample at a glance.
-/// `None` when `pos` isn't over the panel at all.
-fn hover_readout(
-    xs: &CrossSection,
-    moment: Moment,
-    rect: egui::Rect,
-    pos: egui::Pos2,
-) -> Option<String> {
-    if !rect.contains(pos) || xs.cols < 2 || xs.rows < 2 {
-        return None;
-    }
-    let tx = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-    let ty = ((pos.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
-    let col = (tx * (xs.cols - 1) as f32).round() as usize;
-    let row = (ty * (xs.rows - 1) as f32).round() as usize;
-    let dist_km = xs.length_km * col as f64 / (xs.cols - 1) as f64;
-    let height_km = xs.max_height_km * (1.0 - row as f32 / (xs.rows - 1) as f32);
-    let mut s = format!("{dist_km:.0} km along \u{b7} {height_km:.1} km above the radar");
-    match xs.at(col, row) {
-        Some(v) => {
-            let units = moment.units();
-            if units.is_empty() {
-                s.push_str(&format!("\n{v:.2}"));
-            } else {
-                s.push_str(&format!("\n{v:.1} {units}"));
-            }
-            if !xs.is_covered(col, row) {
-                s.push_str(
-                    "\n\u{26a0} outside beam coverage \u{2014} nearest tilt held over across \
-                     the gap, not an actual sample here",
-                );
-            }
+/// The panel from columns ([`wxdata::columns::LineColumns::section`]): scanned with no echo is dark,
+/// and what no beam passed through is hatched, unless a value was worked out for it.
+pub fn to_measured_image(xs: &CrossSection, table: &ColorTable) -> egui::ColorImage {
+    let mut buf = Vec::with_capacity(xs.cols * xs.rows * 4);
+    for r in 0..xs.rows {
+        for c in 0..xs.cols {
+            let color = match xs.at(c, r) {
+                Some(v) => table.sample(v).unwrap_or([18, 18, 18, 255]),
+                None if xs.is_covered(c, r) => [18, 18, 18, 255],
+                None if (c + r) % 8 < 2 => [66, 70, 80, 255],
+                None => [38, 40, 46, 255],
+            };
+            buf.extend_from_slice(&color);
         }
-        None => s.push_str("\nNo beam coverage here"),
     }
-    Some(s)
+    egui::ColorImage::from_rgba_unmultiplied([xs.cols, xs.rows], &buf)
 }
 
 /// Draw each tilt's beam-centre curve over the already-rendered panel `rect` (ROADMAP_NEW C3 /
 /// suggestions.md §3.2). `xs.beam_lines` is radar-relative geometry already computed alongside the
 /// reflectivity grid — this only maps it onto the same pixels the image was stretched to.
-fn draw_beam_rise(ui: &egui::Ui, rect: egui::Rect, xs: &CrossSection) {
+pub fn draw_beam_rise(ui: &egui::Ui, rect: egui::Rect, xs: &CrossSection) {
     let painter = ui.painter();
     // A handful of fixed hues cycled by tilt index rather than one flat color: with several tilts
     // in frame (a full VCP can be a dozen-plus), telling "which line is which" apart needs some
@@ -81,8 +57,8 @@ fn draw_beam_rise(ui: &egui::Ui, rect: egui::Rect, xs: &CrossSection) {
     ];
     let cols = xs.cols.max(2) as f32;
     for (i, line) in xs.beam_lines.iter().enumerate() {
-        let color = HUES[i % HUES.len()].gamma_multiply(0.8);
-        let stroke = egui::Stroke::new(1.3, color);
+        let color = HUES[i % HUES.len()].gamma_multiply(0.45);
+        let stroke = egui::Stroke::new(1.0, color);
         // Break the polyline at every gap (the beam left the panel, or hasn't reached it yet)
         // rather than joining across one — a straight line spanning a None run would draw a false
         // segment that never corresponds to this tilt's actual geometry in that gap.
@@ -125,8 +101,8 @@ fn draw_beam_rise(ui: &egui::Ui, rect: egui::Rect, xs: &CrossSection) {
     }
 }
 
-/// The line's exact controls and what the window shows about its sampling. The app fills the
-/// current values in; the window writes back an edited bearing/length and one-shot requests.
+/// The line's exact edits: the page fills in what it is now, and writes back a new bearing or
+/// length and one-shot requests.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct XsControls {
     pub bearing_deg: f64,
@@ -135,19 +111,6 @@ pub struct XsControls {
     pub slide_km: f64,
     pub radial: bool,
     pub swap: bool,
-    pub cut_3d: bool,
-    /// Add nearby radars (reflectivity only), and whether this moment can.
-    pub fused: bool,
-    pub can_fuse: bool,
-    /// Site, tilts and the span their radials were scanned over.
-    pub info: String,
-    /// The radar antenna's altitude above mean sea level, km, when the site is known: the
-    /// panel's heights are above the antenna, and this turns them into MSL.
-    pub antenna_msl_km: Option<f64>,
-    /// The ground along the cut, from A to B, when the app has terrain for it.
-    pub ground: GroundProfile,
-    /// The pane's column product along the cut, when its value is a height.
-    pub column_height: Option<ColumnHeightLine>,
 }
 
 /// A column product whose value is a height (roadmaps/radar-analysis R3), sampled along the cut
@@ -194,7 +157,12 @@ fn column_height_runs(
 
 /// Draw a column product's height along the cut over the panel `rect`, with its caption along
 /// the panel's bottom.
-fn draw_column_height(ui: &egui::Ui, rect: egui::Rect, xs: &CrossSection, line: &ColumnHeightLine) {
+pub fn draw_column_height(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    xs: &CrossSection,
+    line: &ColumnHeightLine,
+) {
     let painter = ui.painter_at(rect);
     for run in column_height_runs(rect, xs.max_height_km, line) {
         if let [p] = run.as_slice() {
@@ -288,18 +256,20 @@ fn cell_at(xs: &CrossSection, along_km: f64, above_km: f64) -> (usize, usize) {
     (col, row)
 }
 
-/// Measure between two points on the panel.
+/// Measure between two points on the panel. `zero` is the panel's own zero at each, km above the
+/// antenna.
 pub fn ruler_reading(
     xs: &CrossSection,
     ends: [RulerEnd; 2],
+    zero: [f64; 2],
     antenna_msl_km: Option<f64>,
     ground: &GroundProfile,
 ) -> RulerReading {
     let ground_at = |e: RulerEnd| ground.at(e.along_km, xs.length_km).map(|m| m / 1000.0);
     let horizontal_km = (ends[1].along_km - ends[0].along_km).abs();
     let vertical_km = ends[1].above_antenna_km - ends[0].above_antenna_km;
-    let end = |e: RulerEnd| {
-        let (c, r) = cell_at(xs, e.along_km, e.above_antenna_km);
+    let end = |e: RulerEnd, zero: f64| {
+        let (c, r) = cell_at(xs, e.along_km, e.above_antenna_km - zero);
         (
             e.above_antenna_km,
             antenna_msl_km.map(|a| a + e.above_antenna_km),
@@ -311,7 +281,7 @@ pub fn ruler_reading(
         horizontal_km,
         vertical_km,
         slant_km: horizontal_km.hypot(vertical_km),
-        ends: [end(ends[0]), end(ends[1])],
+        ends: [end(ends[0], zero[0]), end(ends[1], zero[1])],
         ground_km: [ground_at(ends[0]), ground_at(ends[1])],
         ground_resolution_m: ground.resolution_m,
         ground_loading: ground.loading,
@@ -365,324 +335,6 @@ pub fn covered_fraction(xs: &CrossSection) -> f32 {
         .filter(|&(c, r)| xs.is_covered(c, r))
         .count();
     covered as f32 / total as f32
-}
-
-fn controls(ui: &mut egui::Ui, ctl: &mut XsControls) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Bearing");
-        ui.add(
-            egui::DragValue::new(&mut ctl.bearing_deg)
-                .range(0.0..=359.9)
-                .speed(0.5)
-                .suffix("°"),
-        )
-        .on_hover_text("A→B, degrees from north; the line swings about its middle");
-        ui.label("Length");
-        ui.add(
-            egui::DragValue::new(&mut ctl.length_km)
-                .range(5.0..=460.0)
-                .speed(0.5)
-                .suffix(" km"),
-        )
-        .on_hover_text("Keeps the middle where it is");
-        ui.separator();
-        ui.label("Slide");
-        for (label, km, tip) in [
-            ("\u{2190}5", -5.0, "5 km to the left of A→B"),
-            ("\u{2190}1", -1.0, "1 km to the left of A→B"),
-            ("1\u{2192}", 1.0, "1 km to the right of A→B"),
-            ("5\u{2192}", 5.0, "5 km to the right of A→B"),
-        ] {
-            if ui.small_button(label).on_hover_text(tip).clicked() {
-                ctl.slide_km += km;
-            }
-        }
-        ui.separator();
-        if ui
-            .small_button("Radial")
-            .on_hover_text(
-                "Swing it about its middle onto the radar's beam, so radial velocity along it \
-                 reads straight",
-            )
-            .clicked()
-        {
-            ctl.radial = true;
-        }
-        if ui
-            .small_button("A\u{21c4}B")
-            .on_hover_text("Swap the ends")
-            .clicked()
-        {
-            ctl.swap = true;
-        }
-        ui.checkbox(&mut ctl.cut_3d, "3D cut").on_hover_text(
-            "Cut the 3D view's smooth volume along this section, a 4 km slab, as it moves",
-        );
-        if ctl.can_fuse {
-            ui.checkbox(&mut ctl.fused, "Add nearby radars")
-                .on_hover_text(
-                "Fuse up to three other radars within 230 km, at volumes within five minutes of \
-                 this one: each cell weighted by each beam's thickness there, nothing filled \
-                 between beams (research-grade). Reflectivity only.",
-            );
-        }
-    });
-    if !ctl.info.is_empty() {
-        ui.weak(&ctl.info);
-    }
-    ui.weak(
-        "With the cross-section tool: drag A, B or the middle on the map, swing it by the \u{21bb} \
-         handle (Shift snaps to 15°), Esc puts it back.",
-    );
-}
-
-/// Show the cross-section window. Returns `false` when it should close.
-pub fn show(
-    ctx: &egui::Context,
-    xs: &CrossSection,
-    tex: &egui::TextureHandle,
-    moment: &mut wxdata::level2::Moment,
-    beam_rise: &mut bool,
-    ctl: &mut XsControls,
-    drawer: &mut crate::ui::drawer::Drawer,
-) -> bool {
-    use wxdata::level2::Moment;
-    let mut open = true;
-    let mut changed = false;
-    let Some(window) = drawer.page_sized(
-        ctx,
-        "Cross-section",
-        &mut open,
-        false,
-        560.0,
-        egui::Window::new("Cross-section"),
-    ) else {
-        return open;
-    };
-    window.show(ctx, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(format!(
-                "Length {:.0} km · top {:.0} km",
-                xs.length_km, xs.max_height_km
-            ));
-            ui.separator();
-            // Velocity shows how a couplet leans with height; CC shows how deep the debris
-            // ball really is. Both were unreachable while this was hard-wired to REF.
-            for m in [
-                Moment::Reflectivity,
-                Moment::Velocity,
-                Moment::CorrelationCoefficient,
-            ] {
-                let info = crate::products::info(m);
-                if ui
-                    .selectable_label(*moment == m, info.short)
-                    .on_hover_text(info.name)
-                    .clicked()
-                    && *moment != m
-                {
-                    *moment = m;
-                    changed = true;
-                }
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                crate::ui::csv_buttons(
-                    ui,
-                    "xsection.csv",
-                    "The sampled grid, top row first",
-                    || xs.to_csv(),
-                );
-            });
-        });
-        // Its own row rather than crammed into the one above: that row already holds the length
-        // label, three moment buttons and two CSV buttons, and a narrow window (a laptop split
-        // pane, this window's own minimum before the user resizes it) left no room for a sixth
-        // control without the two competing layouts overlapping their text.
-        controls(ui, ctl);
-        // The ruler is the window's own: two ends on the panel, dropped when the cut changes.
-        let ruler_on_id = egui::Id::new("xs_ruler_on");
-        let ruler_id = egui::Id::new("xs_ruler");
-        let mut ruler_on = ui
-            .ctx()
-            .data(|d| d.get_temp::<bool>(ruler_on_id).unwrap_or(false));
-        let mut ruler = ui.ctx().data(|d| {
-            d.get_temp::<(f64, [RulerEnd; 2])>(ruler_id)
-                .filter(|(len, _)| (*len - xs.length_km).abs() < 1e-6)
-                .map(|(_, e)| e)
-        });
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut ruler_on, "Ruler").on_hover_text(
-                "Drag across the panel to measure distance and height between two points; heights \
-                 above the radar and above sea level, and the value at each end",
-            );
-            ui.checkbox(beam_rise, "Beam rise").on_hover_text(
-                "Draw each tilt's beam-centre height across the panel, so a feature reading \
-                 weaker higher up can be told apart from the beam simply climbing clear of it \
-                 (4/3-earth model, approximate).",
-            );
-        });
-        ui.separator();
-        // Draw the panel stretched to a readable size (distance wide, height tall).
-        let avail = ui.available_size();
-        let w = avail.x.max(200.0);
-        let h = (w * 0.4).clamp(120.0, 260.0);
-        let img = egui::Image::new(tex)
-            .fit_to_exact_size(egui::vec2(w, h))
-            .texture_options(egui::TextureOptions::LINEAR);
-        let resp = ui.add(img.sense(if ruler_on {
-            egui::Sense::click_and_drag()
-        } else {
-            egui::Sense::hover()
-        }));
-        // Axis captions along the drawn rect.
-        let rect = resp.rect;
-        // ROADMAP_NEW C3: "warn when a sampled feature is below/above sampled beam coverage" — a
-        // hovered pixel gets its position (distance, height), its value, and — when the pixel is
-        // filled only because `sample_profile` held a beam sample over past the true coverage
-        // boundary — an explicit warning that no beam actually passes through that point.
-        let hover = resp
-            .hover_pos()
-            .and_then(|pos| hover_readout(xs, *moment, rect, pos));
-        if let Some(text) = hover {
-            resp.clone().on_hover_text(text);
-        }
-        if *beam_rise {
-            draw_beam_rise(ui, rect, xs);
-        }
-        // The ground along the cut, where it rises above the radar antenna (the panel's zero):
-        // terrain the low beams may run into. Drawn from the terrain tiles, on their grid.
-        if let Some(antenna) = ctl.antenna_msl_km {
-            let n = ctl.ground.msl_m.len();
-            let painter = ui.painter_at(rect);
-            let top = f64::from(xs.max_height_km).max(1e-9);
-            let mut run: Vec<egui::Pos2> = Vec::new();
-            let flush = |run: &mut Vec<egui::Pos2>| {
-                if run.len() >= 2 {
-                    painter.add(egui::Shape::line(
-                        std::mem::take(run),
-                        egui::Stroke::new(2.0, egui::Color32::from_rgb(170, 120, 70)),
-                    ));
-                }
-                run.clear();
-            };
-            for (i, g) in ctl.ground.msl_m.iter().enumerate() {
-                let above = g
-                    .map(|m| f64::from(m) / 1000.0 - antenna)
-                    .filter(|h| *h > 0.0);
-                match above {
-                    Some(h) if n > 1 => {
-                        let x = rect.left() + rect.width() * i as f32 / (n - 1) as f32;
-                        let y = rect.bottom() - (h / top).min(1.0) as f32 * rect.height();
-                        run.push(egui::pos2(x, y));
-                    }
-                    _ => flush(&mut run),
-                }
-            }
-            flush(&mut run);
-        }
-        if let Some(line) = &ctl.column_height {
-            draw_column_height(ui, rect, xs, line);
-        }
-        if ruler_on {
-            let at = |p: egui::Pos2| RulerEnd {
-                along_km: f64::from(((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0))
-                    * xs.length_km,
-                above_antenna_km: f64::from(
-                    1.0 - ((p.y - rect.top()) / rect.height()).clamp(0.0, 1.0),
-                ) * f64::from(xs.max_height_km),
-            };
-            if let Some(p) = resp.interact_pointer_pos() {
-                if resp.drag_started() || resp.clicked() {
-                    ruler = Some([at(p), at(p)]);
-                } else if resp.dragged() {
-                    if let Some(r) = ruler.as_mut() {
-                        r[1] = at(p);
-                    }
-                }
-            }
-            if let Some(ends) = ruler {
-                let to_screen = |e: RulerEnd| {
-                    egui::pos2(
-                        rect.left() + (e.along_km / xs.length_km.max(1e-9)) as f32 * rect.width(),
-                        rect.bottom()
-                            - (e.above_antenna_km / f64::from(xs.max_height_km).max(1e-9)) as f32
-                                * rect.height(),
-                    )
-                };
-                let (p, q) = (to_screen(ends[0]), to_screen(ends[1]));
-                let painter = ui.painter_at(rect);
-                painter.line_segment([p, q], egui::Stroke::new(3.0, egui::Color32::BLACK));
-                painter.line_segment([p, q], egui::Stroke::new(1.5, egui::Color32::WHITE));
-                for (pt, n) in [(p, "1"), (q, "2")] {
-                    painter.circle_filled(pt, 4.0, egui::Color32::WHITE);
-                    painter.text(
-                        pt + egui::vec2(6.0, -6.0),
-                        egui::Align2::LEFT_BOTTOM,
-                        n,
-                        egui::FontId::proportional(11.0),
-                        egui::Color32::WHITE,
-                    );
-                }
-            }
-        }
-        let cap = |ui: &egui::Ui, pos, anchor, txt: &str| {
-            ui.painter().text(
-                pos,
-                anchor,
-                txt,
-                egui::FontId::proportional(10.0),
-                egui::Color32::from_gray(200),
-            );
-        };
-        cap(
-            ui,
-            rect.left_top() + egui::vec2(2.0, 2.0),
-            egui::Align2::LEFT_TOP,
-            &format!("{:.0} km", xs.max_height_km),
-        );
-        cap(
-            ui,
-            rect.left_bottom() + egui::vec2(2.0, -2.0),
-            egui::Align2::LEFT_BOTTOM,
-            "0 km",
-        );
-        cap(
-            ui,
-            rect.left_bottom() + egui::vec2(2.0, -14.0),
-            egui::Align2::LEFT_BOTTOM,
-            "A",
-        );
-        cap(
-            ui,
-            rect.right_bottom() + egui::vec2(-2.0, -14.0),
-            egui::Align2::RIGHT_BOTTOM,
-            "B",
-        );
-        ui.weak(
-            "A→B left to right; height above the radar increases upward. Gaps = no beam coverage.",
-        );
-        if let (true, Some(ends)) = (ruler_on, ruler) {
-            for line in ruler_text(
-                &ruler_reading(xs, ends, ctl.antenna_msl_km, &ctl.ground),
-                *moment,
-            ) {
-                ui.label(egui::RichText::new(line).monospace().size(11.0));
-            }
-        }
-        ui.ctx().data_mut(|d| {
-            d.insert_temp(ruler_on_id, ruler_on);
-            match ruler {
-                Some(e) => {
-                    d.insert_temp(ruler_id, (xs.length_km, e));
-                }
-                None => d.remove::<(f64, [RulerEnd; 2])>(ruler_id),
-            }
-        });
-    });
-    if changed {
-        // Force a rebuild on the next frame with the new moment.
-        ctx.request_repaint();
-    }
-    open
 }
 
 #[cfg(test)]
@@ -790,7 +442,7 @@ mod tests {
             along_km: 50.0,
             above_antenna_km: 5.0,
         };
-        let r = ruler_reading(&xs, [a, b], Some(0.37), &GroundProfile::default());
+        let r = ruler_reading(&xs, [a, b], [0.0; 2], Some(0.37), &GroundProfile::default());
         assert!((r.horizontal_km - 30.0).abs() < 1e-9);
         assert!((r.vertical_km - 4.0).abs() < 1e-9);
         assert!((r.slant_km - 30.265_5).abs() < 1e-3, "{}", r.slant_km);
@@ -803,11 +455,11 @@ mod tests {
         assert_eq!(r.ends[1].2, xs.at(c, row));
         assert_eq!(r.ends[1].3, xs.is_covered(c, row));
         // Measured either way round, the distances are the same and the climb flips.
-        let back = ruler_reading(&xs, [b, a], Some(0.37), &GroundProfile::default());
+        let back = ruler_reading(&xs, [b, a], [0.0; 2], Some(0.37), &GroundProfile::default());
         assert_eq!(back.horizontal_km, r.horizontal_km);
         assert_eq!(back.vertical_km, -r.vertical_km);
         let text = ruler_text(
-            &ruler_reading(&xs, [a, b], None, &GroundProfile::default()),
+            &ruler_reading(&xs, [a, b], [0.0; 2], None, &GroundProfile::default()),
             Moment::Reflectivity,
         );
         assert!(
@@ -823,7 +475,7 @@ mod tests {
             loading: false,
         };
         let with = ruler_text(
-            &ruler_reading(&xs, [a, b], Some(0.37), &ground),
+            &ruler_reading(&xs, [a, b], [0.0; 2], Some(0.37), &ground),
             Moment::Reflectivity,
         );
         assert!(
@@ -835,7 +487,7 @@ mod tests {
             ..Default::default()
         };
         let l = ruler_text(
-            &ruler_reading(&xs, [a, b], Some(0.37), &loading),
+            &ruler_reading(&xs, [a, b], [0.0; 2], Some(0.37), &loading),
             Moment::Reflectivity,
         );
         assert!(l[1].contains("ground loading"), "{l:?}");

@@ -15,8 +15,12 @@ mod chrome;
 mod column_product;
 mod column_trail;
 mod figure;
+mod section_tool;
+mod section_window;
 mod trail;
 mod xsection_edit;
+pub use section_tool::SavedSection;
+pub(crate) use section_tool::Through;
 #[cfg(test)]
 use trail::trail_status_line;
 use trail::TrailState;
@@ -50,8 +54,10 @@ mod radar_wind;
 mod region_stats;
 mod report;
 mod sat_loop;
-pub(crate) use archive_replay::{browse as browse_archive, Archive, Span as ArchiveSpan, Status as ReplayStatus};
 pub(crate) use actions::{decode_site_id, encode_site_id, AppWindow, NavStep, PaletteAction};
+pub(crate) use archive_replay::{
+    browse as browse_archive, Archive, Span as ArchiveSpan, Status as ReplayStatus,
+};
 pub(crate) use contours::{summarize_contours, ContourEntry, ContourKind};
 use fetch_schedule::field_refresh_secs;
 pub(crate) use pane_detect::PaneDetections;
@@ -63,8 +69,6 @@ mod alerts_watch;
 mod archive_fetch;
 mod archive_loads;
 mod archive_replay;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod offline_cases;
 mod beam_tools;
 pub(crate) mod camera_flight;
 mod capture_upload;
@@ -73,6 +77,8 @@ mod construct;
 mod contours;
 mod ensemble_stamps;
 mod gis_bundle;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod offline_cases;
 mod radar_outlines;
 mod wire_alerts;
 /// The export's outline thresholds, for Settings.
@@ -87,7 +93,6 @@ mod digest_brief;
 mod draw_panes;
 mod feature_chooser;
 mod feature_tracking;
-mod storm_inspector;
 mod fetch_schedule;
 mod field_series;
 mod floating_windows;
@@ -95,10 +100,10 @@ mod frame_end;
 mod frame_intake;
 mod gis_import;
 mod goto;
-mod model_groups;
-mod models;
 pub(crate) mod guidance;
+mod model_groups;
 mod model_retry;
+mod models;
 mod near_storm;
 mod nearby_radars;
 mod open_volume;
@@ -121,6 +126,7 @@ mod rebuild;
 mod route_frame;
 mod self_update_ui;
 mod spatial_groups;
+mod storm_inspector;
 mod tornado_history;
 mod tornado_history_projection;
 mod tornado_history_window;
@@ -2280,6 +2286,7 @@ pub struct HookEchoApp {
     /// What the shown section was sampled from — pane, volume, revision, moment — so it is rebuilt
     /// when that pane's volume grows or changes, and its tilt time span for the window.
     xsection_source: Option<XsectionSource>,
+    section: section_tool::SectionTool,
     /// Lazily-loaded textures for uploaded marker icons, keyed by filename. `None` = load failed
     /// (negative-cached so a missing/corrupt file isn't retried every frame).
     marker_icon_tex: ui::marker_window::IconTextures,
@@ -6480,7 +6487,8 @@ impl HookEchoApp {
         );
 
         // Cross-section endpoints + line (cyan, distinct from the yellow measure tool).
-        if !self.xsection_pts.is_empty() {
+        let drawing = self.section.open || self.tool == MapTool::CrossSection;
+        if drawing && !self.xsection_pts.is_empty() {
             let col = egui::Color32::from_rgb(90, 220, 255);
             let screen = |ll: [f64; 2]| {
                 let w = crate::render::mercator::lonlat_to_world(ll[0], ll[1]);
@@ -6498,6 +6506,7 @@ impl HookEchoApp {
                 painter.text(b, egui::Align2::LEFT_BOTTOM, "B", font, col);
             }
             self.paint_xsection_handles(&painter, screen);
+            self.paint_section_cursor(&painter, prect, cam, vp, idx);
         }
 
         // The open native RHI's sweep on the map.
@@ -8398,7 +8407,10 @@ fn archive_day_text_input(ui: &mut egui::Ui, date: chrono::NaiveDate) -> Option<
 /// usually closed the outer menu first. The calendar below is homegrown specifically to avoid
 /// that — it is plain widgets drawn straight into the already-open menu, no nested popup and no
 /// extra dependency — so native and web now share one implementation.
-pub(crate) fn archive_day_input(ui: &mut egui::Ui, date: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
+pub(crate) fn archive_day_input(
+    ui: &mut egui::Ui,
+    date: chrono::NaiveDate,
+) -> Option<chrono::NaiveDate> {
     let open_id = egui::Id::new("archive-day-calendar-open");
     let mut open: bool = ui.data_mut(|d| d.get_temp(open_id)).unwrap_or(false);
     if ui
@@ -8416,7 +8428,10 @@ pub(crate) fn archive_day_input(ui: &mut egui::Ui, date: chrono::NaiveDate) -> O
 /// a day grid, drawn below the typed-field row rather than inside it so the grid gets the menu's
 /// full width. `Some` on the frame a day is clicked. Closes itself on a pick, since picking a day
 /// is the natural end of browsing.
-pub(crate) fn archive_day_calendar(ui: &mut egui::Ui, date: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
+pub(crate) fn archive_day_calendar(
+    ui: &mut egui::Ui,
+    date: chrono::NaiveDate,
+) -> Option<chrono::NaiveDate> {
     use crate::ui::a11y::Named as _;
     use chrono::Datelike;
     let open_id = egui::Id::new("archive-day-calendar-open");

@@ -73,6 +73,24 @@ pub(crate) struct StormInspector {
     rx: std::sync::mpsc::Receiver<Done>,
     home: Option<Home>,
     scroll_to: Option<i64>,
+    pub(super) progress: Progress,
+}
+
+impl StormInspector {
+    /// A place was added or changed: follow again.
+    pub(super) fn revisit(&mut self) {
+        self.revision += 1;
+    }
+
+    /// A sample was opened, away from the live radar.
+    pub(super) fn away_from_home(&self) -> bool {
+        self.home.is_some()
+    }
+
+    /// What the scan named `volume` holds, once read.
+    pub(super) fn record(&self, volume: &str) -> Option<&Record> {
+        self.records.get(volume)
+    }
 }
 
 impl Default for StormInspector {
@@ -98,13 +116,14 @@ impl Default for StormInspector {
             rx,
             home: None,
             scroll_to: None,
+            progress: Progress::default(),
         }
     }
 }
 
 /// How much of what is wanted has been read.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-struct Progress {
+pub(super) struct Progress {
     read: usize,
     of: usize,
     /// Not on this device.
@@ -112,7 +131,7 @@ struct Progress {
     failed: usize,
 }
 
-enum Act {
+pub(super) enum Act {
     Select(u64),
     Remove(u64),
     Pick,
@@ -125,6 +144,9 @@ enum Act {
     Live,
     /// Keep to the place pressed, not the cell around it.
     Pin,
+    /// Cut through it.
+    Section(super::Through),
+    History,
 }
 
 /// Measure one volume: its cells, and what is around the places wanted. `hints` are where watched
@@ -148,6 +170,7 @@ fn read(
                 volume,
                 cells: wxdata::celltrack::find_cells(&sweep, scans::CELL_DBZ),
                 readings: Vec::new(),
+                columns: Vec::new(),
             }
         }
     };
@@ -186,6 +209,7 @@ fn read(
     let at = centres.iter().map(|c| (c[0], c[1])).collect();
     let mut job = cell_core::CoreJob::new(scan, at);
     while !job.step() {}
+    out.columns.extend(job.take_columns());
     for (c, (_, core)) in centres.into_iter().zip(job.finish()) {
         let km = radar.map(|r| crate::geo::great_circle(r, c).0);
         let reading = core.map(|s| {
@@ -245,14 +269,14 @@ impl StormInspector {
 
 impl HookEchoApp {
     /// The pane the inspector works in for `site`: the active one if it shows that radar.
-    fn inspector_pane(&self, site: &str) -> Option<usize> {
+    pub(super) fn inspector_pane(&self, site: &str) -> Option<usize> {
         let shows = |i: &usize| self.views[*i].site.as_deref() == Some(site);
         Some(self.active)
             .filter(shows)
             .or_else(|| (0..self.views.len()).find(shows))
     }
 
-    fn shown_time(&self, pane: usize) -> Option<i64> {
+    pub(super) fn shown_time(&self, pane: usize) -> Option<i64> {
         let v = &self.views[pane];
         let id = v.timeline.current().and_then(|id| id.date_time());
         id.or(v.volume.as_ref().map(|v| v.time))
@@ -307,6 +331,7 @@ impl HookEchoApp {
     pub(crate) fn open_storm_inspector(&mut self) {
         let s = &mut self.storm_inspector;
         s.open = true;
+        self.drawer.raise("Storm inspector");
         if s.selected.is_none() {
             s.selected = self.settings.watchlist.storms.last().map(|w| w.id);
         }
@@ -422,7 +447,10 @@ impl HookEchoApp {
             return progress;
         };
         let mut wanted = self.inspector_wanted(pane, &site);
-        let open = self.storm_inspector.open;
+        // The time-height page and a section that goes with a storm need the scans around too.
+        let open = self.storm_inspector.open
+            || self.section.open
+                && (self.section.kept.history || self.section.kept.anchor.is_some());
         if !open {
             wanted.truncate(1); // the list keeps up with what is on screen, and no more
         }
@@ -538,7 +566,7 @@ impl HookEchoApp {
     }
 
     /// Show the scan at `time` with `ll` in the middle, in every pane linked to that one.
-    fn storm_goto(&mut self, site: &str, time: i64, ll: [f64; 2], ctx: &egui::Context) {
+    pub(super) fn storm_goto(&mut self, site: &str, time: i64, ll: [f64; 2], ctx: &egui::Context) {
         let pane = match self.inspector_pane(site) {
             Some(p) => p,
             None => {
@@ -755,6 +783,7 @@ impl HookEchoApp {
     /// The page.
     pub(crate) fn storm_inspector_window(&mut self, ctx: &egui::Context) {
         let progress = self.storm_inspector_step(ctx);
+        self.storm_inspector.progress = progress;
         if !self.storm_inspector.open {
             self.storm_inspector.picking = false;
             return;
@@ -842,7 +871,12 @@ impl HookEchoApp {
             self.storm_inspector.open = false;
             self.storm_inspector.fetch = false;
         }
-        let Some(act) = act else { return };
+        if let Some(act) = act {
+            self.storm_act(act, site, ctx);
+        }
+    }
+
+    pub(super) fn storm_act(&mut self, act: Act, site: Option<String>, ctx: &egui::Context) {
         let s = &mut self.storm_inspector;
         match act {
             Act::Select(id) => {
@@ -907,25 +941,35 @@ impl HookEchoApp {
                 }
             }
             Act::Live => self.storm_back_to_live(ctx),
+            Act::Section(way) => {
+                if let Some(id) = self.storm_inspector.selected {
+                    self.section_through(id, way, ctx);
+                }
+            }
+            Act::History => {
+                if let Some(id) = self.storm_inspector.selected {
+                    self.section_history(id);
+                }
+            }
         }
     }
 }
 
 /// What the page needs of the app to draw itself.
-struct Page<'a> {
-    t: &'a ws::Tokens,
-    tz: Option<wxdata::tz::Tz>,
-    shown: Option<i64>,
-    live: bool,
-    progress: Progress,
-    metric: bool,
+pub(super) struct Page<'a> {
+    pub t: &'a ws::Tokens,
+    pub tz: Option<wxdata::tz::Tz>,
+    pub shown: Option<i64>,
+    pub live: bool,
+    pub progress: Progress,
+    pub metric: bool,
 }
 
 /// A storm's name, its colour and its samples, on one chart.
 type Line<'a> = (&'a str, egui::Color32, Vec<(f64, f32)>);
 
 impl Page<'_> {
-    fn clock(&self, t: i64) -> String {
+    pub(super) fn clock(&self, t: i64) -> String {
         chrono::DateTime::from_timestamp(t, 0)
             .map(|t| crate::timefmt::fmt_clock(t, self.tz, false))
             .unwrap_or_default()
@@ -1039,6 +1083,7 @@ impl Page<'_> {
             ),
         }
         self.reading(ui, s, act);
+        self.sections(ui, w, act);
 
         ws::section_rule(ui, self.t, "Measured by the radar");
         self.rows(ui, s, w, act);
@@ -1117,7 +1162,7 @@ impl Page<'_> {
     }
 
     /// How far the reading has got, and what is asked of the user for more.
-    fn reading(&self, ui: &mut egui::Ui, s: &StormInspector, act: &mut Option<Act>) {
+    pub(super) fn reading(&self, ui: &mut egui::Ui, s: &StormInspector, act: &mut Option<Act>) {
         let p = self.progress;
         ui.horizontal_wrapped(|ui| {
             for (m, name) in SPANS {
@@ -1156,6 +1201,45 @@ impl Page<'_> {
                 if ui.button("Try again").clicked() {
                     *act = Some(Act::Retry);
                 }
+            }
+        });
+    }
+
+    /// The ways into the section page.
+    pub(super) fn sections(&self, ui: &mut egui::Ui, w: &scans::Watch, act: &mut Option<Act>) {
+        let ready = w.rows.iter().any(|r| r.link != Link::Missing);
+        ui.horizontal_wrapped(|ui| {
+            let ways: &[(&str, &str, super::Through)] = if w.motion().is_some() {
+                &[
+                    (
+                        "Section along its motion",
+                        "Cut through it the way it moves; the cut goes with it",
+                        super::Through::Along,
+                    ),
+                    (
+                        "Across",
+                        "Cut through it square to the way it moves",
+                        super::Through::Across,
+                    ),
+                ]
+            } else {
+                &[(
+                    "Section, west to east",
+                    "Along or across its motion needs three scans of it",
+                    super::Through::WestEast,
+                )]
+            };
+            for (name, why, way) in ways {
+                let b = ui.add_enabled(ready, egui::Button::new(*name));
+                if b.on_hover_text(*why).clicked() {
+                    *act = Some(Act::Section(*way));
+                }
+            }
+            let b = ui.add_enabled(ready, egui::Button::new("Time-height"));
+            if b.on_hover_text("Its beams over the place, a column a scan")
+                .clicked()
+            {
+                *act = Some(Act::History);
             }
         });
     }

@@ -308,7 +308,7 @@ impl HookEchoApp {
                     }
                     self.xsection_pts.push([lon, lat]);
                     if self.xsection_pts.len() == 2 {
-                        self.build_xsection(idx, ctx);
+                        self.section_placed(idx, ctx);
                     }
                 }
                 MapTool::RegionStats => self.region_click(idx, lon, lat),

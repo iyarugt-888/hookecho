@@ -898,6 +898,9 @@ pub struct Settings {
     /// Each pane's 3D camera and cut, as last left.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub volume_views: Vec<crate::app::SavedVolumeView>,
+    /// The cross-section: its line, cursor and options, as last left.
+    #[serde(default, skip_serializing_if = "section_untouched")]
+    pub section: crate::app::SavedSection,
     /// Its common product's slug; empty for 2 m temperature.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub point_product: String,
@@ -1463,6 +1466,10 @@ fn default_mp4_fps() -> u32 {
 
 fn default_particle_pct() -> u32 {
     100
+}
+
+fn section_untouched(s: &crate::app::SavedSection) -> bool {
+    *s == Default::default()
 }
 
 fn default_true() -> bool {
@@ -2274,6 +2281,7 @@ impl Default for Settings {
             whats_new_seen: String::new(),
             model_keep_valid: true,
             volume_views: Vec::new(),
+            section: Default::default(),
             point_models: Vec::new(),
             point_product: String::new(),
             point_table: false,
@@ -3788,6 +3796,7 @@ mod tests {
             whats_new_seen: String::new(),
             model_keep_valid: true,
             volume_views: Vec::new(),
+            section: Default::default(),
             point_models: Vec::new(),
             point_product: String::new(),
             point_table: false,

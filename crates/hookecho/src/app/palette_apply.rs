@@ -237,6 +237,9 @@ impl HookEchoApp {
                 if self.tool != MapTool::GateInspector {
                     self.gate_popup = None;
                 }
+                if self.tool == MapTool::CrossSection {
+                    self.section_armed(ctx);
+                }
             }
             PaletteAction::SetPanes(n) => {
                 self.set_pane_count(n);

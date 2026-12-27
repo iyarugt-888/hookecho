@@ -850,6 +850,7 @@ impl HookEchoApp {
             measure_drag: None,
             xsection_cut_3d: false,
             xsection_source: None,
+            section: Default::default(),
             xsection_pts: Vec::new(),
             xsection: None,
             xsection_tex: None,
@@ -925,6 +926,9 @@ impl HookEchoApp {
             app.apply_model_engine(sel);
         }
         app.palettes.reload(&app.settings.palette_paths());
+        // On a phone the page would cover half the map before anything was asked for.
+        let section = app.settings.section.clone();
+        app.restore_section(&section, !crate::platform::phone_layout());
         app.reload_gis_layers();
         app.apply_goto_env();
         app.drain_goto_file();

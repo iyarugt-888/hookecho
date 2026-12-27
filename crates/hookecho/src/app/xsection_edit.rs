@@ -236,14 +236,14 @@ pub(crate) fn grab_at(
 /// A section and everything that goes on screen with it.
 pub(super) struct SectionSample {
     source: XsectionSource,
-    section: wxdata::xsection::CrossSection,
+    columns: Arc<wxdata::columns::LineColumns>,
     /// The tilts it was sampled from, for adding nearby radars.
     sweeps: Vec<BinnedSweep>,
     time: DateTime<Utc>,
 }
 
-/// Sample `moment` of pane `pane`'s volume from `a` to `b`. `None` with no such tilts or no
-/// panel to draw.
+/// Sample `moment` of pane `pane`'s volume from `a` to `b`, velocity unfolded as the map draws
+/// it. `None` with no such tilts.
 pub(super) fn sample_section(
     vol: &mut Volume,
     pane: usize,
@@ -251,10 +251,11 @@ pub(super) fn sample_section(
     a: [f64; 2],
     b: [f64; 2],
 ) -> Option<SectionSample> {
-    let sweeps = vol.moment_tilts(moment);
-    if sweeps.is_empty() {
-        return None;
-    }
+    let sweeps = if moment == Moment::Velocity {
+        vol.velocity_tilts_dealiased()
+    } else {
+        vol.moment_tilts(moment)
+    };
     // The span the contributing tilts were scanned over, from their own radial clocks.
     let span = vol
         .elevations
@@ -266,7 +267,7 @@ pub(super) fn sample_section(
                 Some(acc.map_or((s, e), |(a, b)| (a.min(s), b.max(e))))
             },
         );
-    let section = wxdata::xsection::build(&sweeps, (a[0], a[1]), (b[0], b[1]), 300, 120, 18.0)?;
+    let columns = wxdata::columns::LineColumns::along(&sweeps, a, b, section_tool::COLUMNS)?;
     Some(SectionSample {
         source: XsectionSource {
             pane,
@@ -276,7 +277,7 @@ pub(super) fn sample_section(
             tilts: sweeps.len(),
             span,
         },
-        section,
+        columns: Arc::new(columns),
         sweeps,
         time: vol.time,
     })
@@ -284,17 +285,40 @@ pub(super) fn sample_section(
 
 impl HookEchoApp {
     pub(super) fn build_xsection(&mut self, idx: usize, ctx: &egui::Context) {
+        self.section_follow(idx);
         let [a, b] = match self.xsection_pts.as_slice() {
             [a, b] => [*a, *b],
             _ => return,
         };
+        let far = !self.within_reach(idx, &SectionLine { a, b });
         let Some(vol) = self.views[idx].volume.as_mut() else {
             return;
         };
-        let Some(sample) = sample_section(vol, idx, self.xsection_moment, a, b) else {
-            return;
-        };
-        self.show_section(sample, [a, b], ctx);
+        let sample = (!far)
+            .then(|| sample_section(vol, idx, self.xsection_moment, a, b))
+            .flatten();
+        match sample {
+            Some(sample) => self.show_section(sample, [a, b], ctx),
+            // Never the scan before's under this one's time.
+            None => {
+                self.xsection_source = Some(XsectionSource {
+                    pane: idx,
+                    volume: vol.name.clone(),
+                    revision: vol.revision(),
+                    moment: self.xsection_moment,
+                    tilts: 0,
+                    span: None,
+                });
+                self.xsection = None;
+                self.xsection_tex = None;
+                self.section.columns = None;
+                self.section.why = Some(if far {
+                    "The line is out of this radar's reach"
+                } else {
+                    "This scan has none of this product"
+                });
+            }
+        }
     }
 
     /// Put a sampled section on screen, under the scan it was sampled from.
@@ -306,17 +330,19 @@ impl HookEchoApp {
     ) {
         let SectionSample {
             source,
-            section,
+            columns,
             sweeps,
             time,
         } = sample;
         let pane = source.pane;
-        let table =
-            crate::colormap::effective_table(&self.palettes, source.moment, self.settings.theme);
         self.xsection_source = Some(source);
-        let img = ui::xsection_window::to_image(&section, &table);
-        self.xsection_tex = Some(ctx.load_texture("xsection", img, egui::TextureOptions::LINEAR));
-        self.xsection = Some(section);
+        // A line that goes with its storm has moved with the scan.
+        self.xsection_pts = line.to_vec();
+        self.section.open = true;
+        self.section.why = None;
+        self.section.columns = Some(columns);
+        self.section.drawn = None;
+        self.draw_section_panel(ctx);
         // With nearby radars on, the fused panel replaces this one when it is ready.
         self.start_xs_fusion(pane, line[0], line[1], sweeps, time, ctx);
     }
@@ -331,6 +357,7 @@ impl HookEchoApp {
     /// Replace the line and rebuild the section (and the 3D cut, when linked) from pane `idx`.
     pub(crate) fn set_xsection_line(&mut self, idx: usize, line: SectionLine, ctx: &egui::Context) {
         self.xsection_pts = vec![line.a, line.b];
+        self.section_reanchor(idx, line);
         self.build_xsection(idx, ctx);
         self.sync_xsection_3d(idx);
     }
@@ -390,12 +417,9 @@ impl HookEchoApp {
         ctl: &crate::ui::xsection_window::XsControls,
         ctx: &egui::Context,
     ) {
-        self.xsection_cut_3d = ctl.cut_3d;
         let next = edited(line, before, ctl, self.views[pane].site.as_deref());
         if next != line {
             self.set_xsection_line(pane, next, ctx);
-        } else if ctl.cut_3d != before.cut_3d {
-            self.sync_xsection_3d(pane);
         }
     }
 
@@ -403,16 +427,25 @@ impl HookEchoApp {
     /// (a live tilt landed, the playhead moved), so the panel never shows one scan under another's
     /// time.
     pub(crate) fn refresh_xsection(&mut self, ctx: &egui::Context) {
-        let Some(src) = self.xsection_source.as_ref() else {
-            return;
-        };
-        if self.xsection.is_none() || self.xsection_drag.is_some() {
+        // Strict playback puts its own up, and takes it down.
+        if !self.section.open || self.strict.section_down || self.xsection_drag.is_some() {
             return;
         }
-        let pane = src.pane;
-        let current = self.views.get(pane).and_then(|v| v.volume.as_ref());
-        if current.is_some_and(|v| v.name != src.volume || v.revision() != src.revision) {
+        let Some(line) = self.xsection_line() else {
+            return;
+        };
+        let pane = self.section_pane();
+        let Some(vol) = self.views[pane].volume.as_ref() else {
+            return;
+        };
+        let stale = self.xsection_source.as_ref().is_none_or(|s| {
+            s.volume != vol.name || s.revision != vol.revision() || s.moment != self.xsection_moment
+        });
+        // Its storm has been found in this scan since.
+        self.section_follow(pane);
+        if stale || self.xsection_line() != Some(line) {
             self.build_xsection(pane, ctx);
+            self.sync_xsection_3d(pane);
         }
     }
 
@@ -441,6 +474,7 @@ impl HookEchoApp {
                 })
         });
         if self.tool != MapTool::CrossSection || cancelled || !allow_pointer {
+            self.section.marking = false;
             if let Some(drag) = self.xsection_drag.take() {
                 // Put it back as it was, and the section with it.
                 self.set_xsection_line(drag.pane, drag.before, ctx);
@@ -467,10 +501,23 @@ impl HookEchoApp {
         };
         let touch = ui.input(|i| i.any_touches() || i.has_touch_screen());
         let radius = if touch { GRAB_PT_TOUCH } else { GRAB_PT };
+        if self.section.marking {
+            if let Some(p) = response.interact_pointer_pos() {
+                self.section_cursor_to(to_ll(p));
+            }
+            self.section.marking = ui.input(|i| i.pointer.primary_down());
+            return true;
+        }
         if response.drag_started_by(egui::PointerButton::Primary) {
             let Some(p) = ui.input(|i| i.pointer.press_origin()) else {
                 return false;
             };
+            // The cursor's mark before the handles: it may stand on the middle one.
+            let mark = self.section_cursor_ll().map(|ll| to_px(ll).distance(p));
+            if self.section.open && mark.is_some_and(|d| d <= radius * 0.7) {
+                self.section.marking = true;
+                return true;
+            }
             let Some(grab) = grab_at(&line, p, radius, to_px) else {
                 return false;
             };
