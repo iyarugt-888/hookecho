@@ -9,6 +9,7 @@ mod model_timeline;
 pub(crate) use dock::{close_phone_tools, panel_back, panel_open, phone_tools_open, phone_tools_width};
 pub use dock::QuickTray;
 pub(crate) use dock::{core_reading, BesidePlace};
+pub(crate) use dock::PresetEdit;
 pub(crate) use dock::{DockState, DockWin, Resolved, Sheet, PHONE_PILL_CLEAR};
 mod overlay;
 mod permalink;

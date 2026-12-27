@@ -97,6 +97,8 @@ mod gis_import;
 mod goto;
 mod model_groups;
 mod models;
+pub(crate) mod guidance;
+mod model_retry;
 mod near_storm;
 mod nearby_radars;
 mod open_volume;
@@ -655,6 +657,8 @@ pub(crate) struct Toast {
     pub text: String,
     pub kind: ToastKind,
     pub at: Instant,
+    /// The forecast hour that failed, to be asked for again.
+    pub retry: Option<Box<model_retry::ModelRetry>>,
 }
 
 /// A registry row: what it's called, where it lives, what it does, and (for toggles) its state.
@@ -2243,6 +2247,9 @@ pub struct HookEchoApp {
     toasts: Vec<Toast>,
     /// Recent Station provider errors stay available after the transient chip fades.
     service_failures: Vec<Toast>,
+    preset_edit: chrome::PresetEdit,
+    /// The run on the line under the map this frame, whose listing is wanted.
+    lined_run: Option<DateTime<Utc>>,
     service_details: bool,
     /// Auxiliary feeds already reported to the user; see [`HookEchoApp::drain_feed_errors`].
     feed_errors_told: std::collections::HashMap<String, Instant>,

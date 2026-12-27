@@ -30,6 +30,7 @@ pub struct Input {
     pub(crate) compare: crate::app::CompareInput,
     /// The model's runs in order, and how much of each is published.
     pub(crate) strip: crate::app::RunStrip,
+    pub beside: Beside,
 }
 
 /// "3 min ago", "2 h ago" — coarse on purpose; a forecast's age is not a to-the-second matter.
@@ -231,6 +232,56 @@ fn compare_ui(
     }
 }
 
+/// What the radar saw at the time this forecast is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Beside {
+    /// Not a time the radar can have seen, or no radar.
+    #[default]
+    None,
+    /// The panes are already in use for something else.
+    Busy,
+    Offer(DateTime<Utc>),
+    /// The pane is open, at this forecast's time (`None`) or still at another.
+    Open(Option<DateTime<Utc>>),
+}
+
+fn beside_ui(
+    ui: &mut egui::Ui,
+    beside: Beside,
+    compact: bool,
+    tz: Option<wxdata::tz::Tz>,
+    actions: &mut UiActions,
+) {
+    let clock = |t| crate::timefmt::fmt_clock(t, tz, false);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().interact_size.y = if compact { 48.0 } else { 22.0 };
+        let mut offer = |ui: &mut egui::Ui, text: String, at: DateTime<Utc>| {
+            if ui
+                .button(text)
+                .on_hover_text("What the radar saw at the time this forecast is for")
+                .clicked()
+            {
+                actions.palette = Some(PaletteAction::ScanBeside(Some(at.timestamp())));
+            }
+        };
+        match beside {
+            Beside::None => {}
+            Beside::Busy => {
+                ui.weak("Show one pane to put the radar of this hour beside the forecast.");
+            }
+            Beside::Offer(at) => offer(ui, format!("Radar at {} beside it", clock(at)), at),
+            Beside::Open(to) => {
+                if let Some(at) = to {
+                    offer(ui, format!("Radar to {}", clock(at)), at);
+                }
+                if ui.button("Close the radar beside it").clicked() {
+                    actions.palette = Some(PaletteAction::ScanBeside(None));
+                }
+            }
+        }
+    });
+}
+
 #[allow(clippy::too_many_arguments)] // one flat call per frame, like layer_options::show
 pub(crate) fn show(
     ui: &mut egui::Ui,
@@ -252,6 +303,7 @@ pub(crate) fn show(
         range,
         compare,
         strip,
+        beside,
     } = input;
     let range = *range;
     let mut changed = false;
@@ -354,6 +406,7 @@ pub(crate) fn show(
 
     crate::ui::run_strip::show(ui, strip, *sel, compact, tz, actions);
     compare_ui(ui, *sel, compare, strip, compact, tz, actions);
+    beside_ui(ui, *beside, compact, tz, actions);
 
     // Which cycle of the model to read. "Latest" walks back to the newest one that has posted;
     // naming a run pins it, so two people looking at "the 12Z HRRR" see the same thing.

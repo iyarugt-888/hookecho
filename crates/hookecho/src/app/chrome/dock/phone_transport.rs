@@ -60,7 +60,12 @@ fn scrub_index(fraction: f32, slots: usize) -> Option<usize> {
 
 impl HookEchoApp {
     fn phone_seek(&mut self, fraction: f32) {
-        if self.model_timeline_active() {
+        if let Some(line) = self.guidance_line(self.active) {
+            let i = scrub_index(fraction, line.frames.len());
+            if let Some(frame) = i.filter(|i| *i != line.at).and_then(|i| line.frame(i)) {
+                self.guidance_show(frame);
+            }
+        } else if self.model_timeline_active() {
             let positions = self.model_panel_input().range.positions();
             if let Some(index) = scrub_index(fraction, positions.len()) {
                 self.views[self.active].model_playback.pause();
@@ -179,9 +184,7 @@ impl HookEchoApp {
                     }
                     if model {
                         if control(ui, ROW, "Radar", "Return to radar").clicked() {
-                            let layer = self.views[self.active].models.model_sel.layer();
-                            self.views[self.active].fields_on.remove(&layer);
-                            self.radar_timeline();
+                            self.return_to_scan();
                         }
                     } else if live {
                         if control(ui, ROW, ph::CLOUD_SUN, "Point forecast at map center").clicked()
@@ -202,8 +205,7 @@ impl HookEchoApp {
                     .clicked()
                     {
                         if !model {
-                            let choice = self.views[self.active].models.model_sel;
-                            self.commit_model_selection(choice, false);
+                            self.open_guidance();
                         }
                         self.dock.tab = DockTab::Models;
                         self.dock.query.clear();
@@ -229,6 +231,8 @@ impl HookEchoApp {
         if self.dock.phone_transport_until.is_none() {
             return;
         }
+        let line = self.guidance_line(self.active);
+        self.lined_run = line.as_ref().and_then(|l| l.run);
         egui::Panel::bottom("station_scrub")
             .resizable(false)
             .exact_size(ROW)
@@ -250,14 +254,20 @@ impl HookEchoApp {
                         )
                         .clicked()
                         {
-                            if self.model_timeline_active() {
+                            if let Some(line) = &line {
+                                if let Some(frame) = line.step(delta) {
+                                    self.guidance_show(frame);
+                                }
+                            } else if self.model_timeline_active() {
                                 self.apply_palette(PaletteAction::StepModelLead(delta), ctx);
                             } else {
                                 self.views[self.active].timeline.step(i32::from(delta));
                             }
                         }
                     }
-                    let (pos, count) = if self.model_timeline_active() {
+                    let (pos, count) = if let Some(line) = &line {
+                        (line.at, line.frames.len())
+                    } else if self.model_timeline_active() {
                         let input = self.model_panel_input();
                         let leads = input.range.positions();
                         (
@@ -274,6 +284,9 @@ impl HookEchoApp {
                     let last = count.saturating_sub(1);
                     let mut at = pos.min(last);
                     ui.spacing_mut().slider_width = w;
+                    let text = line
+                        .is_some()
+                        .then(|| (ui.cursor().min, ui.painter().add(egui::Shape::Noop)));
                     let slider = ui
                         .add_enabled_ui(count > 1, |ui| {
                             ui.add_sized(
@@ -285,9 +298,22 @@ impl HookEchoApp {
                     // One step of it, by key or by reader, is one frame.
                     let value = if count == 0 {
                         "No frames".to_string()
+                    } else if let Some(line) = &line {
+                        let said = line.label(line.frames[line.at], self.active_tz());
+                        format!("{said}, frame {} of {count}", pos + 1)
                     } else {
                         format!("{time}, frame {} of {count}", pos.min(last) + 1)
                     };
+                    if let (Some(line), Some((_, under))) = (&line, text) {
+                        super::guidance_bar::paint(
+                            ui,
+                            &t,
+                            line,
+                            slider.rect,
+                            under,
+                            self.active_tz(),
+                        );
+                    }
                     let role = egui::accesskit::Role::Slider;
                     crate::ui::reader::describe(ctx, slider.id, role, "Timeline", &value);
                     if slider.changed() {

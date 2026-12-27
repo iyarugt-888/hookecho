@@ -133,6 +133,12 @@ impl HookEchoApp {
             settings.seeded_workspaces = true;
             settings.save();
         }
+        // One way into the forecast to begin with, and the models pinned before there were presets.
+        if !settings.seeded_model_presets {
+            settings.model_presets = crate::model_presets::seeded(&settings.model_favorites);
+            settings.seeded_model_presets = true;
+            settings.save();
+        }
         let seeded = settings.seeded_workspaces;
         let offered = crate::workspace::offer_new_starters(
             &mut settings.workspaces,
@@ -832,6 +838,8 @@ impl HookEchoApp {
             warning_banners: Vec::new(),
             toasts: Vec::new(),
             service_failures: Vec::new(),
+            preset_edit: Default::default(),
+            lined_run: None,
             service_details: false,
             feed_errors_told: std::collections::HashMap::new(),
             show_alert_panel: false,

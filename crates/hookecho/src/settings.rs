@@ -1074,6 +1074,16 @@ pub struct Settings {
     pub model_favorites: Vec<String>,
     #[serde(default)]
     pub model_recent: Vec<String>,
+    /// Saved ways into a forecast, in the user's order (`model_presets`). `model_favorites` is
+    /// what they were made from once; it is kept for versions that know only that.
+    #[serde(default, deserialize_with = "crate::model_presets::known")]
+    pub model_presets: Vec<crate::model_presets::ModelPreset>,
+    /// Made once, so that deleting them all sticks.
+    #[serde(default)]
+    pub seeded_model_presets: bool,
+    /// The presets used last, newest first.
+    #[serde(default)]
+    pub model_preset_recent: Vec<u64>,
     /// NOAA Weather Radio relays to listen to. Empty by default on purpose: NOAA runs no streams of
     /// its own, so every URL here is a third-party relay someone runs for their own county, and
     /// shipping a guessed list would mostly ship dead links. Add the one for your area.
@@ -2309,6 +2319,9 @@ impl Default for Settings {
             model_pick: String::new(),
             model_favorites: Vec::new(),
             model_recent: Vec::new(),
+            model_presets: Vec::new(),
+            seeded_model_presets: false,
+            model_preset_recent: Vec::new(),
             last_view: None,
             nwr_streams: Vec::new(),
             mute_alerts: false,
@@ -3602,6 +3615,9 @@ mod tests {
             model_pick: String::new(),
             model_favorites: Vec::new(),
             model_recent: Vec::new(),
+            model_presets: Vec::new(),
+            seeded_model_presets: false,
+            model_preset_recent: Vec::new(),
             smooth_radar: false,
             live_scan_indicator: false,
             live_sweep_mode: LiveSweepMode::StrictCurrentSweep,

@@ -146,7 +146,10 @@ impl HookEchoApp {
                                 }
                                 _ => {}
                             }
-                            note_feed_error(lane.label(), err);
+                            match model_context {
+                                Some(request) => self.model_failed(request, &err),
+                                None => note_feed_error(lane.label(), err),
+                            }
                             continue;
                         }
                     }

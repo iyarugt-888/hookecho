@@ -22,6 +22,7 @@ mod cell;
 pub(crate) use cell::{core_reading, BesidePlace};
 mod footer;
 mod gauges;
+mod guidance_bar;
 mod inspector;
 mod layers;
 mod log;
@@ -35,6 +36,8 @@ pub(crate) use phone::{close_tools as close_phone_tools, tools_open as phone_too
 pub(crate) use phone_tray::{panel_back, panel_open};
 pub use phone_tray::QuickTray;
 mod prefs;
+mod presets;
+pub(crate) use presets::PresetEdit;
 mod rail;
 mod region;
 mod settings;
@@ -2779,6 +2782,7 @@ mod model_card_tests {
         Input {
             compare: Default::default(),
             strip: Default::default(),
+            beside: Default::default(),
             sel: Selection {
                 model: BModel::Hrrr,
                 product: Product::Reflectivity,

@@ -160,6 +160,8 @@ pub(crate) enum PaletteAction {
     KeepValidTime(bool),
     /// Ask again about runs whose listing gave no answer.
     RetryRuns,
+    /// Show the radar at this forecast's time (Unix seconds) in a pane beside it, or close that.
+    ScanBeside(Option<i64>),
     /// Which side of that comparison the map shows.
     ShowRun(crate::app::RunView),
     /// Model browser: swipe the selected model against its natural counterpart at this lead.

@@ -254,6 +254,13 @@ impl RunInventory {
             })
     }
 
+    /// Whether `run`'s cycle has begun and none of it is there.
+    pub fn nothing_out(&self, files: Files, run: DateTime<Utc>) -> bool {
+        self.known
+            .get(&(files, run))
+            .is_some_and(|e| e.error.is_none() && files.listed() && e.seen.there.is_empty())
+    }
+
     /// Look again at the runs that gave no answer.
     pub fn retry(&mut self) {
         self.known.retain(|_, e| e.error.is_none());
@@ -380,7 +387,9 @@ impl HookEchoApp {
             .data_mut(|d| d.remove_temp(drawn_id()))
             .unwrap_or_default();
         self.run_strip_open = !drawn.is_empty();
-        if drawn.is_empty() || !crate::platform::activity::is_active() {
+        // The run whose hours are on the line under the map: which of them are out.
+        let lined = self.lined_run.take();
+        if drawn.is_empty() && lined.is_none() || !crate::platform::activity::is_active() {
             return;
         }
         let model = self.views[self.active].models.model_sel.model;
@@ -392,7 +401,11 @@ impl HookEchoApp {
         let from = strip.run.unwrap_or(now);
         let near = |r: DateTime<Utc>| (r - from).num_minutes().abs();
         // The runs in sight, the reference, and the ones a step would turn to.
-        let also = [strip.reference, strip.step(false), strip.step(true)];
+        let also = if drawn.is_empty() {
+            [lined, None, None, None]
+        } else {
+            [lined, strip.reference, strip.step(false), strip.step(true)]
+        };
         let mut rows: Vec<&RunRow> = strip
             .rows
             .iter()

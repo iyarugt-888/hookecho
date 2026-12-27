@@ -140,6 +140,12 @@ impl HookEchoApp {
                 self.settings.save();
             }
             PaletteAction::RetryRuns => self.run_inventory.retry(),
+            PaletteAction::ScanBeside(at) => {
+                match at.and_then(|secs| DateTime::from_timestamp(secs, 0)) {
+                    Some(at) => self.show_scan_beside(at),
+                    None => self.close_scan_beside(),
+                }
+            }
             PaletteAction::SetModelRun(run) => {
                 let next = run.and_then(|secs| DateTime::from_timestamp(secs, 0));
                 self.set_model_run(next);

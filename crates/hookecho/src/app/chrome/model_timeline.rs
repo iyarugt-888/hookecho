@@ -335,6 +335,7 @@ mod tests {
         crate::ui::model_panel::Input {
             compare: Default::default(),
             strip: Default::default(),
+            beside: Default::default(),
             sel: crate::model_browser::Selection {
                 model,
                 product: model.default_product(),

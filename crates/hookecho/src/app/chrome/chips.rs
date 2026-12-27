@@ -120,7 +120,12 @@ impl HookEchoApp {
             text: text.into(),
             kind,
             at: Instant::now(),
+            retry: None,
         };
+        self.push_toast(toast);
+    }
+
+    pub(crate) fn push_toast(&mut self, toast: Toast) {
         if self.phone_station() && !self.mobile_chrome_hidden && provider_failure(&toast) {
             record_failure(&mut self.service_failures, toast);
         } else {
@@ -130,9 +135,12 @@ impl HookEchoApp {
 
     pub(crate) fn station_services(&mut self, ctx: &egui::Context) {
         if !self.service_details {
-            self.service_failures
-                .retain(|t| t.at.elapsed().as_secs() < 60);
+            self.service_failures.retain(|t| {
+                // One that can be asked for again stays longer.
+                t.at.elapsed().as_secs() < if t.retry.is_some() { 900 } else { 60 }
+            });
         }
+        self.drop_answered();
         let Some(latest) = self.service_failures.last() else {
             self.service_details = false;
             return;
@@ -180,6 +188,7 @@ impl HookEchoApp {
         if self.service_details {
             let screen = ctx.content_rect();
             let mut clear = false;
+            let mut again = None;
             egui::Window::new("Recent service errors")
                 .open(&mut self.service_details)
                 .collapsible(false)
@@ -206,9 +215,21 @@ impl HookEchoApp {
                                 ui.separator();
                                 ui.label(format!("{} s ago", failure.at.elapsed().as_secs()));
                                 ui.add(egui::Label::new(&failure.text).wrap());
+                                if let Some(r) = &failure.retry {
+                                    let b = egui::Button::new(format!("Try {} again", r.name()))
+                                        .min_size(egui::vec2(48.0, 48.0))
+                                        .wrap();
+                                    if ui.add(b).clicked() {
+                                        again = Some((**r).clone());
+                                    }
+                                }
                             }
                         });
                 });
+            if let Some(r) = again {
+                self.retry_model(r);
+                self.service_details = false;
+            }
             if clear {
                 self.service_failures.clear();
                 self.service_details = false;
@@ -750,6 +771,7 @@ mod phone_notice_tests {
                     kind: ToastKind::Error,
                     text: format!("Feed {i} unavailable — timeout"),
                     at: Instant::now(),
+                    retry: None,
                 },
             );
         }
@@ -764,6 +786,7 @@ mod phone_notice_tests {
             kind: ToastKind::Error,
             text: text.into(),
             at: Instant::now(),
+            retry: None,
         };
         let alerts = failure("Weather alerts unavailable — https://example.org");
         let radar = failure("Archive frame list unavailable — list_files(KTLX)");

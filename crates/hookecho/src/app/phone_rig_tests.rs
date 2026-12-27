@@ -22,6 +22,8 @@ mod a11y;
 mod archive;
 #[path = "forecast_phone_tests.rs"]
 mod forecast;
+#[path = "guidance_phone_tests.rs"]
+mod guidance;
 #[path = "offline_cases_tests.rs"]
 mod offline;
 #[path = "storm_inspector_tests.rs"]
