@@ -178,6 +178,7 @@ fn pane_selected_time(view: &crate::view::MapView) -> Option<DateTime<Utc>> {
     } else {
         timeline
             .seek_target
+            .or_else(|| timeline.unreached())
             .or_else(|| timeline.current().and_then(|id| id.date_time()))
             .or_else(|| view.volume.as_ref().map(|volume| volume.time))
     }

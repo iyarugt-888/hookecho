@@ -827,6 +827,10 @@ pub struct Settings {
     /// User-saved view bookmarks (time-machine library, alongside the curated events).
     #[serde(default)]
     pub bookmarks: Vec<Bookmark>,
+    /// The archive browser: its clock and matching, events opened lately, and the screen to go
+    /// back to from a replay (`crate::archive_events`).
+    #[serde(default)]
+    pub archive: crate::archive_events::ArchivePrefs,
     /// Anthropic API key for the optional plain-language storm digest (held locally only). Used
     /// when `ai_provider` is Anthropic; empty = the built-in templated summary.
     #[serde(default)]
@@ -1410,6 +1414,9 @@ pub struct Bookmark {
     /// existed) means a still: jump there and stop.
     #[serde(default)]
     pub span_min: u16,
+    /// The archive event it opens, when it was saved from the browser.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<crate::archive_events::Event>,
 }
 
 fn default_quiet_start() -> u32 {
@@ -2233,6 +2240,7 @@ impl Default for Settings {
             plugins: Vec::new(),
             close_to_tray: false,
             bookmarks: Vec::new(),
+            archive: Default::default(),
             anthropic_key: String::new(),
             gemini_key: String::new(),
             ai_provider: Default::default(),
@@ -3729,6 +3737,7 @@ mod tests {
             alert_polygons: Vec::new(),
             plugins: Vec::new(),
             close_to_tray: true,
+            archive: Default::default(),
             bookmarks: vec![Bookmark {
                 name: "Storm".to_string(),
                 site: "KTLX".to_string(),
@@ -3737,6 +3746,7 @@ mod tests {
                 zoom: 9.0,
                 time_secs: Some(1_600_000_000),
                 span_min: 60,
+                event: None,
             }],
             anthropic_key: "sk-test".to_string(),
             gemini_key: String::new(),

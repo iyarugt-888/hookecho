@@ -97,8 +97,17 @@ pub const PLACEFILES: Space = Space {
     cap_small: 8 * MB,
 };
 
+/// Finished days of the radar archive as they were listed (`archive_inventory`): a few tens of
+/// kilobytes each, so an event can be browsed again with no signal.
+pub const ARCHIVE_DAYS: Space = Space {
+    slug: "archive-days",
+    label: "Radar archive listings",
+    cap: 16 * MB,
+    cap_small: 4 * MB,
+};
+
 /// Every space, for sweeps and the Storage tab.
-pub const SPACES: [&Space; 7] = [
+pub const SPACES: [&Space; 8] = [
     &GRIB_HRRR,
     &GRIB_GEFS,
     &GRIB_RTMA,
@@ -106,6 +115,7 @@ pub const SPACES: [&Space; 7] = [
     &MRMS,
     &GOES,
     &PLACEFILES,
+    &ARCHIVE_DAYS,
 ];
 
 static STORE: OnceLock<Arc<dyn ObjectStore>> = OnceLock::new();

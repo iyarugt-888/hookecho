@@ -181,8 +181,7 @@ pub(crate) async fn feed_body(request: reqwest::RequestBuilder) -> anyhow::Resul
 /// Route nexrad-data's S3 fetches through [`fetch_url`] as well.
 ///
 /// That crate builds its own bucket URLs and hands them straight to reqwest, so it was the one
-/// feed path the proxy never saw. Call once at browser startup.
-#[cfg(target_arch = "wasm32")]
+/// feed path the proxy never saw. Call once at browser startup, or in a test that serves volumes.
 pub fn install_s3_proxy_rewriter() {
     nexrad_data::aws::client::set_url_rewriter(fetch_url);
 }

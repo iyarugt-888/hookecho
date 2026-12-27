@@ -507,6 +507,7 @@ impl HookEchoApp {
             draw_color: DRAW_COLORS[0],
             marker_window: Default::default(),
             event_window: Default::default(),
+            archive: Default::default(),
             chase_replay: Default::default(),
             palette_editor: Default::default(),
             digest_window: Default::default(),

@@ -71,7 +71,7 @@ impl HookEchoApp {
             if let Some(index) = scrub_index(fraction, tl.slot_count()) {
                 tl.playing = false;
                 tl.playhead = index;
-                tl.following = index + 1 == tl.frames.len();
+                tl.following = tl.is_live_edge(index);
             }
         }
     }

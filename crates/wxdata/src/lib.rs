@@ -4,6 +4,7 @@ pub mod afd;
 pub mod airnow;
 pub mod alert_latency;
 pub mod alerts;
+pub mod archive_inventory;
 pub mod archive_mds;
 pub mod archive_warnings;
 pub mod atcf;

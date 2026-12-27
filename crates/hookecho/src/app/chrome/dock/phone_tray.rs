@@ -39,10 +39,11 @@ pub enum QuickTool {
     Next,
     Live,
     Forecast,
+    Archive,
 }
 
 impl QuickTool {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Layers,
         Self::Display,
         Self::Map3d,
@@ -58,6 +59,7 @@ impl QuickTool {
         Self::Next,
         Self::Live,
         Self::Forecast,
+        Self::Archive,
     ];
 
     pub(super) fn glyph(self) -> &'static str {
@@ -77,6 +79,7 @@ impl QuickTool {
             Self::Next => ph::FAST_FORWARD,
             Self::Live => ph::CLOCK_CLOCKWISE,
             Self::Forecast => ph::CLOUD_SUN,
+            Self::Archive => ph::CLOCK_COUNTER_CLOCKWISE,
         }
     }
 
@@ -98,6 +101,7 @@ impl QuickTool {
             Self::Next => "One scan on",
             Self::Live => "Back to live radar",
             Self::Forecast => "Forecast for the middle of the map",
+            Self::Archive => "Archive events",
         }
     }
 
@@ -499,6 +503,7 @@ impl HookEchoApp {
                 let (lon, lat) = crate::render::mercator::world_to_lonlat(c.0, c.1);
                 self.fetch_point_forecast(lon, lat);
             }
+            QuickTool::Archive => self.event_window.open = true,
             QuickTool::Product => open_panel(ctx, Page::Product, true),
             QuickTool::Site => open_panel(ctx, Page::Site, true),
             QuickTool::Display => open_panel(ctx, Page::Display, true),

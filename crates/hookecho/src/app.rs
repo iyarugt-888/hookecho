@@ -50,6 +50,7 @@ mod radar_wind;
 mod region_stats;
 mod report;
 mod sat_loop;
+pub(crate) use archive_replay::{browse as browse_archive, Archive, Span as ArchiveSpan, Status as ReplayStatus};
 pub(crate) use actions::{decode_site_id, encode_site_id, AppWindow, NavStep, PaletteAction};
 pub(crate) use contours::{summarize_contours, ContourEntry, ContourKind};
 use fetch_schedule::field_refresh_secs;
@@ -61,6 +62,7 @@ mod alert_latency;
 mod alerts_watch;
 mod archive_fetch;
 mod archive_loads;
+mod archive_replay;
 mod beam_tools;
 pub(crate) mod camera_flight;
 mod capture_upload;
@@ -1646,6 +1648,7 @@ pub struct HookEchoApp {
     draw_color: egui::Color32,
     marker_window: ui::marker_window::MarkerWindow,
     event_window: ui::event_window::EventWindow,
+    archive: Archive,
     chase_replay: ui::chase_replay::ChaseReplay,
     palette_editor: ui::palette_editor::PaletteEditor,
     digest_window: ui::digest_window::DigestWindow,
@@ -6750,26 +6753,6 @@ impl HookEchoApp {
         self.select_linked_explicit(self.active, time);
     }
 
-    /// Save the active pane's current view as a named bookmark (archive time captured if scrubbed).
-    pub(crate) fn add_bookmark(&mut self, name: String, span_min: u16) {
-        let v = &self.views[self.active];
-        let Some(site) = v.site.clone() else { return };
-        let time_secs = v
-            .timeline
-            .current()
-            .and_then(|id| id.date_time())
-            .map(|t| t.timestamp());
-        self.settings.bookmarks.push(crate::settings::Bookmark {
-            name,
-            site,
-            x: v.camera.center.0,
-            y: v.camera.center.1,
-            zoom: v.camera.zoom,
-            time_secs,
-            span_min,
-        });
-    }
-
     /// Export settings + referenced color tables to a portable JSON bundle (a save dialog on
     /// desktop, a download in a browser).
     fn export_settings_bundle(&mut self) {
@@ -8004,6 +7987,7 @@ impl HookEchoApp {
         self.sync_forecast_scrub();
         self.drive_model_timeline(ctx);
         self.poll_messages();
+        self.drive_archive(ctx);
         self.drive_strict_playback(ctx);
         self.poll_overlays();
         // Time-machine warnings + storm reports: swap in archived sets while scrubbed.
@@ -8399,7 +8383,7 @@ fn archive_day_text_input(ui: &mut egui::Ui, date: chrono::NaiveDate) -> Option<
 /// usually closed the outer menu first. The calendar below is homegrown specifically to avoid
 /// that — it is plain widgets drawn straight into the already-open menu, no nested popup and no
 /// extra dependency — so native and web now share one implementation.
-fn archive_day_input(ui: &mut egui::Ui, date: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
+pub(crate) fn archive_day_input(ui: &mut egui::Ui, date: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
     let open_id = egui::Id::new("archive-day-calendar-open");
     let mut open: bool = ui.data_mut(|d| d.get_temp(open_id)).unwrap_or(false);
     if ui
@@ -8417,7 +8401,7 @@ fn archive_day_input(ui: &mut egui::Ui, date: chrono::NaiveDate) -> Option<chron
 /// a day grid, drawn below the typed-field row rather than inside it so the grid gets the menu's
 /// full width. `Some` on the frame a day is clicked. Closes itself on a pick, since picking a day
 /// is the natural end of browsing.
-fn archive_day_calendar(ui: &mut egui::Ui, date: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
+pub(crate) fn archive_day_calendar(ui: &mut egui::Ui, date: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
     use crate::ui::a11y::Named as _;
     use chrono::Datelike;
     let open_id = egui::Id::new("archive-day-calendar-open");

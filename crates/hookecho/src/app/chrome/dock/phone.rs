@@ -460,6 +460,10 @@ fn menu_rows(ui: &mut egui::Ui, t: &ws::Tokens, workspaces: &[String]) -> Option
         open_panel(ui.ctx(), Page::All, false);
         ui.close();
     }
+    if ui.button("Archive events").clicked() {
+        crate::app::browse_archive(ui.ctx());
+        ui.close();
+    }
     ui.separator();
     head(ui, "SETTINGS");
     if ui.button("Preferences").clicked() {
@@ -548,6 +552,11 @@ impl HookEchoApp {
             !self.warning_banners.is_empty(),
             map.left() + 172.0,
         );
+        // And under the bar that says a replay is up, which starts at the same height.
+        let banner = match self.archive.bar_h {
+            h if h > 0.0 => banner.max(map.top() + PHONE_PILL_CLEAR + h),
+            _ => banner,
+        };
         let map_h = (map.bottom() - banner + PHONE_PILL_CLEAR).min(map.height());
         // A sheet pulled up, a split screen or a keyboard can leave less map than the two
         // permanent buttons need. Then none float: the menu behind the logo opens them all.

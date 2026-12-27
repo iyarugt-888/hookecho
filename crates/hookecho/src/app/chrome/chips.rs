@@ -246,7 +246,10 @@ impl HookEchoApp {
             .interactable(false)
             .anchor(
                 egui::Align2::CENTER_TOP,
-                egui::vec2(0.0, crate::ui::style::LANE_TOP_BANNER + pill),
+                egui::vec2(
+                    0.0,
+                    crate::ui::style::LANE_TOP_BANNER + pill + self.archive.bar_h,
+                ),
             )
             .show(ctx, |ui| {
                 // Official warnings first; an experimental marker's card never stands over one.
@@ -270,6 +273,9 @@ impl HookEchoApp {
                     };
                     let heading = if experimental {
                         event.clone()
+                    } else if self.replaying() {
+                        // Not one of the replayed day's.
+                        format!("Live now: new {event}")
                     } else {
                         format!("New {event}")
                     };

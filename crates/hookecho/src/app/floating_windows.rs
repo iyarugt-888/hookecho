@@ -615,36 +615,7 @@ impl HookEchoApp {
         self.model_fields_window(ctx);
         self.ensemble_stamps_window(ctx);
         self.beam_diagram_window(ctx);
-        if let Some(act) = self
-            .event_window
-            .show(ctx, &mut self.settings, &mut self.drawer)
-        {
-            use ui::event_window::EventAction;
-            match act {
-                EventAction::Goto {
-                    site,
-                    lon,
-                    lat,
-                    zoom,
-                    time,
-                    span_min,
-                } => {
-                    self.goto_view(&site, lon, lat, zoom, time);
-                    if span_min > 0 && time.is_some() {
-                        self.views[self.active].timeline.replay_span_min = span_min;
-                        // A replay without its warnings and its damage reports is just a loop;
-                        // both already follow the playhead once they are on.
-                        self.filters.show_alerts = true;
-                        self.show_storm_reports = true;
-                        self.rebuild_overlays();
-                    }
-                }
-                EventAction::AddBookmark(span_min) => {
-                    let n = self.settings.bookmarks.len() + 1;
-                    self.add_bookmark(format!("Bookmark {n}"), span_min);
-                }
-            }
-        }
+        self.event_browser(ctx);
 
         let metric = self.metric();
         if let Some(act) = self
@@ -1115,6 +1086,7 @@ impl HookEchoApp {
                 &self.views[self.active].live_scan,
             );
         }
+        self.archive_bar(ctx);
         self.show_warning_banners(ctx);
         self.show_toasts(ctx);
 

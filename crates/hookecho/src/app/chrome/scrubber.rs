@@ -364,6 +364,10 @@ impl HookEchoApp {
                             if let Some(d) = archive_day_calendar(ui, t.date) {
                                 seek_to_day(t, &site, d);
                             }
+                            if ui.button("Browse archive events\u{2026}").clicked() {
+                                crate::app::browse_archive(ui.ctx());
+                                ui.close();
+                            }
                             // A typed jump to an exact hour:minute, next to the day it applies
                             // to — the track below is drag-precise, but "3:47Z" specifically is
                             // faster typed than found by eye. Shows the playhead's own time so
@@ -716,7 +720,6 @@ impl HookEchoApp {
                         });
                         if slots > 0 {
                             let mut idx = t.playhead.min(slots.saturating_sub(1));
-                            let observed = t.frames.len();
                             if ui
                                 .add(
                                     egui::Slider::new(&mut idx, 0..=slots.saturating_sub(1))
@@ -726,7 +729,7 @@ impl HookEchoApp {
                             {
                                 t.playhead = idx;
                                 t.playing = false;
-                                t.following = idx + 1 == observed;
+                                t.following = t.is_live_edge(idx);
                             }
                         }
                     });
@@ -1315,7 +1318,7 @@ fn track(
             if idx != t.playhead {
                 t.playhead = idx;
                 t.playing = false;
-                t.following = idx + 1 == observed;
+                t.following = t.is_live_edge(idx);
                 // One detent per frame: the track has no ticks under a thumb that covers it, so
                 // the frames are felt instead.
                 crate::platform::haptic(crate::platform::Haptic::Tick);

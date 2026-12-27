@@ -106,6 +106,15 @@ pub struct Timeline {
     /// Playback bounds as frame indices, inclusive. `None` = play the whole listing. Any manual
     /// step or jump clears it: the user has taken the playhead back.
     pub replay: Option<(usize, usize)>,
+    /// The axis is this stretch of the archive rather than a UTC day (it may cross midnight), and
+    /// has no live end: an archive replay. In force only while `date` is the day it starts on, so
+    /// picking another day leaves it.
+    window: Option<Window>,
+    /// How far from a time asked for a scan may be and still stand for it. `None`: any distance.
+    pub reach: Option<chrono::Duration>,
+    /// The time last asked for had no scan within `reach`: the playhead it left, and that time.
+    /// Nothing is shown there, rather than a scan of some other time. Moving the playhead ends it.
+    unreached: Option<(usize, DateTime<Utc>)>,
     /// Forecast hours appended after the newest observed frame (HRRR "future radar" scrub tail).
     pub forecast_hours: u8,
     last_advance: Option<Instant>,
@@ -134,6 +143,9 @@ impl Default for Timeline {
             seek_target: None,
             replay_span_min: 0,
             replay: None,
+            window: None,
+            reach: None,
+            unreached: None,
             forecast_hours: 6,
             last_advance: None,
             visits: 0,
@@ -142,7 +154,91 @@ impl Default for Timeline {
     }
 }
 
+/// See [`Timeline::window`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Window {
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+    /// The whole listing of it has arrived; otherwise what is there came from this device.
+    pub whole: bool,
+}
+
 impl Timeline {
+    /// Show the archive from `from` to `to`, at the scan nearest `at`. The frames come with the
+    /// next listing.
+    pub fn open_window(&mut self, from: DateTime<Utc>, to: DateTime<Utc>, at: DateTime<Utc>) {
+        self.close_window();
+        self.window = Some(Window {
+            from,
+            to,
+            whole: false,
+        });
+        self.date = from.date_naive();
+        self.frames.clear();
+        self.frames_key = None;
+        self.listing = false;
+        self.playhead = 0;
+        self.following = false;
+        self.playing = false;
+        self.replay = None;
+        self.replay_span_min = 0;
+        self.seek_target = Some(at);
+    }
+
+    pub fn window(&self) -> Option<Window> {
+        self.window.filter(|w| w.from.date_naive() == self.date)
+    }
+
+    /// The whole listing of the window is in.
+    pub fn window_listed(&mut self, whole: bool) {
+        if let Some(w) = &mut self.window {
+            w.whole = whole;
+        }
+    }
+
+    fn close_window(&mut self) {
+        self.window = None;
+        self.unreached = None;
+    }
+
+    /// Whether `target` is on this axis, once it is listed.
+    pub fn covers(&self, target: DateTime<Utc>) -> bool {
+        match self.window() {
+            Some(w) => w.from <= target && target <= w.to,
+            None => self.date == target.date_naive(),
+        }
+    }
+
+    /// Whether showing observed frame `i` is showing the newest there is.
+    pub fn is_live_edge(&self, i: usize) -> bool {
+        i + 1 == self.frames.len() && self.window().is_none()
+    }
+
+    /// The time asked for that nothing here is near enough to.
+    pub fn unreached(&self) -> Option<DateTime<Utc>> {
+        let (at, target) = self.unreached?;
+        (at == self.playhead).then_some(target)
+    }
+
+    /// The frame nearest `target`, if it is within `reach` of it.
+    pub(crate) fn frame_for(&self, target: DateTime<Utc>) -> Option<usize> {
+        self.nearest_frame(target)
+            .filter(|&i| self.within_reach(i, target))
+    }
+
+    fn within_reach(&self, i: usize, target: DateTime<Utc>) -> bool {
+        let time = self.frames.get(i).and_then(|id| id.date_time());
+        self.reach
+            .zip(time)
+            .is_none_or(|(reach, t)| (t - target).abs() <= reach)
+    }
+
+    /// Put the playhead at the frame nearest `target`, which is `i`.
+    fn land(&mut self, i: usize, target: DateTime<Utc>) {
+        self.playhead = i;
+        self.unreached = (!self.within_reach(i, target)).then_some((i, target));
+    }
+
     /// Which visit to the shown tilt is on screen (index into the frame's visits, oldest first),
     /// or `None` for the newest, which is what a frame shows unless stepped back into (1010.md
     /// V6).
@@ -186,6 +282,9 @@ impl Timeline {
 
     /// The identifier of the volume at the playhead, if any (`None` in the forecast tail).
     pub fn current(&self) -> Option<&Identifier> {
+        if self.unreached().is_some() {
+            return None;
+        }
         self.frames.get(self.playhead)
     }
 
@@ -212,6 +311,8 @@ impl Timeline {
     pub fn slot_count(&self) -> usize {
         if self.frames.is_empty() {
             0
+        } else if self.window().is_some() {
+            self.frames.len()
         } else {
             self.frames.len() + self.forecast_hours as usize
         }
@@ -250,7 +351,7 @@ impl Timeline {
         if let Some(target) = self.seek_target {
             if let Some(i) = self.nearest_frame(target) {
                 self.seek_target = None;
-                self.playhead = i;
+                self.land(i, target);
                 self.following = false;
                 // A replay bundle brackets the event rather than starting on it: the minutes
                 // before are how you see the storm become the thing worth replaying.
@@ -365,16 +466,19 @@ impl Timeline {
     /// whether the old axis was discarded, so the caller can clear its displayed radar volume.
     pub fn seek_to_valid_time(&mut self, site: &str, target: DateTime<Utc>) -> bool {
         let date = target.date_naive();
-        let stale_axis = self.date != date
+        let stale_axis = !self.covers(target)
             || self
                 .frames_key
                 .as_ref()
-                .is_some_and(|(s, d)| s != site || *d != date)
+                .is_some_and(|(s, d)| s != site || *d != self.date)
             || (self.frames_key.is_none() && !self.frames.is_empty());
         self.following = false;
         self.playing = false;
         self.replay = None;
-        self.date = date;
+        if !self.covers(target) {
+            self.close_window();
+            self.date = date;
+        }
         if stale_axis {
             self.frames.clear();
             self.frames_key = None;
@@ -384,7 +488,7 @@ impl Timeline {
         if self.frames.is_empty() {
             self.seek_target = Some(target);
         } else if let Some(index) = self.nearest_frame(target) {
-            self.playhead = index;
+            self.land(index, target);
             self.seek_target = None;
         }
         stale_axis
@@ -393,7 +497,8 @@ impl Timeline {
     /// Return to a live listing for the given UTC day, cancelling any deferred archive seek.
     /// Returns whether the old day's frame axis was discarded.
     pub fn follow_day(&mut self, date: NaiveDate) -> bool {
-        let stale_axis = self.date != date;
+        let stale_axis = self.date != date || self.window().is_some();
+        self.close_window();
         if stale_axis {
             self.frames.clear();
             self.frames_key = None;
@@ -420,7 +525,7 @@ impl Timeline {
         self.playing = false;
         self.replay = None;
         self.playhead = i;
-        self.following = i + 1 == self.frames.len();
+        self.following = self.is_live_edge(i);
     }
 
     /// Jump forward/backward by about `minutes` of archive time from the playhead's own frame —
@@ -442,7 +547,7 @@ impl Timeline {
         self.playing = false;
         self.replay = None;
         self.playhead = i;
-        self.following = i + 1 == self.frames.len();
+        self.following = self.is_live_edge(i);
     }
 
     /// Step `delta` slots (observed frames + forecast tail), un-pinning and pausing playback.
@@ -466,7 +571,7 @@ impl Timeline {
         }
         // Re-pin to live only when back on the newest visit of the last observed frame (not in
         // the forecast tail).
-        self.following = self.playhead + 1 == self.frames.len() && self.visit().is_none();
+        self.following = self.is_live_edge(self.playhead) && self.visit().is_none();
     }
 
     /// Jump to the newest frame and re-pin to live.
@@ -664,6 +769,47 @@ mod visit_tests {
 
 #[cfg(test)]
 mod tests {
+    /// A replay over midnight UTC is one axis with no live end; a time no scan is near enough to
+    /// shows nothing and is remembered; another day leaves it.
+    #[test]
+    fn a_window_of_the_archive_crosses_midnight_and_never_goes_live() {
+        let t = |s: &str| s.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+        let id = |n: &str| super::Identifier::new(format!("KTLX{n}_V06.gz"));
+        let mut tl = super::Timeline::default();
+        let (from, to) = (t("2013-05-31T23:40:00Z"), t("2013-06-01T00:20:00Z"));
+        tl.open_window(from, to, t("2013-06-01T00:02:00Z"));
+        tl.reach = Some(chrono::Duration::minutes(3));
+        let key = ("KTLX".to_string(), from.date_naive());
+        assert_eq!(tl.date, key.1);
+        tl.set_frames(
+            vec![
+                id("20130531_235830"),
+                id("20130601_000301"),
+                id("20130601_001500"),
+            ],
+            key,
+        );
+        assert_eq!(tl.playhead, 1);
+        assert_eq!(tl.slot_count(), 3, "no forecast after an old storm");
+        tl.step(1);
+        assert!(
+            tl.playhead == 2 && !tl.following,
+            "the last scan is not the live one"
+        );
+
+        // The other radar's scan at a time this one has a hole.
+        let hole = t("2013-06-01T00:09:00Z");
+        assert!(!tl.seek_to_valid_time("KTLX", hole), "the same axis");
+        assert!(tl.current().is_none() && tl.unreached() == Some(hole));
+        assert_eq!(tl.frame_for(hole), None);
+        tl.step(-1);
+        assert!(tl.current().is_some() && tl.unreached().is_none());
+
+        assert!(tl.seek_to_valid_time("KTLX", t("2013-06-01T12:00:00Z")));
+        assert!(tl.window().is_none() && tl.frames.is_empty());
+        assert_eq!(tl.date, t("2013-06-01T12:00:00Z").date_naive());
+    }
+
     #[test]
     fn model_timeline_playback_holds_loading_steps_native_leads_and_wraps() {
         use crate::model_browser::BModel;

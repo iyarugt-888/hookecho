@@ -18,6 +18,8 @@ use std::time::Duration;
 
 #[path = "phone_a11y_tests.rs"]
 mod a11y;
+#[path = "phone_archive_tests.rs"]
+mod archive;
 #[path = "forecast_phone_tests.rs"]
 mod forecast;
 #[path = "run_compare_tests.rs"]
@@ -46,7 +48,13 @@ struct Served {
     /// A proxy to the real hosts for paths no rule names, and the bytes that came back.
     upstream: Option<String>,
     bytes: u64,
+    /// Bytes a second over the one link all answers share, and what has crossed it.
+    rate: Option<u64>,
+    sent: u64,
 }
+
+/// One slow link: whoever holds it sends.
+static LINK: Mutex<()> = Mutex::new(());
 
 /// Every feed the app reads, answered here. Paths no rule names get a 404.
 #[derive(Clone, Default)]
@@ -101,6 +109,16 @@ impl Feeds {
     /// Fetch what no rule names from its real host, with `curl` through `proxy`.
     pub fn relay(&self, proxy: String) {
         self.0.lock().unwrap().upstream = Some(proxy);
+    }
+
+    /// Answer over one link this fast (bytes a second) from now on.
+    pub fn throttle(&self, rate: Option<u64>) {
+        self.0.lock().unwrap().rate = rate;
+    }
+
+    /// Bytes of answers that got through since the last call.
+    pub fn sent(&self) -> u64 {
+        std::mem::take(&mut self.0.lock().unwrap().sent)
     }
 
     /// Bytes relayed since the last call.
@@ -163,7 +181,17 @@ fn answer(conn: std::net::TcpStream, served: &Mutex<Served>) {
         "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
-    let _ = conn.write_all(&body);
+    for piece in body.chunks(16 * 1024) {
+        let rate = served.lock().unwrap().rate;
+        if let Some(rate) = rate {
+            let _link = LINK.lock().unwrap();
+            std::thread::sleep(Duration::from_secs_f64(piece.len() as f64 / rate as f64));
+        }
+        if conn.write_all(piece).is_err() {
+            return;
+        }
+        served.lock().unwrap().sent += piece.len() as u64;
+    }
 }
 
 fn real(path: &str, range: Option<String>, proxy: &str) -> (u16, Vec<u8>) {
@@ -257,6 +285,17 @@ impl Phone {
             std::env::var_os("HOOKECHO_PHONE").is_some(),
             "HOOKECHO_PHONE=1"
         );
+        Self::sized(w, h, 2.0)
+    }
+
+    /// The same hands on a desktop window. First thing in a test: the layout is read once.
+    pub fn desk(w: f32, h: f32) -> Self {
+        std::env::remove_var("HOOKECHO_PHONE");
+        assert!(!crate::platform::phone_layout());
+        Self::sized(w, h, 1.0)
+    }
+
+    fn sized(w: f32, h: f32, scale: f32) -> Self {
         for key in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
             assert_eq!(
                 std::env::var(key).as_deref(),
@@ -272,7 +311,7 @@ impl Phone {
             rig,
             size: egui::vec2(w, h),
             insets: [0.0; 4],
-            scale: 2.0,
+            scale,
             draws: false,
             now: 0.0,
             items: Vec::new(),

@@ -212,7 +212,9 @@ impl HookEchoApp {
             )
         };
         if let Some(s) = &site {
-            if need_list && !listing {
+            if self.list_window(idx) {
+                // A replay's axis, out of the archive browser's own listings.
+            } else if need_list && !listing {
                 self.views[idx].timeline.listing = true;
                 self.spawn_list_frames(idx, s.clone(), date, ctx.clone());
             }

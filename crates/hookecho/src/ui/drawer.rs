@@ -68,6 +68,14 @@ impl Drawer {
         let frame = ctx.cumulative_pass_nr();
         if Some(frame) != self.frame {
             self.stack.retain(|t| self.seen.contains(t));
+            // A page gone by itself needs no closing, nor does the next one of that name.
+            if self
+                .closing
+                .as_ref()
+                .is_some_and(|t| !self.stack.contains(t))
+            {
+                self.closing = None;
+            }
             self.seen.clear();
             self.frame = Some(frame);
         }

@@ -309,6 +309,10 @@ impl HookEchoApp {
                                 if let Some(d) = archive_day_calendar(ui, tl.date) {
                                     crate::app::chrome::scrubber::seek_to_day(tl, &site, d);
                                 }
+                                if ui.button("Browse archive events\u{2026}").clicked() {
+                                    crate::app::browse_archive(ui.ctx());
+                                    ui.close();
+                                }
                             });
                         #[cfg(not(target_arch = "wasm32"))]
                         {
@@ -862,6 +866,10 @@ fn phone_archive(
             });
             if let Some(d) = archive_day_calendar(ui, tl.date) {
                 crate::app::chrome::scrubber::seek_to_day(tl, site, d);
+            }
+            if ui.button("Browse archive events\u{2026}").clicked() {
+                crate::app::browse_archive(ui.ctx());
+                ui.close();
             }
         });
 }

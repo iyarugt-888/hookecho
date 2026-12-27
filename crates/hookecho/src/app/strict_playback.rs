@@ -337,10 +337,10 @@ impl HookEchoApp {
                     Some(lead.clone())
                 } else {
                     let tl = &v.timeline;
-                    if tl.date != lead.1.date_naive() || tl.listing {
+                    if !tl.covers(lead.1) || tl.listing {
                         return None;
                     }
-                    tl.nearest_frame(lead.1)
+                    tl.frame_for(lead.1)
                         .and_then(|i| tl.frames.get(i))
                         .and_then(scan_id)
                 };
