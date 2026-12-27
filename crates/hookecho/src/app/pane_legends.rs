@@ -14,7 +14,7 @@ impl HookEchoApp {
         idx: usize,
     ) {
         let view = &self.views[idx];
-        if crate::platform::phone_layout() && view.show_legend && view.volume.is_some() {
+        if crate::platform::phone_layout() && view.show_legend && view.show_radar && view.volume.is_some() {
             use crate::ui::phone_design::Legend;
             let (df, dl) = display_units(view.moment, &self.settings);
             let table = self.palettes.table(view.moment);
@@ -77,7 +77,7 @@ impl HookEchoApp {
         // The WSV3 layout docks this same scale under the ribbon, so drawing it on the map too
         // would be the third copy.
         let wsv3_colorbar = self.settings.layout.is_ribbon() && !crate::platform::phone_layout();
-        let drawn = view.show_legend
+        let drawn = view.show_legend && view.show_radar
             && !(dressed && !self.settings.broadcast.legend)
             && !crate::platform::phone_layout()
             && view.volume.is_some()
@@ -101,7 +101,7 @@ impl HookEchoApp {
         let (side, scale_drawn) = self.pane_scale(idx);
         let scale_rect = ui::legend::vertical_rect(prect, side);
         let view = &self.views[idx];
-        if view.show_legend && legend_allowed && !crate::platform::phone_layout() {
+        if view.show_legend && view.show_radar && legend_allowed && !crate::platform::phone_layout() {
             // The moment's scale floats over this pane's edge (no panel, no card) so the map
             // keeps the pixels; the field/wind ramps still need their cards.
             // A rain-rate pane carries its own mm/h scale in its controls, and a dual-PRF pane

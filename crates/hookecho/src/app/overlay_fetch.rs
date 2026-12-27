@@ -159,7 +159,7 @@ pub(crate) enum OverlayMsg {
     /// Where a GOES mesoscale sector is pointed now.
     GoesFootprint(wxdata::goes_abi::Sector, wxdata::goes_abi::Footprint),
     /// GLM flashes in the window before a past time.
-    GlmWindow(DateTime<Utc>, Vec<wxdata::glm::Flash>),
+    GlmWindow(DateTime<Utc>, wxdata::glm::Window),
     /// HRRR model contour polylines for a kind, plus the forecast valid time.
     Contours(
         ContourKind,

@@ -553,6 +553,7 @@ impl HookEchoApp {
                 W::TornadoHistory => self.open_tornado_history(None),
                 W::StormInspector => self.open_storm_inspector(),
                 W::TornadoLog => self.open_tornado_log(),
+                W::Observation => self.open_observe(),
                 W::Cappi => {
                     self.show_cappi = true;
                     self.cappi_key = None; // force a re-slice on open

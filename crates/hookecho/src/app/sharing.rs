@@ -152,6 +152,7 @@ impl HookEchoApp {
             .as_ref()
             .map(|vol| crate::timefmt::fmt_date_clock(vol.time, self.active_tz()))
             .unwrap_or_default();
+        let beside = self.beside_radar();
         let accent = crate::theme::accent(self.settings.theme);
         let logo = crate::icon::texture(ctx, 64);
         egui::Area::new(egui::Id::new("share_card"))
@@ -186,6 +187,13 @@ impl HookEchoApp {
                                 .color(egui::Color32::from_gray(160)),
                         );
                     });
+                    if let Some(beside) = &beside {
+                        ui.label(
+                            egui::RichText::new(beside)
+                                .size(crate::ui::style::FONT_SM)
+                                .color(egui::Color32::from_gray(220)),
+                        );
+                    }
                 });
             });
 

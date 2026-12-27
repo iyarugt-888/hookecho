@@ -18,9 +18,10 @@ pub(super) enum Menu {
 
 /// Every window the palette can open, in menu order. Kept beside [`window_home`], whose
 /// exhaustive match is what forces a new window to be added here too.
-pub(super) const ALL_WINDOWS: [AppWindow; 29] = [
+pub(super) const ALL_WINDOWS: [AppWindow; 30] = [
     AppWindow::StormTable,
     AppWindow::StormInspector,
+    AppWindow::Observation,
     AppWindow::TornadoHistory,
     AppWindow::TornadoLog,
     AppWindow::FloodGauges,
@@ -59,6 +60,7 @@ pub(super) fn window_home(w: AppWindow) -> (Menu, &'static str, &'static str) {
     match w {
         W::StormTable => (Menu::Tools, ANALYSIS, "Storm attributes"),
         W::StormInspector => (Menu::Tools, ANALYSIS, "Storm inspector"),
+        W::Observation => (Menu::Tools, ANALYSIS, "Radar, satellite and lightning"),
         W::TornadoHistory => (Menu::Tools, ANALYSIS, "Tornado ID history"),
         W::TornadoLog => (Menu::Tools, ANALYSIS, "Tornado ID log"),
         W::FloodGauges => (Menu::Tools, ANALYSIS, "Flood gauges"),

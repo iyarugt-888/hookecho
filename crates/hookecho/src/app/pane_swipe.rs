@@ -30,6 +30,10 @@ pub(crate) fn current() -> Option<Swipe> {
     SWIPE.with(Cell::get)
 }
 
+pub(crate) fn end() {
+    SWIPE.with(|s| s.set(None));
+}
+
 /// Pair the active pane with the pane in the next place, or end the pairing.
 pub(crate) fn toggle(active: usize, n: usize) {
     if current().is_some() || n < 2 {
@@ -126,7 +130,13 @@ pub(crate) fn place(views: &mut [MapView], rects: &mut [egui::Rect], solo: bool)
         v.flight = None;
     }
     CAMERA.with(|c| c.set(Some(camera)));
-    let vacated = rects[b];
+    // Two panes are the whole map: the pair takes all of it, and leaves no empty place.
+    let vacated = if n == 2 {
+        rects[a] = rects[a].union(rects[b]);
+        egui::Rect::NOTHING
+    } else {
+        rects[b]
+    };
     rects[b] = rects[a];
     Some(Placed {
         swipe,
@@ -178,23 +188,27 @@ impl HookEchoApp {
             egui::Color32::WHITE,
         );
         let s = placed.swipe;
+        // Clear of a phone's header.
+        let top = if crate::platform::phone_layout() {
+            r.top() + 78.0
+        } else {
+            r.top() + 12.0
+        };
         for (pane, pos, align) in [
-            (
-                s.a,
-                egui::pos2(x - 8.0, r.top() + 12.0),
-                egui::Align2::RIGHT_CENTER,
-            ),
-            (
-                s.b,
-                egui::pos2(x + 8.0, r.top() + 12.0),
-                egui::Align2::LEFT_CENTER,
-            ),
+            (s.a, egui::pos2(x - 8.0, top), egui::Align2::RIGHT_CENTER),
+            (s.b, egui::pos2(x + 8.0, top), egui::Align2::LEFT_CENTER),
         ] {
             let text = self.swipe_side_label(pane);
-            let galley = painter.layout_no_wrap(
+            let room = if pane == s.a {
+                x - r.left()
+            } else {
+                r.right() - x
+            } - 20.0;
+            let galley = painter.layout(
                 text,
                 egui::FontId::proportional(12.0),
                 egui::Color32::WHITE,
+                room.max(70.0),
             );
             let rect = align.anchor_size(pos, galley.size()).expand(4.0);
             painter.rect_filled(rect, 3.0, egui::Color32::from_black_alpha(170));
@@ -203,6 +217,9 @@ impl HookEchoApp {
                 galley,
                 egui::Color32::WHITE,
             );
+        }
+        if !placed.vacated.is_positive() {
+            return;
         }
         let empty = ui.painter_at(placed.vacated);
         empty.rect_filled(placed.vacated, 0.0, ui.visuals().extreme_bg_color);
@@ -221,6 +238,9 @@ impl HookEchoApp {
 
     /// "Pane 2 · KTLX 20:03:56Z · REF": which pane, what radar, when and which product.
     fn swipe_side_label(&self, pane: usize) -> String {
+        if let Some((_, layer)) = self.imagery_panes().into_iter().find(|(i, _)| *i == pane) {
+            return self.imagery_line(pane, layer).0;
+        }
         let v = &self.views[pane];
         let mut parts = vec![format!("Pane {}", pane + 1)];
         if let Some(site) = v.site.as_deref() {

@@ -75,9 +75,11 @@ impl HookEchoApp {
             let when = valid
                 .map(|t| format!(" \u{b7} {}", crate::timefmt::fmt_date_clock(t, tz)))
                 .unwrap_or_default();
+            let beside = self.beside_radar().map(|s| format!(" \u{b7} {s}"));
             let caption = format!(
-                "{site} \u{b7} {}{tilt}{when} \u{b7} HookEcho",
-                v.moment.short_name()
+                "{site} \u{b7} {}{tilt}{when}{} \u{b7} HookEcho",
+                v.moment.short_name(),
+                beside.unwrap_or_default()
             );
             wrote.push(shadowed(
                 painter,

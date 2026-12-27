@@ -574,6 +574,7 @@ impl HookEchoApp {
             goes_time_idx: None,
             goes_follow_radar: true,
             sat_loop: sat_loop::SatLoop::new(),
+            observe: Default::default(),
             field_browser: Default::default(),
             beam_diagram: Default::default(),
             goes_times_rx: None,

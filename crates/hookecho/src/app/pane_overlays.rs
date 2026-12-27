@@ -387,6 +387,9 @@ impl HookEchoApp {
     /// both; this covers every pane, in every mode. Fresh panes stay clean.
     pub(crate) fn paint_stale_badge(&self, painter: &egui::Painter, prect: egui::Rect, idx: usize) {
         let view = &self.views[idx];
+        if !view.show_radar {
+            return; // no radar on it to be old
+        }
         let listed = view.timeline.newest().and_then(|id| id.date_time());
         let age = newest_scan_age(listed, view.displayed_radar_time(), Utc::now());
         let Some((freshness, text)) =

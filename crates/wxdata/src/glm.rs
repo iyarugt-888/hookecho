@@ -16,6 +16,58 @@ pub const EAST: &str = "https://noaa-goes19.s3.amazonaws.com";
 /// oblique angle or not at all.
 pub const WEST: &str = "https://noaa-goes18.s3.amazonaws.com";
 const PRODUCT: &str = "GLM-L2-LCFA";
+/// Seconds of lightning in one granule.
+pub const GRANULE_S: i64 = 20;
+
+/// The satellite in the slot `bucket` names at `t`: an event of 2024 was watched by GOES-16, and
+/// GOES-19's store holds nothing of it.
+fn bucket_at(bucket: &'static str, t: DateTime<Utc>) -> &'static str {
+    use crate::goes_abi::Satellite;
+    if bucket == WEST {
+        Satellite::West.bucket_at(t)
+    } else {
+        Satellite::East.bucket_at(t)
+    }
+}
+
+/// The stretch of time a set of flashes was really read from, rather than the one asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Covered {
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+    /// Granules read, and those missing between `from` and `to`.
+    pub files: usize,
+    pub missing: usize,
+    pub west: bool,
+}
+
+/// What `starts` (granule start times, one list per satellite) cover together.
+fn covered(east: &[DateTime<Utc>], west: &[DateTime<Utc>]) -> Option<Covered> {
+    let first = *east.iter().chain(west).min()?;
+    let last = *east.iter().chain(west).max()?;
+    let span = ((last - first).num_seconds() + GRANULE_S / 2) / GRANULE_S + 1;
+    let gaps = |s: &[DateTime<Utc>]| {
+        if s.is_empty() {
+            0
+        } else {
+            (span as usize).saturating_sub(s.len())
+        }
+    };
+    Some(Covered {
+        from: first,
+        to: last + chrono::Duration::seconds(GRANULE_S),
+        files: east.len() + west.len(),
+        missing: gaps(east) + gaps(west),
+        west: !west.is_empty(),
+    })
+}
+
+/// The flashes of an archive window, and what of it was there to read.
+#[derive(Debug, Clone)]
+pub struct Window {
+    pub flashes: Vec<Flash>,
+    pub covered: Covered,
+}
 
 /// Seconds between the netCDF epoch (2000-01-01 12:00 UTC) and the Unix epoch.
 const J2000_UNIX: i64 = 946_728_000;
@@ -129,6 +181,8 @@ pub struct GlmFeed {
     /// cycle and buys the Pacific and the west coast.
     buckets: Vec<&'static str>,
     window: chrono::Duration,
+    /// The granules read, by satellite and start.
+    granules: std::collections::BTreeSet<(&'static str, DateTime<Utc>)>,
 }
 
 impl GlmFeed {
@@ -139,7 +193,17 @@ impl GlmFeed {
             last_keys: Default::default(),
             buckets: vec![EAST],
             window: chrono::Duration::minutes(window_minutes),
+            granules: Default::default(),
         }
+    }
+
+    /// The time the flashes held were read from.
+    pub fn covered(&self) -> Option<Covered> {
+        let of = |bucket: &str| -> Vec<DateTime<Utc>> {
+            let held = self.granules.iter().filter(|(b, _)| *b == bucket);
+            held.map(|(_, t)| *t).collect()
+        };
+        covered(&of(EAST), &of(WEST))
     }
 
     /// Also poll GOES-West (or stop doing so).
@@ -168,6 +232,7 @@ impl GlmFeed {
     /// has to be cheap, so it's an extend and a re-sort rather than a re-poll.
     pub fn absorb(&mut self, other: GlmFeed) {
         self.last_keys.extend(other.last_keys);
+        self.granules.extend(other.granules);
         // Both sides are already in time order, and a granule that just landed is normally newer
         // than everything held — so the usual merge is an append. Only an out-of-order granule
         // pays for a re-sort of the whole 15-minute window, under the painter's mutex.
@@ -193,6 +258,8 @@ impl GlmFeed {
         {
             self.flashes.pop_front();
         }
+        let window = self.window;
+        self.granules.retain(|(_, t)| now - *t <= window);
     }
 
     /// Fetch granules newer than the last one seen and fold them in. Returns how many flashes were
@@ -263,6 +330,9 @@ impl GlmFeed {
                 Ok(fl) => {
                     added += fl.len();
                     self.flashes.extend(fl);
+                    if let Some(t) = crate::goes_abi::key_time(key) {
+                        self.granules.insert((bucket, t));
+                    }
                 }
                 Err(e) => log::debug!("glm decode {key}: {e}"),
             }
@@ -291,25 +361,26 @@ pub async fn fetch_window(
     west: bool,
     end: DateTime<Utc>,
     minutes: i64,
-) -> anyhow::Result<Vec<Flash>> {
+) -> anyhow::Result<Window> {
     let start = end - chrono::Duration::minutes(minutes);
     let buckets: &[&str] = if west { &[EAST, WEST] } else { &[EAST] };
     let mut wanted = Vec::new();
-    for &bucket in buckets {
+    for &slot in buckets {
+        let bucket = bucket_at(slot, end);
         let mut keys = list_hour(http, bucket, start).await;
         if start.format("%Y%j%H").to_string() != end.format("%Y%j%H").to_string() {
             keys.extend(list_hour(http, bucket, end).await);
         }
         for key in keys_in_window(&keys, start, end) {
-            wanted.push(format!("{bucket}/{key}"));
+            wanted.push((slot, format!("{bucket}/{key}")));
         }
     }
     anyhow::ensure!(
         !wanted.is_empty(),
         "no GLM granules between {start} and {end}"
     );
-    let granules = futures_util::future::join_all(wanted.iter().map(|url| async move {
-        crate::objcache::cached(
+    let granules = futures_util::future::join_all(wanted.iter().map(|(slot, url)| async move {
+        let bytes = crate::objcache::cached(
             &crate::objcache::GOES,
             url,
             crate::objcache::is_whole_hdf5,
@@ -328,17 +399,24 @@ pub async fn fetch_window(
             },
         )
         .await
+        .ok()?;
+        Some((*slot, crate::goes_abi::key_time(url)?, decode(bytes).ok()?))
     }))
     .await;
-    let mut flashes: Vec<Flash> = granules
+    let read: Vec<_> = granules.into_iter().flatten().collect();
+    let of = |slot: &str| -> Vec<DateTime<Utc>> {
+        let got = read.iter().filter(|(s, ..)| *s == slot);
+        got.map(|(_, t, _)| *t).collect()
+    };
+    let covered = covered(&of(EAST), &of(WEST))
+        .ok_or_else(|| anyhow::anyhow!("none of {} GLM granules could be read", wanted.len()))?;
+    let mut flashes: Vec<Flash> = read
         .into_iter()
-        .filter_map(|g| g.ok())
-        .filter_map(|bytes| decode(bytes).ok())
-        .flatten()
+        .flat_map(|(.., flashes)| flashes)
         .filter(|f| f.time >= start && f.time <= end)
         .collect();
     flashes.sort_by_key(|f| f.time.timestamp_millis());
-    Ok(flashes)
+    Ok(Window { flashes, covered })
 }
 
 /// Grid the recent flashes into flash-extent density: how many flashes fell in each cell over the
@@ -566,6 +644,21 @@ mod tests {
     /// but the ordinary case (a granule newer than everything held) has to reach it without
     /// re-sorting a quarter-hour of flashes under the painter's mutex.
     #[test]
+    fn an_event_is_read_from_the_satellite_that_watched_it_and_its_gaps_are_counted() {
+        let t = |y, s| Utc.with_ymd_and_hms(y, 5, 7, 0, 0, s).unwrap();
+        assert!(bucket_at(EAST, t(2024, 0)).contains("goes16"));
+        assert_eq!(bucket_at(EAST, t(2026, 0)), EAST);
+        assert_eq!(bucket_at(WEST, t(2024, 0)), WEST);
+        assert_eq!(covered(&[], &[]), None);
+        let minute = chrono::Duration::minutes(1);
+        let c = covered(&[t(2024, 0), t(2024, 40), t(2024, 0) + minute], &[]).unwrap();
+        assert_eq!((c.files, c.missing, c.west), (3, 1, false));
+        assert_eq!((c.from, c.to), (t(2024, 0), t(2024, 20) + minute));
+        let both = covered(&[t(2024, 0), t(2024, 20)], &[t(2024, 20)]).unwrap();
+        assert_eq!((both.files, both.missing, both.west), (3, 1, true));
+    }
+
+    #[test]
     fn absorbing_keeps_the_window_in_time_order() {
         use chrono::Utc;
         // Inside the window: `absorb` expires as it goes, and a fixed epoch would be dropped.
@@ -670,7 +763,7 @@ mod tests {
     async fn fetches_the_flashes_of_a_past_window() {
         let http = reqwest::Client::new();
         let end = Utc::now() - chrono::Duration::minutes(90);
-        let flashes = fetch_window(&http, false, end, 5).await.unwrap();
+        let flashes = fetch_window(&http, false, end, 5).await.unwrap().flashes;
         eprintln!("{} flashes in the 5 minutes to {end}", flashes.len());
         assert!(flashes
             .iter()

@@ -833,6 +833,9 @@ pub struct Settings {
     /// Storms and places watched by the storm inspector.
     pub watchlist: crate::storm_scans::Watchlist,
     pub archive: crate::archive_events::ArchivePrefs,
+    /// The combined radar, satellite and lightning view.
+    #[serde(default)]
+    pub observe: crate::app::ObservePrefs,
     /// Anthropic API key for the optional plain-language storm digest (held locally only). Used
     /// when `ai_provider` is Anthropic; empty = the built-in templated summary.
     #[serde(default)]
@@ -2265,6 +2268,7 @@ impl Default for Settings {
             bookmarks: Vec::new(),
             watchlist: Default::default(),
             archive: Default::default(),
+            observe: Default::default(),
             anthropic_key: String::new(),
             gemini_key: String::new(),
             ai_provider: Default::default(),
@@ -3771,6 +3775,7 @@ mod tests {
             close_to_tray: true,
             watchlist: Default::default(),
             archive: Default::default(),
+            observe: Default::default(),
             bookmarks: vec![Bookmark {
                 name: "Storm".to_string(),
                 site: "KTLX".to_string(),

@@ -18,7 +18,7 @@ impl HookEchoApp {
             // A phone shows one pane at a time. Two 400x400 pt panes stacked is two views of
             // nothing; the pane strip above the scrubber is how you get to the others.
             // Only where one pane is all that fits: a tablet shows the split.
-            let solo = cfg!(target_os = "android") && n > 1 && chrome::compact(ctx);
+            let solo = cfg!(target_os = "android") && n > 1 && chrome::compact(ctx) && !self.observe.on;
             let mut rects = if solo {
                 vec![full; n]
             } else {
@@ -161,6 +161,7 @@ impl HookEchoApp {
             self.paint_storm_notes(ui, &rects);
             self.paint_scale_bar(ui, &rects);
             self.paint_linked_time_badges(ui, &rects, solo);
+            self.paint_observe_labels(ui, &rects);
             self.paint_linked_cursor(ui, &rects, solo);
             self.paint_layer_probe(ui, &rects);
             self.paint_selected_storm(ui, &rects, solo);

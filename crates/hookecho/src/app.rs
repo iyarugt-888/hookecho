@@ -55,6 +55,8 @@ mod pane_time;
 mod radar_wind;
 mod region_stats;
 mod report;
+mod observe;
+mod observe_ui;
 mod sat_loop;
 pub(crate) use actions::{decode_site_id, encode_site_id, AppWindow, NavStep, PaletteAction};
 pub(crate) use archive_replay::{
@@ -211,6 +213,8 @@ mod run_browser;
 mod run_compare;
 pub(crate) use mrms_context::MrmsContext;
 pub(crate) use run_browser::{note_drawn, RunRow, RunState, RunStrip};
+use observe::{glm_flashes_for, glm_slot, GLM_ARCHIVE_MINUTES};
+pub(crate) use observe::ObservePrefs;
 pub(crate) use run_compare::{CompareInput, CompareState, RunCompare, RunView, SavedRunCompare};
 mod mobile;
 
@@ -1758,6 +1762,8 @@ pub struct HookEchoApp {
     goes_follow_radar: bool,
     /// Satellite-native playback (ROADMAP_PARITY M5.2); drives the GOES clock while on.
     sat_loop: sat_loop::SatLoop,
+    /// Radar, satellite and lightning on one clock (`app/observe.rs`).
+    observe: observe::Observe,
     /// The model field browser (ROADMAP_PARITY M5.3).
     field_browser: model_field::ModelFieldBrowser,
     /// The range-height beam diagram (WeatherWise-class beam rise).
@@ -5201,7 +5207,7 @@ impl HookEchoApp {
 
         // Per-pane product picker (multi-pane only): set THIS pane's moment directly, without
         // clicking to activate it first. Single-pane keeps using the product pill.
-        if self.views.len() > 1 && !self.obs_mode && self.output.painting.is_none() {
+        if self.views.len() > 1 && self.pane_picks(idx) && self.output.painting.is_none() {
             let cur = self.views[idx].moment;
             // Same union as the sidebar uses, so this picker doesn't blink either.
             let have = self.views[idx].moments();
@@ -5403,6 +5409,7 @@ impl HookEchoApp {
         }
 
         // GOES lightning: one dot per flash, fading as it ages.
+        let dot = if self.observe.on { 0.5 } else { 1.0 }; // the radar is to be seen under it
         if self.show_glm {
             if let Ok(feed) = self.glm.lock() {
                 // Live, the feed aged against now; scrubbed back, the archive window aged
@@ -5434,7 +5441,7 @@ impl HookEchoApp {
                     }
                     let age = (now - f.time).num_seconds().max(0) as f32;
                     let (col, r) = glm_style(age);
-                    painter.circle_filled(p, r, col);
+                    painter.circle_filled(p, r * dot, col);
                 }
             }
         }
@@ -7264,35 +7271,6 @@ fn goes_grid(sector: wxdata::goes_abi::Sector) -> (usize, usize) {
     } else {
         (1200, 700)
     }
-}
-
-/// How many minutes of GLM flashes a scrubbed-back view shows: the dots' fade is fifteen, but
-/// the last ten carry all but the faintest, at a third fewer granules to read.
-const GLM_ARCHIVE_MINUTES: i64 = 10;
-
-/// The GLM flashes a view at `target` shows, and the time their age is told against: live, the
-/// feed and now; scrubbed back, the archive window when it is the one for this minute (else
-/// nothing, rather than today's flashes over an old scan).
-fn glm_flashes_for<'a>(
-    target: Option<DateTime<Utc>>,
-    live: &'a std::collections::VecDeque<wxdata::glm::Flash>,
-    archive: Option<&'a (DateTime<Utc>, Vec<wxdata::glm::Flash>)>,
-    now: DateTime<Utc>,
-) -> (Vec<&'a wxdata::glm::Flash>, DateTime<Utc>) {
-    match target {
-        None => (live.iter().collect(), now),
-        Some(t) => match archive {
-            Some((end, flashes)) if glm_slot(*end) == glm_slot(t) => {
-                (flashes.iter().filter(|f| f.time <= t).collect(), t)
-            }
-            _ => (Vec::new(), t),
-        },
-    }
-}
-
-/// The minute a GLM archive window belongs to.
-fn glm_slot(t: DateTime<Utc>) -> i64 {
-    t.timestamp().div_euclid(60)
 }
 
 /// Exposure along the chosen route and what it was computed for: (route generation, overlay

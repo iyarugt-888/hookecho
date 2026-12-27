@@ -24,6 +24,8 @@ mod archive;
 mod forecast;
 #[path = "guidance_phone_tests.rs"]
 mod guidance;
+#[path = "observe_tests.rs"]
+mod observing;
 #[path = "offline_maps_tests.rs"]
 mod offline_maps;
 #[path = "offline_cases_tests.rs"]

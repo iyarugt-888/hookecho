@@ -395,7 +395,7 @@ impl HookEchoApp {
             .any(|v| v.time_group != self.views[0].time_group);
         let tolerance = chrono::Duration::minutes(self.settings.time_mismatch_minutes as i64);
         for (idx, rect) in rects.iter().enumerate() {
-            if solo && idx != active {
+            if (solo && idx != active) || self.imagery_only(idx) {
                 continue;
             }
             let view = &self.views[idx];

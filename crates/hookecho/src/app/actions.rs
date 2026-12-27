@@ -55,6 +55,8 @@ pub(crate) enum AppWindow {
     TornadoLog,
     /// A storm picked on the map, measured in every scan, and the ones watched.
     StormInspector,
+    /// Radar, satellite and lightning on one clock.
+    Observation,
 }
 
 /// A step through the analysis: tilt, frame, an hour, product, or play/pause the loop. The keys
