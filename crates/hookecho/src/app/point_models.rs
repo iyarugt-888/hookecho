@@ -5,7 +5,12 @@
 //!
 //! Nothing is read until it is asked for: first the next six hours, then further. What was read is
 //! kept by point, model, run, product and lead (`cache`), so going further reads only the rest.
-//! `section` draws the controls, the graph, the table and each model's own state.
+//! `section` draws the controls, the graph, the table and each model's own state; `history` how a
+//! place's forecast changed from run to run.
+//!
+//! With low data on, the HRRR, RAP and GFS are read as the grid point nearest the place
+//! ([`wxdata::point_cut`]), a few hundred bytes an hour. The others only come as whole fields, and
+//! those are never read in its place without being asked for by name.
 //!
 //! Each model's line is one run, pinned when its inventory is read: the newest run with lead 12
 //! posted. A product is matched in each model's own inventory (the same quantity, level and timing
@@ -20,8 +25,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use wxdata::global::{GlobalField, GlobalModel};
 use wxdata::hrrr::Model as Regional;
 use wxdata::model_inventory::{Field, Level, Stat, TimingKind};
+use wxdata::point_cut::{self, Cut};
 
 mod cache;
+mod history;
 mod section;
 use cache::{Cache, SetKey};
 
@@ -120,6 +127,16 @@ impl PointModel {
         match self {
             PointModel::Regional(m) => crate::model_browser::regional_unreadable_here(m),
             PointModel::Global(g) => crate::model_browser::global_unreadable_here(g),
+        }
+    }
+
+    /// Where a few grid points of it can be had alone.
+    fn cut(self) -> Option<Cut> {
+        match self {
+            PointModel::Regional(Regional::Hrrr) => Some(Cut::Hrrr),
+            PointModel::Regional(Regional::Rap) => Some(Cut::Rap),
+            PointModel::Global(GlobalModel::Gfs) => Some(Cut::Gfs),
+            _ => None,
         }
     }
 
@@ -465,6 +482,52 @@ pub(crate) fn resolve(product: &Product, fields: &[Field]) -> Option<Resolved> {
     })
 }
 
+/// `product` as `cut`'s files name it, which is known without reading an inventory.
+fn small_names(product: &Product, cut: Cut) -> Resolved {
+    match product {
+        Product::Quick(q) => {
+            let s = q.spec();
+            // The HRRR and RAP reduce pressure to sea level their own way, under its own name.
+            let var = match cut {
+                Cut::Hrrr | Cut::Rap => s.vars.last(),
+                Cut::Gfs => s.vars.first(),
+            };
+            Resolved {
+                var: var.map(|v| v.to_string()).unwrap_or_default(),
+                level: match s.level {
+                    Level::AboveGround(m) => format!("{m} m above ground"),
+                    Level::Pressure(p) => format!("{p} mb"),
+                    Level::MeanSeaLevel => "mean sea level".into(),
+                    Level::Column => "entire atmosphere".into(),
+                    _ => "surface".into(),
+                },
+                kind: s.kind,
+                vector: s.vector,
+            }
+        }
+        Product::Field {
+            var,
+            level,
+            kind,
+            vector,
+        } => Resolved {
+            var: var.clone(),
+            level: level.clone(),
+            kind: *kind,
+            vector: *vector,
+        },
+    }
+}
+
+/// How a model is read while low data is on or off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Way {
+    Small(Cut),
+    Whole,
+    /// Low data is on and the model only comes as whole fields: not without being asked for.
+    Ask,
+}
+
 /// How far ahead the graph reaches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
 pub(crate) enum Span {
@@ -523,6 +586,8 @@ pub(super) enum LineMsg {
     Named(Option<Resolved>, Option<u64>),
     Run(DateTime<Utc>, usize),
     Points(Series),
+    /// Why hours are gaps.
+    Why(String),
     /// The model has no such product (or does not cover the point).
     NotOffered(String),
     Failed(String),
@@ -544,6 +609,8 @@ pub(crate) struct Line {
     pub expected: usize,
     pub points: Series,
     pub status: LineStatus,
+    /// Why its missing hours are missing.
+    why: Option<String>,
     /// The run was looked for, rather than taken from what is held.
     found: bool,
     named: Option<Resolved>,
@@ -574,6 +641,7 @@ impl Line {
             expected: 0,
             points: Vec::new(),
             status,
+            why: None,
             found: false,
             named: None,
             lead_bytes: None,
@@ -615,6 +683,7 @@ impl Line {
                     self.points.extend(p);
                     self.points.sort_by_key(|(t, _)| *t);
                 }
+                Ok(LineMsg::Why(why)) => self.why = Some(why),
                 Ok(LineMsg::NotOffered(why)) => self.status = LineStatus::NotOffered(why),
                 Ok(LineMsg::Failed(e)) => self.status = LineStatus::Failed(e),
                 Ok(LineMsg::Done) => {
@@ -656,12 +725,18 @@ pub(crate) struct PointModels {
     pub(super) renews: bool,
     /// Reading more costs the user's data: every change of model or product waits for a tap.
     pub(super) metered: bool,
+    /// Low data as the user set it; until then it goes by the device ([`Self::low`]).
+    low: Option<bool>,
+    /// Models whose whole fields were asked for by name while low data is on.
+    whole: BTreeSet<&'static str>,
+    history: history::History,
     started: Instant,
     pub product: Product,
     /// Ticked models, in [`ALL`]'s order.
     pub models: Vec<PointModel>,
     pub picker: FieldPicker,
     key: Option<((i32, i32), Product)>,
+    at: Option<(f64, f64)>,
     /// What each model's reading is doing. The values themselves are in `cache`.
     lines: HashMap<PointModel, Line>,
     /// Ticked on a metered link, and not asked for yet.
@@ -685,11 +760,15 @@ impl Default for PointModels {
             span: Span::default(),
             renews: false,
             metered: false,
+            low: None,
+            whole: BTreeSet::new(),
+            history: history::History::default(),
             started: Instant::now(),
             product: Product::default(),
             models: DEFAULT_MODELS.to_vec(),
             picker: FieldPicker::default(),
             key: None,
+            at: None,
             lines: HashMap::new(),
             waiting: BTreeSet::new(),
             cache: Cache::default(),
@@ -710,9 +789,46 @@ pub(super) struct Estimate {
     pub unknown: Vec<&'static str>,
     /// Hours to read, over all models.
     pub leads: usize,
+    /// Hours in reach that are on this device already.
+    pub held: usize,
 }
 
 impl PointModels {
+    /// Whether only the grid point nearest the place is read: as the user chose, or on a phone and
+    /// on a metered link.
+    pub(super) fn low(&self) -> bool {
+        !cfg!(target_arch = "wasm32")
+            && self
+                .low
+                .unwrap_or(self.metered || crate::platform::phone_layout())
+    }
+
+    pub(super) fn way(&self, m: PointModel) -> Way {
+        match m.cut() {
+            _ if !self.low() || self.whole.contains(m.id()) => Way::Whole,
+            Some(cut) => Way::Small(cut),
+            None => Way::Ask,
+        }
+    }
+
+    fn small(&self, m: PointModel) -> bool {
+        matches!(self.way(m), Way::Small(_))
+    }
+
+    /// Low data on or off. What was being read stops: the next reading costs something else.
+    pub(super) fn set_low(&mut self, on: bool) {
+        self.halt();
+        (self.low, self.changed) = (Some(on), true);
+        self.whole.clear();
+    }
+
+    /// Read `m`'s whole fields although low data is on.
+    fn read_whole(&mut self, m: PointModel) {
+        self.absorb();
+        self.whole.insert(m.id());
+        self.retry(m);
+    }
+
     /// The page closed, or moved to another place: whatever is out is stopped, and what came
     /// stays.
     pub(super) fn stop(&mut self) {
@@ -720,6 +836,8 @@ impl PointModels {
         self.halt();
         self.span = Span::default();
         self.cursor = None;
+        self.whole.clear();
+        self.history.stop();
         self.tallies.clear();
     }
 
@@ -763,7 +881,11 @@ impl PointModels {
     #[cfg(test)]
     pub(super) fn settled(&self) -> bool {
         self.wanted.is_some()
-            && self.lines.len() == self.models.len()
+            && self
+                .models
+                .iter()
+                .all(|m| self.lines.contains_key(m) || self.way(*m) == Way::Ask)
+            && self.history.reading.is_none()
             && self.lines.values().all(|l| l.status != LineStatus::Loading)
     }
 
@@ -796,10 +918,13 @@ impl PointModels {
 
     /// Take what the readings sent into the cache.
     fn absorb(&mut self) {
+        self.absorb_history();
+        let ways: HashMap<_, _> = self.lines.keys().map(|m| (*m, self.small(*m))).collect();
         let Some((cell, product)) = &self.key else {
             return;
         };
         for (m, line) in &mut self.lines {
+            let small = ways[m];
             let had = line.run;
             line.drain();
             let Some(run) = line.run else { continue };
@@ -808,6 +933,7 @@ impl PointModels {
                 model: *m,
                 product: product.clone(),
                 run,
+                small,
             };
             if had.is_none() && line.found {
                 self.cache.seen(
@@ -827,7 +953,7 @@ impl PointModels {
                 let size = came.max(line.lead_bytes.unwrap_or(0));
                 line.got = 0;
                 if let Ok(size @ 1..) = u32::try_from(size) {
-                    let name = size_name(*m, product);
+                    let name = size_name(*m, product, small);
                     if self.sizes.get(&name) != Some(&size) && self.sizes.len() < 200 {
                         self.sizes.insert(name, size);
                         self.changed = true;
@@ -840,7 +966,8 @@ impl PointModels {
     /// The run on show for a model: the one being read once it has values, or the newest held.
     fn shown_key(&self, m: PointModel) -> Option<SetKey> {
         let (cell, product) = self.key.as_ref()?;
-        let runs = self.cache.runs(*cell, m, product);
+        let small = self.small(m);
+        let runs = self.cache.runs(*cell, m, product, small);
         let some = |s: &cache::Set| s.leads.values().any(Option::is_some);
         let reading = self.lines.get(&m).and_then(|l| l.run);
         let run = runs
@@ -854,6 +981,7 @@ impl PointModels {
             model: m,
             product: product.clone(),
             run,
+            small,
         })
     }
 
@@ -866,8 +994,9 @@ impl PointModels {
         let (cell, product) = self.key.as_ref()?;
         let (run, set) = *self
             .cache
-            .runs(*cell, m, product)
+            .runs(*cell, m, product, self.small(m))
             .iter()
+            .filter(|(_, s)| s.newest)
             .max_by_key(|(_, s)| s.read)?;
         let fresh = now - set.read < chrono::Duration::seconds(CACHE_SECS as i64);
         fresh.then(|| (run, set.resolved.clone()))
@@ -882,12 +1011,7 @@ impl PointModels {
             self.span.from(now),
             now + chrono::Duration::hours(self.span.hours()),
         );
-        let set = self.cache.get(&key);
-        set.into_iter()
-            .flat_map(|s| &s.leads)
-            .map(|(lead, v)| (key.run + chrono::Duration::hours(i64::from(*lead)), *v))
-            .filter(|(t, _)| (from..=to).contains(t))
-            .collect()
+        self.cache.series(&key, from, to)
     }
 
     /// What reading as far as `span` would take, from sizes read here before or measured for the
@@ -896,9 +1020,10 @@ impl PointModels {
         let mut e = Estimate::default();
         let (from, to) = (span.from(now), now + chrono::Duration::hours(span.hours()));
         for m in self.models.iter().copied() {
-            if !m.covers(at.0, at.1) || m.unreadable_here().is_some() {
+            if !m.covers(at.0, at.1) || m.unreadable_here().is_some() || self.way(m) == Way::Ask {
                 continue;
             }
+            let small = self.small(m);
             let known = self.known(m, now);
             // About the newest main run a model has out.
             let day = chrono::Duration::hours(6);
@@ -922,19 +1047,21 @@ impl PointModels {
                     model: m,
                     product,
                     run,
+                    small,
                 })
             });
-            let n = m
-                .leads(run, from, to, span.step())
-                .into_iter()
-                .filter(|l| !have.is_some_and(|s| s.leads.get(l).is_some_and(Option::is_some)))
+            let leads = m.leads(run, from, to, span.step());
+            let n = leads
+                .iter()
+                .filter(|l| !have.is_some_and(|s| s.leads.get(*l).is_some_and(Option::is_some)))
                 .count();
             e.leads += n;
+            e.held += leads.len() - n;
             let size = self
                 .sizes
-                .get(&size_name(m, &self.product))
+                .get(&size_name(m, &self.product, small))
                 .copied()
-                .or_else(|| section::measured(m, &self.product));
+                .or_else(|| section::measured(m, &self.product, small));
             match size {
                 _ if n == 0 => {}
                 Some(size) => e.bytes += n as u64 * u64::from(size),
@@ -961,16 +1088,22 @@ impl PointModels {
         }
     }
 
-    pub(crate) fn restore_view(&mut self, table: bool, sizes: &BTreeMap<String, u32>) {
-        (self.table, self.sizes) = (table, sizes.clone());
+    pub(crate) fn restore_view(
+        &mut self,
+        table: bool,
+        sizes: &BTreeMap<String, u32>,
+        low: Option<bool>,
+    ) {
+        (self.table, self.sizes, self.low) = (table, sizes.clone(), low);
     }
 }
 
 /// The name a model's size for a product is kept under.
-fn size_name(m: PointModel, p: &Product) -> String {
+fn size_name(m: PointModel, p: &Product, small: bool) -> String {
+    let point = if small { "point:" } else { "" };
     match p {
-        Product::Quick(q) => format!("{}/{}", m.id(), q.slug()),
-        Product::Field { var, level, .. } => format!("{}/{var}:{level}", m.id()),
+        Product::Quick(q) => format!("{point}{}/{}", m.id(), q.slug()),
+        Product::Field { var, level, .. } => format!("{point}{}/{var}:{level}", m.id()),
     }
 }
 
@@ -978,6 +1111,8 @@ fn size_name(m: PointModel, p: &Product) -> String {
 pub(super) struct Ask {
     pub model: PointModel,
     pub product: Product,
+    /// Read only the grid point nearest `at`.
+    pub small: Option<Cut>,
     pub at: (f64, f64),
     pub window: (DateTime<Utc>, DateTime<Utc>),
     pub step: u16,
@@ -1004,6 +1139,7 @@ pub(super) async fn fetch_line(
     let ask = Ask {
         model,
         product,
+        small: None,
         at,
         window,
         step,
@@ -1068,6 +1204,60 @@ async fn find_run(http: &reqwest::Client, ask: &Ask) -> anyhow::Result<Found> {
     Ok(Found::Run(run, Some(r), bytes))
 }
 
+/// The newest run whose hour [`REF_LEAD`] the point service has, by asking it for that hour: with it,
+/// the value that came. Runs that end before `to` are passed over while a longer one is as near.
+async fn find_small(
+    http: &reqwest::Client,
+    ask: &Ask,
+    cut: Cut,
+) -> anyhow::Result<(DateTime<Utc>, f32)> {
+    let ends = |run: &DateTime<Utc>| {
+        *run + chrono::Duration::hours(i64::from(ask.model.max_lead(*run))) >= ask.window.1
+    };
+    let near = |run: &DateTime<Utc>| {
+        Utc::now() - *run < chrono::Duration::hours(24 + cut.cycle_hours() * 2)
+    };
+    let mut runs: Vec<_> = cut.cycles(Utc::now()).take_while(near).collect();
+    // Those that last to the end of what is wanted first, or as long as any do.
+    let longest = runs.iter().map(|r| ask.model.max_lead(*r)).max();
+    runs.sort_by_key(|r| !ends(r) && Some(ask.model.max_lead(*r)) != longest);
+    let names = small_names(&ask.product, cut);
+    for run in runs.into_iter().take(4) {
+        match read_small(http, cut, run, REF_LEAD, &names, ask.at).await {
+            Ok(v) => return Ok((run, v)),
+            Err(e) if e.is::<point_cut::NotThere>() => {}
+            Err(e) => return Err(e),
+        }
+    }
+    anyhow::bail!("the point service has no recent run with this field")
+}
+
+/// One hour at the nearest grid point, in display units.
+async fn read_small(
+    http: &reqwest::Client,
+    cut: Cut,
+    run: DateTime<Utc>,
+    lead: u16,
+    r: &Resolved,
+    at: (f64, f64),
+) -> anyhow::Result<f32> {
+    let vars = match r.vector {
+        true => vec!["UGRD".into(), "VGRD".into()],
+        false => vec![r.var.clone()],
+    };
+    let want = point_cut::Want {
+        vars,
+        level: r.level.clone(),
+        kind: r.kind,
+    };
+    let s = point_cut::fetch(http, cut, run, lead, &want, at).await?;
+    Ok(if r.vector {
+        s.value * MS_TO_KT
+    } else {
+        s.value
+    })
+}
+
 /// What one lead's message, or both of a wind's, take in the file.
 fn lead_bytes(r: &Resolved, fields: &[Field]) -> Option<u64> {
     let size = |var: &str| {
@@ -1105,8 +1295,24 @@ pub(super) async fn read_line(
     };
     let (from, to) = ask.window;
     let model = ask.model;
-    let found = match ask.known.take() {
-        Some((run, names)) if model.reaches(run, (ask.first, to)) => Found::Run(run, names, None),
+    let mut came = None;
+    let found = match (ask.known.take(), ask.small) {
+        (Some((run, names)), _) if model.reaches(run, (ask.first, to)) => {
+            Found::Run(run, names, None)
+        }
+        (_, Some(cut)) => match find_small(&http, &ask, cut).await {
+            Ok((run, value)) => {
+                came = Some(value);
+                if !send(LineMsg::Named(None, None)) {
+                    return;
+                }
+                Found::Run(run, None, None)
+            }
+            Err(e) => {
+                send(LineMsg::Failed(wxdata::forecast::reason(&e)));
+                return;
+            }
+        },
         _ => match find_run(&http, &ask).await {
             Ok(found) => {
                 if let Found::Run(_, names, bytes) = &found {
@@ -1138,13 +1344,25 @@ pub(super) async fn read_line(
         return;
     }
     let count = leads.len();
+    // The hour that found the run is one of those wanted, as often as not.
+    if let Some(v) = came.filter(|_| leads.contains(&REF_LEAD)) {
+        if !send(LineMsg::Points(vec![(valid(REF_LEAD), Some(v))])) {
+            return;
+        }
+        leads.retain(|l| *l != REF_LEAD);
+    }
+    let small = ask.small.map(|cut| (cut, small_names(&ask.product, cut)));
     let gdps = match &ask.product {
         Product::Quick(q) => q.spec().gdps,
         Product::Field { .. } => None,
     };
     let jobs = leads.into_iter().map(|lead| {
-        let (http, names, at) = (&http, names.as_ref(), ask.at);
+        let (http, names, small, at) = (&http, names.as_ref(), small.as_ref(), ask.at);
         async move {
+            if let Some((cut, r)) = small {
+                let v = read_small(http, *cut, run, lead, r, at).await;
+                return (valid(lead), v.map(Some));
+            }
             let value = match (names, gdps) {
                 (Some(r), _) => read_lead(http, model, run, lead, r, at).await,
                 (None, Some(gf)) => {
@@ -1178,8 +1396,9 @@ pub(super) async fn read_line(
         Some(e) if gaps.len() == count && have.is_empty() => {
             send(LineMsg::Failed(wxdata::forecast::reason(&e)));
         }
-        _ => {
-            if !gaps.is_empty() {
+        why => {
+            if let Some(e) = why {
+                send(LineMsg::Why(wxdata::forecast::reason(&e)));
                 send(LineMsg::Points(gaps));
             }
             send(LineMsg::Done);
@@ -1286,13 +1505,31 @@ impl HookEchoApp {
                 Product::Field { .. } => String::new(),
             };
             self.settings.point_table = pm.table;
+            self.settings.point_low_data = pm.low;
             self.settings.point_sizes = pm.sizes.clone();
             self.settings.save();
         }
         self.sync_field_picker(ctx);
+        let cells = self.settings.markers.iter();
+        self.point_models
+            .cache
+            .set_saved(cells.map(|m| super::point_forecast::point_key(m.lon, m.lat)));
         let Some((lon, lat)) = self.forecast_at else {
             return;
         };
+        if std::mem::take(&mut self.point_models.history.keep) {
+            self.settings.markers.push(crate::settings::Marker {
+                id: crate::settings::new_marker_id(),
+                name: format!("Place {}", self.settings.markers.len() + 1),
+                lat,
+                lon,
+                icon: None,
+                alert_radius_mi: crate::settings::default_alert_radius_mi(),
+                video_url: String::new(),
+                home: false,
+            });
+            self.settings.save();
+        }
         let pm = &mut self.point_models;
         let key = (
             super::point_forecast::point_key(lon, lat),
@@ -1300,14 +1537,22 @@ impl HookEchoApp {
         );
         if pm.key.as_ref() != Some(&key) {
             pm.lines.clear();
+            pm.whole.clear();
+            pm.history.stop();
             // Another product is more to read: on a metered link that is asked for again.
             if pm.metered || pm.key.as_ref().is_some_and(|k| k.0 != key.0) {
                 pm.wanted = None;
             }
             pm.key = Some(key.clone());
+            pm.at = Some((lon, lat));
             pm.tallies.clear();
         }
         pm.lines.retain(|m, _| pm.models.contains(m));
+        if let Some(ask) = pm.history.ask.take() {
+            let line = read(&self.http, &self.spawner, ctx, ask);
+            pm.tallies.push(line.tally.clone());
+            pm.history.reading = Some(line);
+        }
         let Some(wanted) = pm.wanted else {
             return;
         };
@@ -1327,6 +1572,10 @@ impl HookEchoApp {
             if pm.lines.contains_key(&m) || pm.waiting.contains(m.id()) {
                 continue;
             }
+            let small = match pm.way(m) {
+                Way::Small(cut) => Some(cut),
+                _ => None,
+            };
             let why = (!m.covers(lon, lat))
                 .then_some("outside its grid")
                 .or_else(|| m.unreadable_here());
@@ -1335,16 +1584,13 @@ impl HookEchoApp {
                     .insert(m, Line::settled(LineStatus::NotOffered(why.into())));
                 continue;
             }
-            let (tx, rx) = std::sync::mpsc::channel();
-            let (stop, registration) = futures_util::future::AbortHandle::new_pair();
-            let line = Line {
-                rx: Some(rx),
-                _stop: Stop(Some(stop)),
-                ..Line::settled(LineStatus::Loading)
-            };
+            if pm.way(m) == Way::Ask {
+                continue;
+            }
             let ask = Ask {
                 model: m,
                 product: key.1.clone(),
+                small,
                 at: (lon, lat),
                 window,
                 step: wanted.step(),
@@ -1352,20 +1598,14 @@ impl HookEchoApp {
                 known: pm.known(m, now),
                 have: pm
                     .cache
-                    .runs(key.0, m, &key.1)
+                    .runs(key.0, m, &key.1, small.is_some())
                     .into_iter()
                     .map(|(run, s)| (run, s.leads.keys().copied().collect()))
                     .collect(),
             };
+            let line = read(&self.http, &self.spawner, ctx, ask);
             pm.tallies.push(line.tally.clone());
-            let fetch = wxdata::net::tallied(
-                line.tally.clone(),
-                read_line(self.http.clone(), ask, tx, ctx.clone()),
-            );
             pm.lines.insert(m, line);
-            self.spawner.spawn(async move {
-                let _ = futures_util::future::Abortable::new(fetch, registration).await;
-            });
         }
     }
 
@@ -1415,6 +1655,28 @@ impl HookEchoApp {
             ctx.request_repaint();
         });
     }
+}
+
+/// Start reading what `ask` says; dropping the line stops it.
+fn read(
+    http: &reqwest::Client,
+    spawner: &crate::rt::Spawner,
+    ctx: &egui::Context,
+    ask: Ask,
+) -> Line {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (stop, registration) = futures_util::future::AbortHandle::new_pair();
+    let line = Line {
+        rx: Some(rx),
+        _stop: Stop(Some(stop)),
+        ..Line::settled(LineStatus::Loading)
+    };
+    let job = read_line(http.clone(), ask, tx, ctx.clone());
+    let fetch = wxdata::net::tallied(line.tally.clone(), job);
+    spawner.spawn(async move {
+        let _ = futures_util::future::Abortable::new(fetch, registration).await;
+    });
+    line
 }
 
 /// A distinct colour per model, stable across products.
@@ -1560,6 +1822,7 @@ mod tests {
         for m in ALL.into_iter().filter(|m| m.has_inventory()) {
             let tally = Arc::new(wxdata::net::Tally::default());
             let ask = Ask {
+                small: None,
                 model: m,
                 product: Product::default(),
                 at: (0.0, 0.0),
@@ -1572,6 +1835,7 @@ mod tests {
             let mut row = Vec::new();
             for q in Quick::ALL {
                 let ask = Ask {
+                    small: None,
                     product: Product::Quick(q),
                     have: HashMap::new(),
                     known: None,
@@ -1640,6 +1904,63 @@ mod tests {
                     line.status,
                     got.join(" ")
                 );
+            }
+        }
+    }
+
+    /// The same place, product, runs and hours by both ways of reading: bytes, and seconds to the
+    /// first value and the last.
+    #[tokio::test]
+    #[ignore = "network"]
+    async fn small_against_whole_live() {
+        let at = (-97.44, 35.18);
+        for (model, cut) in [ALL[0], ALL[1], ALL[12]].map(|m| (m, m.cut().unwrap())) {
+            let run = cut.cycles(Utc::now()).nth(2).unwrap();
+            let window = (
+                run + chrono::Duration::hours(6),
+                run + chrono::Duration::hours(11),
+            );
+            for small in [Some(cut), None] {
+                let product = Product::Quick(Quick::Temp2m);
+                let ask = Ask {
+                    model,
+                    product: product.clone(),
+                    small,
+                    at,
+                    window,
+                    step: 1,
+                    first: window.0,
+                    known: Some((run, Some(small_names(&product, cut)))),
+                    have: HashMap::new(),
+                };
+                let (tx, rx) = std::sync::mpsc::channel();
+                let tally = Arc::new(wxdata::net::Tally::default());
+                let start = Instant::now();
+                let (http, ctx) = (reqwest::Client::new(), egui::Context::default());
+                let job = wxdata::net::tallied(tally.clone(), read_line(http, ask, tx, ctx));
+                let watch = std::thread::spawn(move || {
+                    let mut first = None;
+                    let mut got = Vec::new();
+                    while let Ok(m) = rx.recv() {
+                        if let LineMsg::Points(p) = m {
+                            first.get_or_insert(start.elapsed().as_secs_f32());
+                            got.extend(p.into_iter().filter_map(|(_, v)| v));
+                        }
+                    }
+                    (first, got)
+                });
+                job.await;
+                let all = start.elapsed().as_secs_f32();
+                let (first, got) = watch.join().unwrap();
+                println!(
+                    "MEASURED {} {run} {}: {} bytes, {} requests, first {:.1} s, all {all:.1} s, {got:.1?}",
+                    model.label(),
+                    if small.is_some() { "small" } else { "whole" },
+                    tally.bytes(),
+                    tally.requests(),
+                    first.unwrap_or(f32::NAN),
+                );
+                assert_eq!(got.len(), 6);
             }
         }
     }

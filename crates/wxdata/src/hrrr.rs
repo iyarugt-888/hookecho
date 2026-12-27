@@ -134,7 +134,7 @@ impl Model {
 
     /// Hours between cycles. Walking back an hour at a time past a model that runs every six only
     /// ever finds 404s.
-    fn cycle_hours(self) -> u32 {
+    pub fn cycle_hours(self) -> u32 {
         match self {
             Model::NamNest
             | Model::Nam

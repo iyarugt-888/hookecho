@@ -907,6 +907,7 @@ fn gpu_forecast_compares_models_on_request() {
         .app
         .point_models
         .restore(&["hrrr".into(), "rap".into(), "gfs".into()], "t2m");
+    p.rig.app.point_models.set_low(false);
     p.rig.app.dock.sheet = crate::app::chrome::Sheet::Full;
     open(&mut p, A);
     p.until("the forecast", whole);
@@ -1055,5 +1056,211 @@ fn gpu_forecast_compares_models_on_request() {
     p.shot("compare-offline");
     // The runs were found minutes ago, so what is held of them is the whole quick view.
     assert!(p.hears(" run, "), "{:#?}", p.names());
+    println!("cut: {:?}", p.cut);
+}
+
+/// The point service's real answer near Norman, made another run's, hour's and temperature's.
+fn cut_out(run: DateTime<Utc>, lead: u32, kelvin: f32) -> Vec<u8> {
+    use chrono::{Datelike, Timelike};
+    let mut b = include_bytes!("../../../wxdata/testdata/point_cut/hr-t2m").to_vec();
+    let mut q = 16;
+    while q + 5 < b.len() {
+        let n = u32::from_be_bytes(b[q..q + 4].try_into().unwrap()) as usize;
+        match b[q + 4] {
+            1 => {
+                let year = (run.year() as u16).to_be_bytes();
+                b[q + 12..q + 14].copy_from_slice(&year);
+                b[q + 14..q + 17].copy_from_slice(&[
+                    run.month() as u8,
+                    run.day() as u8,
+                    run.hour() as u8,
+                ]);
+            }
+            4 => b[q + 18..q + 22].copy_from_slice(&lead.to_be_bytes()),
+            5 => {
+                // The packed steps are above a reference of tens of degrees Kelvin, scaled by ten
+                // to the power the file says.
+                let ten = i32::from(i16::from_be_bytes(b[q + 17..q + 19].try_into().unwrap()));
+                let first = kelvin * 10f32.powi(ten);
+                b[q + 11..q + 15].copy_from_slice(&first.to_be_bytes());
+            }
+            7 => return b,
+            _ => {}
+        }
+        q += n;
+    }
+    panic!("no values");
+}
+
+/// Low data from end to end: a few points instead of whole fields, a gap with its reason, further
+/// without reading twice, the run before on request, and no whole field without being asked for by
+/// name, whatever fails.
+#[test]
+#[ignore = "GPU + HOOKECHO_PHONE: run in its own process"]
+fn gpu_forecast_low_data_and_history() {
+    const HERE: (f64, f64) = (-97.44, 35.18);
+    let feeds = Feeds::start();
+    let now = Utc::now();
+    let hour = now.timestamp().div_euclid(3600) * 3600;
+    let at = |s: i64| Utc.timestamp_opt(s, 0).unwrap();
+    // The newest hour the app may ask for first, not out yet; the one before it is.
+    let first = at((now.timestamp() - 3600).div_euclid(3600) * 3600);
+    let run = first - chrono::Duration::hours(1);
+    let file = |m: &str, run: DateTime<Utc>, lead: u32| {
+        let (day, z) = (run.format("%Y%m%d"), run.format("%H"));
+        match m {
+            "hrrr" => format!("hrrr.{day}%2Fconus&file=hrrr.t{z}z.wrfsfcf{lead:02}.grib2"),
+            _ => format!("rap.{day}&file=rap.t{z}z.awp130pgrbf{lead:02}.grib2"),
+        }
+    };
+    feeds.on("filter_", 500, "no such file");
+    for (run, warm) in [(run, 280.0), (run - chrono::Duration::hours(1), 283.0)] {
+        for m in ["hrrr", "rap"] {
+            for lead in 0..=20 {
+                let gap = m == "rap" && lead == 5 && warm == 280.0;
+                if !gap {
+                    feeds.on(&file(m, run, lead), 200, cut_out(run, lead, warm));
+                }
+            }
+        }
+    }
+    let place = Nws {
+        at: HERE,
+        grid: "OUN",
+        zone: "America/Chicago",
+        temp: 70,
+        t0: at(hour),
+    };
+    place.put(&feeds);
+    let mut p = Phone::new(390.0, 844.0);
+    let ids = ["hrrr".into(), "rap".into(), "ecmwf".into()];
+    p.rig.app.point_models.restore(&ids, "t2m");
+    p.rig.app.dock.sheet = crate::app::chrome::Sheet::Full;
+    p.draws = true;
+    open(&mut p, HERE);
+    p.until("the forecast", whole);
+    p.rest(30);
+    assert_eq!(models(&feeds.take()), 0, "nothing until asked for");
+    bring(&mut p, "Show next 6 hours");
+    assert!(p.hears("Low data") && p.hears(" kB"), "{:#?}", p.texts);
+    assert!(p.hears("only comes as whole fields"), "{:#?}", p.texts);
+    p.shot("low-1-ask");
+
+    let settled = |p: &Phone| p.rig.app.point_models.settled();
+    let only_cuts = |log: &[String]| {
+        let whole: Vec<_> = log
+            .iter()
+            .filter(|l| models(&[l.to_string()]) > 0 && !l.contains("filter_"))
+            .collect();
+        assert!(whole.is_empty(), "{whole:#?}");
+    };
+    let quick = named(&p, "Show next 6 hours");
+    p.activate(&quick);
+    p.until_long("the quick view", 25, settled);
+    p.rest(5);
+    let log = feeds.take();
+    let (requests, bytes) = p.rig.app.point_models.spent();
+    println!("low data, 6 h: {requests} requests, {bytes} bytes");
+    only_cuts(&log);
+    assert!(
+        bytes < 8_000 && requests as usize == models(&log),
+        "{log:#?}"
+    );
+    assert!(p.hears("1 hour missing: not published"), "{:#?}", p.texts);
+    bring(&mut p, "Later hour");
+    p.shot("low-2-quick");
+    let more = named(&p, "24 hours \u{b7}");
+    p.activate(&more);
+    p.until_long("a day", 40, settled);
+    let log = feeds.take();
+    only_cuts(&log);
+    let hrrr = |l: u32| {
+        log.iter()
+            .filter(|x| x.contains(&file("hrrr", run, l)))
+            .count()
+    };
+    assert_eq!((hrrr(3), hrrr(6), hrrr(15)), (0, 0, 1), "{log:#?}");
+
+    // What the run before said, once asked for.
+    bring(&mut p, "How the forecast changed");
+    p.activate("How the forecast changed");
+    p.rest(5);
+    let title = format!(
+        "Read 7 hours of the {} run",
+        (run - chrono::Duration::hours(1)).format("%HZ")
+    );
+    bring(&mut p, &title);
+    let ask = named(&p, &title);
+    assert!(feeds.take().iter().all(|l| !l.contains("filter_")));
+    p.activate(&ask);
+    p.until_long("the run before", 25, |p| p.hears(", was "));
+    p.until_long("all of it", 25, settled);
+    p.rest(5);
+    let log = feeds.take();
+    only_cuts(&log);
+    assert_eq!(models(&log), 7, "{log:#?}");
+    assert!(p.hears("down 5"), "3 K colder is 5 °F: {:#?}", p.texts);
+    bring(&mut p, "Remove this history");
+    p.shot("low-3-history");
+
+    // Everything held comes back without a signal, with its age.
+    p.back();
+    p.rig.app.point_models.reopen_from_disk();
+    feeds.on("", 503, "");
+    place.put(&feeds);
+    open(&mut p, HERE);
+    p.until("the place again", whole);
+    bring(&mut p, "How the forecast changed");
+    p.rest(5);
+    if !p.hears(", was ") {
+        p.activate("How the forecast changed");
+        p.rest(5);
+    }
+    assert!(
+        p.hears(", was ") && p.hears("Kept on this device"),
+        "{:#?}",
+        p.texts
+    );
+
+    // A metered link and a service that is down: a reason, and no national grid by itself.
+    p.rig.app.point_models.metered = true;
+    p.rig.app.point_models.product =
+        crate::app::point_models::Product::Quick(crate::app::point_models::Quick::Dewpoint2m);
+    p.rest(5);
+    feeds.take();
+    bring(&mut p, "Show next 6 hours");
+    let quick = named(&p, "Show next 6 hours");
+    p.activate(&quick);
+    p.until_long("the failures", 25, settled);
+    p.rest(20);
+    let log = feeds.take();
+    only_cuts(&log);
+    assert!(p.hears("HTTP 503"), "{:#?}", p.texts);
+    let whole_hrrr = named(&p, "Read whole HRRR fields");
+    assert!(whole_hrrr.contains(" MB"), "{whole_hrrr}");
+    bring(&mut p, "Read whole HRRR");
+    p.shot("low-4-down");
+    p.activate(&whole_hrrr);
+    p.until_long("the whole field", 25, settled);
+    let log = feeds.take();
+    assert!(log.iter().any(|l| l.contains("noaa-hrrr")), "{log:#?}");
+    assert!(log
+        .iter()
+        .all(|l| !l.contains("noaa-rap") && !l.contains("ecmwf")));
+
+    // Forgotten when told to.
+    p.rig.app.point_models.product = Default::default();
+    p.rest(5);
+    bring(&mut p, "Remove this history");
+    p.activate("Remove this history");
+    p.rest(2);
+    let sure = named(&p, "Remove ");
+    p.activate(&sure);
+    p.rest(5);
+    assert!(
+        !p.hears(" run, ") && !p.hears("How the forecast changed"),
+        "{:#?}",
+        p.texts
+    );
     println!("cut: {:?}", p.cut);
 }

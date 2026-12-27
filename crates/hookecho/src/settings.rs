@@ -904,6 +904,10 @@ pub struct Settings {
     /// The comparison is read as a table rather than a graph.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub point_table: bool,
+    /// Only the nearest grid point is read where a model can be cut down to it. Until it is set it
+    /// goes by the device: on for phones and metered links.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_low_data: Option<bool>,
     /// Bytes for one hour of a model's product, as last read (`model/product`): what the next
     /// transfer is estimated from.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -2263,6 +2267,7 @@ impl Default for Settings {
             point_models: Vec::new(),
             point_product: String::new(),
             point_table: false,
+            point_low_data: None,
             point_sizes: Default::default(),
             desktop_notify: false,
             chase_log: false,
@@ -3770,6 +3775,7 @@ mod tests {
             point_models: Vec::new(),
             point_product: String::new(),
             point_table: false,
+            point_low_data: None,
             point_sizes: Default::default(),
             desktop_notify: false,
             chase_log: false,
