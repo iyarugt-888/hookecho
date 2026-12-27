@@ -832,6 +832,8 @@ pub struct Settings {
     #[serde(default)]
     /// Storms and places watched by the storm inspector.
     pub watchlist: crate::storm_scans::Watchlist,
+    /// The places its storms are read against.
+    pub impact: crate::app::storm_impact_ui::ImpactPrefs,
     pub archive: crate::archive_events::ArchivePrefs,
     /// The combined radar, satellite and lightning view.
     #[serde(default)]
@@ -2267,6 +2269,7 @@ impl Default for Settings {
             close_to_tray: false,
             bookmarks: Vec::new(),
             watchlist: Default::default(),
+            impact: Default::default(),
             archive: Default::default(),
             observe: Default::default(),
             anthropic_key: String::new(),
@@ -3774,6 +3777,7 @@ mod tests {
             plugins: Vec::new(),
             close_to_tray: true,
             watchlist: Default::default(),
+            impact: Default::default(),
             archive: Default::default(),
             observe: Default::default(),
             bookmarks: vec![Bookmark {

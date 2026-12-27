@@ -130,6 +130,7 @@ mod rebuild;
 mod route_frame;
 mod self_update_ui;
 mod spatial_groups;
+pub(crate) mod storm_impact_ui;
 mod storm_inspector;
 mod tornado_history;
 mod tornado_history_projection;

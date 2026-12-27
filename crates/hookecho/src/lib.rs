@@ -158,6 +158,7 @@ pub mod status;
 /// storage stats in the Storage settings tab.
 pub mod storage;
 pub mod storm_brief;
+mod storm_impact;
 pub mod storm_scans;
 pub mod textview;
 /// ROADMAP_NEW B6.11 step 10: `Level2LiveProvider` for NOAA's TGFTP completed-volume mirror, the

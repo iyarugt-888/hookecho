@@ -37,7 +37,7 @@ impl HookEchoApp {
             if self.correct_feature_fix(idx, [lon, lat]) {
                 return false;
             }
-            if (tool == MapTool::Interrogate || self.storm_inspector.picking)
+            if (tool == MapTool::Interrogate || self.storm_inspector.wants_press())
                 && self.storm_inspector_click(idx, [lon, lat], pos, prect, vp, ctx)
             {
                 return false;

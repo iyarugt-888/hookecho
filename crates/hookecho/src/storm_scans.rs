@@ -182,6 +182,9 @@ pub struct Watch {
     /// What was known when last read, kept for the next start.
     #[serde(default)]
     pub rows: Vec<Row>,
+    /// A motion the user set in place of the one observed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_hand: Option<crate::storm_impact::ByHand>,
 }
 
 /// The storms kept on this device.
@@ -209,6 +212,7 @@ impl Watchlist {
             fixed: false,
             pinned: false,
             rows: Vec::new(),
+            by_hand: None,
         });
         Ok(self.next)
     }
@@ -615,6 +619,7 @@ mod tests {
             fixed: false,
             pinned: false,
             rows: Vec::new(),
+            by_hand: None,
         };
         w.take(&p);
         w.continue_with(Seed {

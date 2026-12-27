@@ -34,6 +34,8 @@ mod offline;
 mod runs;
 #[path = "section_tests.rs"]
 mod section;
+#[path = "storm_impact_tests.rs"]
+mod impact;
 #[path = "storm_inspector_tests.rs"]
 mod storms;
 #[path = "phone_tray_tests.rs"]

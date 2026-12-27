@@ -19,7 +19,7 @@ const ATTEMPTS: u32 = 3;
 const SPANS: [(i64, &str); 3] = [(20, "20 min"), (40, "40 min"), (90, "90 min")];
 const PATH: egui::Color32 = egui::Color32::from_rgb(236, 236, 255);
 /// One colour a watched storm, by its place in the list.
-const COLORS: [egui::Color32; scans::MAX_WATCHED] = [
+pub(super) const COLORS: [egui::Color32; scans::MAX_WATCHED] = [
     egui::Color32::from_rgb(88, 166, 255),
     egui::Color32::from_rgb(255, 159, 67),
     egui::Color32::from_rgb(63, 207, 142),
@@ -74,6 +74,7 @@ pub(crate) struct StormInspector {
     home: Option<Home>,
     scroll_to: Option<i64>,
     pub(super) progress: Progress,
+    pub(super) impact: super::storm_impact_ui::Impact,
 }
 
 impl StormInspector {
@@ -85,6 +86,16 @@ impl StormInspector {
     /// A sample was opened, away from the live radar.
     pub(super) fn away_from_home(&self) -> bool {
         self.home.is_some()
+    }
+
+    /// The next press on the map is for this page.
+    pub(super) fn wants_press(&self) -> bool {
+        self.picking || self.impact.dropping
+    }
+
+    /// How storm `id` was followed, once its scans are read.
+    pub(super) fn path(&self, id: u64) -> Option<&Path> {
+        self.paths.get(&id)
     }
 
     /// What the scan named `volume` holds, once read.
@@ -117,6 +128,7 @@ impl Default for StormInspector {
             home: None,
             scroll_to: None,
             progress: Progress::default(),
+            impact: Default::default(),
         }
     }
 }
@@ -147,6 +159,11 @@ pub(super) enum Act {
     /// Cut through it.
     Section(super::Through),
     History,
+    /// The storm whose corridor the map shows, from the Places page.
+    Choose(u64),
+    /// A scan of that storm.
+    At(u64, i64, [f64; 2]),
+    Impact(super::storm_impact_ui::ImpactAct),
 }
 
 /// Measure one volume: its cells, and what is around the places wanted. `hints` are where watched
@@ -245,6 +262,43 @@ impl StormInspector {
         });
         let lost = |s: &Seed| matches!(scans::follow(&r, &[*s], false).end, End::Lost { .. });
         seeds.into_iter().find(lost)
+    }
+
+    /// Every storm of the scans read, scan by scan, against `place`.
+    pub(crate) fn survey(&self, place: [f64; 2]) -> String {
+        use crate::storm_impact as impact;
+        let mut r: Vec<&Record> = self.records.values().collect();
+        r.sort_by_key(|r| r.time);
+        let mut list = scans::Watchlist::default();
+        let (mut out, mut had) = (String::new(), Vec::new());
+        for rec in &r {
+            for c in &rec.cells {
+                let seed = Seed {
+                    time: rec.time,
+                    ll: [c.lon, c.lat],
+                };
+                if had.contains(&(rec.time, seed.ll[0].to_bits())) {
+                    continue;
+                }
+                list.storms.clear();
+                let id = list.add("KTLX", seed, None).unwrap();
+                let path = scans::follow(&r, &[seed], false);
+                let w = list.get_mut(id).unwrap();
+                w.take(&path);
+                had.extend(path.rows.iter().map(|q| (q.time, q.ll[0].to_bits())));
+                if path.rows.len() < 3 {
+                    continue;
+                }
+                out += &format!("{:?} {:?} {:?}\n", seed, path.end, path.beside);
+                for q in &path.rows {
+                    let b = impact::basis(w, Some(&path), q.time, None);
+                    let e = b.as_ref().map(|b| b.estimate(place));
+                    let away = crate::geo::great_circle(place, q.ll).0;
+                    out += &format!("  {} {:?} {away:.0} km {b:?}\n    {e:?}\n", q.time, q.link);
+                }
+            }
+        }
+        out
     }
 
     pub(crate) fn dump(&self) -> String {
@@ -613,6 +667,11 @@ impl HookEchoApp {
         vp: (f32, f32),
         ctx: &egui::Context,
     ) -> bool {
+        if self.storm_inspector.impact.dropping {
+            self.active = idx;
+            self.impact_drop(ll);
+            return true;
+        }
         if self.storm_inspector.picking {
             self.active = idx;
             self.inspect_storm(ll, None);
@@ -691,6 +750,7 @@ impl HookEchoApp {
             let (x, y) = cam.world_to_screen(w, vp);
             egui::pos2(prect.left() + x, prect.top() + y)
         };
+        self.paint_impact(painter, prect, cam, vp, idx);
         let back = egui::Color32::from_black_alpha(170);
         for (n, w) in self.settings.watchlist.storms.iter().enumerate() {
             if w.site != site {
@@ -767,7 +827,11 @@ impl HookEchoApp {
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label("Press a storm or a place");
+                        ui.label(if self.storm_inspector.picking {
+                            "Press a storm or a place"
+                        } else {
+                            "Press the place"
+                        });
                         let cancel = egui::Button::new("Cancel").min_size(egui::vec2(60.0, 40.0));
                         ui.add(cancel).clicked()
                     })
@@ -777,6 +841,7 @@ impl HookEchoApp {
         self.mobile_occlusion.push(area.response.rect);
         if area.inner.inner {
             self.storm_inspector.picking = false;
+            self.storm_inspector.impact.dropping = false;
         }
     }
 
@@ -784,11 +849,12 @@ impl HookEchoApp {
     pub(crate) fn storm_inspector_window(&mut self, ctx: &egui::Context) {
         let progress = self.storm_inspector_step(ctx);
         self.storm_inspector.progress = progress;
+        let board = self.impact_step();
         if !self.storm_inspector.open {
             self.storm_inspector.picking = false;
             return;
         }
-        if self.storm_inspector.picking {
+        if self.storm_inspector.wants_press() {
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
             self.picking_bar(ctx);
         }
@@ -833,6 +899,7 @@ impl HookEchoApp {
                 .vscroll(true),
         );
         if let Some(window) = window {
+            let markers = &self.settings.markers;
             let list = &mut self.settings.watchlist;
             let s = &mut self.storm_inspector;
             let page = Page {
@@ -849,6 +916,10 @@ impl HookEchoApp {
                     ui.spacing_mut().button_padding.y = 8.0;
                 }
                 page.head(ui, list, s, &mut act);
+                if s.impact.on {
+                    page.places(ui, list, markers, s, board.as_ref(), &mut act);
+                    return;
+                }
                 let Some(w) = selected else {
                     ui.add_space(6.0);
                     ui.label(if s.picking {
@@ -882,7 +953,17 @@ impl HookEchoApp {
             Act::Select(id) => {
                 s.selected = Some(id);
                 s.compare = false;
+                s.impact.on = false;
             }
+            Act::Choose(id) => s.selected = Some(id),
+            Act::At(id, time, ll) => {
+                s.selected = Some(id);
+                let site = self.settings.watchlist.get(id).map(|w| w.site.clone());
+                if let Some(site) = site {
+                    self.storm_goto(&site, time, ll, ctx);
+                }
+            }
+            Act::Impact(a) => self.impact_act(a, ctx),
             Act::Pick => {
                 s.picking = !s.picking;
                 if s.picking && self.phone_station() {
@@ -891,6 +972,7 @@ impl HookEchoApp {
             }
             Act::Compare => {
                 s.compare = !s.compare;
+                s.impact.on = false;
                 if s.compare && self.dock.phone {
                     self.dock.sheet = chrome::Sheet::Full; // a table
                 }
@@ -996,13 +1078,20 @@ impl Page<'_> {
                 *act = Some(Act::Pick);
             }
             for w in &list.storms {
-                let on = s.selected == Some(w.id) && !s.compare;
+                let on = s.selected == Some(w.id) && !s.compare && !s.impact.on;
                 if ui.selectable_label(on, &w.name).clicked() {
                     *act = Some(Act::Select(w.id));
                 }
             }
             if list.storms.len() > 1 && ui.selectable_label(s.compare, "Compare").clicked() {
                 *act = Some(Act::Compare);
+            }
+            if ui
+                .selectable_label(s.impact.on, "Places")
+                .on_hover_text("Each storm against your places: how far, which way, and when")
+                .clicked()
+            {
+                *act = Some(Act::Impact(super::storm_impact_ui::ImpactAct::Show));
             }
             if !self.live && ui.button("Back to live").clicked() {
                 *act = Some(Act::Live);

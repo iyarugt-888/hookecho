@@ -103,7 +103,9 @@ pub fn parse(json: &str) -> anyhow::Result<Vec<GeoFeature>> {
             damage_threat,
             source: Some("IEM archive".into()),
             motion: None,
-            issued: None,
+            issued: chrono::DateTime::parse_from_rfc3339(issue)
+                .ok()
+                .map(|d| d.with_timezone(&chrono::Utc)),
             effective: None,
         };
         for poly in polygons_of(geom) {
