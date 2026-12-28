@@ -153,6 +153,7 @@ class PinJourneyTest {
     private val view = ModelView(35.33, -97.60, "Home", lead = 3, pinRun = Recorded.OLD)
 
     @org.junit.Before fun quiet() {
+        PinQueue.forget()
         if (!androidx.work.WorkManager.isInitialized()) androidx.work.WorkManager.initialize(c,
             androidx.work.Configuration.Builder().setExecutor {}.build())
         for (scheme in listOf("http", "https")) {
@@ -227,6 +228,38 @@ class PinJourneyTest {
         open("pin/99").use { until("NWS alerts") }
         // A pin's tile reopens it.
         open("pin/${model.id}").use { until("HRRR · Temperature"); until("f03") }
+    }
+
+    @Test fun theQueueIsSeenCancelledAndRetriedAndAThresholdIsSet() {
+        val runs = Recorded.Server().runs(java.io.File(c.filesDir, "models"))
+        val model = PinStore.add(c) { ModelPin(it, view, before = false) } as ModelPin
+        val other = PinStore.add(c) { ModelPin(it, view.copy(lead = 6, place = "Work"), before = false) } as ModelPin
+        WatchSettings.save(c, WatchSettings.load(c).copy(cards = listOf(PinCard(model.id), PinCard(other.id))))
+        runBlocking { PinWorker.readAll(c, listOf(model), runs) }
+        shadowOf(c.getSystemService(android.net.ConnectivityManager::class.java)).setDefaultNetworkActive(false)
+        open("dashboard").use { app ->
+            until("Home · Temp")
+            tap("Refresh pins")
+            tap("Refresh queue")
+            until("Cancel all")
+            assertTrue(PinQueue.load(c).values.all { it.state == TaskState.Queued && it.asked })
+            tap("Work · Temp")
+            assertEquals(TaskState.Cancelled, PinQueue.load(c)[other.id]!!.state)
+            until("Cancelled · tap to read")
+            // Through a rebuilt activity the queue is still up, and as it was.
+            app.recreate(); settle()
+            until("Cancelled · tap to read")
+            tap("Work · Temp")
+            assertEquals(TaskState.Queued, PinQueue.load(c)[other.id]!!.state)
+            tap("Cancel all")
+            until("Read all now")
+            app.onActivity { it.onBackPressedDispatcher.onBackPressed() }; settle()
+            tap("Edit dashboard"); tap("Home · Temp"); tap("Name changes from 1.7°C")
+            assertEquals(2.0, (PinStore.find(c, model.id) as ModelPin).worth!!, 1e-9)
+            assertNotNull("read for the same pin", PinStore.model(c, PinStore.find(c, model.id) as ModelPin))
+            tap("Usual threshold")
+            assertNull((PinStore.find(c, model.id) as ModelPin).worth)
+        }
     }
 
     @Test fun aPinnedProductOpensAsItWasPinned() {

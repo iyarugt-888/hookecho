@@ -120,11 +120,17 @@ internal fun Dashboard(
     var editing by rememberSaveable { mutableStateOf(false) }
     /** The card being moved, by its saved name. */
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
+    var queue by rememberSaveable { mutableStateOf(false) }
+    if (queue && board.pins.isNotEmpty()) {
+        BackHandler { queue = false }
+        WeatherMenu("pin-queue", queueRows(board, now.epochSecond), { queue = false }, 0)
+        return
+    }
     if (editing) {
         val card = chosen?.let { DashCard.parse(it).firstOrNull() }?.takeIf { board.label(it) != null }
         val back = { if (card != null) chosen = null else editing = false }
         BackHandler { back() }
-        if (card != null) WeatherMenu("dashboard-card-" + card.name, cardRows(card, settings, update, board) { chosen = null }, back)
+        if (card != null) WeatherMenu("dashboard-card-" + card.name, cardRows(card, settings, update, board, now.epochSecond) { chosen = null }, back)
         else WeatherMenu("dashboard-cards", cardListRows(settings, update, board) { chosen = it.name }, back)
         return
     }
@@ -133,7 +139,7 @@ internal fun Dashboard(
         val rows = mutableListOf<Row>()
         for (card in settings.cards) when (card) {
             is PinCard -> when (val pin = board.find(card)) {
-                is ModelPin -> rows += { ModelCard(pin, board.models[pin.id], settings, now) { board.open(pin) } }
+                is ModelPin -> rows += { ModelCard(pin, board.models[pin.id], settings, now, board.coming[pin.id], board.tasks[pin.id]) { board.open(pin) } }
                 is RadarPin -> rows += { RadarCard(pin, board.scans[pin.id], settings, now) { board.open(pin) } }
                 null -> Unit
             }
@@ -180,6 +186,7 @@ internal fun Dashboard(
             DashCard.Phone -> if (phone != null) rows += { ValueChip("Phone link", phone) { go(MapAction.Settings) } }
         }
         if (board.pins.isNotEmpty()) rows += { ValueChip("Refresh pins", "Models and radar · now", board.refresh) }
+        if (board.pins.isNotEmpty()) rows += { ValueChip("Refresh queue", queueText(board, now.epochSecond)) { queue = true } }
         rows += { ListHeader { Text("Tools") } }
         rows += { ValueChip("Radar · ${site.id}", site.city, dismiss) }
         rows += { ValueChip("Map layers", "HRRR · RAP · NAM · MRMS") { go(MapAction.Layers) } }

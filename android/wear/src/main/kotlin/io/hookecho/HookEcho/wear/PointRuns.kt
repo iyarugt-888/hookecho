@@ -8,6 +8,8 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -388,7 +390,10 @@ internal fun pointSample(key: RunKey, lead: Int, bytes: ByteArray): PointSample 
     return PointSample(at, from, m.value)
 }
 
-/** Reads runs, and keeps what it read. [get] answers a URL or throws; tests give it recordings. */
+/**
+ * Reads runs, and keeps what it read. Everything that reads the same folder shares one of these
+ * ([shared]), so an hour two of them want at once is asked for once. [get] answers a URL or throws; tests give it recordings.
+ */
 class PointRuns(
     private val dir: File,
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
@@ -397,18 +402,46 @@ class PointRuns(
 ) {
     /** What a model's listings said, when, and whether all of them were asked. */
     private class Listed(val at: Long, val all: List<Cycle>, val whole: Boolean)
-    private val listed = HashMap<PointModel, Listed>()
+    private val listed = java.util.concurrent.ConcurrentHashMap<PointModel, Listed>()
+    /** Each listing by its address, with when it was read: a further look back does not read the first again. */
+    private val pages = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<Cycle>>>()
+    private val listing = PointModel.entries.associateWith { Mutex() }
+
+    /** One line's requests take turns; what came of them is here for the next in turn. */
+    private class Desk {
+        val turn = Mutex()
+        /** Each with when it was read. */
+        val samples = java.util.concurrent.ConcurrentHashMap<Int, Pair<PointSample, Long>>()
+        /** Hours the server did not have, by [mark]. */
+        val absent = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+    }
+    private val desks = object : LinkedHashMap<RunKey, Desk>(16, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<RunKey, Desk>) = size > MAX_FILES && !eldest.value.turn.isLocked
+    }
+    private fun desk(key: RunKey) = synchronized(desks) { desks.getOrPut(key) { Desk() } }
+
+    private val marks = java.util.concurrent.atomic.AtomicLong()
+    /** A moment in this reader's work, for the since of [load]. */
+    fun mark() = marks.get()
+
+    /** Requests made and bytes received since this was made. */
+    @Volatile var requests = 0; private set
+    @Volatile var bytes = 0L; private set
 
     /** At most about a hundred requests a minute, under what the server allows one address. */
     private suspend fun read(url: String): ByteArray {
-        val wait = lastAsked + gapMs - System.nanoTime() / 1_000_000
-        if (lastAsked != 0L && wait > 0) delay(wait)
-        lastAsked = System.nanoTime() / 1_000_000
-        return runInterruptible(Dispatchers.IO) { get(url) }
+        val clock = System.nanoTime() / 1_000_000
+        val at = synchronized(PointRuns) { maxOf(clock, nextSlot).also { nextSlot = it + gapMs } }
+        if (at > clock) delay(at - clock)
+        synchronized(this) { requests++ }
+        return runInterruptible(Dispatchers.IO) { get(url) }.also { synchronized(this) { bytes += it.size } }
     }
 
     /** The runs on the server, newest first; with [enough], only until one satisfies it. */
-    suspend fun cycles(model: PointModel, force: Boolean = false, enough: ((Cycle) -> Boolean)? = null): List<Cycle> {
+    suspend fun cycles(model: PointModel, force: Boolean = false, enough: ((Cycle) -> Boolean)? = null): List<Cycle> =
+        listing.getValue(model).withLock { list(model, force, enough) }
+
+    private suspend fun list(model: PointModel, force: Boolean, enough: ((Cycle) -> Boolean)?): List<Cycle> {
         listed[model]?.takeIf { !force && now() - it.at in 0..599 && (it.whole || enough != null && it.all.any(enough)) }
             ?.let { return it.all }
         val out = ArrayList<Cycle>()
@@ -416,7 +449,10 @@ class PointRuns(
         var whole = true
         for ((at, url) in model.listings(now())) {
             try {
-                out += model.parse(at, String(read(url), Charsets.ISO_8859_1))
+                val page = pages[url]?.takeIf { !force && now() - it.first in 0..599 }
+                    ?: (now() to model.parse(at, String(read(url), Charsets.ISO_8859_1))).also { pages[url] = it }
+                pages.values.removeIf { now() - it.first !in 0..599 }
+                out += page.second
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -440,8 +476,14 @@ class PointRuns(
         .mapNotNull { runCatching { it.readText() }.getOrNull()?.let(RunLine::parse) }
         .filter { it.key.sameLine(key) && it.complete }.sortedByDescending { it.key.run }
 
-    private fun save(line: RunLine, keep: Set<RunKey>) {
+    /** Kept together with what another reader of the same line has put there. */
+    @Synchronized
+    private fun save(mine: RunLine, keep: Set<RunKey>) {
         dir.mkdirs()
+        val there = saved(mine.key)
+        val samples = there?.samples.orEmpty() + mine.samples
+        val line = if (there == null) mine else mine.copy(published = (there.published + mine.published).distinct().sorted(), samples = samples,
+            missing = (there.missing + mine.missing) - samples.keys, read = maxOf(there.read, mine.read), part = mine.part && there.part)
         val file = File(dir, line.key.file)
         val part = File(dir, file.name + ".part")
         part.writeText(line.json())
@@ -454,10 +496,10 @@ class PointRuns(
     /**
      * Read [hours] of a run, [first] first, telling [progress] as they come. What was read before is
      * used again. It ends early, with what it has, when the network does; an hour the server lacks
-     * is missing and asked for again next time.
+     * is missing and asked for again next time, unless it was found missing after [since].
      */
     suspend fun load(key: RunKey, hours: List<Int>, first: Int, keep: Set<RunKey> = emptySet(),
-        part: Boolean = false, progress: suspend (RunLine) -> Unit = {}): RunLine {
+        part: Boolean = false, since: Long = mark(), progress: suspend (RunLine) -> Unit = {}): RunLine {
         if (!key.model.covers(key.lat, key.lon)) throw IOException("Outside the ${key.model.label} area")
         val old = saved(key)
         var line = RunLine(key, (hours + old?.published.orEmpty()).distinct().sorted(), old?.samples.orEmpty(), read = old?.read ?: 0,
@@ -470,13 +512,24 @@ class PointRuns(
         if (line.published.isEmpty()) throw IOException("No forecast hours available yet")
         if (wanted.isEmpty()) return line
         progress(line)
+        val desk = desk(key)
         var fails = 0
         var fresh = 0
+        var failure: Exception? = null
         try {
             for (h in wanted) {
                 try {
-                    val sample = pointSample(key, h, read(key.model.url(key, h)))
-                    line = line.copy(samples = line.samples + (h to sample), read = now())
+                    val (sample, at) = desk.turn.withLock {
+                        // Another reader may have asked while this one waited its turn.
+                        desk.samples[h] ?: run {
+                            if ((desk.absent[h] ?: 0) > since) throw IOException("HTTP 404")
+                            try { pointSample(key, h, read(key.model.url(key, h))) to now() } catch (e: Exception) {
+                                if (e.missing()) desk.absent[h] = marks.incrementAndGet()
+                                throw e
+                            }.also { desk.samples[h] = it }
+                        }
+                    }
+                    line = line.copy(samples = line.samples + (h to sample), missing = line.missing - h, read = maxOf(line.read, at))
                     fails = 0
                     if (++fresh % 8 == 0) save(line, keep)
                 } catch (e: CancellationException) {
@@ -488,7 +541,7 @@ class PointRuns(
                 } catch (e: Exception) {
                     if (e.message == "too large") throw IOException("Outside the ${key.model.label} area")
                     if (e.missing()) line = line.copy(missing = line.missing + (h to "not published"))
-                    else if (++fails >= 3) throw IOException("No connection", e)
+                    else { failure = e; if (++fails >= 3) throw IOException("No connection", e) }
                 }
                 progress(line)
             }
@@ -496,7 +549,7 @@ class PointRuns(
             if (fresh > 0) save(line, keep)
         }
         if (line.samples.isEmpty() && line.settled) throw IOException("No values in this run")
-        if (!line.settled) throw IOException("Some hours did not arrive")
+        if (!line.settled) throw if (fresh == 0 && failure is IOException) IOException("No connection", failure) else IOException("Some hours did not arrive")
         return line
     }
 
@@ -506,6 +559,12 @@ class PointRuns(
         /** A two-day line is about 3 kB. */
         const val MAX_FILES = 24
         /** Shared, because the dashboard's reader and an open chart go to the same server. */
-        @Volatile private var lastAsked = 0L
+        private var nextSlot = 0L
+        private val all = HashMap<String, PointRuns>()
+
+        /** The one reader of the runs kept on this watch. */
+        fun shared(c: android.content.Context): PointRuns = File(c.filesDir, "models").let { dir ->
+            synchronized(all) { all.getOrPut(dir.path) { PointRuns(dir) } }
+        }
     }
 }

@@ -530,7 +530,10 @@ private fun WatchApp(
     // Each opening starts afresh; a rebuilt activity keeps the one that was up.
     var modelVisit by rememberSaveable { mutableIntStateOf(0) }
     var modelStart by rememberSaveable { mutableStateOf<String?>(null) }
-    fun models(start: ModelView?) {
+    /** What the pin that was opened had read, to show before anything is asked for. */
+    var modelHeld by remember { mutableStateOf<ModelReading?>(null) }
+    fun models(start: ModelView?, held: ModelReading? = null) {
+        modelHeld = held
         modelStart = start?.json()?.toString()
         modelVisit++
         open(Screen.Models)
@@ -541,7 +544,7 @@ private fun WatchApp(
             is ModelPin -> {
                 val r = withContext(Dispatchers.IO) { PinStore.model(context, p) }
                 models(if (r == null) p.view else p.view.copy(run = r.line.key.run,
-                    pinModel = r.ref?.key?.model ?: p.view.pinModel, pinRun = r.ref?.key?.run ?: p.view.pinRun))
+                    pinModel = r.ref?.key?.model ?: p.view.pinModel, pinRun = r.ref?.key?.run ?: p.view.pinRun), r)
             }
             is RadarPin -> {
                 view = View(p.lat, p.lon, p.zoom)
@@ -561,6 +564,10 @@ private fun WatchApp(
     val board by androidx.compose.runtime.produceState(PinBoard(), pinsStored, screen == Screen.Dashboard) {
         if (screen == Screen.Dashboard) value = withContext(Dispatchers.IO) { PinBoard.load(context) }
     }
+    val pinTasks by PinQueue.tasks.collectAsState()
+    val pinsComing by PinStore.coming.collectAsState()
+    // What a restart left in the queue.
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { PinWorker.resume(context) } }
     // Opening the dashboard, and each five minutes on it, asks for what has gone old.
     LaunchedEffect(screen == Screen.Dashboard, clock.epochSecond / 300) {
         if (screen == Screen.Dashboard) withContext(Dispatchers.IO) { PinWorker.stale(context, radar = true) }
@@ -727,7 +734,7 @@ private fun WatchApp(
                     fallback = ModelView(at[0], at[1], if (here != null) "My location" else ""),
                     places = listOfNotNull(here?.let { "My location" to it }, "Map centre" to doubleArrayOf(view.lat, view.lon)) +
                         places.map { it.radar + " " + it.point to doubleArrayOf(it.lat, it.lon) },
-                    settings = settings, radar = { open(Screen.Map) }, dismiss = dismiss,
+                    settings = settings, radar = { open(Screen.Map) }, dismiss = dismiss, held = modelHeld,
                     pin = { v -> pinned(PinStore.add(context) { ModelPin(it, v.copy(name = ""), before = v.pin == null) }) },
                 )
             }
@@ -746,9 +753,12 @@ private fun WatchApp(
                 here = here,
                 phone = phoneLinkText(relayed, clock),
                 precip = { today(precip = true) },
-                board = PinBoard(board.pins, board.models, board.scans, board.face, board.every,
+                board = PinBoard(board.pins, board.models, board.scans, board.face, board.every, pinsComing, pinTasks, board.power,
                     open = { p -> scope.launch { openPin(p) } },
-                    refresh = { PinWorker.now(context); toast(context, "Reading the pins") },
+                    refresh = { toast(context, if (PinWorker.now(context)) "Reading the pins" else "Read a moment ago") },
+                    read = { p -> if (!PinWorker.now(context, p.id)) toast(context, "Read a moment ago") },
+                    cancel = { PinWorker.cancel(context, it) },
+                    change = { PinStore.change(context, it) },
                     remove = { p ->
                         PinStore.save(context, PinStore.all(context) - p)
                         update(settings.copy(cards = settings.cards - PinCard(p.id)))

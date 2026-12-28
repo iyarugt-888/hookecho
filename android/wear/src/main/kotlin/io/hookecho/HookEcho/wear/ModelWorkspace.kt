@@ -24,7 +24,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material.CompactChip
 import androidx.wear.compose.material.Text
-import java.io.File
 import java.io.IOException
 import java.time.Instant
 import java.util.Locale
@@ -162,9 +161,9 @@ internal const val PINNED = 0xFFB9A6E8
  */
 @Composable
 internal fun ModelWorkspace(start: ModelView?, fallback: ModelView, places: List<Pair<String, DoubleArray>>, settings: WatchSettings,
-    radar: () -> Unit, dismiss: () -> Unit, source: PointRuns? = null, pin: (ModelView) -> Unit = {}) {
+    radar: () -> Unit, dismiss: () -> Unit, source: PointRuns? = null, pin: (ModelView) -> Unit = {}, held: ModelReading? = null) {
     val context = LocalContext.current
-    val runs = remember { source ?: PointRuns(File(context.filesDir, "models")) }
+    val runs = remember { source ?: PointRuns.shared(context) }
     val saver = androidx.compose.runtime.saveable.Saver<ModelView, String>(
         { it.json().toString() }, { ModelView.parse(runCatching { JSONObject(it) }.getOrNull()) })
     var view by rememberSaveable(stateSaver = saver) { mutableStateOf(start ?: ModelShelf.last(context) ?: fallback) }
@@ -176,8 +175,8 @@ internal fun ModelWorkspace(start: ModelView?, fallback: ModelView, places: List
     var cursor by rememberSaveable { mutableStateOf<Long?>(null) }
     /** The run "latest" meant when this was opened. A newer one is offered, never slipped in. */
     var latest by rememberSaveable { mutableLongStateOf(0L) }
-    var line by remember { mutableStateOf<RunLine?>(null) }
-    var pinned by remember { mutableStateOf<RunLine?>(null) }
+    var line by remember { mutableStateOf(held?.line?.takeIf { it.key == view.key(view.run) }) }
+    var pinned by remember { mutableStateOf(held?.ref?.takeIf { it.key == view.pin }) }
     var status by remember { mutableStateOf<String?>(null) }
     var cycles by remember { mutableStateOf<List<Cycle>?>(null) }
     var newer by remember { mutableStateOf<Long?>(null) }
@@ -214,7 +213,7 @@ internal fun ModelWorkspace(start: ModelView?, fallback: ModelView, places: List
         if (line == null) line = if (view.run != 0L) older.firstOrNull { it.key.run == view.run } ?: withContext(Dispatchers.IO) { runs.saved(view.key(view.run)) }
             else older.firstOrNull()
         val pin = view.pin
-        if (pin != null) pinned = withContext(Dispatchers.IO) { runs.saved(pin) }
+        if (pin != null) pinned = withContext(Dispatchers.IO) { runs.saved(pin) } ?: pinned?.takeIf { it.key == pin }
         try {
             val wanted = if (view.run != 0L) view.run else latest
             newer = null
@@ -230,6 +229,21 @@ internal fun ModelWorkspace(start: ModelView?, fallback: ModelView, places: List
                     if (view.run == 0L) latest = cycle.run
                     val key = view.key(cycle.run)
                     val name = cycleName(cycle.run).take(3)
+                    // First the hour this is about in both runs, then the rest of each.
+                    if (pin != null && runs.saved(key)?.samples?.containsKey(view.lead) != true) {
+                        status = "Reading $name · hour ${view.lead}"
+                        try {
+                            runs.load(key, listOf(view.lead), view.lead, protect, part = true) { part -> if (line?.complete != true || line?.key == key) line = part }
+                        } catch (_: IOException) { /* Asked for again with the rest, which says what is wrong. */ }
+                    }
+                    if (pin != null) {
+                        val hour = ((cycle.run - pin.run) / 3600).toInt() + view.lead
+                        val there = runs.cycles(pin.model) { it.run == pin.run }.firstOrNull { it.run == pin.run }?.leads.orEmpty()
+                        if (hour in there && runs.saved(pin)?.samples?.containsKey(hour) != true) {
+                            status = "Reading ${cycleName(pin.run).take(3)} · the same hour"
+                            try { runs.load(pin, listOf(hour), hour, protect + key, part = true) { part -> pinned = part } } catch (_: IOException) { }
+                        }
+                    }
                     line = runs.load(key, cycle.leads, view.lead, protect) { part ->
                         status = "Reading $name · ${part.samples.size} of ${part.published.size} h"
                         // An older complete chart stays up until this one can take its place.
@@ -245,7 +259,7 @@ internal fun ModelWorkspace(start: ModelView?, fallback: ModelView, places: List
                 val hours = published.orEmpty().filter { pin.run + it * 3600L in first.times.first()..first.times.last() }
                 if (hours.isNotEmpty()) {
                     val name = cycleName(pin.run).take(3)
-                    pinned = runs.load(pin, hours, view.lead, protect + first.key) { part ->
+                    pinned = runs.load(pin, hours, ((first.key.run - pin.run) / 3600).toInt() + view.lead, protect + first.key) { part ->
                         status = "Pinned $name · ${part.samples.size} of ${part.published.size} h"
                         pinned = part
                     }

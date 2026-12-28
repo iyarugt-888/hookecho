@@ -854,6 +854,26 @@ class ScreenshotTest {
     @Test fun dashboardPinDated() = pins(pinBoard(run = Recorded.NEW), now = pinNow + 5 * 86400)
     @Test fun smallCardMoves() { smallRound(); round(500) { WatchList(cardRows(PinCard(1), WatchSettings(cards = listOf(PinCard(2), PinCard(1), DashCard.Now)), {}, pinBoard()) {}, static = true) } }
 
+    /** A newer run on its way under the last comparison, a change under the pin's own threshold, and the queue. */
+    private fun busyBoard(power: PinPower = PinPower()): PinBoard {
+        val b = pinBoard()
+        val pin = b.pins[0] as ModelPin
+        val held = b.models.getValue(1)
+        val at = Recorded.NEW + 10800
+        val lead = pin.view.lead
+        val fresh = ModelReading(held.line.copy(key = held.line.key.copy(run = at), published = listOf(lead), samples = mapOf(lead to held.line.samples.getValue(lead + 3)), missing = emptyMap()), null, pinNow)
+        val more = pin.copy(id = 3, view = pin.view.copy(place = "Seattle", field = PointField.Rain))
+        return PinBoard(listOf(pin.copy(worth = 10 / 1.8), b.pins[1], more), b.models, b.scans, 1, coming = mapOf(1 to fresh), power = power, tasks = listOf(
+            PinTask(1, TaskState.Reading, true, pinNow, PinStage.Comparison), PinTask(2, TaskState.Queued, true, pinNow),
+            PinTask(3, TaskState.Failed, true, pinNow, why = "No connection")).associateBy { it.id })
+    }
+    @Test fun dashboardPinComing() = pins(busyBoard())
+    @Test fun smallDashboardPinComing() { smallRound(); pins(busyBoard()) }
+    private fun queue(b: PinBoard) = round(500) { WatchList(queueRows(b, pinNow), static = true) }
+    @Test fun pinQueue() = queue(busyBoard())
+    @Test fun smallPinQueue() { smallRound(); queue(busyBoard()) }
+    @Test fun smallPinQueueSaver() { smallRound(); queue(PinBoard(pinBoard().pins, pinBoard().models, power = PinPower(saver = true))) }
+
     private fun modelTile(board: PinBoard?, warning: String?, at: Long = pinNow, scale: Float = 1f) {
         val pin = board?.pins?.first() as ModelPin?
         val b = PinTile.render(pin?.glance(board!!.models[1], WatchSettings(), at), warning, WatchSettings(), scale)

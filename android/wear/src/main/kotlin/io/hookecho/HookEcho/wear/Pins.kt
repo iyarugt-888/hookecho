@@ -8,6 +8,7 @@ import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -29,9 +30,17 @@ sealed interface Pin { val id: Int; val title: String }
 /**
  * A model line. [view] holds the reference when it is one certain run. With [before] it is the
  * newest earlier run that reaches the same hour, whichever that is when the line is read.
+ * [worth] is the smallest change this pin names, in the file's unit, or null for the field's own.
  */
-data class ModelPin(override val id: Int, val view: ModelView, val before: Boolean) : Pin {
+data class ModelPin(override val id: Int, val view: ModelView, val before: Boolean, val worth: Double? = null) : Pin {
     override val title get() = view.title
+    val least get() = worth ?: view.field.meaningful
+}
+
+/** The same thing pinned, however it is told apart or drawn. */
+internal fun Pin.sameAs(o: Pin?) = when (this) {
+    is ModelPin -> o is ModelPin && o.copy(id = id, worth = worth) == this
+    is RadarPin -> o is RadarPin && o.copy(id = id) == this
 }
 
 data class RadarPin(override val id: Int, val site: String, val product: Product, val tilt: Int,
@@ -41,7 +50,7 @@ data class RadarPin(override val id: Int, val site: String, val product: Product
 
 internal fun Pin.json(): JSONObject = JSONObject().put("id", id).also { o ->
     when (this) {
-        is ModelPin -> o.put("model", view.json()).put("before", before)
+        is ModelPin -> o.put("model", view.json()).put("before", before).put("worth", worth)
         is RadarPin -> o.put("radar", JSONObject().put("site", site).put("product", product.name).put("tilt", tilt)
             .put("lat", lat).put("lon", lon).put("zoom", zoom))
     }
@@ -54,7 +63,8 @@ internal fun parsePin(o: JSONObject?): Pin? = runCatching {
         return@runCatching RadarPin(id, r.getString("site"), product, r.getInt("tilt").coerceIn(0, product.tilts - 1),
             r.getDouble("lat"), r.getDouble("lon"), r.getDouble("zoom"))
     }
-    ModelPin(id, requireNotNull(ModelView.parse(o.getJSONObject("model"))), o.getBoolean("before"))
+    ModelPin(id, requireNotNull(ModelView.parse(o.getJSONObject("model"))), o.getBoolean("before"),
+        o.optDouble("worth").takeIf { it.isFinite() && it > 0 })
 }.getOrNull()
 
 /** What was read for a [ModelPin]: two lines, each naming its own run. */
@@ -66,6 +76,24 @@ data class ModelReading(val line: RunLine, val ref: RunLine?, val checked: Long,
         val v = p.view
         return line.key == v.key(line.key.run) && (v.run == 0L || line.key.run == v.run) &&
             (ref == null || if (p.before) ref.key.sameLine(line.key) && ref.key.run < line.key.run else ref.key == v.pin)
+    }
+
+    /** The pinned hour has an answer, a value or word that there is none, in both lines. */
+    fun compared(p: ModelPin): Boolean {
+        val lead = p.view.lead
+        val other = ref ?: return false
+        val theirs = ((line.key.run - other.key.run) / 3600).toInt() + lead
+        return (lead in line.samples || lead in line.missing) && (theirs in other.samples || theirs in other.missing)
+    }
+
+    /**
+     * What to keep of this and [new]. Never an older run over a newer one, nor a reading begun
+     * earlier; and a comparison that was read stays until there is one to take its place.
+     */
+    fun or(new: ModelReading, p: ModelPin): ModelReading = when {
+        new.line.key.run < line.key.run || new.checked < checked -> this
+        compared(p) && !new.compared(p) -> copy(checked = new.checked, why = new.why)
+        else -> new
     }
 
     companion object {
@@ -88,6 +116,30 @@ internal val PointField.meaningful: Double get() = when (this) {
     PointField.Pressure -> 200.0
     PointField.Rain -> 1.0
     PointField.Total -> 2.5
+}
+
+/** Thresholds to choose from, in the unit shown. */
+internal fun PointField.thresholds(s: WatchSettings): List<Double> = when (this) {
+    PointField.Temp, PointField.Dew -> if (s.fahrenheit) listOf(1.0, 2.0, 3.0, 5.0, 10.0) else listOf(0.5, 1.0, 2.0, 3.0, 5.0)
+    PointField.Wind, PointField.Gust -> if (s.speedUnit == SpeedUnit.MetresPerSecond) listOf(1.0, 2.5, 5.0, 7.5, 10.0) else listOf(2.0, 5.0, 10.0, 15.0, 20.0)
+    PointField.Cape -> listOf(100.0, 250.0, 500.0, 1000.0, 2000.0)
+    PointField.Pressure -> listOf(0.5, 1.0, 2.0, 4.0, 8.0)
+    PointField.Rain -> if (s.rainMm) listOf(0.5, 1.0, 2.5, 5.0, 10.0) else listOf(0.02, 0.05, 0.1, 0.25, 0.5)
+    PointField.Total -> if (s.rainMm) listOf(1.0, 2.5, 5.0, 10.0, 25.0) else listOf(0.05, 0.1, 0.25, 0.5, 1.0)
+}
+
+/** A change between the file's unit and the one shown: units are linear, and a change has no zero of its own. */
+internal fun PointField.change(v: Double, s: WatchSettings) = show(v, s) - show(0.0, s)
+internal fun PointField.fromShown(v: Double, s: WatchSettings) = v / change(1.0, s)
+
+/** "3.0°F": the least change [this] names, in the unit shown. */
+internal fun ModelPin.leastText(s: WatchSettings) = view.field.let { ChartMath.format(it.change(least, s), it.unit(s), it.changeDecimals(s)) }
+
+/** The next threshold round the list, from wherever this one stands. */
+internal fun ModelPin.nextWorth(s: WatchSettings): ModelPin {
+    val now = view.field.change(least, s)
+    val all = view.field.thresholds(s)
+    return copy(worth = view.field.fromShown(all.firstOrNull { it > now * 1.001 } ?: all.first(), s))
 }
 
 /** "▲ +3.2°F", or "No change" where it rounds to nothing. */
@@ -115,6 +167,8 @@ internal data class PinGlance(
     val dated: Boolean = false,
     val validAt: Long? = null,
     val series: List<ChartSeries> = emptyList(),
+    /** The pinned change is under what this pin asks to be told of. */
+    val minor: Boolean = false,
 )
 
 private fun dayRun(run: Long, now: Long) = cycleName(run).let { if (abs(now - run) < 72000) it.take(3) else it }
@@ -158,19 +212,21 @@ internal fun ModelPin.glance(r: ModelReading?, s: WatchSettings, now: Long, zone
     val until = if (view.run == 0L) minOf(lasts, over) else over.takeIf { it > now }
     // Ahead of the clock, the first hour whose change is worth naming. An unread hour is not a small change.
     val ahead = hours.orEmpty().filter { it.at >= maxOf(now - 1800, run) && it.at != valid }
-    val big = ahead.firstOrNull { abs(it.change ?: 0.0) >= field.meaningful }
+    val big = ahead.firstOrNull { abs(it.change ?: 0.0) >= least * (1 - 1e-9) }
     val gaps = ahead.count { it.change == null }
-    val least = ChartMath.format(abs(show(field.meaningful) - show(0.0)), unit, places)
+    val under = leastText(s)
     val next = when {
         dated || ahead.isEmpty() -> null
         big != null -> "Next ${clock(big.at)} · ${signed(show(big.now!!) - show(big.then!!), unit, places)}"
-        gaps > 0 -> "Others under $least · $gaps h missing"
-        else -> "Under $least to ${clock(ahead.last().at)}"
+        gaps > 0 -> "Others under $under · $gaps h missing"
+        else -> "Under $under to ${clock(ahead.last().at)}"
     }
     if (difference == null) {
         val lead = "f%02d".format(Locale.ROOT, view.lead)
         val value = when {
-            r.line.samples[view.lead] == null -> "No $lead in ${dayRun(run, now)}"
+            r.line.samples[view.lead] == null -> if (view.lead in r.line.missing) "No $lead in ${dayRun(run, now)}" else "$lead not read yet"
+            // One of the two is here: its own value, not a change.
+            other == null && r.why == null -> "${ChartMath.format(show(r.line.samples.getValue(view.lead).value), unit, field.decimals(s))} · not compared yet"
             other == null -> r.why ?: "No run to compare"
             change is RunChange.No -> change.why
             else -> "Hour missing in ${dayRun(other.run, now)}"
@@ -182,6 +238,7 @@ internal fun ModelPin.glance(r: ModelReading?, s: WatchSettings, now: Long, zone
     val bare = (if (zero) "" else if (difference > 0) "+" else "−") + number
     val suffix = unit.takeIf { it.startsWith("°") }.orEmpty()
     return base.copy(value = signed(difference, unit, places), next = next, until = until,
+        minor = abs(at!!.change!!) < least * (1 - 1e-9),
         short = (bare + suffix).takeIf { it.length <= 7 } ?: bare.take(7))
 }
 
@@ -222,12 +279,27 @@ internal object PinStore {
     /** A new pin with an unused number, or null when there is no room. The same thing is not pinned twice. */
     fun add(c: Context, make: (Int) -> Pin): Pin? {
         val have = all(c)
-        have.firstOrNull { it == make(it.id) }?.let { return it }
+        have.firstOrNull { it.sameAs(make(it.id)) }?.let { return it }
         if (have.size >= LIMIT) return null
         // Never a number used before: an old tile or face may still name it.
         val id = prefs(c).getInt("last", 0) + 1
         prefs(c).edit().putInt("last", id).apply()
         return make(id).also { save(c, have + it) }
+    }
+
+    /** [p] with another threshold: what was read for it still holds. */
+    fun change(c: Context, p: Pin) = save(c, all(c).map { if (it.id == p.id) p else it })
+
+    /** A reading on its way, that has not taken its card's place yet. In memory only. */
+    val coming = MutableStateFlow<Map<Int, ModelReading>>(emptyMap())
+    fun coming(id: Int, r: ModelReading?) = coming.update { if (r == null) it - id else it + (id to r) }
+
+    /** Keep [r] by [ModelReading.or]; whether what is kept is new. */
+    @Synchronized
+    fun publish(c: Context, p: ModelPin, r: ModelReading): Boolean {
+        val held = model(c, p)
+        val kept = held?.or(r, p) ?: r
+        return kept != held && publish(c, p, kept.json())
     }
 
     fun model(c: Context, p: ModelPin): ModelReading? = ModelReading.parse(text(c, p))?.takeIf { it.fits(p) }
@@ -243,7 +315,7 @@ internal object PinStore {
     /** Keep a reading, unless its pin was removed or changed while it was being read. */
     @Synchronized
     fun publish(c: Context, p: Pin, text: String, image: android.graphics.Bitmap? = null, scan: Long = 0): Boolean {
-        if (find(c, p.id) != p) return false
+        if (!p.sameAs(find(c, p.id))) return false
         if (image != null) {
             File(dir(c), "${p.id}.$scan.png").outputStream().use { check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
             dir(c).listFiles().orEmpty().filter { it.name.startsWith("${p.id}.") && it.extension == "png" && it.name != "${p.id}.$scan.png" }.forEach { it.delete() }

@@ -69,7 +69,7 @@ internal object PinTile {
             val event = warning?.takeIf { at < it.until.epochSecond }?.event
             val name = "$now-$i.png"
             File(dir(c), name).outputStream().use { check(render(glance, event, s, scale).compress(Bitmap.CompressFormat.PNG, 100, it)) }
-            TileFrame(name, at, starts.getOrNull(i + 1), event != null, listOfNotNull(event, glance?.title, glance?.value, glance?.hour, glance?.runs).joinToString(". "))
+            TileFrame(name, at, starts.getOrNull(i + 1), event != null, listOfNotNull(event, glance?.title, glance?.value, if (glance?.minor == true) "Under your ${pin.leastText(s)}" else null, glance?.hour, glance?.runs).joinToString(". "))
         }
         val o = JSONObject().put("key", key(c)).put("pin", pin?.id ?: 0).put("frames", JSONArray(frames.map {
             JSONObject().put("file", it.file).put("from", it.from).put("until", it.until ?: 0).put("warned", it.warned).put("words", it.words) }))
@@ -77,7 +77,7 @@ internal object PinTile {
         part.writeText(o.toString())
         check(part.renameTo(File(dir(c), STATE)))
         // The pictures before these stay one more turn: the host asks for resources on its own time.
-        before.filter { it.name !in kept }.forEach { it.delete() }
+        before.filter { it.name !in kept && frames.none { f -> f.file == it.name } }.forEach { it.delete() }
     }
 
     private fun state(c: Context) = runCatching { JSONObject(File(dir(c), STATE).readText()) }.getOrNull()?.takeIf { it.optString("key") == key(c) }
@@ -124,7 +124,7 @@ internal object PinTile {
         val low = if (warning == null) 0f else 22f
         label(g.title, 80f + low, 23f - low / 11, s.accent.argb)
         label(g.value, 126f + low * .8f, if (g.state == ReadingState.Reading) 44f - low / 4 else 30f,
-            if (stale) Ink.CAUTION else Ink.TEXT, true)
+            if (stale) Ink.CAUTION else if (g.minor) Ink.QUIET else Ink.TEXT, true)
         val tone = if (stale) Ink.CAUTION else Ink.QUIET
         val top = 157f + low * .7f
         if (g.dated) { label(g.hour, top, 22f, tone); label(g.runs, top + 27, 21f, tone) } else label("${g.hour} · ${g.runs}", top, 22f, tone)
@@ -254,9 +254,10 @@ internal fun modelSlots(pin: ModelPin, r: ModelReading?, s: WatchSettings, now: 
             hour != null -> hour
             else -> "Model"
         }
-        val long = if (g.state == ReadingState.Reading) "${g.value} at ${g.hour}" else g.value
+        val small = if (g.minor) ", under your ${pin.leastText(s)}" else ""
+        val long = if (g.state == ReadingState.Reading) "${g.value} at ${g.hour}$small" else g.value
         return FaceSlot(FaceReading(g.state, g.short, title, long, "${pin.view.field.short} · ${g.runs}",
-            "Model change. ${g.title}. ${g.value} at ${g.hour}. ${g.runs}. ${g.source}."), g.until?.let(Instant::ofEpochSecond))
+            "Model change. ${g.title}. ${g.value} at ${g.hour}$small. ${g.runs}. ${g.source}."), g.until?.let(Instant::ofEpochSecond))
     }
     val first = slot(now)
     return if (first.until == null) listOf(first) else listOf(first, slot(first.until.epochSecond))
