@@ -27,7 +27,7 @@ use egui_phosphor::regular as ph;
 use wxdata::level2::Moment;
 
 /// The sheet's drag handle strip.
-const HANDLE_H: f32 = 24.0;
+pub(super) const HANDLE_H: f32 = 24.0;
 /// A round map button's diameter.
 const RAIL_BTN: f32 = 46.0;
 /// The floating pill's height.
@@ -50,7 +50,8 @@ const SIDE_STRIP_W: f32 = 56.0;
 /// Whether the phone is on its side: too short for a sheet under the map (the timeline and the
 /// tabs alone took half the height, and an opened sheet had none left), and wide enough beside it.
 pub(super) fn sideways(ctx: &egui::Context) -> bool {
-    let r = ctx.content_rect();
+    // Of the screen, not of what a keyboard leaves of it.
+    let r = ctx.viewport_rect();
     r.width() > r.height() * 1.2 && r.height() < 520.0
 }
 
@@ -173,7 +174,7 @@ fn nearest_snap(h: f32, heights: [f32; 3]) -> Sheet {
 }
 
 /// `s`, cut with an ellipsis to fit `room` points in `font`.
-fn fit_text(p: &egui::Painter, s: &str, font: &FontId, room: f32) -> String {
+pub(super) fn fit_text(p: &egui::Painter, s: &str, font: &FontId, room: f32) -> String {
     let wide = |x: &str| {
         p.layout_no_wrap(x.to_string(), font.clone(), Color32::WHITE)
             .size()
@@ -530,6 +531,8 @@ impl HookEchoApp {
         self.phone_transport(root, ctx);
         if sideways(ctx) {
             self.phone_side(root, ctx);
+        } else if self.models_low(ctx) {
+            self.models_strip(root, ctx);
         } else if self.dock.sheet != Sheet::Peek {
             self.phone_sheet(root, ctx);
         }

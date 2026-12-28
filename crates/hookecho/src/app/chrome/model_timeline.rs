@@ -336,6 +336,7 @@ mod tests {
             compare: Default::default(),
             strip: Default::default(),
             beside: Default::default(),
+            beside_words: None,
             sel: crate::model_browser::Selection {
                 model,
                 product: model.default_product(),

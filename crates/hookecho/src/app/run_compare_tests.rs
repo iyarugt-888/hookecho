@@ -147,6 +147,8 @@ fn fixtures() -> Feeds {
 
 fn phone(w: f32, h: f32) -> Phone {
     let mut p = Phone::new(w, h);
+    // Comparing is done in the editor, which these leave open.
+    p.rig.app.settings.models_editor_open = true;
     p.draws = true;
     p
 }

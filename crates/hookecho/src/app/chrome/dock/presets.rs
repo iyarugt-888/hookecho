@@ -73,6 +73,7 @@ impl HookEchoApp {
                 self.preset_edit.open = !editing;
                 self.preset_edit.gone = None;
             }
+            self.keep_editor(ui, tall);
             egui::ScrollArea::horizontal()
                 .id_salt("model_presets")
                 .show(ui, |ui| {
@@ -146,6 +147,7 @@ impl HookEchoApp {
         }
         if let Some(id) = open {
             self.open_preset(id);
+            self.models_chosen();
         }
         pick
     }

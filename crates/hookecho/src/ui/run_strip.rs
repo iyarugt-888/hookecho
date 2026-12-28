@@ -143,6 +143,47 @@ pub(crate) fn show(
         }
     });
 
+    let retry = runs(ui, strip, tall, compact, tz, actions);
+    let taken = egui::Rect::from_min_max(top, egui::pos2(ui.max_rect().right(), ui.cursor().top()));
+    crate::ui::forecast_window::pass_on_vertical(ui, taken);
+    again(ui, retry, tall, actions);
+}
+
+/// The runs by themselves, "Latest" before them, for the low sheet of a phone.
+pub(crate) fn buttons(
+    ui: &mut egui::Ui,
+    strip: &RunStrip,
+    latest: bool,
+    tz: Zone,
+    actions: &mut UiActions,
+) {
+    let tall = 48.0;
+    let mut retry = false;
+    ui.horizontal(|ui| {
+        let text = egui::RichText::new("Latest").size(12.0);
+        let b = egui::Button::selectable(latest, text).min_size(egui::vec2(56.0, tall));
+        let r = ui.add(b).named_toggle("The newest run that is out", latest);
+        if r.clicked() {
+            actions.palette = Some(PaletteAction::SetModelRun(None));
+        }
+        retry = runs(ui, strip, tall, true, tz, actions);
+    });
+    if let Some(row) = strip.run.and_then(|r| strip.row(r)) {
+        ui.weak(format!("{}: {}", name(row.run), row.state.long()));
+    }
+    again(ui, retry, tall, actions);
+}
+
+/// Every run in order, side by side. Whether one gave no answer.
+fn runs(
+    ui: &mut egui::Ui,
+    strip: &RunStrip,
+    tall: f32,
+    compact: bool,
+    tz: Zone,
+    actions: &mut UiActions,
+) -> bool {
+    let pick = |run: DateTime<Utc>| Some(PaletteAction::SetModelRun(Some(run.timestamp())));
     // The strip. It opens at the run on the map and stays where it is put.
     let mut drawn = Vec::new();
     let mut retry = false;
@@ -182,11 +223,13 @@ pub(crate) fn show(
                 }
             });
         });
-    let taken = egui::Rect::from_min_max(top, egui::pos2(ui.max_rect().right(), ui.cursor().top()));
-    crate::ui::forecast_window::pass_on_vertical(ui, taken);
     // The run on the map is always looked up, wherever the strip is scrolled to.
     drawn.extend(strip.run.map(|r| r.timestamp()));
     note_drawn(ui.ctx(), drawn);
+    retry
+}
+
+fn again(ui: &mut egui::Ui, retry: bool, tall: f32, actions: &mut UiActions) {
     if retry
         && ui
             .add(egui::Button::new("Check again").min_size(egui::vec2(tall, tall)))

@@ -31,6 +31,8 @@ pub struct Input {
     /// The model's runs in order, and how much of each is published.
     pub(crate) strip: crate::app::RunStrip,
     pub beside: Beside,
+    /// The two times of the scan beside it.
+    pub(crate) beside_words: Option<String>,
 }
 
 /// "3 min ago", "2 h ago" — coarse on purpose; a forecast's age is not a to-the-second matter.
@@ -245,9 +247,10 @@ pub enum Beside {
     Open(Option<DateTime<Utc>>),
 }
 
-fn beside_ui(
+pub(crate) fn beside_ui(
     ui: &mut egui::Ui,
     beside: Beside,
+    words: Option<&str>,
     compact: bool,
     tz: Option<wxdata::tz::Tz>,
     actions: &mut UiActions,
@@ -280,6 +283,9 @@ fn beside_ui(
             }
         }
     });
+    if let Some(words) = words {
+        ui.add(egui::Label::new(egui::RichText::new(words).small().weak()).wrap());
+    }
 }
 
 #[allow(clippy::too_many_arguments)] // one flat call per frame, like layer_options::show
@@ -304,6 +310,7 @@ pub(crate) fn show(
         compare,
         strip,
         beside,
+        beside_words,
     } = input;
     let range = *range;
     let mut changed = false;
@@ -406,7 +413,7 @@ pub(crate) fn show(
 
     crate::ui::run_strip::show(ui, strip, *sel, compact, tz, actions);
     compare_ui(ui, *sel, compare, strip, compact, tz, actions);
-    beside_ui(ui, *beside, compact, tz, actions);
+    beside_ui(ui, *beside, beside_words.as_deref(), compact, tz, actions);
 
     // Which cycle of the model to read. "Latest" walks back to the newest one that has posted;
     // naming a run pins it, so two people looking at "the 12Z HRRR" see the same thing.

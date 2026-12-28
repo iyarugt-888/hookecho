@@ -52,8 +52,71 @@ row, `layers.rs`, `chips.rs` (retry), `models.rs`, `model_context.rs`, `run_brow
 - Not run on a phone.
 - The line is on the Station phone; the desktop keeps its own timeline. Presets are on both.
 - On a live day the line shows about the last two hours of scans; draw to its left end for more.
-- In the half-open sheet of a very small phone, search and the filter are left out of Models until
-  the sheet is drawn up.
 - A preset of an inventory field also has its model's product on, as picking a field does.
-- The line gives a scan's start, the row its end, so they can differ by a few minutes.
 - The line needs a provider listing to know which hours are missing; the row's playback skips them.
+
+# Compact controls over the map
+
+Assignment 37. Base `e332b2fc`.
+
+![320 × 568: before; then the compact sheet, hours, a missing hour, runs, search with the keyboard, the editor](compact.jpg)
+
+## In the app
+
+- **Models** under the map opens a low sheet: product, run and hour, with the presets under them (last used first) and
+  a line on what is on the map. One control is open at a time. A choice shuts it; the hour's arrows do not.
+- **Product** searches every model's products and filters by what is on the map or starred. Enter takes the first.
+- An hour that is not out is marked and cannot be pressed. If "Latest" takes the hour from an older run, the line says
+  "23Z has no F+5h: this is the forecast of 22Z". With a run pinned it says the hour is not published and shows nothing.
+- The sliders button opens the full editor. A choice or Back returns to the low sheet, unless the pin beside the
+  presets keeps it open, which is remembered. Then Models opens the editor. Unpinning goes back at once. On its side the phone keeps the panel beside the map.
+- Two times of a scan: it begins, and later the tilt on the map ends. The row shows the end of the tilt. The line now
+  shows both ("began 9:18, tilt 9:23 PM"), a screen reader hears both from the row, and the scan beside a forecast
+  gives both and its distance from the hour.
+
+## Before and after
+
+Share of the screen inside the system bars, HRRR hour on the map, software GPU:
+
+| | Map before | Map now | One control open | Sheet before | Sheet now, at most |
+|---|---|---|---|---|---|
+| 320 × 568 | 53% | 63% | 61% | 38% | 35% |
+| 390 × 844 | 54% | 76% | 72% | 39% | 35% |
+| 844 × 390 | 52% | 52% | | 35% wide | same |
+
+Presses from the radar, upright:
+
+| | Before | Now |
+|---|---|---|
+| Next hour after the scan | 1 | 1 |
+| Last preset | 2 | 2 |
+| Another run | 2 and a drag | 3 |
+| Another hour | 2 and a drag | 3, or 3 with the arrows |
+| Search | 2, and a drag at 320 × 568 | 3 |
+
+So a run or an hour takes no drag now, and at 390 × 844 search takes one press more.
+
+## Tests
+
+- `gpu_guidance_low_sheet_and_its_editor`: the three sizes; sheet height; a missing hour; runs; search with a keyboard;
+  Back; preset; editor; the same scan, place and zoom after Radar.
+- The three guidance tests above, `gpu_runs_*`, `gpu_forecast_fits_three_screens`, the tray tests and
+  `gpu_a11y_every_stop…`.
+- Unit: the sheet's height with large type, and the search.
+
+Whole workspace: 3154 passed, 0 failed, 353 ignored (GPU, live and measuring tests, run by name). Clippy with warnings
+as errors, the wasm check and the Android check are clean. All eleven GPU tests named here passed.
+
+Found on the way: a search field lost the keyboard as it opened, because its identity depended on the room left. Both
+search fields now have their own.
+
+## Limits
+
+- Not run on a phone. The keyboard in the test is a smaller screen.
+- The forecast files in the size test are made up; the scan test above uses real ones.
+- With large type the sheet may pass 35% so that one control still fits.
+- Storms and other windows are one press further from the low sheet: the button at the end of the row, twice.
+
+New: `app/chrome/dock/phone_models.rs`. Small edits: `phone.rs`, `phone_transport.rs`, `layers.rs`, `presets.rs`,
+`guidance_bar.rs`, `dock/mod.rs`, `app/guidance.rs`, `app/run_browser.rs`, `app/models.rs`, `app/mobile/mod.rs`,
+`ui/run_strip.rs`, `ui/model_panel.rs`, `settings.rs`.

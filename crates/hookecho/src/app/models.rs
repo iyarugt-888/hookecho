@@ -127,6 +127,7 @@ impl HookEchoApp {
             compare: self.compare_input(self.active),
             strip: self.run_strip(self.active),
             beside: self.beside_input(),
+            beside_words: self.scan_beside_words(),
         }
     }
 

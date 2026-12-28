@@ -1096,6 +1096,10 @@ pub struct Settings {
     /// The presets used last, newest first.
     #[serde(default)]
     pub model_preset_recent: Vec<u64>,
+    /// On a Station phone Models opens at its full height instead of the low sheet, and stays open
+    /// after a choice.
+    #[serde(default)]
+    pub models_editor_open: bool,
     /// NOAA Weather Radio relays to listen to. Empty by default on purpose: NOAA runs no streams of
     /// its own, so every URL here is a third-party relay someone runs for their own county, and
     /// shipping a guessed list would mostly ship dead links. Add the one for your area.
@@ -2343,6 +2347,7 @@ impl Default for Settings {
             model_presets: Vec::new(),
             seeded_model_presets: false,
             model_preset_recent: Vec::new(),
+            models_editor_open: false,
             last_view: None,
             nwr_streams: Vec::new(),
             mute_alerts: false,
@@ -3639,6 +3644,7 @@ mod tests {
             model_presets: Vec::new(),
             seeded_model_presets: false,
             model_preset_recent: Vec::new(),
+            models_editor_open: false,
             smooth_radar: false,
             live_scan_indicator: false,
             live_sweep_mode: LiveSweepMode::StrictCurrentSweep,

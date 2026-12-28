@@ -232,6 +232,10 @@ impl super::HookEchoApp {
             self.dock.phone_transport_full = false;
             return;
         }
+        // What is open in the low Models sheet shuts first, and its editor goes back to it.
+        if self.phone_station() && self.models_back() {
+            return;
+        }
         // Station's bottom sheet folds down before Back leaves the app.
         if self.phone_station() && self.dock.sheet != crate::app::chrome::Sheet::Peek {
             self.dock.sheet = crate::app::chrome::Sheet::Peek;

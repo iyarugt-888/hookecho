@@ -143,7 +143,12 @@ impl HookEchoApp {
         } else {
             "No scan".to_string()
         };
-        let said = spoken_status(&time);
+        let mut said = spoken_status(&time);
+        if !model {
+            if let Some(words) = self.scan_ends(self.active) {
+                said = format!("{said}. {words}");
+            }
+        }
         let t = self.ws_tokens();
         egui::Panel::bottom("station_transport")
             .resizable(false)
@@ -207,11 +212,7 @@ impl HookEchoApp {
                         if !model {
                             self.open_guidance();
                         }
-                        self.dock.tab = DockTab::Models;
-                        self.dock.query.clear();
-                        self.dock.filter = LayerFilter::All;
-                        self.dock.bring_forward(DockWin::Layers);
-                        self.dock.sheet = Sheet::Half;
+                        self.open_models(ctx);
                     }
                     let folded = self.dock.sheet == Sheet::Peek;
                     let tools = if folded {
@@ -299,7 +300,7 @@ impl HookEchoApp {
                     let value = if count == 0 {
                         "No frames".to_string()
                     } else if let Some(line) = &line {
-                        let said = line.label(line.frames[line.at], self.active_tz());
+                        let said = line.said(self.active_tz());
                         format!("{said}, frame {} of {count}", pos + 1)
                     } else {
                         format!("{time}, frame {} of {count}", pos.min(last) + 1)

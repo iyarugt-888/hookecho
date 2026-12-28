@@ -78,6 +78,11 @@ pub(super) fn paint(
     };
 
     let words = gap.filter(|g| fits(g)).unwrap_or(words);
+    // The radar's own name before the word for it, on the narrowest.
+    let words = match words.strip_prefix("Observed ") {
+        Some(short) if !fits(&words) => short.to_string(),
+        _ => words,
+    };
     p.text(
         egui::pos2(rect.left() + 2.0, rect.top() + 1.0),
         egui::Align2::LEFT_TOP,

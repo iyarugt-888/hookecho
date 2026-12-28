@@ -163,7 +163,7 @@ impl RunStrip {
     }
 }
 
-pub(super) fn files(model: BModel) -> Option<Files> {
+pub(crate) fn files(model: BModel) -> Option<Files> {
     match model.engine() {
         Engine::Regional(m) => Some(Files::Regional(m)),
         Engine::Sub15 => Some(Files::QuarterHours),

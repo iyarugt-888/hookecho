@@ -233,7 +233,7 @@ fn gpu_guidance_from_a_real_scan_across_midnight_and_back() {
     p.tap("Previous frame");
     p.rest(9);
     assert!(
-        said(&p).starts_with("Observed KTLX \u{b7} 9:18 PM CDT"),
+        said(&p).starts_with("Observed KTLX \u{b7} scan began 9:18, this tilt ended 9:"),
         "{}",
         said(&p)
     );
@@ -248,11 +248,20 @@ fn gpu_guidance_from_a_real_scan_across_midnight_and_back() {
     p.rig.app.set_model_lead_min(180);
     p.until("the 23Z run", ready);
     p.rest(5);
-    let name = "Radar at 9:00 PM CDT beside it";
-    p.activate(name);
+    p.tap("Pick the forecast hour");
+    p.rest(5);
+    p.activate("Radar at 9:00 PM CDT beside it");
     p.until("the scan of that time", |p| {
         scan(p, 1).as_deref() == Some("02:04")
     });
+    p.rest(5);
+    let both = p.rig.app.scan_beside_words().unwrap();
+    assert!(
+        both.starts_with("The scan began at 9:04 PM CDT and this tilt ended at 9:1")
+            && both.ends_with("It began 4 min after the time this hour is for."),
+        "{both}"
+    );
+    p.shot("guide-5-words");
     p.tap("Close workstation windows");
     p.rest(30);
     assert_eq!(valid(&p), run(7, 2));
@@ -393,6 +402,13 @@ fn gpu_guidance_presets_are_kept_ordered_and_reached() {
         assert_eq!(presets(&p), ["HRRR radar"], "a clean install has one");
         p.tap(MODELS);
         p.rest(20);
+        if h > w {
+            p.tap("All model controls");
+            p.rest(20);
+            // Everything is in reach at once: nothing to draw up first.
+            assert!(p.says("Search layers") && p.hears("Favorites"));
+            p.tap("Keep this editor open");
+        }
         // What is scrolled out of a row's own sight is not a fault.
         let mine = |p: &Phone, what: &str| {
             let mut bad = faults(p, what);
@@ -448,5 +464,243 @@ fn gpu_guidance_presets_are_kept_ordered_and_reached() {
         let read: Settings = serde_json::from_str(&text).unwrap();
         assert_eq!(read.model_presets, p.rig.app.settings.model_presets);
         assert!(read.seeded_model_presets);
+    }
+}
+
+/// The low sheet on two phones: what it covers, and every choice by a press.
+#[test]
+#[ignore = "GPU + HOOKECHO_PHONE: run in its own process"]
+fn gpu_guidance_low_sheet_and_its_editor() {
+    let f = Feeds::start();
+    let runs = BModel::Hrrr.run_choices(Utc::now(), 3);
+    for (i, run) in runs.iter().enumerate() {
+        // The newest is late; the next has no fifth hour.
+        let leads: Vec<u16> = (0..=18).filter(|l| i > 0 && (i != 1 || *l != 5)).collect();
+        list(&f, *run, &leads);
+        for l in &leads {
+            put(&f, *run, *l);
+        }
+    }
+    for (w, h, top, bottom) in [
+        (320.0, 568.0, 20.0, 0.0),
+        (390.0, 844.0, 47.0, 34.0),
+        (844.0, 390.0, 0.0, 21.0),
+    ] {
+        let mut p = Phone::new(w, h);
+        p.draws = true;
+        p.insets = [0.0, top, 0.0, bottom];
+        p.rest(5);
+        live(&mut p, 4);
+        p.rest(5);
+        let whole = w * (h - top - bottom);
+        let map = |p: &Phone| p.rig.app.chrome_rect.area() / whole * 100.0;
+        let sheet = |p: &Phone| 1.0 - (p.rig.app.chrome_rect.height() + 48.0) / (h - top - bottom);
+        let (camera, row, first) = (p.rig.app.views[0].camera, row_top(&p), map(&p));
+        let on = p.rig.app.views[0]
+            .timeline
+            .current()
+            .map(|i| i.name().to_string());
+        p.tap(MODELS);
+        p.until("an hour", ready);
+        p.rest(20);
+        let rest = map(&p);
+        if w > h {
+            println!("{w}x{h}: map {first:.0}%, with Models {rest:.0}%");
+            assert!(
+                p.hears("Radar tab") || p.says("Layers"),
+                "the panel beside the map"
+            );
+            p.shot("low-side");
+            continue;
+        }
+        p.shot(&format!("low-{w}-rest"));
+        assert!(sheet(&p) <= 0.35, "{}", sheet(&p));
+        let bad = faults(&p, "the low sheet");
+        assert!(bad.is_empty(), "{bad:#?}");
+        assert_eq!(row_top(&p), row);
+
+        // The hour: one that is not out cannot be picked, one that is shuts the control.
+        p.tap("Pick the forecast hour");
+        p.until("the listing", |p| p.hears("not published"));
+        p.rest(5);
+        let open = map(&p);
+        println!("{w}x{h}: map {first:.0}%, with Models {rest:.0}%, with one open {open:.0}%");
+        assert!(sheet(&p) <= 0.351, "{}", sheet(&p));
+        p.shot(&format!("low-{w}-hours"));
+        let gone = p
+            .items
+            .iter()
+            .find(|i| i.name.starts_with("F+5h, "))
+            .unwrap();
+        assert!(gone.name.ends_with(", not published") && gone.node.is_disabled());
+        let lead = p.rig.app.model_lead_min();
+        p.tap("Next forecast hour");
+        p.rest(5);
+        assert!(p.hears("Next forecast hour"), "an arrow does not shut it");
+        assert!(p.rig.app.model_lead_min() > lead);
+        p.activate(
+            &p.items
+                .iter()
+                .find(|i| i.name.starts_with("F+3h, "))
+                .unwrap()
+                .name
+                .clone(),
+        );
+        p.until("three hours in", |p| {
+            ready(p) && p.rig.app.model_lead_min() == 180
+        });
+        p.rest(20);
+        assert!(!p.hears("Next forecast hour"), "a choice shuts it");
+        // "Latest" takes a missing hour from the run before, and says so.
+        p.rig.app.set_model_lead_min(300);
+        p.until("the run before", ready);
+        p.rest(20);
+        let (new, old) = (runs[1].format("%HZ"), runs[2].format("%HZ"));
+        assert!(
+            p.says(&format!("{new} has no F+5h: this is the forecast of {old}")),
+            "{:#?}",
+            p.texts
+        );
+        // The run itself has none, and nothing stands in for it.
+        p.rig.app.views[0].models.model_run = Some(runs[1]);
+        p.rest(20);
+        assert!(
+            p.says(&format!("F+5h of {new} is not published")),
+            "{:#?}",
+            p.texts
+        );
+        assert!(!ready(&p));
+        p.shot(&format!("low-{w}-missing"));
+
+        // A run, then the newest again.
+        p.tap("Pick the model run");
+        p.rest(20);
+        p.shot(&format!("low-{w}-runs"));
+        let older = format!("{} run, begins", runs[2].format("%HZ %a %-d %b"));
+        p.activate(
+            &p.items
+                .iter()
+                .find(|i| i.name.starts_with(&older))
+                .unwrap()
+                .name
+                .clone(),
+        );
+        p.until("the older run", |p| {
+            ready(p) && p.rig.app.views[0].models.model_run == Some(runs[2])
+        });
+        p.rest(20);
+        assert!(!p.hears("The newest run that is out"));
+        p.tap("Pick the model run");
+        p.rest(5);
+        p.act("The newest run that is out", egui::accesskit::Action::Click);
+        assert_eq!(p.rig.app.views[0].models.model_run, None);
+
+        // Search with the keyboard up, which takes its height from the screen.
+        p.tap("Search and pick a forecast product");
+        p.rest(5);
+        p.shot(&format!("low-{w}-products"));
+        p.tap("Search layers, products and places");
+        assert!(p.rig.ctx.text_edit_focused(), "the field has the keyboard");
+        p.insets[3] = 260.0;
+        p.rest(1);
+        assert!(p.rig.ctx.text_edit_focused(), "with less room");
+        p.rest(5);
+        p.frame(vec![egui::Event::Text("cape rap".into())]);
+        p.rest(10);
+        p.shot(&format!("low-{w}-search"));
+        let hit = p
+            .find("RAP CAPE")
+            .unwrap_or_else(|| panic!("{:#?}", p.names()))
+            .rect;
+        assert!(
+            hit.bottom() <= h - 260.0 - 48.0 + 1.0,
+            "seen over the keyboard: {hit}"
+        );
+        assert!(p.rig.app.chrome_rect.height() >= 39.0);
+        p.shot(&format!("low-{w}-search"));
+        // Back shuts the search and the keyboard, and nothing was changed.
+        p.back();
+        assert!(!p.rig.ctx.text_edit_focused() && !p.hears("RAP CAPE"));
+        assert_eq!(p.rig.app.views[0].models.model_sel.model, BModel::Hrrr);
+        p.tap("Search and pick a forecast product");
+        p.rest(5);
+        p.tap("Search layers, products and places");
+        p.frame(vec![egui::Event::Text("helicity".into())]);
+        p.key(egui::Key::Enter);
+        p.rest(5);
+        let sel = p.rig.app.views[0].models.model_sel;
+        assert!(
+            sel.model == BModel::Hrrr && sel.product.label().contains("elicity"),
+            "{sel:?}"
+        );
+        assert!(!p.rig.ctx.text_edit_focused() && p.rig.app.dock.query.is_empty());
+        p.insets[3] = bottom;
+        p.rest(10);
+        // The filter.
+        p.tap("Search and pick a forecast product");
+        p.rest(5);
+        p.tap("Show: All");
+        p.rest(5);
+        p.tap("On map");
+        p.rest(5);
+        assert!(p.hears("Show: On map") && !p.hears("HRRR Snowfall"));
+        p.back();
+
+        // The preset: one press, and the radar's look again.
+        p.tap("HRRR radar");
+        p.until("the preset", ready);
+        // The editor, back from it by a choice, by Back, and kept open.
+        p.tap("All model controls");
+        p.rest(20);
+        assert!(
+            p.says("Search layers") && p.hears("Keep this editor open"),
+            "{:#?}",
+            p.names()
+        );
+        p.shot(&format!("low-{w}-editor"));
+        p.back();
+        p.rest(20);
+        assert!(p.hears("All model controls"));
+        p.tap("All model controls");
+        p.rest(20);
+        p.tap("HRRR radar");
+        p.rest(20);
+        assert!(
+            p.hears("All model controls"),
+            "a choice goes back to the map"
+        );
+        p.tap("All model controls");
+        p.rest(20);
+        p.tap("Keep this editor open");
+        p.tap("HRRR radar");
+        p.rest(20);
+        assert!(p.hears("Keep this editor open"));
+        assert!(p.rig.app.settings.models_editor_open);
+        p.tap("Keep this editor open");
+        p.rest(20);
+        // Radar again: the same scan, the same place.
+        p.tap("Return to radar");
+        p.rest(5);
+        let now = p.rig.app.views[0]
+            .timeline
+            .current()
+            .map(|i| i.name().to_string());
+        assert_eq!(now, on);
+        assert_eq!(p.rig.app.views[0].camera.center, camera.center);
+        assert_eq!(p.rig.app.views[0].camera.zoom, camera.zoom);
+        assert!(p.rig.app.views[0].timeline.following);
+        p.rig.app.settings.models_editor_open = true;
+        // Kept open, Models opens on it; with little height search is still there.
+        p.tap(MODELS);
+        p.rest(20);
+        assert!(
+            p.hears("Keep this editor open") && p.says("Search"),
+            "{:#?}",
+            p.texts
+        );
+        p.shot(&format!("low-{w}-kept"));
+        let read: Settings =
+            serde_json::from_str(&serde_json::to_string(&p.rig.app.settings).unwrap()).unwrap();
+        assert!(read.models_editor_open);
     }
 }

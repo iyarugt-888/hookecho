@@ -94,6 +94,7 @@ impl HookEchoApp {
         let mut search_enter = false;
         let mut fly_to = None;
         let mut footer = None;
+        let mut short = false;
         let model_input = self.model_panel_input();
         let mut shortcut = None;
         let model_on = self.views[self.active].fields_on.clone();
@@ -155,19 +156,21 @@ impl HookEchoApp {
                             }
                             ui.add_space(4.0);
                         }
-                        // In the short sheet of a small phone the presets come first: search and
-                        // the filter are there again when it is drawn up, or once in use.
-                        if self.dock.phone
-                            && self.dock.tab == DockTab::Models
-                            && !focus_search
-                            && self.dock.query.is_empty()
-                            && self.dock.filter == LayerFilter::All
-                            && ui.available_height() < 170.0
-                        {
+                        // In the short sheet of a small phone search and the filter share a row,
+                        // and the footer waits until it is drawn up.
+                        short = self.dock.phone && ui.available_height() < 170.0;
+                        if short {
+                            let (field, _) = self.short_search(ui);
+                            if focus_search {
+                                field.request_focus();
+                            }
+                            search_enter = (field.has_focus() || field.lost_focus())
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter));
                             return;
                         }
                         let search = ui.add(
                             egui::TextEdit::singleline(&mut self.dock.query)
+                                .id(egui::Id::new("dock_layers_search"))
                                 .hint_text(format!(
                                     "{}  Search layers, sites, tools (Ctrl+K)",
                                     ph::MAGNIFYING_GLASS
@@ -205,7 +208,7 @@ impl HookEchoApp {
                 // Typed commands ("time 21:30Z", "at now") share the search box.
                 let command =
                     crate::ui::layers_panel::command_entry(&self.dock.query, selected_day);
-                let footer_h = 40.0;
+                let footer_h = if short { 0.0 } else { 40.0 };
                 let list_h = if floating {
                     float_list_h
                 } else {
@@ -357,6 +360,9 @@ impl HookEchoApp {
                     });
                     ui.add_space(4.0);
                 }
+                if short {
+                    return;
+                }
                 // The footer: the ways to add a layer that is not in the registry yet.
                 let (rect, _) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width(), footer_h),
@@ -395,9 +401,24 @@ impl HookEchoApp {
         );
         if let Some(choice) = shortcut {
             self.commit_model_selection(choice, true);
-            if self.dock.phone {
+            if self.dock.phone && !self.dock.strip.from && !self.settings.models_editor_open {
                 self.dock.sheet = Sheet::Peek;
             }
+        }
+        // A model alone is half a choice, and so is a run while two are compared.
+        let comparing = self.views[self.active].run_reference.is_some();
+        let ran = self.dock.tab == DockTab::Models
+            && !comparing
+            && (shortcut.is_some()
+                || matches!(
+                    ui_actions.palette,
+                    Some(
+                        crate::app::PaletteAction::SetModelProduct(_)
+                            | crate::app::PaletteAction::SetModelRun(_)
+                    )
+                ));
+        if ran {
+            self.models_chosen();
         }
         // The model controls and the layer options both report through one actions struct.
         let from_panels = ui_actions.palette.take();

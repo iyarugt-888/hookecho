@@ -65,6 +65,8 @@ pub(crate) struct Line {
     pub run: Option<DateTime<Utc>>,
     pub frames: Vec<Frame>,
     pub at: usize,
+    /// When the radar finished the tilt on the map, of the scan shown.
+    pub tilt_end: Option<DateTime<Utc>>,
 }
 
 impl Line {
@@ -123,6 +125,7 @@ impl Line {
             run,
             frames,
             at,
+            tilt_end: None,
         })
     }
 
@@ -131,6 +134,14 @@ impl Line {
         self.frames
             .iter()
             .position(|f| matches!(f, Frame::Hour { .. }))
+    }
+
+    /// The frame shown, as a reader says it.
+    pub fn said(&self, tz: Option<wxdata::tz::Tz>) -> String {
+        let words = self.label(self.frames[self.at], tz);
+        words
+            .replace("began", "scan began")
+            .replace(", tilt ", ", this tilt ended ")
     }
 
     /// The nearest frame there is anything at, going `delta` ways from the one shown.
@@ -174,7 +185,18 @@ impl Line {
             }
         };
         match f {
-            Frame::Scan { at, .. } => format!("Observed {} \u{b7} {}", self.site, clock(at)),
+            Frame::Scan { at, .. } => {
+                let end = self.tilt_end.filter(|_| f == self.frames[self.at]);
+                let when = match end {
+                    Some(end) => format!(
+                        "began {}, tilt {}",
+                        short_of(&clock(at), &clock(end)),
+                        clock(end)
+                    ),
+                    None => format!("began {}", clock(at)),
+                };
+                format!("Observed {} \u{b7} {when}", self.site)
+            }
             Frame::Gap { from, to } => {
                 format!("Nothing between {} and {}", clock(from), clock(to))
             }
@@ -196,6 +218,28 @@ impl Line {
             }
         }
     }
+}
+
+/// `a` without what `b` ends with too: "9:18" beside "9:21 PM CDT".
+fn short_of(a: &str, b: &str) -> String {
+    match (a.split_once(' '), b.split_once(' ')) {
+        (Some((clock, x)), Some((_, y))) if x == y && clock.contains(':') => clock.to_string(),
+        _ => a.to_string(),
+    }
+}
+
+/// A scan's two times in words: when the radar began it, and when it finished the tilt shown.
+pub(crate) fn scan_words(
+    began: DateTime<Utc>,
+    end: DateTime<Utc>,
+    tz: Option<wxdata::tz::Tz>,
+) -> String {
+    let clock = |t| crate::timefmt::fmt_clock(t, tz, false);
+    format!(
+        "The scan began at {} and this tilt ended at {}",
+        clock(began),
+        clock(end)
+    )
 }
 
 fn time_of(f: Frame) -> DateTime<Utc> {
@@ -221,7 +265,7 @@ pub(crate) fn span(from: DateTime<Utc>, to: DateTime<Utc>) -> String {
 
 impl HookEchoApp {
     /// The run pane `idx` reads: the one picked, the one that answered, or the one expected.
-    fn guidance_run(&self, idx: usize) -> Option<DateTime<Utc>> {
+    pub(crate) fn guidance_run(&self, idx: usize) -> Option<DateTime<Utc>> {
         let v = &self.views[idx];
         let model = v.models.model_sel.model;
         if let Some(run) = self.compare_base(idx).or(v.models.model_run) {
@@ -281,18 +325,8 @@ impl HookEchoApp {
             .is_some_and(|s| now - s.1 < chrono::Duration::hours(CURRENT_H));
         // A past day's scans run on into nothing by themselves; Models opens the run of the scan.
         let run = self.guidance_run(idx).filter(|_| active || current);
-        let files = super::run_browser::files(model);
-        let hours: Vec<_> = run.map_or_else(Vec::new, |run| {
-            super::models::scrub_range(v, now)
-                .positions()
-                .into_iter()
-                .map(|l| {
-                    let out = files.and_then(|f| self.run_inventory.has(f, run, l));
-                    (l, run + chrono::Duration::minutes(i64::from(l)), out)
-                })
-                .collect()
-        });
-        Line::of(
+        let hours = run.map_or_else(Vec::new, |run| self.hours_of(idx, run));
+        let mut line = Line::of(
             v.site.clone().unwrap_or_default(),
             model.label(),
             run,
@@ -300,7 +334,58 @@ impl HookEchoApp {
             v.timeline.playhead,
             &hours,
             active.then(|| m.lead_min()),
-        )
+        )?;
+        line.tilt_end = self.scan_times(idx).map(|t| t.1);
+        Some(line)
+    }
+
+    /// The hours of `run` with when each is for, and whether it is out, once known.
+    fn hours_of(&self, idx: usize, run: DateTime<Utc>) -> Vec<(u16, DateTime<Utc>, Option<bool>)> {
+        let v = &self.views[idx];
+        let files = super::run_browser::files(v.models.model_sel.model);
+        super::models::scrub_range(v, Utc::now())
+            .positions()
+            .into_iter()
+            .map(|l| {
+                let out = files.and_then(|f| self.run_inventory.has(f, run, l));
+                (l, run + chrono::Duration::minutes(i64::from(l)), out)
+            })
+            .collect()
+    }
+
+    pub(crate) fn run_hours(&self, idx: usize) -> Vec<(u16, DateTime<Utc>, Option<bool>)> {
+        self.guidance_run(idx)
+            .map_or_else(Vec::new, |run| self.hours_of(idx, run))
+    }
+
+    /// When the scan on pane `idx` began and when its tilt on the map ended, if it is the one its
+    /// timeline is at.
+    fn scan_times(&self, idx: usize) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+        let v = &self.views[idx];
+        let at = v.timeline.current()?;
+        let shown = v.volume.as_ref()?;
+        let same = shown.name == at.name();
+        same.then(|| Some((at.date_time()?, v.displayed_radar_time()?)))?
+    }
+
+    pub(crate) fn scan_ends(&self, idx: usize) -> Option<String> {
+        let (began, end) = self.scan_times(idx)?;
+        Some(scan_words(began, end, self.active_tz()))
+    }
+
+    /// What the pane beside a forecast shows, and how far that is from the forecast's time.
+    pub(crate) fn scan_beside_words(&self) -> Option<String> {
+        let at = self.observable()?;
+        let (began, end) = self.scan_times(self.scan_pane()?)?;
+        let off = match (began - at).num_minutes() {
+            0 => "as this hour is for".to_string(),
+            m if m > 0 => format!("{} after the time this hour is for", span(at, began)),
+            _ => format!("{} before the time this hour is for", span(began, at)),
+        };
+        Some(format!(
+            "{}. It began {off}.",
+            scan_words(began, end, self.active_tz())
+        ))
     }
 
     /// Show a frame of the active pane's line.

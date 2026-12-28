@@ -29,6 +29,7 @@ mod log;
 mod menus;
 mod order;
 mod phone;
+mod phone_models;
 mod phone_transport;
 mod phone_tray;
 pub(crate) use phone::PHONE_PILL_CLEAR;
@@ -537,6 +538,8 @@ pub(crate) struct DockState {
     pub phone_transport_until: Option<f64>,
     pub phone_transport_pinned: bool,
     pub phone_transport_full: bool,
+    /// Models in the low sheet of a phone.
+    pub(crate) strip: phone_models::Strip,
 }
 
 impl Default for DockState {
@@ -606,6 +609,7 @@ impl Default for DockState {
             phone_transport_until: None,
             phone_transport_pinned: false,
             phone_transport_full: false,
+            strip: Default::default(),
         };
         s.arrange(&DockState::preset(crate::settings::Layout::Dock));
         s
@@ -2783,6 +2787,7 @@ mod model_card_tests {
             compare: Default::default(),
             strip: Default::default(),
             beside: Default::default(),
+            beside_words: None,
             sel: Selection {
                 model: BModel::Hrrr,
                 product: Product::Reflectivity,
