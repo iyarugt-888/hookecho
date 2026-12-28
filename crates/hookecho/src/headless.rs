@@ -2990,9 +2990,9 @@ pub fn run_gauges(site: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Offline chase-pack verifier: pre-download the raster basemap around `(lat, lon)` within
-/// `radius_km` over a 4-level zoom span ending at `zmax`, then print how many tiles were cached vs
-/// fetched. Re-running should report everything cached (the read-through disk cache is transparent).
+/// Save the map around `(lat, lon)` within `radius_km` down to zoom `zmax` on this device, as the
+/// Offline maps page does: one download within the service's limits, going on with an unfinished
+/// one of the same name. A style that may not be saved is refused before anything is asked for.
 pub fn run_chasepack(
     lat: f64,
     lon: f64,
@@ -3000,41 +3000,37 @@ pub fn run_chasepack(
     zmax: u8,
     style_slug: &str,
 ) -> anyhow::Result<()> {
-    use crate::tiles::{start_pack_download, BasemapStyle, TileManager};
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
-    let style = BasemapStyle::from_slug(style_slug);
-    let dlat = radius_km / 111.0;
-    let dlon = radius_km / (111.0 * lat.to_radians().cos().abs().max(0.01));
-    let (min_lon, min_lat, max_lon, max_lat) = (lon - dlon, lat - dlat, lon + dlon, lat + dlat);
-    let z_lo = zmax.saturating_sub(4).max(2);
-    let mgr = TileManager::new(crate::rt::Spawner::new(rt.handle().clone()));
-    let jobs = mgr.pack_jobs(style, min_lon, min_lat, max_lon, max_lat, z_lo, zmax);
-    let total = jobs.len();
-    if total == 0 {
-        anyhow::bail!(
-            "no jobs for style '{style_slug}' (pick a raster basemap slug, e.g. carto-dark)"
-        );
-    }
-    let (tx, rx) = std::sync::mpsc::channel();
-    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    start_pack_download(rt.handle(), jobs, cancel, tx);
-    let (mut cached, mut fetched, mut errors, mut bytes) = (0u64, 0u64, 0u64, 0u64);
-    for _ in 0..total {
-        match rx.recv() {
-            Ok((true, 0)) => cached += 1,
-            Ok((true, n)) => {
-                fetched += 1;
-                bytes += n;
-            }
-            Ok((false, _)) => errors += 1,
-            Err(_) => break,
+    use crate::map_pack::{Area, MapPack, Shown};
+    let style = crate::tiles::BasemapStyle::from_slug(style_slug);
+    crate::map_terms::saved_source(style).map_err(|why| anyhow::anyhow!("not saved: {why}"))?;
+    let name = format!("{lat:.2}, {lon:.2}, {radius_km:.0} km, zoom {zmax}");
+    let id = crate::offline_case::with(|l| {
+        let areas = l.areas();
+        let known = areas.iter().find(|a| a.1.name.as_deref() == Some(&name));
+        if let Some(a) = known.map(|a| a.0.to_string()) {
+            return Ok(a);
         }
+        let mut m = MapPack::new(Area::around(lon, lat, radius_km, zmax), Shown::default());
+        anyhow::ensure!(m.bounded(), "that is too much map");
+        m.name = Some(name.clone());
+        l.add_area(m).map_err(|e| anyhow::anyhow!("{e}"))
+    });
+    let id = id.ok_or_else(|| anyhow::anyhow!("this device has nowhere to keep it"))??;
+    let rt = tokio::runtime::Runtime::new()?;
+    let stopped = rt.block_on(crate::app::offline_cases::save_part(&id));
+    let left = crate::offline_case::with(|l| {
+        l.map(&id)
+            .map(|m| (m.tiles.len(), m.missing().len(), m.bytes()))
+    });
+    let (have, left, bytes) = left.flatten().unwrap_or_default();
+    println!(
+        "{name}: {have} pieces here, {:.1} MB, {left} to come",
+        bytes as f64 / 1e6
+    );
+    match stopped {
+        Some(why) => anyhow::bail!(why),
+        None => Ok(()),
     }
-    let mb = bytes as f64 / 1e6;
-    println!("{total} tiles (z{z_lo}-{zmax}, {style_slug}): {cached} cached, {fetched} fetched, {errors} errors, {mb:.1} MB");
-    Ok(())
 }
 
 /// HRRR contour verifier: fetch a surface field, contour it, and print the line count / level

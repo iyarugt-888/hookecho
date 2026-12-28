@@ -49,7 +49,7 @@ impl Default for Offline {
     }
 }
 
-fn plural(n: usize, what: &str) -> String {
+pub(super) fn plural(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
@@ -540,7 +540,7 @@ struct Of<'a> {
 }
 
 /// Say what room there is, and whether `need` more fits.
-fn room(ui: &mut egui::Ui, need: u64, used: u64, limit: u64) -> bool {
+pub(super) fn room(ui: &mut egui::Ui, need: u64, used: u64, limit: u64) -> bool {
     let left = limit.saturating_sub(used);
     let free = store::free_space();
     // Not down to the last byte: the rest of the system needs some.
@@ -563,7 +563,7 @@ fn room(ui: &mut egui::Ui, need: u64, used: u64, limit: u64) -> bool {
     need <= left && on_disk
 }
 
-fn bar(ui: &mut egui::Ui, p: &store::Progress) {
+pub(super) fn bar(ui: &mut egui::Ui, p: &store::Progress) {
     let (done, total) = (
         p.done.load(Ordering::Relaxed),
         p.total.load(Ordering::Relaxed),

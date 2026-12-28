@@ -1100,17 +1100,6 @@ type ShownKey = (
     bool,
 );
 
-/// An in-progress offline chase-pack download: the worker outcome channel, a cancel flag the
-/// workers poll, and running tallies for the Map ▸ offline-pack progress bar.
-struct ChasePack {
-    rx: Receiver<(bool, u64)>,
-    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    total: u64,
-    done: u64,
-    errors: u64,
-    bytes: u64,
-}
-
 /// Build a windy.com permalink for a map position.
 ///
 /// Grammar, from Windy's own URL-parameters documentation and matching the share links their
@@ -1240,8 +1229,9 @@ pub struct HookEchoApp {
     #[cfg(target_arch = "wasm32")]
     ipgeo_tx: Sender<(f64, f64)>,
     ipgeo_rx: Receiver<(f64, f64)>,
-    /// In-progress offline chase-pack tile download (basemap pre-cache for the current view).
-    chasepack: Option<ChasePack>,
+    /// The page of saved map areas.
+    #[cfg(not(target_arch = "wasm32"))]
+    offline_areas: ui::offline_areas::Page,
     /// Per-pane "what's uploaded" key, so each pane re-bins/re-uploads only on a real change.
     pane_shown: std::collections::HashMap<usize, ShownKey>,
     /// Palette generation currently baked into each pane's LUT (see [`ShownKey`]).

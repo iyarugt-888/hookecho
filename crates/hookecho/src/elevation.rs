@@ -39,7 +39,7 @@ pub fn set_hires(on: bool) {
     }
 }
 
-/// Cache subfolder (and chase-pack folder) for DEM tiles, alongside the basemap providers'.
+/// Cache subfolder for DEM tiles, alongside the basemap providers'.
 pub const DEM_PROVIDER: &str = "terrarium";
 
 /// Decoded tiles kept in memory. Each is 256 KB of `f32`. `None` = the tile failed
@@ -63,17 +63,38 @@ pub fn decode_height(rgb: [u8; 3]) -> f32 {
     rgb[0] as f32 * 256.0 + rgb[1] as f32 + rgb[2] as f32 / 256.0 - 32768.0
 }
 
-pub fn tile_url(x: u32, y: u32) -> String {
-    let z = zoom();
+pub fn tile_url((z, x, y): crate::render::TileId) -> String {
     format!("https://elevation-tiles-prod.s3.amazonaws.com/{DEM_PROVIDER}/{z}/{x}/{y}.png")
 }
 
+/// The heights of one tile; `None` for what is not one, such as an error page.
+pub fn decode(bytes: &[u8]) -> Option<Vec<f32>> {
+    let rgb = image::load_from_memory(bytes).ok()?.to_rgb8();
+    let height = |p: &image::Rgb<u8>| decode_height([p[0], p[1], p[2]]);
+    (rgb.dimensions() == (256, 256)).then(|| rgb.pixels().map(height).collect())
+}
+
+/// One tile's heights: from a saved area, else through the disk cache.
+async fn heights(client: &reqwest::Client, z: u8, x: u32, y: u32) -> Option<Vec<f32>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use crate::offline_case::{any_tile, Part};
+        let here = any_tile(Part::Terrain, (z, x, y)).and_then(|b| decode(&b));
+        if here.is_some() {
+            return here;
+        }
+    }
+    let path = crate::paths::cache_dir().map(|d| tile_path(&d.join("tiles"), (z, x, y)));
+    let url = tile_url((z, x, y));
+    let got = crate::tiles::load_tile_bytes(client, &url, path.as_deref()).await;
+    got.ok().and_then(|b| decode(&b))
+}
+
 /// Disk path a DEM tile caches at. Mirrors the basemap layout (`<root>/<provider>/default/z/x/y`)
-/// so the tile-cache sweep and the chase-pack downloader need no special case.
-pub fn tile_path(root: &std::path::Path, x: u32, y: u32) -> std::path::PathBuf {
-    root.join(DEM_PROVIDER)
-        .join("default")
-        .join(format!("{}/{x}/{y}", zoom()))
+/// so the tile-cache sweep needs no special case.
+pub fn tile_path(root: &std::path::Path, (z, x, y): crate::render::TileId) -> std::path::PathBuf {
+    let dir = root.join(DEM_PROVIDER).join("default");
+    dir.join(format!("{z}/{x}/{y}"))
 }
 
 /// Slippy tile and in-tile pixel for a lon/lat at [`DEM_ZOOM`], or `None` outside the Mercator
@@ -132,25 +153,7 @@ pub async fn elevation_m(client: &reqwest::Client, lat: f64, lon: f64) -> Option
     {
         return sample(&hit);
     }
-    let path = crate::paths::cache_dir().map(|d| tile_path(&d.join("tiles"), tx, ty));
-    let decoded = match crate::tiles::load_tile_bytes(client, &tile_url(tx, ty), path.as_deref())
-        .await
-        .ok()
-        .and_then(|b| image::load_from_memory(&b).ok())
-    {
-        Some(img) => {
-            let rgb = img.to_rgb8();
-            // Terrarium tiles are 256x256; anything else is a proxy/error page, not a DEM.
-            (rgb.dimensions() == (256, 256)).then(|| {
-                Arc::new(
-                    rgb.pixels()
-                        .map(|p| decode_height([p[0], p[1], p[2]]))
-                        .collect::<Vec<f32>>(),
-                )
-            })
-        }
-        None => None,
-    };
+    let decoded = heights(client, zoom(), tx, ty).await.map(Arc::new);
     if let Ok(mut c) = cache().lock() {
         c.put((tx, ty), decoded.clone());
     }
@@ -206,27 +209,8 @@ pub async fn elevation_grid(
         if tiles.contains_key(&(*tx, *ty)) {
             continue;
         }
-        let url = format!(
-            "https://elevation-tiles-prod.s3.amazonaws.com/{DEM_PROVIDER}/{z}/{tx}/{ty}.png"
-        );
-        let path = crate::paths::cache_dir().map(|d| {
-            d.join("tiles")
-                .join(DEM_PROVIDER)
-                .join("default")
-                .join(format!("{z}/{tx}/{ty}"))
-        });
-        let heights = crate::tiles::load_tile_bytes(client, &url, path.as_deref())
-            .await
-            .ok()
-            .and_then(|b| image::load_from_memory(&b).ok())
-            .map(|img| img.to_rgb8())
-            .filter(|rgb| rgb.dimensions() == (256, 256))
-            .map(|rgb| {
-                rgb.pixels()
-                    .map(|p| decode_height([p[0], p[1], p[2]]))
-                    .collect::<Vec<f32>>()
-            });
-        tiles.insert((*tx, *ty), heights);
+        let got = heights(client, z, *tx, *ty).await;
+        tiles.insert((*tx, *ty), got);
     }
     points
         .into_iter()
@@ -512,17 +496,17 @@ mod tests {
         let root = std::path::Path::new("/tmp/hookecho-test");
         set_hires(false);
         assert_eq!(zoom(), DEM_ZOOM);
-        assert!(tile_url(3, 4).contains("/10/3/4.png"));
-        assert!(tile_path(root, 3, 4).ends_with("10/3/4"));
+        assert!(tile_url((zoom(), 3, 4)).contains("/10/3/4.png"));
+        assert!(tile_path(root, (zoom(), 3, 4)).ends_with("10/3/4"));
         set_hires(true);
         assert_eq!(zoom(), DEM_ZOOM_HIRES);
-        assert!(tile_url(3, 4).contains("/12/3/4.png"));
-        assert!(tile_path(root, 3, 4).ends_with("12/3/4"));
+        assert!(tile_url((zoom(), 3, 4)).contains("/12/3/4.png"));
+        assert!(tile_path(root, (zoom(), 3, 4)).ends_with("12/3/4"));
         // A hi-res pack must not be read as if it were z10, so the two live in separate folders.
         set_hires(false);
-        assert_ne!(tile_path(root, 3, 4), {
+        assert_ne!(tile_path(root, (zoom(), 3, 4)), {
             set_hires(true);
-            let p = tile_path(root, 3, 4);
+            let p = tile_path(root, (zoom(), 3, 4));
             set_hires(false);
             p
         });

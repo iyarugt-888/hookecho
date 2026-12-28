@@ -793,15 +793,6 @@ pub struct Settings {
     /// default and meant for chase packs you download deliberately.
     #[serde(default)]
     pub pack_hires_dem: bool,
-    /// Include vector street tiles in a chase pack even when the active basemap is raster. Streets
-    /// are what a chase pack is for; the raster imagery alone leaves you without road names.
-    #[serde(default = "default_true")]
-    pub pack_include_vector: bool,
-    /// Include satellite imagery in a chase pack even when the active basemap is vector. The
-    /// mirror of `pack_include_vector`: a road map offline is no help for spotting a wall cloud
-    /// against terrain you have never seen.
-    #[serde(default)]
-    pub pack_include_satellite: bool,
     /// User-drawn zones that alert when an NWS warning polygon intersects them. The Android
     /// background service reads this file too, so the name is load-bearing across the boundary.
     #[serde(default)]
@@ -2274,8 +2265,6 @@ impl Default for Settings {
             mqtt_discovery: false,
             background_alerts: false,
             pack_hires_dem: false,
-            pack_include_vector: true,
-            pack_include_satellite: false,
             alert_polygons: Vec::new(),
             plugins: Vec::new(),
             close_to_tray: false,
@@ -3788,8 +3777,6 @@ mod tests {
             mqtt_discovery: false,
             background_alerts: false,
             pack_hires_dem: false,
-            pack_include_vector: true,
-            pack_include_satellite: false,
             alert_polygons: Vec::new(),
             plugins: Vec::new(),
             close_to_tray: true,

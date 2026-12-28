@@ -12,7 +12,7 @@ use egui_phosphor::regular as ph;
 pub(super) const PREFS_W: f32 = 300.0;
 
 impl HookEchoApp {
-    pub(super) fn dock_prefs(&mut self, host: Host<'_>, ctx: &egui::Context) {
+    pub(super) fn dock_prefs(&mut self, host: Host<'_>) {
         if !self.dock.prefs.open {
             return;
         }
@@ -24,7 +24,6 @@ impl HookEchoApp {
         let body_h = (map_rect.height() - 110.0).clamp(160.0, 560.0);
         let section_id = egui::Id::new("preferences_section");
         let mut header = ws::HeaderAction::None;
-        let mut opts = crate::ui::layer_options::UiActions::default();
         tool_window(
             host,
             ToolWindow {
@@ -92,7 +91,7 @@ impl HookEchoApp {
                         };
                         scroll.show(ui, |ui| match self.dock.prefs_page {
                             PrefsPage::Map => {
-                                self.map_rows(ui, &mut opts);
+                                self.map_rows(ui);
                                 // Streaming overlay, scenes and the output window: the floating
                                 // chrome's panel had them, and the dock had nowhere to set them.
                                 ui.separator();
@@ -104,6 +103,5 @@ impl HookEchoApp {
             },
         );
         self.dock.apply_header(DockWin::Prefs, header);
-        self.apply_ui_actions(opts, ctx);
     }
 }

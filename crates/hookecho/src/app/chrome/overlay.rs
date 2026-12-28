@@ -234,7 +234,7 @@ impl HookEchoApp {
                     });
                     ui.add_space(10.0);
                     if page == "Map settings" {
-                        self.map_rows(ui, &mut opts);
+                        self.map_rows(ui);
                     } else {
                         self.app_rows(ui);
                     }

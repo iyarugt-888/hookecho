@@ -1,5 +1,9 @@
 //! The maps of the saved cases: `maps/<case id>.json` beside the manifests, their tiles among the
 //! objects. A case without one is as it always was.
+//!
+//! An area saved for itself is a map with no case, `areas/area-<id>.json`, and shares its tiles
+//! with every other. Between two writings of a map each tile that came is a line of
+//! `<id>.log` beside it, so an app killed at any point asks for none of them again.
 
 use super::*;
 use crate::map_pack::{Area, Drawn, MapPack, Shown, Tile, AT_ONCE, PART_BYTES};
@@ -11,6 +15,22 @@ pub const TILE_MAX: u64 = 2 * 1000 * 1000;
 pub const PART_STOP: u64 = PART_BYTES - AT_ONCE as u64 * TILE_MAX;
 /// Tiles between two writings of the pack.
 const WRITE_EVERY: u32 = 64;
+/// What the name of an area that is no case's begins with.
+const AREA: &str = "area-";
+/// Room left to the rest of the device.
+pub const RESERVE: u64 = 100 << 20;
+
+/// Whether `id` is of a saved area, not of a case.
+pub fn is_area(id: &str) -> bool {
+    id.starts_with(AREA)
+}
+
+/// Which part of a map a tile is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Map,
+    Terrain,
+}
 
 /// Raised whenever what a map has to draw from may have changed.
 static REV: AtomicU64 = AtomicU64::new(1);
@@ -26,17 +46,15 @@ pub(super) fn changed() {
 impl Library {
     /// Read the packs of the cases that are here. `sizes`: the objects on the disk.
     pub(super) fn open_maps(&mut self, sizes: &HashMap<String, u64>) {
-        for f in std::fs::read_dir(self.root.join("maps"))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
+        let files = |dir| std::fs::read_dir(self.root.join(dir)).into_iter().flatten();
+        let all: Vec<_> = files("maps").chain(files("areas")).flatten().collect();
+        for f in all {
             let path = f.path();
             let id = path.file_stem().unwrap_or_default().to_string_lossy();
             if path.extension().is_none_or(|e| e != "json") {
                 continue;
             }
-            if self.case(&id).is_none() {
+            if !is_area(&id) && self.case(&id).is_none() {
                 if self.unreadable == 0 {
                     let _ = std::fs::remove_file(&path); // its case went just before a crash
                 }
@@ -44,7 +62,12 @@ impl Library {
             }
             match std::fs::read(&path).ok().and_then(|b| MapPack::read(&b)) {
                 Some(mut m) => {
-                    m.tiles.retain(|_, t| sizes.get(&t.sha) == Some(&t.bytes));
+                    let log = path.with_extension("log");
+                    let late = std::fs::read_to_string(&log).unwrap_or_default();
+                    late.lines().filter_map(line).for_each(|(p, id, t)| {
+                        keep(&mut m, p, id, t);
+                    });
+                    m.retain(|t| sizes.get(&t.sha) == Some(&t.bytes));
                     self.maps.insert(id.into_owned(), m);
                 }
                 None => self.unreadable_maps += 1,
@@ -61,14 +84,40 @@ impl Library {
         self.maps.get_mut(id).ok_or(Refused::Gone)
     }
 
+    /// The saved areas, by name.
+    pub fn areas(&self) -> Vec<(&str, &MapPack)> {
+        let mine = self.maps.iter().filter(|(id, _)| is_area(id));
+        let mut all: Vec<_> = mine.map(|(id, m)| (id.as_str(), m)).collect();
+        all.sort_by_key(|(_, m)| m.name.clone().unwrap_or_default().to_lowercase());
+        all
+    }
+
+    fn map_file(&self, id: &str, ext: &str) -> PathBuf {
+        let dir = if is_area(id) { "areas" } else { "maps" };
+        self.root.join(dir).join(format!("{id}.{ext}"))
+    }
+
+    /// Keep a new area with nothing downloaded yet. Its id.
+    pub fn add_area(&mut self, m: MapPack) -> Result<String, Refused> {
+        let stamp = Sha256::digest(format!("{:?} {}", m, Utc::now().timestamp_micros()));
+        let id = format!("{AREA}{}", &hex(&stamp)[..16]);
+        self.maps.insert(id.clone(), m);
+        if let Err(e) = self.save_map(&id) {
+            self.maps.remove(&id);
+            return Err(e);
+        }
+        Ok(id)
+    }
+
     /// Write the pack of `id` as it is now.
     pub fn save_map(&mut self, id: &str) -> Result<(), Refused> {
         let m = self.maps.get(id).ok_or(Refused::Gone)?;
         let json = serde_json::to_vec(m).map_err(|e| Refused::Disk(e.to_string()))?;
-        let dir = self.root.join("maps");
-        std::fs::create_dir_all(&dir).map_err(disk)?;
+        let to = self.map_file(id, "json");
+        std::fs::create_dir_all(to.parent().unwrap_or(&self.root)).map_err(disk)?;
         self.unsaved = 0;
-        crate::settings::atomic_write(&dir.join(format!("{id}.json")), &json).map_err(disk)?;
+        crate::settings::atomic_write(&to, &json).map_err(disk)?;
+        let _ = std::fs::remove_file(self.map_file(id, "log"));
         changed();
         Ok(())
     }
@@ -96,9 +145,10 @@ impl Library {
 
     /// Remove only the map of `id`. What nothing else names goes with it.
     pub fn remove_map(&mut self, id: &str) -> Result<(), Refused> {
-        let _ = std::fs::remove_file(self.root.join("maps").join(format!("{id}.json")));
+        let _ = std::fs::remove_file(self.map_file(id, "json"));
+        let _ = std::fs::remove_file(self.map_file(id, "log"));
         let gone = self.maps.remove(id).ok_or(Refused::Gone)?;
-        self.reclaim(gone.tiles.into_values().map(|t| t.sha));
+        self.reclaim(gone.pieces().map(|t| t.sha.clone()));
         changed();
         Ok(())
     }
@@ -127,7 +177,7 @@ impl Library {
         items
             .filter_map(|i| Some((i.sha256.as_deref()?, i.bytes)))
             .chain(
-                maps.flat_map(|(_, m)| m.tiles.values())
+                maps.flat_map(|(_, m)| m.pieces())
                     .map(|t| (t.sha.as_str(), t.bytes)),
             )
     }
@@ -136,7 +186,7 @@ impl Library {
     pub fn map_alone(&self, id: &str) -> u64 {
         let Some(m) = self.maps.get(id) else { return 0 };
         let mut rest: HashSet<&str> = self.files(|c| c != id).map(|f| f.0).collect();
-        let once = m.tiles.values().filter(|t| rest.insert(&t.sha));
+        let once = m.pieces().filter(|t| rest.insert(&t.sha));
         once.map(|t| t.bytes).sum()
     }
 
@@ -146,10 +196,28 @@ impl Library {
             .find_map(|m| m.tiles.get(id).map(|t| (t, m)))
     }
 
-    /// The tiles of `area` that no map here has.
-    pub fn new_tiles(&self, area: Area) -> Vec<TileId> {
-        let all = MapPack::new(area, Shown::default()).wanted().into_iter();
-        all.filter(|t| self.tile_held(t).is_none()).collect()
+    fn relief_held(&self, id: &TileId) -> Option<&Tile> {
+        let ground = self.maps.values().filter_map(|m| m.relief.as_ref());
+        ground.filter_map(|r| r.tiles.get(id)).next()
+    }
+
+    /// The tiles `m` asks for that no map here has: of the map, and of the terrain.
+    pub fn new_tiles(&self, m: &MapPack) -> (Vec<TileId>, Vec<TileId>) {
+        let map = m.wanted().into_iter();
+        let ground = m.wanted_relief().into_iter();
+        (
+            map.filter(|t| self.tile_held(t).is_none()).collect(),
+            ground.filter(|t| self.relief_held(t).is_none()).collect(),
+        )
+    }
+
+    /// Every map tile any map here has.
+    pub fn saved_tiles(&self) -> HashSet<TileId> {
+        self.maps
+            .values()
+            .flat_map(|m| m.tiles.keys())
+            .copied()
+            .collect()
     }
 
     /// What is left to download of the map of `id`, once what other maps have is taken.
@@ -169,7 +237,15 @@ impl Library {
                 None => left.push(t),
             }
         }
+        let ground: Vec<_> = m
+            .missing_relief()
+            .into_iter()
+            .filter_map(|t| Some((t, self.relief_held(&t)?.clone())))
+            .collect();
         let m = self.map_mut(id)?;
+        if let Some(r) = &mut m.relief {
+            r.tiles.extend(ground);
+        }
         m.tiles.extend(got);
         m.builds.extend(builds);
         m.error = None;
@@ -181,12 +257,15 @@ impl Library {
     pub fn put_tile(
         &mut self,
         id: &str,
-        tile: TileId,
+        (part, tile): (Part, TileId),
         bytes: &[u8],
         build: Option<&str>,
         cap: u64,
     ) -> Result<(), Refused> {
         self.maps.get(id).ok_or(Refused::Gone)?;
+        if free_space().is_some_and(|f| f < RESERVE + bytes.len() as u64) {
+            return Err(Refused::Disk("this device is almost full".into()));
+        }
         let mut w = Writer::new(&self.root).map_err(disk)?;
         w.write(bytes).map_err(disk)?;
         // Not forced out to the disk one by one: a tile is checked whenever it is read.
@@ -194,23 +273,33 @@ impl Library {
         if let Some(b) = build {
             self.map_mut(id)?.builds.insert(b.into());
         }
-        self.adopt_tile(id, &[tile], file, cap)
+        self.adopt_tile(id, part, &[tile], file, cap)
     }
 
     pub(super) fn adopt_tile(
         &mut self,
         id: &str,
+        part: Part,
         tiles: &[TileId],
         file: Finished,
         cap: u64,
     ) -> Result<(), Refused> {
         self.maps.get(id).ok_or(Refused::Gone)?;
         self.place(&file, cap)?;
+        let mut late = String::new();
         let m = self.map_mut(id)?;
         for t in tiles {
             let (sha, bytes) = (file.sha.clone(), file.bytes);
-            m.tiles.insert(*t, Tile { bytes, sha });
+            let p = if part == Part::Map { 'm' } else { 't' };
+            late += &format!("{p} {} {} {} {bytes} {sha}\n", t.0, t.1, t.2);
+            keep(m, part, *t, Tile { bytes, sha });
         }
+        m.updated = Some(Utc::now());
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.map_file(id, "log"));
+        let _ = log.and_then(|mut f| f.write_all(late.as_bytes()));
         self.unsaved += 1;
         if self.unsaved >= WRITE_EVERY {
             self.save_map(id)?;
@@ -227,10 +316,10 @@ impl Library {
     }
 
     pub(super) fn tile_damaged(&mut self, sha: &str) {
-        let has = |m: &&mut MapPack| m.tiles.values().any(|t| t.sha == sha);
+        let has = |m: &&mut MapPack| m.pieces().any(|t| t.sha == sha);
         let mut hit = Vec::new();
         for (id, m) in self.maps.iter_mut().filter(|(_, m)| has(m)) {
-            m.tiles.retain(|_, t| t.sha != sha);
+            m.retain(|t| t.sha != sha);
             m.error = Some(DAMAGED.into());
             hit.push(id.clone());
         }
@@ -245,6 +334,8 @@ impl Library {
         let mine = self.maps.entry(id.into()).or_insert_with(|| MapPack {
             tiles: Default::default(),
             error: None,
+            name: None,
+            relief: None,
             ..m.clone()
         });
         for a in &m.areas {
@@ -253,6 +344,57 @@ impl Library {
         mine.builds.extend(m.builds.iter().cloned());
         self.map_pending(id).map(|_| ())
     }
+}
+
+/// A line of the log of tiles that came since the map was written. One cut short is none.
+fn line(l: &str) -> Option<(Part, TileId, Tile)> {
+    let mut w = l.split(' ');
+    let part = match w.next()? {
+        "m" => Part::Map,
+        "t" => Part::Terrain,
+        _ => return None,
+    };
+    let id = (
+        w.next()?.parse().ok()?,
+        w.next()?.parse().ok()?,
+        w.next()?.parse().ok()?,
+    );
+    let bytes = w.next()?.parse().ok()?;
+    let sha = w
+        .next()
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let sha = sha.to_string();
+    Some((part, id, Tile { bytes, sha }))
+}
+
+fn keep(m: &mut MapPack, part: Part, id: TileId, t: Tile) {
+    match part {
+        Part::Map => {
+            m.tiles.insert(id, t);
+        }
+        Part::Terrain => {
+            if let Some(r) = &mut m.relief {
+                r.tiles.insert(id, t);
+            }
+        }
+    }
+}
+
+/// Whether the library is open already, so that asking it waits for no disk.
+pub fn ready() -> bool {
+    LIBRARY.try_lock().is_ok_and(|l| l.is_some())
+}
+
+/// One saved tile of whatever map has it, whole and as it was.
+pub fn any_tile(part: Part, tile: TileId) -> Option<Vec<u8>> {
+    let (path, sha) = with(|l| {
+        let t = match part {
+            Part::Map => l.tile_held(&tile)?.0,
+            Part::Terrain => l.relief_held(&tile)?,
+        };
+        Some((l.object(&t.sha), t.sha.clone()))
+    })??;
+    read_checked(&path, &sha).ok()
 }
 
 /// What the map is drawn from while case `id` is played.
@@ -272,8 +414,16 @@ pub fn tile(id: &str, tile: TileId) -> anyhow::Result<Vec<u8>> {
     read_checked(&path, &sha)
 }
 
+/// The room a test says there is.
+#[cfg(test)]
+pub static TEST_FREE: Mutex<Option<u64>> = Mutex::new(None);
+
 /// Room left on the disk the library is on, where the system says.
 pub fn free_space() -> Option<u64> {
+    #[cfg(test)]
+    if let Some(n) = *TEST_FREE.lock().unwrap_or_else(|e| e.into_inner()) {
+        return Some(n);
+    }
     let dir = root()?;
     #[cfg(unix)]
     {

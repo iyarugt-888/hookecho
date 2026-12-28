@@ -372,7 +372,7 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
 
-    // Chase-pack verify: `hookecho --headless-chasepack [lat lon radius_km zmax] [--basemap slug]`.
+    // Save a map area: `hookecho --headless-chasepack [lat lon radius_km zmax] [--basemap slug]`.
     if let Some(pos) = args.iter().position(|a| a == "--headless-chasepack") {
         let num = |i: usize, d: f64| args.get(pos + i).and_then(|a| a.parse().ok()).unwrap_or(d);
         let (lat, lon, radius, zmax) = (
@@ -386,7 +386,7 @@ fn main() -> eframe::Result<()> {
             .position(|a| a == "--basemap")
             .and_then(|i| args.get(i + 1))
             .map(String::as_str)
-            .unwrap_or("carto-dark");
+            .unwrap_or("dark");
         if let Err(e) = headless::run_chasepack(lat, lon, radius, zmax, slug) {
             eprintln!("headless chasepack failed: {e}");
             std::process::exit(1);

@@ -16,6 +16,8 @@ pub(crate) enum AppWindow {
     Events,
     /// What of the loop is here, and loading more of it.
     ScanBuffer,
+    /// Areas and routes of the map saved for use with no signal.
+    OfflineMaps,
     /// Replay a recorded drive against the archive.
     ChaseReplay,
     Digest,

@@ -1764,6 +1764,12 @@ impl HookEchoApp {
                 false,
             ),
             (
+                W::OfflineMaps,
+                "Offline maps\u{2026}",
+                "Save the map of an area or a route for a chase with no signal",
+                false,
+            ),
+            (
                 W::ChaseReplay,
                 "Chase replay\u{2026}",
                 "Drive a recorded chase again, with the radar as it was",

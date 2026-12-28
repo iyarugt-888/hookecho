@@ -46,6 +46,8 @@ pub enum Action {
     ShowMap(String, map_pack::Shown),
     /// Remove the map and keep the rest.
     RemoveMap(String),
+    /// Keep an area for itself.
+    SaveArea(Box<map_pack::MapPack>),
     /// Pick a case file to open.
     Import,
     /// Stop a job that is not a download.
@@ -77,8 +79,12 @@ enum Done {
 
 pub(crate) struct Desk {
     pub jobs: Vec<Job>,
-    /// The case the map is drawn for, and [`store::map_rev`] when that was looked up.
+    /// The case or area the map is drawn for, and [`store::map_rev`] when that was looked up.
     map_for: Option<(String, u64)>,
+    /// [`store::map_rev`] when the saved tiles were last counted.
+    tiles_at: u64,
+    /// The library is being opened, off this thread.
+    opening: bool,
     tx: Sender<Done>,
     rx: Receiver<Done>,
 }
@@ -89,6 +95,8 @@ impl Default for Desk {
         Self {
             jobs: Vec::new(),
             map_for: None,
+            tiles_at: 0,
+            opening: false,
             tx,
             rx,
         }
@@ -266,6 +274,9 @@ async fn bring(
 
 /// Bring everything `id` lacks. Says why it stopped, if it did before the end.
 async fn fill(http: reqwest::Client, id: String, cap: u64, p: Arc<Progress>) -> Option<String> {
+    if store::is_area(&id) {
+        return fill_map(&http, &id, cap, &p).await;
+    }
     let items = match store::with(|l| (l.pending(&id), l.case(&id).map(SavedCase::tally))) {
         Some((Ok(items), Some(t))) => {
             p.done.store(t.bytes, Ordering::Relaxed);
@@ -318,7 +329,7 @@ async fn fill_map(http: &reqwest::Client, id: &str, cap: u64, p: &Progress) -> O
     use crate::vector_tiles::{fetch_tilejson, fill_template};
     use std::sync::atomic::AtomicU64;
     let mut left = match store::with(|l| l.map_pending(id))? {
-        Ok(left) if left.is_empty() => return None,
+        Ok(left) if left.is_empty() => return fill_relief(http, id, cap, p).await,
         Ok(left) => left,
         Err(e) => return Some(e.to_string()),
     };
@@ -329,7 +340,9 @@ async fn fill_map(http: &reqwest::Client, id: &str, cap: u64, p: &Progress) -> O
         store::with(|l| l.map_stopped(id, Some(why.clone())));
         Some(why)
     };
-    const NONE: &str = "There is no connection to the map service.";
+    if let Some(why) = no_room(map_pack::estimate(&left)) {
+        return stop(why);
+    }
     // Asked anew: an address kept from last week may be of a map that is gone.
     let template = wxdata::task::timeout(STALL, fetch_tilejson(http, None)).await;
     let Some(template) = template.ok().flatten() else {
@@ -352,7 +365,7 @@ async fn fill_map(http: &reqwest::Client, id: &str, cap: u64, p: &Progress) -> O
             let url = fill_template(template, tile.0, tile.1, tile.2);
             let mut waits = AGAIN.iter();
             let got = loop {
-                match (map_tile(http, &url, came, p).await, waits.next()) {
+                match (map_tile(http, &url, MAP_TILE, came, p).await, waits.next()) {
                     (Err(_), Some(d)) if came.load(Ordering::Relaxed) <= store::PART_STOP => {
                         wxdata::task::sleep(*d).await
                     }
@@ -367,7 +380,10 @@ async fn fill_map(http: &reqwest::Client, id: &str, cap: u64, p: &Progress) -> O
             };
             missed.store(0, Ordering::Relaxed);
             let (id, build) = (id.to_string(), build.map(String::from));
-            let put = move || store::with(|l| l.put_tile(&id, tile, &bytes, build.as_deref(), cap));
+            let put = move || {
+                let at = (store::Part::Map, tile);
+                store::with(|l| l.put_tile(&id, at, &bytes, build.as_deref(), cap))
+            };
             match wxdata::task::blocking(put).await.ok().flatten() {
                 Some(Ok(())) => {}
                 Some(Err(e)) => halt(e.to_string()),
@@ -377,13 +393,99 @@ async fn fill_map(http: &reqwest::Client, id: &str, cap: u64, p: &Progress) -> O
         .await;
     let why = halted.lock().unwrap_or_else(|e| e.into_inner()).clone();
     store::with(|l| l.map_stopped(id, why.clone()));
+    let whole = store::with(|l| l.map(id).is_some_and(|m| m.missing().is_empty()));
+    if why.is_none() && whole == Some(true) {
+        return fill_relief(http, id, cap, p).await;
+    }
     why
 }
 
-/// One tile of the map, gzipped. What came of it counts, kept or not.
+/// One download for the area `id`, with no window. Why it stopped, if it did before its end.
+pub(crate) async fn save_part(id: &str) -> Option<String> {
+    let cap = u64::from(crate::settings::Settings::load().archive.offline_gb) << 30;
+    fill(reqwest::Client::new(), id.into(), cap, Default::default()).await
+}
+
+/// Bring the terrain the map of `id` lacks, once the map itself is here.
+async fn fill_relief(http: &reqwest::Client, id: &str, cap: u64, p: &Progress) -> Option<String> {
+    let mut left = store::with(|l| l.map(id).map(|m| m.missing_relief()))
+        .flatten()
+        .filter(|l| !l.is_empty())?;
+    left.truncate(map_pack::PART_TILES);
+    let need = left.len() as u64 * map_pack::RELIEF_BYTES;
+    p.done.store(0, Ordering::Relaxed);
+    p.total.store(need, Ordering::Relaxed);
+    let came = &std::sync::atomic::AtomicU64::new(0);
+    let missed = &AtomicU32::new(0);
+    let halted = &std::sync::Mutex::new(no_room(need));
+    let said = || halted.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let halt = &|why: String| {
+        let mut h = halted.lock().unwrap_or_else(|e| e.into_inner());
+        h.get_or_insert(why);
+    };
+    futures_util::stream::iter(&left)
+        .for_each_concurrent(map_pack::AT_ONCE, |&tile| async move {
+            if said().is_some() {
+                return;
+            }
+            let url = crate::elevation::tile_url(tile);
+            let mut waits = AGAIN.iter();
+            let got = loop {
+                match (map_tile(http, &url, HEIGHTS, came, p).await, waits.next()) {
+                    (Err(_), Some(d)) => wxdata::task::sleep(*d).await,
+                    (got, _) => break got,
+                }
+            };
+            let Ok(bytes) = got else {
+                if missed.fetch_add(1, Ordering::Relaxed) + 1 >= GIVE_UP {
+                    halt("There is no connection to the terrain service.".into());
+                }
+                return;
+            };
+            missed.store(0, Ordering::Relaxed);
+            let id = id.to_string();
+            let at = (store::Part::Terrain, tile);
+            let put = move || store::with(|l| l.put_tile(&id, at, &bytes, None, cap));
+            match wxdata::task::blocking(put).await.ok().flatten() {
+                Some(Ok(())) => {}
+                Some(Err(e)) => halt(e.to_string()),
+                None => halt("this device has nowhere to keep it".into()),
+            }
+        })
+        .await;
+    let why = said();
+    store::with(|l| l.map_stopped(id, why.clone()));
+    why
+}
+
+const NONE: &str = "There is no connection to the map service.";
+
+/// Why `need` more bytes do not go on this device, if they do not.
+fn no_room(need: u64) -> Option<String> {
+    let free = store::free_space()?;
+    let human = crate::storage::human;
+    (free < need + store::RESERVE).then(|| {
+        format!(
+            "This device has {} free and about {} is needed, with some left over.",
+            human(free),
+            human(need)
+        )
+    })
+}
+
+/// A tile as it is kept, or `None` for what is not one.
+type Sound = fn(Vec<u8>) -> Option<Vec<u8>>;
+const MAP_TILE: Sound = map_pack::packed;
+const HEIGHTS: Sound = |b| crate::elevation::decode(&b).map(|_| b);
+
+/// Requests for areas out at once, whatever they are for and however many downloads there are.
+static LINES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(map_pack::AT_ONCE);
+
+/// One tile, as it is kept. What came of it counts, kept or not.
 async fn map_tile(
     http: &reqwest::Client,
     url: &str,
+    sound: Sound,
     came: &std::sync::atomic::AtomicU64,
     p: &Progress,
 ) -> Result<Vec<u8>, String> {
@@ -403,10 +505,11 @@ async fn map_tile(
         }
         Ok(out)
     };
+    let _line = LINES.acquire().await.map_err(|e| e.to_string())?;
     let raw = wxdata::task::timeout(STALL, get)
         .await
         .map_err(|_| "no answer".to_string())??;
-    let bytes = wxdata::task::blocking(move || map_pack::packed(raw))
+    let bytes = wxdata::task::blocking(move || sound(raw))
         .await
         .ok()
         .flatten()
@@ -470,6 +573,18 @@ impl HookEchoApp {
                 }
             }
             Action::Resume(id) => self.offline_download(id, ctx),
+            Action::SaveArea(m) => {
+                let name = m.name.clone().unwrap_or_default();
+                match store::with(|l| l.add_area(*m)) {
+                    Some(Ok(id)) => {
+                        let words = format!("Saving the map \u{201c}{name}\u{201d}");
+                        self.toast(ToastKind::Info, words);
+                        self.offline_download(id, ctx);
+                    }
+                    Some(Err(e)) => self.toast(ToastKind::Error, format!("Not saved: {e}")),
+                    None => self.toast(ToastKind::Error, "This device has nowhere to keep it"),
+                }
+            }
             Action::Remove(id) => self.offline_remove(&id, ctx),
             Action::Import => self.import_case(),
             Action::Check(id) => {
@@ -490,6 +605,18 @@ impl HookEchoApp {
                 store::with(|l| l.show_map(&id, shown).ok());
             }
             Action::RemoveMap(id) => {
+                if let Some(j) = self
+                    .archive
+                    .offline
+                    .job(&id)
+                    .filter(|_| store::is_area(&id))
+                {
+                    j.stop();
+                    self.archive.offline.end(&id);
+                }
+                if self.settings.archive.areas.used.as_ref() == Some(&id) {
+                    self.settings.archive.areas.used = None;
+                }
                 if let Some(Err(e)) = store::with(|l| l.remove_map(&id)) {
                     self.toast(ToastKind::Error, format!("The map was not removed: {e}"));
                 }
@@ -601,12 +728,30 @@ impl HookEchoApp {
         true
     }
 
-    /// Draw the map from the saved case on screen, if that has one. True if that changed, and the
-    /// tiles on the GPU are of the other one.
-    pub(super) fn drive_saved_map(&mut self) -> bool {
-        let now = self
-            .offline_replay()
-            .map(|id| (id.to_string(), store::map_rev()));
+    /// Draw the map from the saved case on screen, if that has one, or else from the area picked
+    /// to be used. True if that changed, and the tiles on the GPU are of the other one.
+    pub(super) fn drive_saved_map(&mut self, ctx: &egui::Context) -> bool {
+        let desk = &mut self.archive.offline;
+        if !store::ready() {
+            // Read from the disk off this thread; drawn from as soon as it is open.
+            if !std::mem::replace(&mut desk.opening, true) {
+                let ctx = ctx.clone();
+                self.spawner.spawn_blocking(move || {
+                    store::with(|_| ());
+                    ctx.request_repaint();
+                });
+            }
+            return false;
+        }
+        desk.opening = false;
+        let rev = store::map_rev();
+        if std::mem::replace(&mut desk.tiles_at, rev) != rev {
+            let tiles = store::with(|l| l.saved_tiles()).unwrap_or_default();
+            self.vtiles.set_saved(tiles);
+        }
+        let case = self.offline_replay();
+        let used = self.settings.archive.areas.used.as_deref();
+        let now = case.or(used).map(|id| (id.to_string(), rev));
         if now == self.archive.offline.map_for {
             return false;
         }
@@ -617,17 +762,42 @@ impl HookEchoApp {
 
     /// Take in what the jobs have to say, once a pass.
     pub(super) fn drive_offline(&mut self, ctx: &egui::Context) {
-        if !self.archive.offline.jobs.is_empty() && self.event_window.open {
+        let seen = self.event_window.open || self.offline_areas.open;
+        if !self.archive.offline.jobs.is_empty() && seen {
             ctx.request_repaint_after(Duration::from_millis(300));
         }
         while let Ok(done) = self.archive.offline.rx.try_recv() {
             let name = |id: &str| {
-                let name = store::with(|l| l.case(id).map(|c| c.event.name.clone()));
+                let name = store::with(|l| match l.map(id).and_then(|m| m.name.clone()) {
+                    Some(n) => Some(n),
+                    None => l.case(id).map(|c| c.event.name.clone()),
+                });
                 name.flatten().unwrap_or_default()
             };
             let (kind, words) = match done {
                 Done::Download(id, stopped) => {
                     self.archive.offline.end(&id);
+                    if store::is_area(&id) {
+                        let left = store::with(|l| {
+                            let m = l.map(&id)?;
+                            Some(m.missing().len() + m.missing_relief().len())
+                        });
+                        let Some(left) = left.flatten() else { continue };
+                        let n = name(&id);
+                        let (kind, words) = match stopped {
+                            Some(why) => (ToastKind::Error, format!("{n}: {why}")),
+                            None if left > 0 => (
+                                ToastKind::Info,
+                                format!("{n}: this part is saved. Continue for the rest."),
+                            ),
+                            None => (
+                                ToastKind::Success,
+                                format!("\u{201c}{n}\u{201d} is saved and works with no signal"),
+                            ),
+                        };
+                        self.toast(kind, words);
+                        continue;
+                    }
                     let tally = store::with(|l| l.case(&id).map(SavedCase::tally)).flatten();
                     let Some(t) = tally else { continue };
                     let map = store::with(|l| l.map(&id).map(|m| m.missing().len()));

@@ -112,6 +112,59 @@ impl Area {
     }
 }
 
+/// The strip along a road: [`Self::half`] kilometres to each side of a line of points.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Route {
+    /// Longitude and latitude.
+    pub points: Vec<[f64; 2]>,
+    pub half: f64,
+    pub depth: u8,
+}
+
+impl Route {
+    /// Points one route may have.
+    pub const MOST: usize = 100;
+    /// Boxes one route may come to.
+    const BOXES: f64 = 1500.0;
+
+    pub fn km(&self) -> f64 {
+        let of = |w: &[[f64; 2]]| crate::geo::great_circle(w[0], w[1]).0;
+        self.points.windows(2).map(of).sum()
+    }
+
+    fn sound(&self) -> bool {
+        let there = |p: &[f64; 2]| p[0].abs() <= 180.0 && p[1].abs() <= 84.0;
+        (2..=Self::MOST).contains(&self.points.len())
+            && (1.0..=200.0).contains(&self.half)
+            && self.points.iter().all(there)
+            && self.km() / self.half <= Self::BOXES
+    }
+
+    /// The strip as boxes that overlap, each around a point on the line.
+    pub fn boxes(&self) -> Vec<Area> {
+        let around = |p: [f64; 2]| Area::around(p[0], p[1], self.half, self.depth);
+        let mut out = Vec::new();
+        for w in self.points.windows(2) {
+            let n = (crate::geo::great_circle(w[0], w[1]).0 / self.half).ceil();
+            let n = n.clamp(1.0, Self::BOXES) as usize;
+            for i in 0..n {
+                let t = i as f64 / n as f64;
+                out.push(around([0, 1].map(|k| w[0][k] + (w[1][k] - w[0][k]) * t)));
+            }
+        }
+        out.extend(self.points.last().map(|p| around(*p)));
+        out
+    }
+}
+
+/// Terrain heights kept with an area, at one zoom.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Relief {
+    pub zoom: u8,
+    #[serde(default, with = "listed")]
+    pub tiles: BTreeMap<TileId, Tile>,
+}
+
 /// One tile that is here.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tile {
@@ -160,15 +213,53 @@ impl Default for MapChoice {
     }
 }
 
+/// The area last chosen to be saved for itself, and the one in use.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AreaChoice {
+    pub map: MapChoice,
+    /// A strip along a route, this many kilometres wide, in place of a square.
+    pub along: bool,
+    pub strip: f64,
+    pub terrain: bool,
+    /// The saved area the map is drawn from, whatever style is picked.
+    pub used: Option<String>,
+}
+
+impl Default for AreaChoice {
+    fn default() -> Self {
+        Self {
+            map: MapChoice {
+                on: true,
+                ..MapChoice::default()
+            },
+            along: false,
+            strip: 40.0,
+            terrain: true,
+            used: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MapPack {
     pub version: u32,
+    /// What a saved area is called. A case's map has the case's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// When its last piece came.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated: Option<chrono::DateTime<chrono::Utc>>,
     pub source: String,
     pub credit: String,
     /// The snapshots of the source its tiles came from.
     #[serde(default)]
     pub builds: BTreeSet<String>,
     pub areas: Vec<Area>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<Route>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relief: Option<Relief>,
     #[serde(default)]
     pub shown: Shown,
     #[serde(default, with = "listed")]
@@ -199,6 +290,10 @@ impl MapPack {
     pub fn new(area: Area, shown: Shown) -> Self {
         Self {
             version: VERSION,
+            name: None,
+            updated: None,
+            route: None,
+            relief: None,
             source: SOURCE.into(),
             credit: CREDIT.into(),
             builds: BTreeSet::new(),
@@ -207,6 +302,20 @@ impl MapPack {
             tiles: BTreeMap::new(),
             error: None,
         }
+    }
+
+    /// The strip along `route`.
+    pub fn along(route: Route, shown: Shown) -> Self {
+        let mut m = Self::new(Area::around(0.0, 0.0, 1.0, 0), shown);
+        m.areas.clear();
+        m.route = Some(route);
+        m
+    }
+
+    /// Everything it covers, as boxes.
+    pub fn boxes(&self) -> Vec<Area> {
+        let strip = self.route.iter().flat_map(Route::boxes);
+        self.areas.iter().copied().chain(strip).collect()
     }
 
     /// A pack from anywhere, with only what this build can vouch for.
@@ -219,7 +328,11 @@ impl MapPack {
         };
         if m.version > VERSION
             || m.source != SOURCE
-            || m.areas.is_empty()
+            || (m.areas.is_empty() && m.route.is_none())
+            || !m.route.as_ref().is_none_or(Route::sound)
+            || m.relief
+                .as_ref()
+                .is_some_and(|r| r.zoom > MAX_Z || r.tiles.len() > MAX_TILES)
             || m.areas.len() > MAX_AREAS
             || m.tiles.len() > MAX_TILES
             || !m.areas.iter().all(sound)
@@ -228,27 +341,57 @@ impl MapPack {
         }
         m.credit = CREDIT.into();
         m.areas = m.areas.into_iter().map(Area::tidy).collect();
+        m.name = m.name.map(|n| n.chars().take(60).collect());
         if m.count() > 4 * MAX_TILES as u64 {
             return None;
         }
         let wanted = m.wanted();
         let hash = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
-        m.tiles
-            .retain(|id, t| wanted.contains(id) && hash(&t.sha) && t.bytes <= 8 << 20);
-        for t in m.tiles.values_mut() {
+        let ground = m.wanted_relief();
+        let sound = |t: &Tile| hash(&t.sha) && t.bytes <= 8 << 20;
+        m.tiles.retain(|id, t| wanted.contains(id) && sound(t));
+        if let Some(r) = &mut m.relief {
+            r.tiles.retain(|id, t| ground.contains(id) && sound(t));
+        }
+        for t in m.pieces_mut() {
             t.sha.make_ascii_lowercase();
         }
         m.builds = m.builds.into_iter().filter(|b| build(b)).take(20).collect();
         Some(m)
     }
 
+    /// How many tiles its boxes come to, those in two of them twice.
     fn count(&self) -> u64 {
-        self.areas.iter().map(Area::count).sum()
+        self.boxes().iter().map(Area::count).sum()
+    }
+
+    /// Whether it is small enough to work out tile by tile.
+    pub fn bounded(&self) -> bool {
+        self.route.as_ref().is_none_or(Route::sound) && self.count() <= 4 * MAX_TILES as u64
+    }
+
+    /// Every file it has, map and terrain.
+    pub fn pieces(&self) -> impl Iterator<Item = &Tile> {
+        let ground = self.relief.iter().flat_map(|r| r.tiles.values());
+        self.tiles.values().chain(ground)
+    }
+
+    fn pieces_mut(&mut self) -> impl Iterator<Item = &mut Tile> {
+        let ground = self.relief.iter_mut().flat_map(|r| r.tiles.values_mut());
+        self.tiles.values_mut().chain(ground)
+    }
+
+    /// Keep only the files `keep` allows.
+    pub fn retain(&mut self, keep: impl Fn(&Tile) -> bool) {
+        self.tiles.retain(|_, t| keep(t));
+        if let Some(r) = &mut self.relief {
+            r.tiles.retain(|_, t| keep(t));
+        }
     }
 
     /// Every tile its areas need.
     pub fn wanted(&self) -> BTreeSet<TileId> {
-        self.areas.iter().flat_map(Area::tiles).collect()
+        self.boxes().iter().flat_map(Area::tiles).collect()
     }
 
     pub fn missing(&self) -> Vec<TileId> {
@@ -256,17 +399,40 @@ impl MapPack {
         all.filter(|id| !self.tiles.contains_key(id)).collect()
     }
 
+    /// Every terrain tile it asks for.
+    pub fn wanted_relief(&self) -> BTreeSet<TileId> {
+        let Some(z) = self.relief.as_ref().map(|r| r.zoom) else {
+            return BTreeSet::new();
+        };
+        let of = |a: &Area| crate::tiles::pack_tile_ids(a.west, a.south, a.east, a.north, z, z);
+        self.boxes().iter().flat_map(of).collect()
+    }
+
+    pub fn missing_relief(&self) -> Vec<TileId> {
+        let Some(r) = &self.relief else {
+            return Vec::new();
+        };
+        let all = self.wanted_relief().into_iter();
+        all.filter(|id| !r.tiles.contains_key(id)).collect()
+    }
+
     pub fn bytes(&self) -> u64 {
-        self.tiles.values().map(|t| t.bytes).sum()
+        self.pieces().map(|t| t.bytes).sum()
     }
 
     /// The deepest zoom any of it has.
     pub fn depth(&self) -> u8 {
-        self.areas.iter().map(|a| a.depth).max().unwrap_or(0)
+        let strip = self.route.iter().map(|r| r.depth);
+        self.areas
+            .iter()
+            .map(|a| a.depth)
+            .chain(strip)
+            .max()
+            .unwrap_or(0)
     }
 
     pub fn holds(&self, lon: f64, lat: f64) -> bool {
-        self.areas.iter().any(|a| a.holds(lon, lat))
+        self.boxes().iter().any(|a| a.holds(lon, lat))
     }
 
     /// Add a further area. One that lies inside what is there, no deeper, changes nothing.
@@ -306,6 +472,9 @@ pub fn estimate<'a>(ids: impl IntoIterator<Item = &'a TileId>) -> u64 {
     ids.into_iter().map(of).sum()
 }
 
+/// What a terrain tile weighs, sampled over Oklahoma and Colorado.
+pub const RELIEF_BYTES: u64 = 70_000;
+
 /// A tile as it is kept: gzipped, however it came. `None` for what is not a map tile.
 pub fn packed(bytes: Vec<u8>) -> Option<Vec<u8>> {
     use std::io::{Read as _, Write as _};
@@ -332,6 +501,8 @@ pub fn packed(bytes: Vec<u8>) -> Option<Vec<u8>> {
 #[derive(Debug, Clone)]
 pub struct Drawn {
     pub case: String,
+    /// Which map this is, for one that is not a case's.
+    pub title: Option<String>,
     pub areas: Vec<Area>,
     pub depth: u8,
     pub shown: Shown,
@@ -351,7 +522,11 @@ impl Drawn {
     pub fn of(case: &str, m: &MapPack) -> Self {
         Self {
             case: case.into(),
-            areas: m.areas.clone(),
+            title: m.name.as_ref().map(|n| match m.dated() {
+                Some(day) => format!("{n}, saved map of {day}"),
+                None => format!("{n}, saved map"),
+            }),
+            areas: m.boxes(),
             depth: m.depth(),
             shown: m.shown,
             have: std::sync::Arc::new(m.tiles.keys().copied().collect()),
@@ -412,6 +587,44 @@ mod tests {
         assert!(m.add(Area::around(-97.5, 35.3, 10.0, 14)));
         assert!(m.wanted().len() > n && m.depth() == 14);
         assert!(m.holds(-97.5, 35.3) && !m.holds(-95.0, 35.3));
+    }
+
+    #[test]
+    fn a_route_is_a_strip_and_far_less_than_the_box_around_it() {
+        let ends = [[-97.5, 35.3], [-95.99, 36.15]];
+        let route = Route {
+            points: ends.into(),
+            half: 10.0,
+            depth: 12,
+        };
+        let km = route.km();
+        assert!((160.0..170.0).contains(&km), "{km}");
+        let mut m = MapPack::along(route.clone(), Shown::default());
+        m.relief = Some(Relief {
+            zoom: 10,
+            tiles: BTreeMap::new(),
+        });
+        for t in [0.0, 0.31, 0.77, 1.0] {
+            let at = [0, 1].map(|k: usize| ends[0][k] + (ends[1][k] - ends[0][k]) * t);
+            assert!(m.holds(at[0], at[1]), "{t}");
+        }
+        assert!(!m.holds(-97.5, 36.15), "the corner of the box");
+        let whole = Area {
+            west: -97.5,
+            south: 35.3,
+            east: -95.99,
+            north: 36.15,
+            depth: 12,
+        };
+        let (strip, all) = (m.missing().len() as u64, whole.count());
+        assert!(strip * 3 < all * 2, "{strip} of {all}");
+        assert!(!m.missing_relief().is_empty() && m.bounded());
+        let back = MapPack::read(&serde_json::to_vec(&m).unwrap()).unwrap();
+        assert_eq!(back, m);
+        // One across the world a kilometre wide is not worked out at all.
+        m.route.as_mut().unwrap().half = 1.0;
+        m.route.as_mut().unwrap().points = vec![[-170.0, 0.0], [170.0, 0.0], [-170.0, 1.0]];
+        assert!(!m.bounded() && MapPack::read(&serde_json::to_vec(&m).unwrap()).is_none());
     }
 
     #[test]

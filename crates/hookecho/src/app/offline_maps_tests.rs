@@ -243,3 +243,163 @@ fn gpu_offline_map_added_exported_and_removed() {
     assert!(p.rig.app.vtiles.pack().is_none() && p.rig.app.replaying());
     assert!(case(|c| c.tally().whole()));
 }
+
+/// A terrain tile of level ground.
+fn ground() -> Vec<u8> {
+    let img = image::RgbImage::from_pixel(256, 256, image::Rgb([129, 144, 0]));
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+/// What of `asked` is a request to the server of the picture maps.
+fn imagery(asked: &[String]) -> usize {
+    asked.iter().filter(|a| a.contains("arcgisonline")).count()
+}
+
+/// The page a chaser saves a route on: a style that may not be saved, the one that may, the app
+/// killed half way, a full device, and the route driven with no signal.
+#[test]
+#[ignore = "GPU + HOOKECHO_PHONE + HOOKECHO_MOORE_DIR + HOOKECHO_OFM_DIR: run in its own process"]
+fn gpu_offline_route_saved_within_the_rules_and_used_with_no_signal() {
+    let d = Dir::new();
+    let f = archive_feeds();
+    serve(&f);
+    f.on("tiles.openfreemap.org/planet", 200, JSON);
+    let tiles = tiles();
+    for (id, b) in &tiles {
+        f.on(&format!("/{}/{}/{}.pbf", id.0, id.1, id.2), 200, b.clone());
+    }
+    f.on("terrarium", 200, ground());
+    f.on("arcgisonline", 200, ground()); // or the ones in view are asked for again
+    let mut p = Phone::new(390.0, 844.0);
+    p.draws = true;
+    p.rig.app.settings.archive.areas.map.width = 120.0;
+    for v in &mut p.rig.app.views {
+        v.basemap = crate::tiles::BasemapStyle::EsriImagery;
+        v.camera.center = lonlat_to_world(-97.48, 35.33);
+        v.camera.zoom = 9.0;
+    }
+    p.rest(30);
+    let ctx = p.rig.ctx.clone();
+    let maps = crate::app::PaletteAction::OpenWindow(crate::app::AppWindow::OfflineMaps);
+    p.rig.app.apply_palette(maps, &ctx);
+    p.rest(10);
+    assert!(p.hears("On the map now: Esri"), "{:#?}", p.texts);
+    p.tap("Make the panel taller");
+    p.rest(10);
+    f.take();
+    press(&mut p, "Save an area or a route");
+    p.rest(5);
+    assert!(
+        p.hears("The map on screen cannot be saved. Esri"),
+        "{:#?}",
+        p.texts
+    );
+    press(&mut p, "Along a route");
+    p.rest(5);
+    press(&mut p, "Add the middle of the map to the route");
+    let map = p.find("Map area").unwrap().rect;
+    p.tap_at(map.center() + egui::vec2(45.0, -25.0));
+    p.rest(10);
+    assert!(p.hears("2 points"), "{:#?}", p.texts);
+    p.shot("offline-route-0-choose");
+    assert!(p.hears("Map: about"), "{:#?}", p.texts);
+
+    // A full device says so and asks for nothing.
+    *store::TEST_FREE.lock().unwrap() = Some(store::RESERVE + 1000);
+    p.rest(5);
+    assert!(p.hears("This device has only"), "{:#?}", p.texts);
+    *store::TEST_FREE.lock().unwrap() = None;
+    p.rest(5);
+    let asked = f.take();
+    assert_eq!(
+        imagery(&asked),
+        0,
+        "nothing of the picture map is asked for"
+    );
+
+    // The connection goes at zoom 11, and then the app is killed.
+    f.on("/11/", 503, "");
+    press(&mut p, "Save this map");
+    p.until_long("the failure", 60, idle);
+    p.rest(5);
+    let id = store::with(|l| l.areas()[0].0.to_string()).unwrap();
+    let of = |id: &str| {
+        store::with(|l| {
+            l.map(id)
+                .map(|m| (m.missing().len(), m.missing_relief().len()))
+        })
+        .flatten()
+        .unwrap()
+    };
+    let (left, ground) = of(&id);
+    assert!(left > 10 && ground > 0, "{left} {ground}");
+    assert!(p.hears("There is no connection to the map service"));
+    p.rig.app.toasts.clear();
+    p.shot("offline-route-1-cut");
+    assert_eq!(imagery(&f.take()), 0);
+    d.restart(&mut p);
+    assert_eq!(of(&id), (left, ground));
+
+    // Only the rest comes, never more than four at once.
+    f.on("/11/", 200, "");
+    for (id, b) in tiles.iter().filter(|t| t.0 .0 == 11) {
+        f.on(&format!("/11/{}/{}.pbf", id.1, id.2), 200, b.clone());
+    }
+    f.take();
+    press(&mut p, "Try again Chase area");
+    p.until_long("the rest", 60, idle);
+    let asked = f.take();
+    let count = |what: &str| asked.iter().filter(|a| a.contains(what)).count();
+    assert_eq!(
+        (count("/11/"), count("terrarium")),
+        (left, ground),
+        "{asked:#?}"
+    );
+    assert_eq!((imagery(&asked), of(&id)), (0, (0, 0)));
+    p.rest(5);
+    assert!(p.hears("Complete"), "{:#?}", p.texts);
+
+    // No signal at all, the app started again. The saved map is used, and says so.
+    f.on("", 503, "");
+    d.restart(&mut p);
+    f.take();
+    press(&mut p, "Use this map Chase area");
+    p.rest(20);
+    assert!(
+        p.hears("On the map now: Chase area, saved map of 20 Dec 2026"),
+        "{:#?}",
+        p.texts
+    );
+    p.shot("offline-route-2-page");
+    p.rig.app.offline_areas.open = false;
+    p.tap("Close");
+    look(&mut p, -97.3, 35.42, 9.0);
+    p.rig.app.toasts.clear();
+    p.shot("offline-route-3-map");
+    assert_eq!(asked_tiles(&f), 0);
+    let http = p.rig.app.http.clone();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let high = rt.block_on(crate::elevation::elevation_m(&http, 35.33, -97.48));
+    assert_eq!(high, Some(400.0), "terrain from the saved map");
+
+    // Back on the live map, the vector style draws its saved pieces, and coarser ones beside.
+    p.rig.app.settings.archive.areas.used = None;
+    for v in &mut p.rig.app.views {
+        v.basemap = crate::tiles::BasemapStyle::Dark;
+    }
+    look(&mut p, -97.48, 35.33, 10.4);
+    p.rig.app.offline_areas.open = true;
+    p.rest(10);
+    assert!(p.hears("from your saved maps"), "{:#?}", p.texts);
+    look(&mut p, -97.9, 35.0, 10.4);
+    assert!(p.hears("no connection: saved pieces"), "{:#?}", p.texts);
+
+    // Removed, nothing of it is left.
+    press(&mut p, "Remove Chase area");
+    p.rest(5);
+    press(&mut p, "Remove it");
+    p.rest(5);
+    assert_eq!(store::with(|l| (l.areas().len(), l.used())), Some((0, 0)));
+}

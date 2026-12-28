@@ -1693,7 +1693,7 @@ impl HookEchoApp {
             DockWin::Layers => self.dock_layers(host, ctx),
             DockWin::Inspector => self.dock_inspector(host, ctx),
             DockWin::Alerts => self.dock_alerts(host),
-            DockWin::Prefs => self.dock_prefs(host, ctx),
+            DockWin::Prefs => self.dock_prefs(host),
             DockWin::Settings => self.dock_settings(host),
             DockWin::View3d => self.dock_view3d(host),
             DockWin::Sources => self.dock_sources(host),

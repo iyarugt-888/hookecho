@@ -4,17 +4,12 @@
 use super::*;
 
 impl HookEchoApp {
-    /// Basemap style, smoothing, the startup view and the offline chase pack — the map knobs you
+    /// Basemap style, smoothing, the startup view and the way to the offline maps — the map knobs you
     /// set once and forget. They used to be the toolbox's "Map" section; they now sit under the
     /// drawer's App group (and the mobile drawer's Advanced group), which is the only other place
     /// per-map state is edited.
-    pub(crate) fn map_rows(
-        &mut self,
-        ui: &mut egui::Ui,
-        actions: &mut ui::layer_options::UiActions,
-    ) {
+    pub(crate) fn map_rows(&mut self, ui: &mut egui::Ui) {
         use crate::settings::StartView;
-        let chasepack = self.chasepack_ui();
         ui.spacing_mut().item_spacing.y = 8.0;
         ui.spacing_mut().interact_size.y = 32.0;
         let current = self.views[self.active].basemap;
@@ -96,27 +91,6 @@ impl HookEchoApp {
         });
         let (view, settings) = (&mut self.views[self.active], &mut self.settings);
 
-        // A download in flight stays above the disclosure — progress you can't find reads as a hang.
-        if let Some((done, total, errors, mb)) = chasepack.progress {
-            ui.separator();
-            let frac = if total > 0 {
-                done as f32 / total as f32
-            } else {
-                1.0
-            };
-            ui.add(egui::ProgressBar::new(frac).text(format!("{done}/{total} tiles · {mb:.0} MB")));
-            if errors > 0 {
-                ui.colored_label(
-                    egui::Color32::from_rgb(230, 120, 60),
-                    format!("{errors} failed"),
-                );
-            }
-            if ui.button("Cancel download").clicked() {
-                actions.cancel_chasepack = true;
-            }
-            return;
-        }
-
         ui.separator();
         ui.label(egui::RichText::new("On launch").strong());
         {
@@ -150,52 +124,16 @@ impl HookEchoApp {
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        ui.collapsing("Offline maps", |ui| {
-            // Offline chase pack: pre-cache this view's basemap tiles so it renders with no signal.
+        {
             ui.separator();
-            if !chasepack.packable {
-                if cfg!(target_arch = "wasm32") {
-                    ui.weak("Offline packs are available in the desktop and Android apps");
-                } else {
-                    ui.weak("Offline pack: pick a raster or vector basemap");
-                }
-            } else {
-                ui.weak(format!(
-                    "Offline pack: {} tiles ≈ {:.0} MB (z{}–{}, current view)",
-                    chasepack.tiles, chasepack.mb, chasepack.z_lo, chasepack.z_hi
-                ));
-                ui.checkbox(&mut settings.pack_include_vector, "Include streets")
-                    .on_hover_text(
-                        "Pack vector street tiles beside raster imagery, so road names still \
-                         render offline",
-                    );
-                ui.checkbox(&mut settings.pack_include_satellite, "Include satellite")
-                    .on_hover_text(
-                        "Pack satellite imagery beside the vector streets, so terrain still \
-                         renders offline",
-                    );
-                ui.checkbox(&mut settings.pack_hires_dem, "High-detail terrain")
-                    .on_hover_text(
-                        "z12 terrain (~40 m/px) instead of z10 — sixteen times the tiles",
-                    );
-                let too_big = chasepack.mb > 2000.0;
-                if ui
-                    .add_enabled(!too_big, egui::Button::new("⬇ Download offline pack"))
-                    .on_hover_text(
-                        "Cache this view's basemap tiles to disk for offline use in the field",
-                    )
-                    .clicked()
-                {
-                    actions.download_chasepack = true;
-                }
-                if too_big {
-                    ui.colored_label(
-                        egui::Color32::from_rgb(230, 90, 90),
-                        "Too large (>2 GB) — zoom in or narrow the view",
-                    );
-                }
+            if ui
+                .button("Offline maps\u{2026}")
+                .on_hover_text("Save the map of an area or a route for use with no signal")
+                .clicked()
+            {
+                self.offline_areas.open = true;
             }
-        });
+        }
     }
 
     /// Sidebar header: the site, what you're looking at, its tilt, and the per-product knobs.

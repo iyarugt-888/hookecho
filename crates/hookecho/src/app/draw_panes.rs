@@ -38,7 +38,7 @@ impl HookEchoApp {
             use crate::tiles::BasemapStyle;
             let dark = ctx.theme() == egui::Theme::Dark;
             #[cfg(not(target_arch = "wasm32"))]
-            let saved_map = self.drive_saved_map();
+            let saved_map = self.drive_saved_map(ctx);
             #[cfg(not(target_arch = "wasm32"))]
             let style = self.basemap_drawn(self.active.min(n - 1), dark);
             #[cfg(target_arch = "wasm32")]

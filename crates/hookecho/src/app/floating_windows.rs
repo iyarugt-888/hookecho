@@ -281,21 +281,8 @@ impl HookEchoApp {
                 ctx2.request_repaint();
             });
         }
-        // Drain chase-pack worker outcomes; drop the download state once every tile is accounted for.
-        if let Some(pack) = &mut self.chasepack {
-            while let Ok((ok, n)) = pack.rx.try_recv() {
-                pack.done += 1;
-                pack.bytes += n;
-                if !ok {
-                    pack.errors += 1;
-                }
-            }
-            if pack.done >= pack.total {
-                self.chasepack = None;
-            } else {
-                ctx.request_repaint_after(std::time::Duration::from_millis(250));
-            }
-        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.offline_maps_page(ctx);
         self.palette_editor
             .show(ctx, &mut self.settings, &self.palettes, &mut self.drawer);
         // Storm digest: poll a pending model result, then render + handle Generate.

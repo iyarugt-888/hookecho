@@ -991,6 +991,17 @@ const TILE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// hundreds of requests a second. Same number, same reason, as the raster manager's.
 const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// How long a coarser saved tile stands in before the network is tried again.
+#[cfg(not(target_arch = "wasm32"))]
+const STAND_IN: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The deepest tile of `have` that covers `id`.
+#[cfg(not(target_arch = "wasm32"))]
+fn nearest(have: &HashSet<TileId>, id: TileId) -> Option<TileId> {
+    let up = |by: u8| (id.0 - by, id.1 >> by, id.2 >> by);
+    (0..=id.0).map(up).find(|t| have.contains(t))
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct FetchedVector {
     id: TileId,
@@ -1060,6 +1071,12 @@ pub struct VectorTileManager {
     /// asked of the network then.
     #[cfg(not(target_arch = "wasm32"))]
     pack: Option<crate::map_pack::Drawn>,
+    /// Every tile any saved map has. Drawn from there, whatever the network does.
+    #[cfg(not(target_arch = "wasm32"))]
+    saved: HashSet<TileId>,
+    /// Tiles a coarser saved one stands in for, since when.
+    #[cfg(not(target_arch = "wasm32"))]
+    stand_in: HashMap<TileId, wxdata::clock::Instant>,
 }
 
 impl VectorTileManager {
@@ -1100,6 +1117,10 @@ impl VectorTileManager {
             template_failed: None,
             #[cfg(not(target_arch = "wasm32"))]
             pack: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            saved: HashSet::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            stand_in: HashMap::new(),
         }
     }
 
@@ -1155,8 +1176,9 @@ impl VectorTileManager {
     /// for, or none of the area, the nearest coarser tile it has stands in, cut to the place.
     #[cfg(not(target_arch = "wasm32"))]
     fn request_saved(&mut self, visible: &[VisibleTile]) {
-        let Some(pack) = &self.pack else { return };
-        let (generation, palette, theme) = (self.render_generation, self.palette, self.theme);
+        let Some(pack) = self.pack.clone() else {
+            return;
+        };
         for v in visible {
             let failed = self.failed.get(&v.id);
             if failed.is_some_and(|t| t.elapsed() < RETRY_AFTER) {
@@ -1166,19 +1188,71 @@ impl VectorTileManager {
                 break;
             }
             let id = v.id;
-            let up = |by: u8| (id.0 - by, id.1 >> by, id.2 >> by);
-            let Some(from) = (0..=id.0).map(up).find(|t| pack.have.contains(t)) else {
+            let Some(from) = nearest(&pack.have, id) else {
                 continue;
             };
             if !self.requested.insert(id) {
                 continue;
             }
-            let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
             let (case, borders) = (pack.case.clone(), pack.shown.borders);
+            let read = move || crate::offline_case::tile(&case, from);
+            self.build_saved(id, from, borders, read);
+        }
+    }
+
+    /// What the saved maps have. They are drawn from first.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_saved(&mut self, tiles: HashSet<TileId>) {
+        self.saved = tiles;
+    }
+
+    /// Whether a saved tile is what draws `id`: 1 it is that one, 0 a coarser one.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn from_saved(&self, id: &TileId) -> Option<bool> {
+        let stands = self.stand_in.contains_key(id);
+        (stands || self.saved.contains(id)).then_some(!stands)
+    }
+
+    /// Draw `id` from a saved tile: its own, or while there is no connection the nearest coarser.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn take_saved(&mut self, id: TileId, offline: bool) -> bool {
+        let own = self.saved.contains(&id);
+        let from = match own {
+            true => Some(id),
+            false if offline => nearest(&self.saved, id),
+            false => None,
+        };
+        let Some(from) = from else { return false };
+        if own {
+            self.stand_in.remove(&id);
+        } else {
+            self.stand_in.insert(id, wxdata::clock::Instant::now());
+        }
+        self.requested.insert(id);
+        let part = crate::offline_case::Part::Map;
+        let read = move || {
+            let got = crate::offline_case::any_tile(part, from);
+            got.ok_or_else(|| anyhow::anyhow!("the saved tile is gone"))
+        };
+        self.build_saved(id, from, true, read);
+        true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn build_saved(
+        &self,
+        id: TileId,
+        from: TileId,
+        borders: bool,
+        read: impl FnOnce() -> anyhow::Result<Vec<u8>> + Send + 'static,
+    ) {
+        {
+            let (generation, palette, theme) = (self.render_generation, self.palette, self.theme);
+            let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
             let inflight = self.inflight.clone();
             inflight.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.spawner.spawn_blocking(move || {
-                let built = crate::offline_case::tile(&case, from).map(|bytes| {
+                let built = read().map(|bytes| {
                     let (mut vertices, mut indices, mut labels) =
                         build_tile_of(&bytes, from, palette, id.0 as f64, theme, borders);
                     let mut roads = extract_major_roads(&bytes, from);
@@ -1226,9 +1300,7 @@ impl VectorTileManager {
     /// Kick off tilejson + tile fetches for anything visible and not yet requested.
     /// Start the TileJSON fetch if it hasn't run, and take its result if it has.
     ///
-    /// Called on every vector frame, and once at startup — a chase pack can ask for vector tiles
-    /// while a raster basemap is showing, and without the template `pack_jobs` would quietly
-    /// return nothing.
+    /// Called on every vector frame.
     pub fn ensure_template(&mut self) {
         while let Ok(t) = self.template_rx.try_recv() {
             self.template_requested = false;
@@ -1262,6 +1334,10 @@ impl VectorTileManager {
             return self.request_saved(visible);
         }
         self.ensure_template();
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.saved.is_empty() {
+            self.request_from_saved(visible);
+        }
         let Some(template) = self.template.clone() else {
             return;
         };
@@ -1367,43 +1443,32 @@ impl VectorTileManager {
         }
     }
 
-    /// Whether the vector basemap can be pre-downloaded yet (its tile-URL template has been
-    /// fetched from TileJSON — happens shortly after the first vector view).
-    pub fn packable(&self) -> bool {
-        self.template.is_some()
-    }
-
-    /// Max zoom the vector source serves (for the chase-pack depth cap).
-    pub fn max_pack_z(&self) -> u8 {
-        MAX_VECTOR_Z
-    }
-
-    /// Build the `(url, cache_path)` jobs for an offline chase pack of the lon/lat bbox over
-    /// `z_lo..=z_hi` (capped at the vector max zoom). Empty until the URL template is known. The
-    /// `.pbf` cache path is snapshot-agnostic so a dark/light switch keeps the pre-downloads.
-    pub fn pack_jobs(
-        &self,
-        min_lon: f64,
-        min_lat: f64,
-        max_lon: f64,
-        max_lat: f64,
-        z_lo: u8,
-        z_hi: u8,
-    ) -> Vec<crate::tiles::PackJob> {
-        let (Some(template), Some(root)) = (self.template.as_ref(), self.cache_root.as_ref())
-        else {
-            return Vec::new();
-        };
-        let z_hi = z_hi.min(MAX_VECTOR_Z);
-        crate::tiles::pack_tile_ids(min_lon, min_lat, max_lon, max_lat, z_lo, z_hi)
-            .into_iter()
-            .map(|(z, x, y)| {
-                (
-                    fill_template(template, z, x, y),
-                    root.join(format!("{z}/{x}/{y}.pbf")),
-                )
-            })
-            .collect()
+    /// Take what the saved maps have of `visible`; the rest is left to the network. One that
+    /// failed there, or all while there is no address to ask, get a coarser saved tile for now
+    /// and are asked for again after [`STAND_IN`].
+    #[cfg(not(target_arch = "wasm32"))]
+    fn request_from_saved(&mut self, visible: &[VisibleTile]) {
+        let unreachable = self.template.is_none() && self.template_failed.is_some();
+        for id in visible.iter().map(|v| v.id) {
+            if self
+                .stand_in
+                .get(&id)
+                .is_some_and(|t| t.elapsed() > STAND_IN)
+            {
+                self.stand_in.remove(&id);
+                self.requested.remove(&id);
+                self.uploaded.pop(&id);
+            }
+            if self.requested.contains(&id) {
+                continue;
+            }
+            if self.inflight.load(std::sync::atomic::Ordering::Relaxed) >= MAX_INFLIGHT {
+                break;
+            }
+            let failed = self.failed.get(&id);
+            let offline = unreachable || failed.is_some_and(|t| t.elapsed() < RETRY_AFTER);
+            self.take_saved(id, offline);
+        }
     }
 
     /// Drain finished tessellations into upload-ready tiles (each returned once).
@@ -1608,6 +1673,8 @@ mod tests {
         let (template_tx, template_rx) = std::sync::mpsc::channel();
         VectorTileManager {
             pack: None,
+            saved: HashSet::new(),
+            stand_in: HashMap::new(),
             spawner: crate::rt::Spawner::new(tokio::runtime::Handle::current()),
             client: reqwest::Client::new(),
             tx,

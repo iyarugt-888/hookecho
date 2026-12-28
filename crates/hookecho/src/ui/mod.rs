@@ -107,7 +107,9 @@ pub mod digest_window;
 pub mod drawer;
 pub mod event_window;
 #[cfg(not(target_arch = "wasm32"))]
-mod map_picker;
+pub(crate) mod map_picker;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod offline_areas;
 #[cfg(not(target_arch = "wasm32"))]
 mod offline_cases;
 pub mod firstrun;

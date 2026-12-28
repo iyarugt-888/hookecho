@@ -24,7 +24,11 @@ use std::sync::Mutex;
 use wxdata::archive_inventory::{self as inventory, StoredVolume};
 
 mod maps;
-pub use maps::{drawn, free_space, map_rev, tile, PART_STOP, TILE_MAX};
+#[cfg(test)]
+pub use maps::TEST_FREE;
+pub use maps::{
+    any_tile, drawn, free_space, is_area, map_rev, ready, tile, Part, PART_STOP, RESERVE, TILE_MAX,
+};
 
 /// The manifest this build writes, and the newest it reads.
 pub const VERSION: u32 = 1;
@@ -676,11 +680,14 @@ impl Library {
         // The manifest first: a crash after it leaves files to sweep, not a case with holes.
         std::fs::remove_file(self.root.join("cases").join(format!("{id}.json"))).map_err(disk)?;
         self.cases.retain(|c| c.id != id);
-        let tiles = self.maps.remove(id).map(|m| m.tiles).unwrap_or_default();
-        let _ = std::fs::remove_file(self.root.join("maps").join(format!("{id}.json")));
+        let map = self.maps.remove(id);
+        let tiles = map.iter().flat_map(|m| m.pieces()).map(|t| t.sha.clone());
+        for ext in ["json", "log"] {
+            let _ = std::fs::remove_file(self.root.join("maps").join(format!("{id}.{ext}")));
+        }
         let items = gone.items.into_iter().filter_map(|i| i.sha256);
         maps::changed();
-        Ok(self.reclaim(items.chain(tiles.into_values().map(|t| t.sha))))
+        Ok(self.reclaim(items.chain(tiles)))
     }
 
     /// A file turned out not to be what its hash says: no case has it any more.
@@ -831,7 +838,7 @@ impl Progress {
 /// Read every file of `id` and take out the damaged ones. How many there were.
 pub fn verify(id: &str, p: &Progress) -> Result<usize, String> {
     let files = with(|l| {
-        l.case(id)?;
+        l.case(id).map(|_| ()).or(l.map(id).map(|_| ()))?;
         let files: HashSet<&str> = l.files(|c| c == id).map(|f| f.0).collect();
         Some(
             files
@@ -1143,7 +1150,7 @@ pub fn import(path: &Path, cap: u64, p: &Progress) -> Result<Imported, String> {
                 let places = tiles.remove(sha).unwrap_or_default();
                 match w.map(Writer::close).filter(|d| d.sha == sha) {
                     Some(_) if !room => {}
-                    Some(d) => match with(|l| l.adopt_tile(&id, &places, d, cap)) {
+                    Some(d) => match with(|l| l.adopt_tile(&id, Part::Map, &places, d, cap)) {
                         Some(Ok(())) => {}
                         // The scans matter more than the map: they stay without it.
                         Some(Err(Refused::Full)) => room = false,

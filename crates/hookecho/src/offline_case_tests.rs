@@ -374,7 +374,7 @@ fn fill_map(id: &str, most: usize) -> usize {
     let left = lib(|l| l.map_pending(id)).unwrap();
     for t in left.iter().take(most) {
         let build = Some("20261220_080001_pt");
-        lib(|l| l.put_tile(id, *t, &tile_body(*t), build, MAP_CAP)).unwrap();
+        lib(|l| l.put_tile(id, (Part::Map, *t), &tile_body(*t), build, MAP_CAP)).unwrap();
     }
     lib(|l| l.map_stopped(id, None));
     left.len().min(most)
@@ -451,11 +451,15 @@ fn a_map_download_goes_on_where_it_stopped_and_mends_itself() {
     // The app is killed with a few more on the disk than were written down.
     let more = lib(|l| l.map_pending(&a.id)).unwrap();
     for t in &more[..5] {
-        lib(|l| l.put_tile(&a.id, *t, &tile_body(*t), None, MAP_CAP)).unwrap();
+        lib(|l| l.put_tile(&a.id, (Part::Map, *t), &tile_body(*t), None, MAP_CAP)).unwrap();
     }
     reopen(&d.0.join("a"));
-    assert_eq!(missing(&a.id), whole - 70, "those five are asked for again");
-    assert_eq!(fill_map(&a.id, 10_000), whole - 70);
+    assert_eq!(
+        missing(&a.id),
+        whole - 75,
+        "none of them is asked for again"
+    );
+    assert_eq!(fill_map(&a.id, 10_000), whole - 75);
     assert_eq!(missing(&a.id), 0);
     let after = std::fs::read(d.0.join(format!("a/cases/{}.json", a.id))).unwrap();
     assert_eq!(
@@ -477,8 +481,95 @@ fn a_map_download_goes_on_where_it_stopped_and_mends_itself() {
     // More detail in a smaller place, and the space it may take is kept to.
     lib(|l| l.add_map(&a.id, area(10.0, 14), Shown::default())).unwrap();
     let t = lib(|l| l.map_pending(&a.id)).unwrap()[0];
-    let full = lib(|l| l.put_tile(&a.id, t, &tile_body(t), None, 100));
+    let full = lib(|l| l.put_tile(&a.id, (Part::Map, t), &tile_body(t), None, 100));
     assert_eq!(full, Err(Refused::Full));
+}
+
+/// A saved area for a chase beside a case whose map it overlaps.
+#[test]
+fn an_area_shares_with_a_case_outlives_a_kill_and_goes_alone() {
+    use crate::map_pack::{Relief, Route};
+    let d = Dir::new();
+    let (a, _) = two_cases();
+    lib(|l| l.add(a.clone())).unwrap();
+    fill(&a.id);
+    lib(|l| l.add_map(&a.id, area(60.0, 10), Shown::default())).unwrap();
+    fill_map(&a.id, 10_000);
+    let before = lib(|l| l.used());
+
+    let route = Route {
+        points: vec![[-97.5, 35.3], [-96.0, 36.1]],
+        half: 15.0,
+        depth: 10,
+    };
+    let mut m = MapPack::along(route, Shown::default());
+    m.name = Some("Tulsa run".into());
+    m.relief = Some(Relief {
+        zoom: 10,
+        tiles: Default::default(),
+    });
+    let (map, ground) = lib(|l| l.new_tiles(&m));
+    let whole = m.wanted().len();
+    assert!(
+        map.len() < whole && !ground.is_empty(),
+        "{} of {whole}",
+        map.len()
+    );
+    let id = lib(|l| l.add_area(m)).unwrap();
+    assert!(is_area(&id));
+    let left = lib(|l| l.map_pending(&id)).unwrap();
+    assert_eq!(left, map, "the case's tiles are taken as they are");
+    for t in &left[..9] {
+        lib(|l| l.put_tile(&id, (Part::Map, *t), &tile_body(*t), None, MAP_CAP)).unwrap();
+    }
+    for t in &ground {
+        let body = format!("terrain {t:?}");
+        lib(|l| l.put_tile(&id, (Part::Terrain, *t), body.as_bytes(), None, MAP_CAP)).unwrap();
+    }
+    // Killed: nothing was written but the log, whose last line was cut.
+    let log = d.0.join(format!("a/areas/{id}.log"));
+    let text = std::fs::read_to_string(&log).unwrap();
+    std::fs::write(&log, &text[..text.len() - 20]).unwrap();
+    reopen(&d.0.join("a"));
+    assert_eq!(missing(&id), left.len() - 9);
+    assert_eq!(lib(|l| l.map(&id).unwrap().missing_relief().len()), 1);
+    assert_eq!(
+        any_tile(Part::Terrain, ground[0]).unwrap(),
+        format!("terrain {:?}", ground[0]).as_bytes()
+    );
+    assert_eq!(fill_map(&id, 10_000), left.len() - 9);
+    let deep = *lib(|l| l.map(&id).unwrap().wanted()).last().unwrap();
+    assert!(any_tile(Part::Map, deep).is_some() && lib(|l| l.saved_tiles()).contains(&deep));
+
+    // A piece goes bad. The check takes it out, and only it is missing.
+    let sha = lib(|l| l.map(&id).unwrap().tiles[&deep].sha.clone());
+    std::fs::write(lib(|l| l.object(&sha)), b"rubbish").unwrap();
+    assert_eq!(verify(&id, &Progress::default()), Ok(1));
+    assert_eq!((missing(&id), fill_map(&id, 10)), (1, 1));
+
+    // Almost no room on the device: refused before it is written.
+    *TEST_FREE.lock().unwrap() = Some(RESERVE);
+    let t = lib(|l| l.map(&id).unwrap().missing_relief())[0];
+    let got = lib(|l| l.put_tile(&id, (Part::Terrain, t), b"x", None, MAP_CAP));
+    *TEST_FREE.lock().unwrap() = None;
+    assert!(matches!(got, Err(Refused::Disk(why)) if why.contains("almost full")));
+
+    // The area goes: the case has its map whole, and the space is as it was.
+    let alone = lib(|l| l.map_alone(&id));
+    let used = lib(|l| l.used());
+    lib(|l| l.remove_map(&id)).unwrap();
+    assert_eq!((lib(|l| l.used()), used - alone), (before, before));
+    assert_eq!(
+        (missing(&a.id), verify(&a.id, &Progress::default())),
+        (0, Ok(0))
+    );
+    assert_eq!(std::fs::read_dir(d.0.join("a/areas")).unwrap().count(), 0);
+    // An area is kept without any case.
+    let id = lib(|l| l.add_area(MapPack::new(area(20.0, 9), Shown::default()))).unwrap();
+    fill_map(&id, 100);
+    lib(|l| l.remove(&a.id)).unwrap();
+    reopen(&d.0.join("a"));
+    assert_eq!((lib(|l| l.areas().len()), missing(&id)), (1, 0));
 }
 
 #[test]

@@ -54,8 +54,7 @@ other names. The travelling file gains `map.json` and `tiles/<sha256>` after the
 - While a case with a map plays, only that map is drawn, even with a signal.
 - Satellite, models and other layers are not saved. Imported GIS files stay on the device but are not exported.
 - An older version of the app opening the library drops map tiles older than a day; they can be fetched again.
-- Not changed, but worth a decision: the separate **chase pack** still bulk-downloads whichever map style is on
-  screen, OpenStreetMap's own server included. Some of those providers do not allow that.
+- The old chase pack's bulk downloads, noted here before, were removed later: see `../chase-maps`.
 
 ## Files
 

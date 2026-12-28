@@ -7,11 +7,9 @@ use crate::render::{mercator::Camera, PendingTile, TileId, VisibleTile};
 use lru::LruCache;
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, Sender};
-use std::sync::{Arc, Mutex};
-#[cfg(not(target_arch = "wasm32"))]
-use tokio::runtime::Handle;
+use std::sync::Arc;
 
 // Browser-prefixed so imagery hosts (e.g. Esri) that 403 bare library UAs still serve tiles,
 // while still identifying the app.
@@ -1687,97 +1685,6 @@ impl TileManager {
         }
     }
 
-    /// Max zoom `style` serves (for the chase-pack depth cap).
-    pub fn max_pack_z(&self, style: BasemapStyle) -> u8 {
-        self.max_z(style)
-    }
-
-    /// Whether `style` produces raster tiles a chase pack can pre-download (has a URL, isn't a
-    /// time-tagged layer). Takes the style explicitly so it doesn't depend on which pane the
-    /// tile manager last rendered.
-    pub fn packable(&self, style: BasemapStyle) -> bool {
-        !style.timed()
-            && style
-                .url(
-                    0,
-                    0,
-                    0,
-                    false,
-                    &self.mapbox_key,
-                    &self.maptiler_key,
-                    &self.custom_template,
-                )
-                .is_some()
-    }
-
-    /// Build the `(url, cache_path)` jobs for an offline chase pack of the lon/lat bbox over
-    /// `z_lo..=z_hi` in `style`. Empty for URL-less (Dark/Light/None) and time-tagged styles. Cache paths
-    /// match the live read-through cache so pre-downloads are transparent.
-    #[allow(clippy::too_many_arguments)] // scalar bbox mirrors pack_tile_count's tested signature
-    pub fn pack_jobs(
-        &self,
-        style: BasemapStyle,
-        min_lon: f64,
-        min_lat: f64,
-        max_lon: f64,
-        max_lat: f64,
-        z_lo: u8,
-        z_hi: u8,
-    ) -> Vec<PackJob> {
-        let Some(root) = self.cache_root.as_ref() else {
-            return Vec::new();
-        };
-        if style.timed() {
-            return Vec::new();
-        }
-        let z_hi = z_hi.min(self.max_z(style));
-        // Packs are always 1x: a pack is written once and read on whatever device opens it later.
-        let dir = root
-            .join(style.provider(false, &self.custom_template))
-            .join("default");
-        pack_tile_ids(min_lon, min_lat, max_lon, max_lat, z_lo, z_hi)
-            .into_iter()
-            .filter_map(|(z, x, y)| {
-                let url = style.url(
-                    z,
-                    x,
-                    y,
-                    false,
-                    &self.mapbox_key,
-                    &self.maptiler_key,
-                    &self.custom_template,
-                )?;
-                Some((url, dir.join(format!("{z}/{x}/{y}"))))
-            })
-            .collect()
-    }
-
-    /// Elevation-tile jobs for the same bbox, so a chase pack carries the DEM the beam-blockage
-    /// overlay needs when the radio is off. One fixed zoom ([`crate::elevation::DEM_ZOOM`]), so
-    /// this adds tens of tiles, not thousands — and it is independent of the basemap style, which
-    /// is why it is its own call rather than a branch inside [`Self::pack_jobs`].
-    pub fn dem_pack_jobs(
-        &self,
-        min_lon: f64,
-        min_lat: f64,
-        max_lon: f64,
-        max_lat: f64,
-    ) -> Vec<PackJob> {
-        let z = crate::elevation::zoom();
-        let Some(root) = self.cache_root.as_ref() else {
-            return Vec::new();
-        };
-        pack_tile_ids(min_lon, min_lat, max_lon, max_lat, z, z)
-            .into_iter()
-            .map(|(_, x, y)| {
-                (
-                    crate::elevation::tile_url(x, y),
-                    crate::elevation::tile_path(root, x, y),
-                )
-            })
-            .collect()
-    }
-
     /// Coverage for Analyst Mode: resident, loading and failed tiles.
     pub fn stats(&self) -> TileStats {
         TileStats {
@@ -2173,11 +2080,7 @@ pub(crate) const VOLUME_CACHE_BYTES: u64 = if cfg!(target_os = "android") {
 /// in normal use; snapshots on a long-lived box are not, which is what the tripwire is for.
 pub(crate) const SMALL_CACHE_BYTES: u64 = 50 * 1024 * 1024;
 
-/// A chase-pack download job: the tile URL and the disk path to cache it at.
-pub type PackJob = (String, std::path::PathBuf);
-
-/// Number of tiles a chase-pack download covers over zoom `z_lo..=z_hi` for the lon/lat bbox.
-/// Pure — the drawer's Map section calls it each frame for a live size estimate. `≈ tiles × 25 KB`.
+/// Number of tiles over zoom `z_lo..=z_hi` for the lon/lat bbox, without listing them.
 pub fn pack_tile_count(
     min_lon: f64,
     min_lat: f64,
@@ -2205,7 +2108,6 @@ pub fn pack_tile_count(
 }
 
 /// The `(z, x, y)` tile ids covering the lon/lat bbox over `z_lo..=z_hi` (x wrapped into range).
-/// Shared by the raster and vector chase-pack job builders.
 pub(crate) fn pack_tile_ids(
     min_lon: f64,
     min_lat: f64,
@@ -2234,50 +2136,6 @@ pub(crate) fn pack_tile_ids(
         }
     }
     ids
-}
-
-/// Download `jobs` into the disk tile cache with 4 fixed workers, reporting each tile's outcome
-/// on `tx` as `(ok, downloaded_bytes)` — `bytes == 0` means it was already cached (skipped). Stops
-/// early when `cancel` is set. // ponytail: 4 fixed workers pulling a shared queue, no semaphore crate.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn start_pack_download(
-    rt: &Handle,
-    jobs: Vec<PackJob>,
-    cancel: Arc<AtomicBool>,
-    tx: Sender<(bool, u64)>,
-) {
-    let queue = Arc::new(Mutex::new(jobs.into_iter()));
-    let client = reqwest::Client::builder()
-        .user_agent(USER_AGENT) // browser-ish UA: imagery hosts 403 bare UAs (matches live tile traffic)
-        .build()
-        .expect("build reqwest client");
-    for _ in 0..4 {
-        let queue = queue.clone();
-        let cancel = cancel.clone();
-        let tx = tx.clone();
-        let client = client.clone();
-        rt.spawn(async move {
-            loop {
-                if cancel.load(Ordering::Relaxed) {
-                    break;
-                }
-                let job = queue.lock().unwrap().next();
-                let Some((url, path)) = job else { break };
-                if path.exists() {
-                    let _ = tx.send((true, 0));
-                    continue;
-                }
-                match load_tile_bytes(&client, &url, Some(&path)).await {
-                    Ok(bytes) => {
-                        let _ = tx.send((true, bytes.len() as u64));
-                    }
-                    Err(_) => {
-                        let _ = tx.send((false, 0));
-                    }
-                }
-            }
-        });
-    }
 }
 
 #[cfg(test)]

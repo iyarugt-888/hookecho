@@ -533,6 +533,10 @@ impl HookEchoApp {
                 W::Palettes => self.palette_editor.open = true,
                 W::Events => self.event_window.open = true,
                 W::ScanBuffer => self.buffer.open = true,
+                #[cfg(not(target_arch = "wasm32"))]
+                W::OfflineMaps => self.offline_areas.open = true,
+                #[cfg(target_arch = "wasm32")]
+                W::OfflineMaps => self.toast(ToastKind::Info, "Offline maps are in the apps"),
                 W::ChaseReplay => self.chase_replay.open = true,
                 W::Digest => {
                     self.digest_window.open = true;
@@ -793,16 +797,6 @@ impl HookEchoApp {
             self.trail_more = true;
             self.filters.trail_status = "Reset; rebuilding at the selected time…".into();
             self.pane_shown.remove(&self.active);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        if actions.download_chasepack {
-            self.start_chasepack();
-        }
-        if actions.cancel_chasepack {
-            if let Some(p) = &self.chasepack {
-                p.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-            }
-            self.chasepack = None;
         }
         if actions.outlook_kind_changed && self.filters.outlook_day == 1 {
             // Hazard switched: drop the stale Day-1 features so the empty-check refetches it.

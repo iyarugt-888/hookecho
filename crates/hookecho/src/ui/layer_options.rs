@@ -45,10 +45,6 @@ pub struct UiActions {
     pub ero_day_changed: bool,
     /// The Fire Weather Outlook day changed; the app must clear + refetch it.
     pub fire_day_changed: bool,
-    /// Start an offline chase-pack download of the current view's basemap.
-    pub download_chasepack: bool,
-    /// Cancel the in-progress chase-pack download.
-    pub cancel_chasepack: bool,
     /// A row in the embedded layers registry was clicked; the app applies it.
     pub(crate) palette: Option<crate::app::PaletteAction>,
     /// Pick one MRMS QPE accumulation window in the active pane, keeping existing layer slugs.
@@ -284,18 +280,6 @@ pub(crate) fn flash_ari_window_control(
         "Choose a QPE accumulation window or the maximum across windows; values are years, not flood probability",
         &FLASH_ARI_WINDOWS,
     );
-}
-
-/// Read-only chase-pack state the app feeds the UI each frame: the current-view estimate and,
-/// while a download runs, its progress `(done, total, errors, mb)`.
-pub struct ChasePackUi {
-    pub tiles: u64,
-    pub mb: f64,
-    /// The active basemap can be pre-downloaded (raster with a URL, or vector once its template loads).
-    pub packable: bool,
-    pub z_lo: u8,
-    pub z_hi: u8,
-    pub progress: Option<(u64, u64, u64, f64)>,
 }
 
 /// Can STP be computed from this source? It needs an LCL height, which only the HRRR surface

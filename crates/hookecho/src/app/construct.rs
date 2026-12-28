@@ -212,12 +212,6 @@ impl HookEchoApp {
         // for the next repaint the app happens to want.
         tiles.set_ctx(cc.egui_ctx.clone());
         vtiles.set_ctx(cc.egui_ctx.clone());
-        // One small JSON fetch up front: a chase pack can ask for street tiles while a raster
-        // basemap is showing, and without the template `pack_jobs` would return nothing.
-        // Not on the web, where there are no chase packs and this is one more request racing the
-        // radar on the critical path — `request_missing` calls it anyway if vector tiles are used.
-        #[cfg(not(target_arch = "wasm32"))]
-        vtiles.ensure_template();
         let (msg_tx, msg_rx) = std::sync::mpsc::channel();
         let (overlay_tx, overlay_rx) = std::sync::mpsc::channel();
         // Loaded off the launch path: the snapshot is a few MB of JSON, and parsing it before
@@ -310,7 +304,8 @@ impl HookEchoApp {
             #[cfg(target_arch = "wasm32")]
             ipgeo_tx,
             ipgeo_rx,
-            chasepack: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            offline_areas: Default::default(),
             pane_shown: std::collections::HashMap::new(),
             pane_lut: std::collections::HashMap::new(),
             theme_applied: None,

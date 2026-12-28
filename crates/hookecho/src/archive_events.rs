@@ -114,6 +114,8 @@ pub struct ArchivePrefs {
     pub offline_gb: u16,
     /// The map to keep with the next saved case.
     pub map: crate::map_pack::MapChoice,
+    /// The areas saved for themselves.
+    pub areas: crate::map_pack::AreaChoice,
     /// Set while a replay is up. Still here at start, the app was closed during one.
     pub before: Option<Box<Before>>,
 }
@@ -128,6 +130,7 @@ impl Default for ArchivePrefs {
             recent: Vec::new(),
             offline_gb: if cfg!(target_os = "android") { 2 } else { 5 },
             map: Default::default(),
+            areas: Default::default(),
             before: None,
         }
     }

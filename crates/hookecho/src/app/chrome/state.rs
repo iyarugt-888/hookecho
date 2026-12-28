@@ -20,6 +20,7 @@ pub(crate) fn window_for_page(title: &str) -> Option<AppWindow> {
         "Event Library" => AppWindow::Events,
         "Storm inspector" => AppWindow::StormInspector,
         "Saved views" => AppWindow::SavedViews,
+        "Offline maps" => AppWindow::OfflineMaps,
         "Chase Replay" => AppWindow::ChaseReplay,
         "Alert rules" => AppWindow::AlertRules,
         "Help" => AppWindow::Help,
