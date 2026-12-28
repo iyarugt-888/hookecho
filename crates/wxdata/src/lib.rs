@@ -45,6 +45,7 @@ pub mod ensemble_sounding;
 pub mod ero;
 pub mod evidence;
 pub mod extrema;
+pub mod footprint;
 pub mod feature_track;
 pub mod field;
 pub mod firewx;

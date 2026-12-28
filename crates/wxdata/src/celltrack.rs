@@ -15,6 +15,7 @@
 //! ponytail: single threshold, greedy association. Multi-threshold splitting matters when cells
 //! merge, and the honest fix there is decoding the real SCIT product where it exists.
 
+use crate::footprint::Footprint;
 use crate::level2::BinnedSweep;
 
 /// One contiguous region of reflectivity at or above the threshold.
@@ -83,6 +84,27 @@ fn bearing_deg(a: (f64, f64), b: (f64, f64)) -> f64 {
 /// one region rather than two. Weighting by reflectivity puts the centroid on the core rather than
 /// the middle of the anvil-side gradient.
 pub fn find_cells(sweep: &BinnedSweep, min_dbz: f32) -> Vec<Blob> {
+    regions(sweep, min_dbz, false)
+        .into_iter()
+        .map(|r| r.0)
+        .collect()
+}
+
+/// The same cells in the same order, each with its outline. `cc` is the tilt's correlation
+/// coefficient, for telling weather from other echo.
+pub fn find_cores(
+    sweep: &BinnedSweep,
+    min_dbz: f32,
+    cc: Option<&BinnedSweep>,
+) -> Vec<(Blob, Option<Footprint>)> {
+    regions(sweep, min_dbz, true)
+        .into_iter()
+        .map(|(b, gates)| (b, crate::footprint::trace(sweep, &gates, min_dbz, cc)))
+        .collect()
+}
+
+/// The cells, and with `keep` the gates of each.
+fn regions(sweep: &BinnedSweep, min_dbz: f32, keep: bool) -> Vec<(Blob, Vec<u32>)> {
     let (az_bins, gates) = (sweep.az_bins, sweep.gate_count);
     if az_bins == 0 || gates == 0 {
         return Vec::new();
@@ -104,10 +126,14 @@ pub fn find_cells(sweep: &BinnedSweep, min_dbz: f32) -> Vec<Blob> {
             }
             let (mut wsum, mut wlon, mut wlat) = (0.0f64, 0.0f64, 0.0f64);
             let (mut dbz_max, mut area) = (f32::MIN, 0.0f64);
+            let mut held = Vec::new();
             seen[az0 * gates + g0] = true;
             stack.push((az0, g0));
             while let Some((az, g)) = stack.pop() {
                 let Some(v) = over(az, g) else { continue };
+                if keep {
+                    held.push((az * gates + g) as u32);
+                }
                 let range = sweep.first_gate_km as f64 + g as f64 * sweep.gate_interval_km as f64;
                 let (lon, lat) = dest(rlon, rlat, (az as f64 + 0.5) * az_step, range);
                 // Weight by dBZ above the threshold, not by raw dBZ: a logarithmic unit with an
@@ -135,18 +161,19 @@ pub fn find_cells(sweep: &BinnedSweep, min_dbz: f32) -> Vec<Blob> {
                 }
             }
             if area >= MIN_AREA_KM2 && wsum > 0.0 {
-                out.push(Blob {
+                let blob = Blob {
                     lon: wlon / wsum,
                     lat: wlat / wsum,
                     dbz_max,
                     area_km2: area,
-                });
+                };
+                out.push((blob, held));
             }
         }
     }
     if out.len() > MAX_CELLS {
         // Biggest first, so the cap keeps actual storms over a field of small clutter/AP patches.
-        out.sort_unstable_by(|a, b| b.area_km2.total_cmp(&a.area_km2));
+        out.sort_unstable_by(|a, b| b.0.area_km2.total_cmp(&a.0.area_km2));
         out.truncate(MAX_CELLS);
     }
     out

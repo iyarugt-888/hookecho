@@ -6,16 +6,20 @@
 //! neighbour. Only the user continues a track with another storm ([`Watch::continue_with`]). A
 //! point with no storm cell at it stays a fixed point on the ground.
 
+use std::sync::Arc;
 use wxdata::celltrack::Blob;
+use wxdata::footprint::Footprint;
 use wxdata::storm_history::{
     AssociationParams, Confidence, Lineage, ObservationRef, Source, StormHistory, StormId,
 };
 
 /// Reflectivity a cell's edge is drawn at, the same as the archive's storm table.
 pub const CELL_DBZ: f32 = 45.0;
-/// How far outside a cell a dropped point may be and still mean it. The cell is taken as a circle of
-/// its own area: its outline is not kept.
+/// How far outside a cell a dropped point may be and still mean it, where the cell has no outline
+/// and is taken as a circle of its own area.
 const PICK_KM: f64 = 5.0;
+/// The same from its outline, which leaves less to guess.
+const PICK_EDGE_KM: f64 = 2.0;
 /// How far a storm is still offered to a point that is in none.
 const NEAR_KM: f64 = 30.0;
 /// Most storms watched, and most scans kept of each.
@@ -57,6 +61,8 @@ pub struct Record {
     pub time: i64,
     pub volume: String,
     pub cells: Vec<Blob>,
+    /// The outline of each cell, in the same order.
+    pub outlines: Vec<Option<Arc<Footprint>>>,
     /// Places measured. `None`: no gate of it reached there.
     pub readings: Vec<([f64; 2], Option<Reading>)>,
     /// The beams over the same places, in the same order.
@@ -64,6 +70,14 @@ pub struct Record {
 }
 
 impl Record {
+    fn cell(&self, ll: [f64; 2]) -> Option<usize> {
+        self.cells.iter().position(|b| [b.lon, b.lat] == ll)
+    }
+
+    fn outline(&self, i: usize) -> Option<&Arc<Footprint>> {
+        self.outlines.get(i)?.as_ref()
+    }
+
     pub fn reading(&self, at: [f64; 2]) -> Option<&Option<Reading>> {
         // A place read back from the settings file can differ in its last digit.
         let same = |a: [f64; 2]| (a[0] - at[0]).abs().max((a[1] - at[1]).abs()) < 1e-9;
@@ -98,6 +112,17 @@ pub enum Link {
     Missing,
 }
 
+/// What the outlines say against a link that the centres alone would have taken as sure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Doubt {
+    /// Two or more cores of like size now cover where it was.
+    Split,
+    /// A core of like size, or a larger one, ran into it.
+    Merger,
+    /// It lies apart from where the storm was heading.
+    Apart,
+}
+
 /// One scan of a watched storm.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Row {
@@ -109,6 +134,11 @@ pub struct Row {
     /// How much ground its cell covered.
     #[serde(default)]
     pub area_km2: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doubt: Option<Doubt>,
+    /// Its outline. Kept for this session only: a scan is read again for it.
+    #[serde(skip)]
+    pub outline: Option<Arc<Footprint>>,
     /// `None` until it has been measured, or with no gate there.
     #[serde(default)]
     pub reading: Option<Reading>,
@@ -150,6 +180,11 @@ pub enum End {
     Merged {
         last: i64,
     },
+    /// What the centres would go on with at `at` is another core; it is not followed.
+    Parted {
+        last: i64,
+        at: i64,
+    },
     /// Nothing read has the scan it was picked in.
     Unread,
 }
@@ -164,6 +199,26 @@ pub struct Path {
     pub rows: Vec<Row>,
     pub beside: Vec<Beside>,
     pub end: End,
+    /// Scans in which more than one core may be this storm: for the user to say.
+    pub choices: Vec<Choice>,
+}
+
+/// The cores that may be a storm in one scan, the largest share of it first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    pub time: i64,
+    pub cores: Vec<Core>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Core {
+    pub ll: [f64; 2],
+    pub area_km2: f64,
+    /// How much of the storm as it was, moved on, lies in this one; 0 to 1.
+    pub share: f64,
+    /// The one followed until the user says otherwise.
+    pub followed: bool,
+    pub outline: Arc<Footprint>,
 }
 
 /// A storm or a place the user keeps.
@@ -351,6 +406,7 @@ pub fn follow(records: &[&Record], seeds: &[Seed], pinned: bool) -> Path {
         rows: Vec::new(),
         beside: Vec::new(),
         end: End::Unread,
+        choices: Vec::new(),
     };
     let params = AssociationParams::default();
     let mut history = StormHistory::new(params);
@@ -392,7 +448,16 @@ pub fn follow(records: &[&Record], seeds: &[Seed], pinned: bool) -> Path {
             .cells
             .iter()
             .enumerate()
-            .map(|(c, b)| (c, km([b.lon, b.lat], seed.ll) - radius_km(b.area_km2)))
+            .map(|(c, b)| {
+                let centre = km([b.lon, b.lat], seed.ll);
+                let outside = match records[i].outline(c) {
+                    // The very cell, though its middle may lie outside a bent one.
+                    _ if centre < 0.05 => -1.0,
+                    Some(o) => o.near(o.plane(seed.ll)).km + PICK_KM - PICK_EDGE_KM,
+                    None => centre - radius_km(b.area_km2),
+                };
+                (c, outside)
+            })
             .filter(|(_, outside)| *outside <= PICK_KM && !pinned)
             .min_by(|a, b| a.1.total_cmp(&b.1));
         let from = if k == 0 { i64::MIN } else { records[i].time };
@@ -416,6 +481,8 @@ pub fn follow(records: &[&Record], seeds: &[Seed], pinned: bool) -> Path {
                         ll: seed.ll,
                         link: Link::Picked,
                         area_km2: None,
+                        doubt: None,
+                        outline: None,
                         reading: r.reading(seed.ll).cloned().flatten(),
                     })
                     .collect();
@@ -452,16 +519,15 @@ pub fn follow(records: &[&Record], seeds: &[Seed], pinned: bool) -> Path {
                 Link::Missing => None,
                 _ => r.reading(ll).cloned().flatten(),
             };
+            let cell = r.cell(ll).filter(|_| link != Link::Missing);
             out.rows.push(Row {
                 time: r.time,
                 volume: r.volume.clone(),
                 ll,
                 link,
-                area_km2: r
-                    .cells
-                    .iter()
-                    .find(|b| link != Link::Missing && [b.lon, b.lat] == ll)
-                    .map(|b| b.area_km2),
+                area_km2: cell.map(|c| r.cells[c].area_km2),
+                doubt: None,
+                outline: cell.and_then(|c| r.outline(c)).cloned(),
                 reading,
             });
             if n.is_none() && r.time > last && merged(storm).is_some() {
@@ -515,9 +581,163 @@ pub fn follow(records: &[&Record], seeds: &[Seed], pinned: bool) -> Path {
             None if newest - last > params.max_gap_s => End::Lost { last },
             None => End::Gap { last },
         };
+        out.choices.retain(|c| c.time < from);
+        against_outlines(&mut out, records, records[i].time, from);
         out.beside.sort_by_key(|b| b.time);
     }
     out
+}
+
+/// Another core covers this much of where the storm was heading before it counts as part of it.
+const PART: f64 = 0.15;
+/// Of two parts, the smaller at least this much of the larger: neither is plainly the storm.
+const LIKE: f64 = 0.5;
+/// Cores that never touch may still be the storm, when they are this near.
+const APART_KM: f64 = 3.0;
+
+/// Look at every link again with the outlines: the centres alone let a storm's track run on into
+/// the core next to it, and do not see that a core split in two halves. `picked` is the scan the
+/// storm is known in; `from` starts what is being followed.
+fn against_outlines(out: &mut Path, records: &[&Record], picked: i64, from: i64) {
+    let at = |t: i64| records.iter().find(|r| r.time == t);
+    let seen: Vec<usize> = (0..out.rows.len())
+        .filter(|&i| out.rows[i].link != Link::Missing && out.rows[i].time >= from)
+        .collect();
+    let mut parted = None;
+    let mut starts = None;
+    for (n, pair) in seen.windows(2).enumerate() {
+        let (a, b) = (out.rows[pair[0]].clone(), out.rows[pair[1]].clone());
+        let (Some(was), Some(is)) = (a.outline.as_ref(), b.outline.as_ref()) else {
+            continue;
+        };
+        let (Some(ra), Some(rb)) = (at(a.time), at(b.time)) else {
+            continue;
+        };
+        let (pa, pb) = (was.plane(a.ll), was.plane(b.ll));
+        // Its own motion until then; none is known of its first scan.
+        let earlier = seen[..n].iter().rev().take(2).next_back();
+        let known = earlier.map(|&e| {
+            let e = &out.rows[e];
+            let pe = was.plane(e.ll);
+            let f = (b.time - a.time) as f64 / (a.time - e.time).max(1) as f64;
+            [(pa[0] - pe[0]) * f, (pa[1] - pe[1]) * f]
+        });
+        let went = [pb[0] - pa[0], pb[1] - pa[1]];
+        // As it was heading, or as it went: a core whose middle moved within it is still there.
+        let shift = known.unwrap_or(went);
+        let share = |f: &Footprint, o: &Footprint| {
+            f.covered_by(o, shift).max(if known.is_some() {
+                f.covered_by(o, [0.0; 2])
+            } else {
+                0.0
+            })
+        };
+        let back = shift.map(|x| -x);
+        let mut parts: Vec<Core> = rb
+            .cells
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| {
+                let o = rb.outline(i)?;
+                let followed = [c.lon, c.lat] == b.ll;
+                let share = share(was, o);
+                // A piece broken off covers little of the storm, but most of it came from there.
+                let piece = share > 0.0 && o.covered_by(was, back) >= 0.5;
+                (followed || share >= PART || piece).then(|| Core {
+                    ll: [c.lon, c.lat],
+                    area_km2: c.area_km2,
+                    share,
+                    followed,
+                    outline: Arc::clone(o),
+                })
+            })
+            .collect();
+        parts.sort_by(|x, y| y.share.total_cmp(&x.share));
+        let mine = parts.iter().find(|p| p.followed).map_or(0.0, |p| p.share);
+        let other = parts.iter().filter(|p| !p.followed);
+        let other = other.map(|p| p.share).fold(0.0, f64::max);
+        let ask = |parts: Vec<Core>| Choice {
+            time: b.time,
+            cores: parts,
+        };
+        let row = pair[1];
+        let settled = b.link == Link::Picked && b.time == from;
+        if mine < LIKE * other && other >= 0.3 && known.is_some() && !settled {
+            // The storm is plainly in another core than the one the centres lead to.
+            out.choices.push(ask(parts));
+            if b.time > picked {
+                parted = Some((a.time, b.time));
+                break;
+            }
+            starts = Some(b.time);
+            continue;
+        }
+        let mut doubt = None;
+        if other >= PART && other >= LIKE * mine {
+            doubt = Some(Doubt::Split);
+        } else if mine == 0.0 && known.is_some() {
+            let gap = |p: &[f32; 2]| {
+                let q = [f64::from(p[0]) + shift[0], f64::from(p[1]) + shift[1]];
+                is.distance(q)
+            };
+            let near = was.simple()[0].iter().map(gap).fold(f64::MAX, f64::min);
+            doubt = (near > APART_KM).then_some(Doubt::Apart);
+        }
+        // A smaller piece left behind is told, not asked about.
+        for p in parts.iter().filter(|p| !p.followed) {
+            let told =
+                |k: &Beside| k.what == Kin::Split && k.time == b.time && km(k.ll, p.ll) < 1.0;
+            if !out.beside.iter().any(told) {
+                out.beside.push(Beside {
+                    time: b.time,
+                    ll: p.ll,
+                    what: Kin::Split,
+                });
+            }
+        }
+        // Who else is in it now that was not before.
+        for (i, c) in ra.cells.iter().enumerate() {
+            let ll = [c.lon, c.lat];
+            let Some(o) = ra.outline(i).filter(|_| ll != a.ll) else {
+                continue;
+            };
+            if share(o, is) < 0.5 || mine < 0.3 {
+                continue;
+            }
+            if c.area_km2 >= LIKE * was.area_km2 {
+                doubt = doubt.or(Some(Doubt::Merger));
+            }
+            let told = |k: &Beside| k.what == Kin::Joined && k.time == b.time;
+            if !out.beside.iter().any(told) {
+                out.beside.push(Beside {
+                    time: b.time,
+                    ll,
+                    what: Kin::Joined,
+                });
+            }
+        }
+        if doubt.is_some() && !settled {
+            if parts.len() > 1 && doubt == Some(Doubt::Split) {
+                out.choices.push(ask(parts));
+            }
+            let r = &mut out.rows[row];
+            r.doubt = doubt;
+            if r.link == Link::Sure {
+                r.link = Link::Unsure;
+            }
+        }
+    }
+    if let Some((last, at)) = parted {
+        out.rows.retain(|r| r.time < at);
+        out.beside.retain(|b| b.time < at);
+        out.end = End::Parted { last, at };
+    }
+    if let Some(at) = starts {
+        // Before that scan the track is another core's.
+        out.rows.retain(|r| r.time >= at || r.time < from);
+        out.beside.retain(|b| b.time >= at || b.time < from);
+        out.choices.retain(|c| c.time > at || c.time < from);
+    }
 }
 
 fn merged(s: &wxdata::storm_history::Storm) -> Option<StormId> {
@@ -549,6 +769,7 @@ mod tests {
             time: T0 + 270 * i as i64,
             volume: format!("V{i}"),
             cells: c.iter().map(|&(x, y)| cell(x, y)).collect(),
+            outlines: Vec::new(),
             readings: Vec::new(),
             columns: Vec::new(),
         };
@@ -665,5 +886,113 @@ mod tests {
         assert!(!w.take(&path(&[], &w.seeds.clone())) && w.rows.len() == 2);
         while back.add("KTLX", seed(0, 0., 0.), None).is_ok() {}
         assert_eq!(back.storms.len(), MAX_WATCHED);
+    }
+
+    /// Scans whose cores have outlines: circles `(x, y, radius)` in km around Moore.
+    fn drawn(scans: &[&[(f64, f64, f64)]]) -> Vec<Record> {
+        let one = |(i, c): (usize, &&[(f64, f64, f64)])| {
+            let cells: Vec<Blob> = c
+                .iter()
+                .map(|&(x, y, r)| Blob {
+                    area_km2: std::f64::consts::PI * r * r,
+                    ..cell(x, y)
+                })
+                .collect();
+            let round = |(b, c): (&Blob, &(f64, f64, f64))| {
+                Some(Arc::new(Footprint::circle(
+                    [-97.3, 35.3],
+                    [b.lon, b.lat],
+                    c.2,
+                )))
+            };
+            Record {
+                site: "KTLX".into(),
+                time: T0 + 270 * i as i64,
+                volume: format!("V{i}"),
+                outlines: cells.iter().zip(c.iter()).map(round).collect(),
+                cells,
+                ..Default::default()
+            }
+        };
+        scans.iter().enumerate().map(one).collect()
+    }
+
+    #[test]
+    fn a_core_that_splits_in_halves_is_asked_about_and_a_chip_is_only_told() {
+        let whole = |i: f64| (4.0 * i, 0.0, 6.0);
+        let before: Vec<Vec<_>> = (0..3).map(|i| vec![whole(f64::from(i))]).collect();
+        let with = |next: Vec<(f64, f64, f64)>| {
+            let mut all: Vec<&[_]> = before.iter().map(Vec::as_slice).collect();
+            all.push(&next);
+            path(&drawn(&all), &[seed(0, 0., 0.)])
+        };
+        let p = with(vec![(12.0, 3.4, 3.2), (12.0, -3.4, 3.2)]);
+        let last = p.rows.last().unwrap();
+        assert_eq!((last.link, last.doubt), (Link::Unsure, Some(Doubt::Split)));
+        assert_eq!((p.choices.len(), p.choices[0].cores.len()), (1, 2));
+        assert_eq!(p.choices[0].cores.iter().filter(|c| c.followed).count(), 1);
+        assert!(p.choices[0].cores.iter().all(|c| c.share > 0.2));
+
+        let p = with(vec![(12.0, 0.0, 5.5), (12.0, 7.0, 1.7)]);
+        let last = p.rows.last().unwrap();
+        assert_eq!((last.link, last.doubt), (Link::Sure, None));
+        assert!(p.choices.is_empty() && p.beside.iter().any(|b| b.what == Kin::Split));
+        // Chosen by the user, it is no longer in doubt.
+        let r = drawn(&[
+            &[whole(0.0)],
+            &[whole(1.0)],
+            &[whole(2.0)],
+            &[(12.0, 3.4, 3.2), (12.0, -3.4, 3.2)],
+        ]);
+        let p = path(&r, &[seed(0, 0., 0.), seed(3, 12.0, -3.4)]);
+        let last = p.rows.last().unwrap();
+        assert_eq!((last.link, last.doubt), (Link::Picked, None));
+        assert!(p.choices.is_empty());
+    }
+
+    #[test]
+    fn a_neighbour_does_not_take_over_a_storm_whose_core_is_elsewhere() {
+        // The storm grew to the south: its middle is now a little further from where it was
+        // heading than that of a small core beside it.
+        let r = drawn(&[
+            &[(0., 0., 7.)],
+            &[(4., 0., 7.)],
+            &[(8., 0., 7.)],
+            &[(12., 7.4, 0.9), (12., -7.6, 12.5)],
+            &[(16., 7.4, 0.9), (16., -7.6, 12.5)],
+        ]);
+        let p = path(&r, &[seed(0, 0., 0.)]);
+        let (last, at) = (T0 + 540, T0 + 810);
+        assert_eq!(p.end, End::Parted { last, at });
+        assert_eq!((p.rows.len(), p.choices.len()), (3, 1));
+        assert!(!p.choices[0].cores[0].followed && p.choices[0].cores[0].share > 0.3);
+        // Picked in a later scan, it is not given the other storm's past either.
+        let p = path(&r, &[seed(4, 16., 7.4)]);
+        assert_eq!(p.rows.iter().map(|r| r.time).min(), Some(at));
+        assert!(p.end == End::Followed && p.choices.is_empty());
+        // By the centres alone it went on as if nothing were wrong.
+        let bare: Vec<Record> = r
+            .iter()
+            .map(|r| Record {
+                outlines: vec![],
+                ..r.clone()
+            })
+            .collect();
+        let p = path(&bare, &[seed(0, 0., 0.)]);
+        assert!(p.end == End::Followed && p.rows.len() == 5);
+    }
+
+    #[test]
+    fn a_core_as_large_running_into_it_leaves_it_in_doubt() {
+        let r = drawn(&[
+            &[(0., 0., 5.), (0., 14., 5.)],
+            &[(4., 0., 5.), (4., 12., 5.)],
+            &[(8., 0., 5.), (8., 10.5, 5.)],
+            &[(12., 4., 9.5)],
+        ]);
+        let p = path(&r, &[seed(0, 0., 0.)]);
+        let last = p.rows.last().unwrap();
+        assert_eq!((last.link, last.doubt), (Link::Unsure, Some(Doubt::Merger)));
+        assert!(p.beside.iter().any(|b| b.what == Kin::Joined));
     }
 }

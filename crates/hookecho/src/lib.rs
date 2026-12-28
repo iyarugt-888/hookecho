@@ -161,6 +161,8 @@ pub mod status;
 pub mod storage;
 pub mod storm_brief;
 mod storm_impact;
+#[cfg(test)]
+mod storm_impact_eval;
 pub mod library;
 pub mod storm_scans;
 pub mod textview;

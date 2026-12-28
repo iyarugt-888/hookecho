@@ -181,11 +181,15 @@ fn read(
         None => {
             let sweep = level2::bin_scan(&scan, Moment::Reflectivity, 0)
                 .map_err(|e| format!("no reflectivity: {e}"))?;
+            let cc = level2::bin_scan(&scan, Moment::CorrelationCoefficient, 0).ok();
+            let cores = wxdata::celltrack::find_cores(&sweep, scans::CELL_DBZ, cc.as_ref());
+            let (cells, outlines) = cores.into_iter().map(|(b, o)| (b, o.map(Arc::new))).unzip();
             Record {
                 site,
                 time,
                 volume,
-                cells: wxdata::celltrack::find_cells(&sweep, scans::CELL_DBZ),
+                cells,
+                outlines,
                 readings: Vec::new(),
                 columns: Vec::new(),
             }
@@ -262,6 +266,24 @@ impl StormInspector {
         });
         let lost = |s: &Seed| matches!(scans::follow(&r, &[*s], false).end, End::Lost { .. });
         seeds.into_iter().find(lost)
+    }
+
+    /// A storm that split into like cores, picked in the scan before, and that split.
+    pub(crate) fn split(&self) -> Option<(Seed, scans::Choice)> {
+        let mut r: Vec<&Record> = self.records.values().collect();
+        r.sort_by_key(|r| r.time);
+        let seeds = r.iter().flat_map(|r| {
+            r.cells.iter().map(|c| Seed {
+                time: r.time,
+                ll: [c.lon, c.lat],
+            })
+        });
+        let split = |s: Seed| {
+            let path = scans::follow(&r, &[s], false);
+            let c = path.choices.iter().find(|c| c.time > s.time)?.clone();
+            Some((s, c))
+        };
+        seeds.into_iter().filter_map(split).next()
     }
 
     /// Every storm of the scans read, scan by scan, against `place`.
@@ -373,6 +395,7 @@ impl HookEchoApp {
         let s = &mut self.storm_inspector;
         s.selected = Some(id);
         s.compare = false;
+        s.impact.past = None;
         s.revision += 1;
         if self.phone_station() {
             // The page is about to cover the lower half of the map.
@@ -954,10 +977,15 @@ impl HookEchoApp {
                 s.selected = Some(id);
                 s.compare = false;
                 s.impact.on = false;
+                s.impact.past = None;
             }
-            Act::Choose(id) => s.selected = Some(id),
+            Act::Choose(id) => {
+                s.selected = Some(id);
+                s.impact.past = None;
+            }
             Act::At(id, time, ll) => {
                 s.selected = Some(id);
+                s.impact.past = None;
                 let site = self.settings.watchlist.get(id).map(|w| w.site.clone());
                 if let Some(site) = site {
                     self.storm_goto(&site, time, ll, ctx);
@@ -1170,7 +1198,17 @@ impl Page<'_> {
                 ui,
                 format!("Merged into another storm after {}.", self.clock(last)),
             ),
+            End::Parted { last, at } => warn(
+                ui,
+                format!(
+                    "Followed to {}. At {} the nearest core is another one, so it is not taken \
+                     for this storm.",
+                    self.clock(last),
+                    self.clock(at)
+                ),
+            ),
         }
+        self.choices(ui, path, act);
         self.reading(ui, s, act);
         self.sections(ui, w, act);
 

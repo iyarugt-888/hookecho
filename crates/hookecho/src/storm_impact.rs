@@ -1,12 +1,15 @@
 //! Where a followed storm may go, seen from a place on the ground: how near it has been, how near
 //! it would come if it kept its motion, and between which times.
 //!
-//! The motion is the storm's own over its last few scans and its spread comes from how far the
-//! centres fell off a straight line. Where the track cannot carry an estimate, [`basis`] says why
-//! and there is none.
+//! The storm is the outline of its core as measured ([`wxdata::footprint`]). Its motion is its own
+//! over its last few scans, and is tried many ways: with the spread its centres' scatter gives, and
+//! as it was over each shorter run of those scans. Where the track or the outline cannot carry an
+//! estimate, [`basis`] says why and there is none.
 
 use crate::geo::{destination_point, great_circle};
-use crate::storm_scans::{radius_km, End, Kin, Link, Path, Row, Watch};
+use crate::storm_scans::{Doubt, End, Kin, Link, Path, Row, Watch};
+use std::sync::Arc;
+use wxdata::footprint::{hull, lonlat, Footprint, Near};
 
 /// How far ahead anything is said.
 pub const HORIZON_MIN: f64 = 120.0;
@@ -30,6 +33,13 @@ const HAND_LEAST_KMH: f64 = 8.0;
 /// Another storm joining or leaving moves the centre; by more than this, the track starts anew.
 const JUMP_KM: f64 = 4.0;
 
+/// With this much of its edge on ground not measured, the core's size is not known.
+pub const MOST_OPEN: f64 = 0.3;
+/// Echo with a lower median correlation coefficient than this is mostly not weather.
+pub const WEATHER_CC: f32 = 0.8;
+/// Steps of the band of distances to come.
+pub const STEPS: usize = 24;
+
 /// A motion set by hand, on the scan it was set at.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ByHand {
@@ -44,17 +54,17 @@ pub struct Basis {
     /// The scan the storm is in, and where.
     pub at: i64,
     pub ll: [f64; 2],
-    /// Its core's, taken as round.
-    pub radius_km: f64,
+    /// Its core, as measured then.
+    pub outline: Arc<Footprint>,
     pub toward_deg: f64,
     pub kmh: f64,
     /// Two standard errors of the motion, any way.
     pub spread_kmh: f64,
+    /// Its motion over each shorter run of those scans up to the last, km/h on the radar's map.
+    pub ways: Vec<[f64; 2]>,
     /// Scans used, from the first of them on.
     pub scans: usize,
     pub from: i64,
-    /// How far it turned before those scans.
-    pub turned_deg: Option<f64>,
     pub by_hand: bool,
 }
 
@@ -81,6 +91,28 @@ pub enum Withheld {
     /// Which storm it was is unsure, and too few scans since.
     Unsure {
         at: i64,
+        why: Option<Doubt>,
+    },
+    /// The core the centres lead to is another storm's.
+    Parted {
+        last: i64,
+        at: i64,
+    },
+    /// It turned by this much within the scans the motion is taken over.
+    Turned {
+        by_deg: f64,
+    },
+    /// Its outline in that scan has not been read.
+    NoOutline {
+        at: i64,
+    },
+    /// This share of its edge is on ground that was not measured.
+    Open {
+        share: f64,
+    },
+    /// Its correlation coefficient is not one of rain or hail.
+    NotWeather {
+        cc: f32,
     },
     /// Its centre jumped as another storm joined or left it, and too few scans since.
     Jumped {
@@ -157,6 +189,7 @@ pub fn basis(
         let ended = path.map(|p| p.end);
         return Err(match ended {
             Some(End::Merged { last: l }) if l == last.time => Withheld::Merged { last: l },
+            Some(End::Parted { last: l, at }) if l == last.time => Withheld::Parted { last: l, at },
             // While the scan shown is near enough for it to come back, it has only gone missing:
             // a replay knows no more than that scan did.
             Some(End::Lost { last: l }) if l == last.time && shown - l > lost_after() => {
@@ -182,7 +215,10 @@ pub fn basis(
             break; // the user's own choice
         }
         if next.link == Link::Unsure {
-            stopped = Some(Withheld::Unsure { at: next.time });
+            stopped = Some(Withheld::Unsure {
+                at: next.time,
+                why: next.doubt,
+            });
             break;
         }
         if r.link == Link::Missing || next.time - r.time > GAP_S {
@@ -216,7 +252,16 @@ pub fn basis(
         }
     }
     used.reverse();
-    let radius_km = last.area_km2.map_or(3.0, radius_km);
+    let Some(outline) = last.outline.clone() else {
+        return Err(Withheld::NoOutline { at: last.time });
+    };
+    if let Some(cc) = outline.cc.filter(|cc| *cc < WEATHER_CC) {
+        return Err(Withheld::NotWeather { cc });
+    }
+    if outline.open_share >= MOST_OPEN {
+        let share = outline.open_share;
+        return Err(Withheld::Open { share });
+    }
     if let Some(m) = w.by_hand {
         if m.kmh < 1.0 {
             return Err(Withheld::Slow { kmh: m.kmh });
@@ -224,13 +269,13 @@ pub fn basis(
         return Ok(Basis {
             at: last.time,
             ll: last.ll,
-            radius_km,
+            outline,
+            ways: Vec::new(),
             toward_deg: m.toward_deg,
             kmh: m.kmh,
             spread_kmh: (m.kmh * HAND_SPREAD).max(HAND_LEAST_KMH),
             scans: used.len(),
             from: used[0].time,
-            turned_deg: None,
             by_hand: true,
         });
     }
@@ -241,16 +286,14 @@ pub fn basis(
         });
     }
     let toward = |v: [f64; 2]| v[0].atan2(v[1]).to_degrees().rem_euclid(360.0);
-    // A storm that turned goes its new way: the scans before say where it is not going.
-    let mut turned_deg = None;
+    // One that is turning may go on turning, or not: a straight line says neither.
     if used.len() >= LEAST + 2 {
         let cut = used.len() - LEAST;
         let (before, _) = motion(&used[..cut + 1]);
         let (after, _) = motion(&used[cut..]);
-        let by = turn(toward(before), toward(after));
-        if by > TURN_DEG && length(before) > 15.0 && length(after) > 15.0 {
-            turned_deg = Some(by);
-            used.drain(..cut);
+        let by_deg = turn(toward(before), toward(after));
+        if by_deg > TURN_DEG && length(before) > 15.0 && length(after) > 15.0 {
+            return Err(Withheld::Turned { by_deg });
         }
     }
     let (v, off) = motion(&used);
@@ -263,18 +306,31 @@ pub fn basis(
     if spread_kmh >= kmh {
         return Err(Withheld::Slow { kmh });
     }
+    let ways = (1..=used.len() - LEAST).map(|k| {
+        let (v, _) = motion(&used[k..]);
+        way(&outline, last.ll, toward(v), length(v))
+    });
     Ok(Basis {
         at: last.time,
         ll: last.ll,
-        radius_km,
+        ways: ways.collect(),
+        outline,
         toward_deg: toward(v),
         kmh,
         spread_kmh,
         scans: used.len(),
         from: used[0].time,
-        turned_deg,
         by_hand: false,
     })
+}
+
+/// That motion on the map around the outline's radar, where north is the radar's.
+fn way(f: &Footprint, ll: [f64; 2], toward_deg: f64, kmh: f64) -> [f64; 2] {
+    let (a, b) = (
+        f.plane(ll),
+        f.plane(destination_point(ll, toward_deg, kmh / 4.0)),
+    );
+    [4.0 * (b[0] - a[0]), 4.0 * (b[1] - a[1])]
 }
 
 /// What a motion means for a place. Minutes are from the basis's scan.
@@ -303,101 +359,120 @@ pub struct Estimate {
 }
 
 impl Basis {
-    /// The motion and those around it, two and one standard errors off.
-    fn motions(&self) -> impl Iterator<Item = [f64; 2]> + '_ {
-        let v = unit(self.toward_deg).map(|x| x * self.kmh);
+    /// The motion and those around it, two and one standard errors off, and as it lately was; km/h
+    /// on the radar's map.
+    pub fn motions(&self) -> impl Iterator<Item = [f64; 2]> + '_ {
+        let v = way(&self.outline, self.ll, self.toward_deg, self.kmh);
         let ring = (0..32).map(move |i| {
             let r = self.spread_kmh * if i < 16 { 1.0 } else { 0.5 };
             let u = unit(f64::from(i % 16) * 22.5);
             [v[0] + u[0] * r, v[1] + u[1] * r]
         });
-        std::iter::once(v).chain(ring)
+        std::iter::once(v)
+            .chain(ring)
+            .chain(self.ways.iter().copied())
     }
 
     pub fn estimate(&self, place: [f64; 2]) -> Estimate {
-        let p = flat(self.ll, place);
+        let p = self.outline.plane(place);
         let end = HORIZON_MIN / 60.0;
-        let r = self.radius_km;
-        // Nearest centre and when, and when the core's edge first reaches the place; hours.
-        let go = |v: [f64; 2]| {
-            let vv = v[0] * v[0] + v[1] * v[1];
-            let along = p[0] * v[0] + p[1] * v[1];
-            let t = if vv > 0.0 { along / vv } else { 0.0 };
-            let at = t.clamp(0.0, end);
-            let near = length([p[0] - v[0] * at, p[1] - v[1] * at]);
-            let left = along * along - vv * (length(p).powi(2) - r * r);
-            let hit = (left >= 0.0 && vv > 0.0).then(|| (along - left.sqrt()) / vv);
-            (near, t, hit.filter(|h| (0.0..=end).contains(h)))
-        };
-        let all: Vec<_> = self.motions().map(go).collect();
-        let edge = |km: f64| (km - r).max(0.0);
-        let least = all.iter().map(|a| a.0).fold(f64::MAX, f64::min);
-        let most = all.iter().map(|a| a.0).fold(0.0, f64::max);
-        let hits: Vec<f64> = all.iter().filter_map(|a| a.2).collect();
-        let outlook = if length(p) <= r {
+        let all: Vec<_> = self
+            .motions()
+            .map(|v| self.outline.sweep(p, v, end))
+            .collect();
+        let least = all.iter().map(|a| a.1).fold(f64::MAX, f64::min);
+        let most = all.iter().map(|a| a.1).fold(0.0, f64::max);
+        let hits: Vec<f64> = all.iter().filter_map(|a| a.0).collect();
+        let outlook = if self.outline.near(p).inside {
             Outlook::Over
-        } else if all[0].2.is_some() || hits.len() * 4 >= all.len() {
+        } else if all[0].0.is_some() || hits.len() * 4 >= all.len() {
             Outlook::Reaches {
                 from: hits.iter().copied().fold(f64::MAX, f64::min) * 60.0,
                 to: hits.iter().copied().fold(0.0, f64::max) * 60.0,
                 all: hits.len() == all.len(),
             }
-        } else if all.iter().all(|a| a.1 <= 0.0) {
+        } else if all.iter().all(|a| a.2 <= 0.0) {
             Outlook::Leaves
-        } else if all[0].1 > end {
+        } else if all[0].2 >= end * 0.999 {
             Outlook::Beyond
         } else {
             Outlook::Passes {
-                nearest_min: all[0].1.max(0.0) * 60.0,
+                nearest_min: all[0].2 * 60.0,
             }
         };
         Estimate {
             outlook,
-            nearest_km: edge(all[0].0),
-            least_km: edge(least),
-            most_km: edge(most),
+            nearest_km: all[0].1,
+            least_km: least,
+            most_km: most,
         }
     }
 
-    /// Its core's edge from the place after `min`, least and most over the spread.
+    /// Its core's edge from the place after `min`, least and most over the motions.
     pub fn distance_at(&self, place: [f64; 2], min: f64) -> (f64, f64) {
-        let p = flat(self.ll, place);
+        let p = self.outline.plane(place);
         let h = min / 60.0;
-        let off =
-            |v: [f64; 2]| (length([p[0] - v[0] * h, p[1] - v[1] * h]) - self.radius_km).max(0.0);
+        let off = |v: [f64; 2]| self.outline.distance([p[0] - v[0] * h, p[1] - v[1] * h]);
         let all = self.motions().map(off);
         all.fold((f64::MAX, 0.0), |(a, b), d| (a.min(d), b.max(d)))
     }
 
-    /// The middle of it after `min`, and half the corridor's width there.
-    pub fn after(&self, min: f64) -> ([f64; 2], f64) {
-        let h = min / 60.0;
-        let at = destination_point(self.ll, self.toward_deg, self.kmh * h);
-        (at, self.radius_km + self.spread_kmh * h)
+    /// [`Self::distance_at`] in [`STEPS`] steps up to the horizon.
+    pub fn band(&self, place: [f64; 2]) -> Vec<(f64, f64)> {
+        let at = |i: usize| self.distance_at(place, HORIZON_MIN * i as f64 / STEPS as f64);
+        (0..=STEPS).map(at).collect()
     }
 
-    /// The ground it may cross in `minutes`, as one ring.
+    /// Its middle after `min`, as it goes.
+    pub fn centre_at(&self, min: f64) -> [f64; 2] {
+        destination_point(self.ll, self.toward_deg, self.kmh * min / 60.0)
+    }
+
+    /// The outline moved on by `min`, its dents left out: how it lies, not an edge anything measured.
+    pub fn moved(&self, min: f64) -> Vec<[f64; 2]> {
+        let v = way(&self.outline, self.ll, self.toward_deg, self.kmh);
+        let h = min / 60.0;
+        let on = |p: &[f32; 2]| [f64::from(p[0]) + v[0] * h, f64::from(p[1]) + v[1] * h];
+        let ring = hull(self.outline.simple()[0].iter().map(on).collect());
+        ring.into_iter()
+            .map(|p| lonlat(self.outline.radar, p))
+            .collect()
+    }
+
+    /// The ground it may cross in `minutes`, as one ring without dents.
     pub fn corridor(&self, minutes: f64) -> Vec<[f64; 2]> {
-        const STEPS: usize = 12;
-        let side = |s: usize, by: f64| {
-            let (at, half) = self.after(minutes * s as f64 / STEPS as f64);
-            destination_point(at, self.toward_deg + by, half)
-        };
-        let round = |s: usize, from: f64| (1..12).map(move |i| side(s, from + f64::from(i) * 15.0));
-        let mut out: Vec<_> = (0..=STEPS).map(|s| side(s, -90.0)).collect();
-        out.extend(round(STEPS, -90.0));
-        out.extend((0..=STEPS).rev().map(|s| side(s, 90.0)));
-        out.extend(round(0, 90.0));
-        out
+        let h = minutes / 60.0;
+        let still = hull(
+            self.outline.simple()[0]
+                .iter()
+                .map(|p| p.map(f64::from))
+                .collect(),
+        );
+        // Moving straight, what lies between start and end is within both.
+        let gone = self.motions().chain([[0.0; 2]]);
+        let all = gone.flat_map(|v| {
+            still
+                .iter()
+                .map(move |p| [p[0] + v[0] * h, p[1] + v[1] * h])
+        });
+        let ring = hull(all.collect());
+        ring.into_iter()
+            .map(|p| lonlat(self.outline.radar, p))
+            .collect()
     }
 }
 
-/// The nearest `w`'s centre has been to `place` in the scans up to `shown`.
-pub fn nearest_seen(w: &Watch, place: [f64; 2], shown: i64) -> Option<(&Row, f64)> {
+/// The nearest the edge of `w`'s core has been to `place` in the scans up to `shown` whose outline
+/// is read, by `near`.
+pub fn nearest_seen(
+    w: &Watch,
+    shown: i64,
+    near: impl Fn(&Arc<Footprint>) -> Near,
+) -> Option<(&Row, Near)> {
     let rows = w.rows.iter().filter(|r| r.time <= shown + 60);
     rows.filter(|r| r.link != Link::Missing)
-        .map(|r| (r, great_circle(place, r.ll).0))
-        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .filter_map(|r| Some((r, near(r.outline.as_ref()?))))
+        .min_by(|a, b| a.1.km.total_cmp(&b.1.km))
 }
 
 #[cfg(test)]
@@ -406,16 +481,22 @@ mod tests {
     use crate::storm_scans::{Beside, Seed};
 
     const O: [f64; 2] = [-97.5, 35.3];
+    const RADAR: [f64; 2] = [-97.28, 35.33];
 
     /// Seen every five minutes at these km east and north of [`O`].
     fn storm(at: &[[f64; 2]]) -> Watch {
-        let rows = at.iter().enumerate().map(|(i, p)| Row {
-            time: i as i64 * 300,
-            volume: format!("V{i}"),
-            ll: destination_point(O, p[0].atan2(p[1]).to_degrees(), length(*p)),
-            link: Link::Sure,
-            area_km2: Some(28.3),
-            reading: None,
+        let rows = at.iter().enumerate().map(|(i, p)| {
+            let ll = destination_point(O, p[0].atan2(p[1]).to_degrees(), length(*p));
+            Row {
+                time: i as i64 * 300,
+                volume: format!("V{i}"),
+                ll,
+                link: Link::Sure,
+                area_km2: Some(28.3),
+                doubt: None,
+                outline: Some(Arc::new(Footprint::circle(RADAR, ll, 3.0))),
+                reading: None,
+            }
         });
         Watch {
             id: 1,
@@ -441,7 +522,7 @@ mod tests {
     fn a_steady_storm_gives_times_and_distances() {
         let b = basis(&east(6), None, 1500, None).unwrap();
         assert!((b.kmh - 48.0).abs() < 0.1 && (b.toward_deg - 90.0).abs() < 0.5);
-        assert_eq!((b.scans, b.by_hand, b.turned_deg), (6, false, None));
+        assert_eq!((b.scans, b.by_hand, b.ways.len()), (6, false, 3));
         // 24 km on, less the 3 km of its core: 21 km at 48 km/h.
         let Outlook::Reaches { from, to, .. } = b.estimate(at(44.0, 0.0)).outlook else {
             panic!()
@@ -499,7 +580,10 @@ mod tests {
         unsure.rows[4].link = Link::Unsure;
         assert_eq!(
             why(&unsure, None, 1500, None),
-            Withheld::Unsure { at: 1200 }
+            Withheld::Unsure {
+                at: 1200,
+                why: None
+            }
         );
         // Three scans since, it can be said again, from those alone.
         unsure.rows[4].link = Link::Sure;
@@ -515,6 +599,7 @@ mod tests {
             rows: Vec::new(),
             beside: Vec::new(),
             end: End::Merged { last: 1200 },
+            choices: Vec::new(),
         };
         assert_eq!(
             why(&gone, Some(&path), 1500, None),
@@ -551,7 +636,7 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_leaves_the_old_way_out_and_a_hand_set_motion_is_marked() {
+    fn a_turn_withholds_and_a_hand_set_motion_is_marked() {
         let bent = [
             [0.0, 0.0],
             [4.0, 0.0],
@@ -561,8 +646,11 @@ mod tests {
             [12.0, -8.0],
         ];
         let mut w = storm(&bent);
-        let b = basis(&w, None, 1500, None).unwrap();
-        assert!(b.turned_deg.unwrap() > 60.0 && b.scans == 3, "{b:?}");
+        let why = basis(&w, None, 1500, None).unwrap_err();
+        assert!(matches!(why, Withheld::Turned { by_deg } if by_deg > 60.0));
+        // Holding the new way, it can be said again.
+        let long = [&bent[..], &[[12.0, -12.0], [12.0, -16.0], [12.0, -20.0]]].concat();
+        let b = basis(&storm(&long), None, 2400, None).unwrap();
         assert!(turn(b.toward_deg, 180.0) < 1.0);
         w.by_hand = Some(ByHand {
             toward_deg: 45.0,
@@ -573,5 +661,51 @@ mod tests {
         assert!(b.by_hand && b.kmh == 60.0 && (b.spread_kmh - 12.0).abs() < 1e-9);
         w.rows.last_mut().unwrap().link = Link::Missing;
         assert!(basis(&w, None, 1500, None).is_err(), "no place to go from");
+    }
+    #[test]
+    fn an_outline_that_cannot_carry_it_says_why() {
+        let with = |change: &dyn Fn(&mut Footprint)| {
+            let mut w = east(6);
+            let mut f = Footprint::circle(RADAR, w.rows[5].ll, 3.0);
+            change(&mut f);
+            w.rows[5].outline = Some(Arc::new(f));
+            basis(&w, None, 1500, None)
+        };
+        assert!(with(&|_| ()).is_ok());
+        assert_eq!(
+            with(&|f| f.open_share = 0.4),
+            Err(Withheld::Open { share: 0.4 })
+        );
+        assert_eq!(
+            with(&|f| f.cc = Some(0.6)),
+            Err(Withheld::NotWeather { cc: 0.6 })
+        );
+        assert!(with(&|f| f.cc = Some(0.9)).is_ok());
+        let mut w = east(6);
+        w.rows[5].outline = None;
+        let why = basis(&w, None, 1500, None);
+        assert_eq!(why, Err(Withheld::NoOutline { at: 1500 }));
+        let place = at(20.0, 10.0);
+        let (r, n) = nearest_seen(&w, 1500, |f| f.near(f.plane(place))).unwrap();
+        assert!(r.time == 1200 && (n.km - 7.75).abs() < 0.05, "{n:?}");
+    }
+
+    #[test]
+    fn a_storm_that_lately_speeds_up_widens_the_range() {
+        let quicker = [
+            [0.0, 0.0],
+            [3.0, 0.0],
+            [6.0, 0.0],
+            [9.0, 0.0],
+            [14.0, 0.0],
+            [19.0, 0.0],
+        ];
+        let b = basis(&storm(&quicker), None, 1500, None).unwrap();
+        let fastest = b.ways.iter().map(|w| length(*w)).fold(0.0, f64::max);
+        assert!(fastest > b.kmh + 10.0, "{fastest} {}", b.kmh);
+        let Outlook::Reaches { from, .. } = b.estimate(at(49.0, 0.0)).outlook else {
+            panic!()
+        };
+        assert!(from <= 27.0 / fastest * 60.0 + 0.1);
     }
 }

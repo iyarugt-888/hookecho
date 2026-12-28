@@ -53,7 +53,8 @@ check, clippy and the Android library check exit 0.
 ## Limits
 
 - No storm in these scans turned by 45°, so that is checked on made-up tracks only.
-- The storm is a circle of its 45 dBZ core. Large merged cores give early, wide ranges.
+- The storm is a circle of its 45 dBZ core. Large merged cores give early, wide ranges. Since then it is the measured
+  outline: see [storm-footprints](../storm-footprints/README.md).
 - The spread covers scatter in the track, not storms changing their way.
 - A warning cancelled before its expiry shows as "no longer listed".
 

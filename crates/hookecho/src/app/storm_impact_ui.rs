@@ -1,5 +1,6 @@
-//! The storm inspector's Places page: each storm followed against places on the ground, with the
-//! corridor on the map and a line of distance over time. The geometry is `storm_impact`.
+//! The storm inspector's Places page: each storm followed against places on the ground, with a line
+//! of distance over time, and on the map the outline of its core as measured (a full line) and as
+//! it may go (dashed). The geometry is `storm_impact` and `wxdata::footprint`.
 //!
 //! Official warnings are listed apart from the estimates and are never made from them. Nothing
 //! here sends a notification.
@@ -7,9 +8,13 @@
 use super::storm_inspector::{Act, Page, StormInspector, COLORS};
 use super::*;
 use crate::storm_impact::{self as impact, Basis, ByHand, Estimate, Outlook, Withheld};
-use crate::storm_scans::{self as scans, Link, Seed};
+use crate::storm_scans::{self as scans, Doubt, Link, Seed};
 use crate::ui::a11y::Named as _;
 use crate::ui::workstation as ws;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use wxdata::footprint::{Footprint, Near};
 
 const MOST_PLACES: usize = 8;
 /// An official warning that ran out is still named for this long.
@@ -46,6 +51,24 @@ pub(super) struct Official {
     pub listed: bool,
 }
 
+/// What a storm's motion says of one place, worked out once.
+pub(super) struct Told {
+    pub estimate: Estimate,
+    /// Least and most distance, a step at a time.
+    band: Vec<(f64, f64)>,
+}
+
+/// A place against an outline, or against a motion of it: each corner of the outline is looked at,
+/// so not once a frame.
+#[derive(Default)]
+pub(super) struct Worked {
+    near: HashMap<[u64; 3], Near>,
+    told: HashMap<[u64; 6], Rc<Told>>,
+}
+
+/// Answers kept before the lot is dropped.
+const MOST_WORKED: usize = 4096;
+
 #[derive(Default)]
 pub(super) struct Impact {
     pub on: bool,
@@ -56,7 +79,43 @@ pub(super) struct Impact {
     dropped: usize,
     /// The summary names the places and says where they are.
     pub detail: bool,
+    /// The scan whose outline is looked at, when not the one shown.
+    pub past: Option<i64>,
     seen: Vec<Official>,
+    worked: RefCell<Worked>,
+}
+
+impl Impact {
+    pub(super) fn near(&self, f: &Footprint, place: [f64; 2]) -> Near {
+        let map = &mut self.worked.borrow_mut().near;
+        if map.len() > MOST_WORKED {
+            map.clear();
+        }
+        let key = [f.id, place[0].to_bits(), place[1].to_bits()];
+        *map.entry(key).or_insert_with(|| f.near(f.plane(place)))
+    }
+
+    pub(super) fn told(&self, b: &Basis, place: [f64; 2]) -> Rc<Told> {
+        let map = &mut self.worked.borrow_mut().told;
+        if map.len() > MOST_WORKED / 8 {
+            map.clear();
+        }
+        let key = [
+            b.outline.id,
+            b.toward_deg.to_bits(),
+            b.kmh.to_bits(),
+            b.scans as u64,
+            place[0].to_bits(),
+            place[1].to_bits(),
+        ];
+        let work = || {
+            Rc::new(Told {
+                estimate: b.estimate(place),
+                band: b.band(place),
+            })
+        };
+        Rc::clone(map.entry(key).or_insert_with(work))
+    }
 }
 
 pub(super) enum ImpactAct {
@@ -67,6 +126,8 @@ pub(super) enum ImpactAct {
     Keep(String),
     FollowNear,
     Hand(u64, Option<ByHand>),
+    /// Look at the outline of this scan; `None` for the one shown.
+    Past(Option<i64>),
     Share(String),
 }
 
@@ -87,6 +148,14 @@ pub(super) struct Board {
     pub storms: Vec<Runner>,
     warnings_loaded: bool,
     pub warnings: Vec<Official>,
+}
+
+fn area(km2: f64, metric: bool) -> String {
+    if metric {
+        format!("{km2:.0} km\u{b2}")
+    } else {
+        format!("{:.0} sq mi", km2 / 2.589_988)
+    }
 }
 
 fn speed(kmh: f64, metric: bool) -> String {
@@ -140,10 +209,33 @@ pub(super) fn withheld_words(why: Withheld, clock: &dyn Fn(i64) -> String, metri
         Withheld::Merged { last } => {
             format!("{no} it merged into another storm after {}.", clock(last))
         }
-        Withheld::Unsure { at } => format!(
-            "{no} at {} it may have been another storm, and there are too few scans since.",
+        Withheld::Unsure { at, why } => format!(
+            "{no} at {} {}, and there are too few scans since.",
+            clock(at),
+            doubt_words(why)
+        ),
+        Withheld::Parted { last, at } => format!(
+            "{no} followed to {}; at {} the nearest core is another one.",
+            clock(last),
             clock(at)
         ),
+        Withheld::Turned { by_deg } => format!(
+            "{no} it turned by {by_deg:.0}\u{b0} within the last scans, so which way it goes on \
+             is not known."
+        ),
+        Withheld::NoOutline { at } => {
+            format!(
+                "{no} the scan of {} has not been read again for its outline.",
+                clock(at)
+            )
+        }
+        Withheld::Open { share } => format!(
+            "{no} {:.0}% of its edge is on ground that was not measured, so its size is not known.",
+            100.0 * share
+        ),
+        Withheld::NotWeather { cc } => {
+            format!("{no} its CC of {cc:.2} is not that of rain or hail, so it may not be a storm.")
+        }
         Withheld::Jumped { at } => format!(
             "{no} its centre jumped at {} as another storm joined or left it, and there are too \
              few scans since.",
@@ -159,6 +251,31 @@ pub(super) fn withheld_words(why: Withheld, clock: &dyn Fn(i64) -> String, metri
         ),
         Withheld::Old { at } => format!("{no} the last scan of it is from {}.", clock(at)),
     }
+}
+
+pub(super) fn doubt_words(why: Option<Doubt>) -> &'static str {
+    match why {
+        Some(Doubt::Split) => "it split into cores of like size",
+        Some(Doubt::Merger) => "another core as large ran into it",
+        Some(Doubt::Apart) => "it was found away from where it was heading",
+        None => "it may have been another storm",
+    }
+}
+
+/// How far the measured edge is from a place.
+pub(super) fn edge_words(n: &Near, metric: bool) -> String {
+    let km = storm_track::distance(n.km, metric);
+    let mut out = if n.inside {
+        "Its core is over this place".to_string()
+    } else if n.in_hole {
+        format!("This place is in a gap in its core, {km} from the edge")
+    } else {
+        format!("The measured edge of its core is {km} away")
+    };
+    if n.open && !n.inside {
+        out += ". Beyond that edge nothing was measured, so it may be nearer";
+    }
+    out
 }
 
 pub(super) fn outlook_words(
@@ -211,8 +328,15 @@ fn motion_words(b: &Basis, clock: &dyn Fn(i64) -> String, metric: bool) -> Strin
         clock(b.from),
         clock(b.at)
     );
-    if let Some(t) = b.turned_deg {
-        out += &format!(" It turned {t:.0}\u{b0} before that, so earlier scans are left out.");
+    let kmh = |w: &[f64; 2]| w[0].hypot(w[1]);
+    let least = b.ways.iter().map(kmh).fold(f64::MAX, f64::min);
+    let most = b.ways.iter().map(kmh).fold(0.0, f64::max);
+    if !b.ways.is_empty() && speed(least, metric) != speed(most, metric) {
+        out += &format!(
+            " Lately {} to {}.",
+            speed(least, metric),
+            speed(most, metric)
+        );
     }
     out
 }
@@ -396,6 +520,7 @@ impl HookEchoApp {
                     self.settings.save();
                 }
             }
+            ImpactAct::Past(at) => self.storm_inspector.impact.past = at,
             ImpactAct::Share(text) => {
                 if !crate::platform::share_text("Storms and places", &text) {
                     ctx.copy_text(text);
@@ -447,7 +572,7 @@ impl HookEchoApp {
         self.storm_inspector.revisit();
     }
 
-    /// The picked storm's corridor and the places, on pane `idx`.
+    /// The picked storm's outline, where it may go and the places, on pane `idx`.
     pub(super) fn paint_impact(
         &self,
         painter: &egui::Painter,
@@ -456,12 +581,6 @@ impl HookEchoApp {
         vp: (f32, f32),
         idx: usize,
     ) {
-        if !self.storm_inspector.impact.on {
-            return;
-        }
-        let Some(board) = self.impact_board(idx) else {
-            return;
-        };
         let screen = |ll: [f64; 2]| {
             let w = crate::render::mercator::lonlat_to_world(ll[0], ll[1]);
             let (x, y) = cam.world_to_screen(w, vp);
@@ -476,8 +595,21 @@ impl HookEchoApp {
             painter.galley(p, galley, color);
         };
         let site = self.views[idx].site.as_deref();
-        let tz = self.active_tz();
+        let Some(shown) = self.shown_time(idx) else {
+            return;
+        };
         let picked = self.storm_inspector.selected;
+        let of = picked.and_then(|id| self.settings.watchlist.get(id));
+        if of.is_some_and(|w| site == Some(w.site.as_str())) {
+            self.paint_outline(painter, &screen, &tag, shown);
+        }
+        if !self.storm_inspector.impact.on {
+            return;
+        }
+        let Some(board) = self.impact_board(idx) else {
+            return;
+        };
+        let tz = self.active_tz();
         let runs = board
             .storms
             .iter()
@@ -485,35 +617,43 @@ impl HookEchoApp {
         for s in runs.filter(|s| Some(s.id) == picked) {
             let Ok(b) = &s.basis else { continue };
             let ring: Vec<_> = b.corridor(60.0).into_iter().map(screen).collect();
-            // Two circles and all between them: always convex.
+            // A hull: always convex.
             painter.add(egui::Shape::convex_polygon(
                 ring.clone(),
-                s.color.gamma_multiply(0.14),
+                s.color.gamma_multiply(0.12),
                 egui::Stroke::NONE,
             ));
-            let mut closed = ring;
-            closed.extend(closed.first().copied());
-            let line = egui::Stroke::new(2.5, egui::Color32::WHITE);
-            // Dark under light, to stand out over echo and warning polygons alike.
-            painter.line(closed.clone(), (5.0, back));
-            painter.extend(egui::Shape::dashed_line(&closed, line, 8.0, 4.0));
-            let (end, _) = b.after(60.0);
-            painter.line_segment([screen(b.ll), screen(end)], line);
+            let close = |mut l: Vec<egui::Pos2>| {
+                l.extend(l.first().copied());
+                l
+            };
+            let dashed = |l: &[egui::Pos2], width: f32| {
+                // Dark under light, to stand out over echo and warning polygons alike.
+                let line = egui::Stroke::new(width, egui::Color32::WHITE);
+                painter.extend(egui::Shape::dashed_line(l, (width + 1.5, back), 8.0, 5.0));
+                painter.extend(egui::Shape::dashed_line(l, line, 8.0, 5.0));
+            };
+            dashed(&close(ring), 1.5);
+            painter.extend(egui::Shape::dashed_line(
+                &[screen(b.ll), screen(b.centre_at(60.0))],
+                egui::Stroke::new(2.0, egui::Color32::WHITE),
+                8.0,
+                5.0,
+            ));
             let mut told: Option<egui::Pos2> = None;
             for min in [15.0, 30.0, 45.0, 60.0] {
-                let (at, half) = b.after(min);
-                let side = |by: f64| {
-                    let way = b.toward_deg + by;
-                    screen(crate::geo::destination_point(at, way, half))
-                };
-                let c = side(90.0);
-                painter.line_segment([side(-90.0), c], (1.5, egui::Color32::WHITE));
-                let room = |l: egui::Pos2| (c.x - l.x).abs() > 76.0 || (c.y - l.y).abs() > 17.0;
+                let c = screen(b.centre_at(min));
+                painter.circle(c, 3.0, back, (1.5, egui::Color32::WHITE));
+                if min == 60.0 {
+                    let moved: Vec<_> = b.moved(min).into_iter().map(screen).collect();
+                    dashed(&close(moved), 1.2);
+                }
+                let room = |l: egui::Pos2| (c.x - l.x).abs() > 96.0 || (c.y - l.y).abs() > 17.0;
                 let when = chrono::DateTime::from_timestamp(b.at + min as i64 * 60, 0);
                 if let Some(t) = when.filter(|_| told.is_none_or(room)) {
                     told = Some(c);
-                    let words = crate::timefmt::fmt_clock(t, tz, false);
-                    tag(c + egui::vec2(4.0, -7.0), words, egui::Color32::WHITE);
+                    let words = format!("maybe {}", crate::timefmt::fmt_clock(t, tz, false));
+                    tag(c + egui::vec2(6.0, 5.0), words, egui::Color32::WHITE);
                 }
             }
         }
@@ -536,7 +676,293 @@ impl HookEchoApp {
     }
 }
 
+impl HookEchoApp {
+    /// The picked storm's measured outline in the scan shown, or the one looked back at, and the
+    /// cores to choose from where it split.
+    fn paint_outline(
+        &self,
+        painter: &egui::Painter,
+        screen: &dyn Fn([f64; 2]) -> egui::Pos2,
+        tag: &dyn Fn(egui::Pos2, String, egui::Color32),
+        shown: i64,
+    ) {
+        let list = &self.settings.watchlist;
+        let picked = self.storm_inspector.selected;
+        let Some(n) = list.storms.iter().position(|w| Some(w.id) == picked) else {
+            return;
+        };
+        let (w, color) = (&list.storms[n], COLORS[n % COLORS.len()]);
+        let back = egui::Color32::from_black_alpha(190);
+        let draw = |f: &Footprint, color: egui::Color32, width: f32| {
+            for r in &f.rings {
+                let mut line: Vec<_> = r.points.iter().map(|p| screen(f.lonlat(*p))).collect();
+                // A gap of a gate or two is a blot at this scale; nearer in it shows.
+                if r.hole && egui::Rect::from_points(&line).size().max_elem() < 9.0 {
+                    continue;
+                }
+                line.extend(line.first().copied());
+                painter.line(line.clone(), (width + 1.5, back));
+                // One line a stretch: full where the edge was measured, dots where it was not.
+                let mut from = 0;
+                for i in 1..=r.open.len() {
+                    if i < r.open.len() && r.open[i] == r.open[from] {
+                        continue;
+                    }
+                    let part = &line[from..=i];
+                    if r.open[from] {
+                        painter.extend(egui::Shape::dotted_line(
+                            part,
+                            egui::Color32::WHITE,
+                            6.0,
+                            1.8,
+                        ));
+                    } else {
+                        painter.line(part.to_vec(), (width, color));
+                    }
+                    from = i;
+                }
+            }
+        };
+        let north = |f: &Footprint| {
+            let top = f.rings[0]
+                .points
+                .iter()
+                .max_by(|a, b| a[1].total_cmp(&b[1]));
+            screen(f.lonlat(*top.unwrap_or(&[0.0; 2])))
+        };
+        let clock = |t: i64| {
+            chrono::DateTime::from_timestamp(t, 0)
+                .map(|t| crate::timefmt::fmt_clock(t, self.active_tz(), false))
+                .unwrap_or_default()
+        };
+        let past = self.storm_inspector.impact.past;
+        let name = |f: &Footprint, t: i64, color: egui::Color32| {
+            let at = north(f) + egui::vec2(-60.0, -20.0);
+            tag(at, format!("measured {}", clock(t)), color);
+        };
+        let past = past.filter(|t| (t - shown).abs() > 60);
+        if let Some((r, f)) = w.at(shown, 60).and_then(|r| Some((r, r.outline.as_ref()?))) {
+            draw(f, color, 1.8);
+            if past.is_none() {
+                name(f, r.time, color);
+            }
+        }
+        let back_at = past.and_then(|t| w.at(t, 0));
+        if let Some((r, f)) = back_at.and_then(|r| Some((r, r.outline.as_ref()?))) {
+            draw(f, egui::Color32::WHITE, 1.5);
+            name(f, r.time, egui::Color32::WHITE);
+        }
+        let at = past.unwrap_or(shown);
+        let path = self.storm_inspector.path(w.id);
+        let choices = path.iter().flat_map(|p| &p.choices);
+        for c in choices.filter(|c| (c.time - at).abs() <= 60) {
+            for (i, core) in c.cores.iter().enumerate() {
+                draw(&core.outline, egui::Color32::from_rgb(255, 235, 120), 2.0);
+                let p = screen(core.ll);
+                painter.circle(p, 11.0, back, (2.0, egui::Color32::from_rgb(255, 235, 120)));
+                painter.text(
+                    p,
+                    egui::Align2::CENTER_CENTER,
+                    letter(i),
+                    egui::FontId::proportional(14.0),
+                    egui::Color32::WHITE,
+                );
+            }
+        }
+    }
+}
+
+/// The name of a core to choose, on the map and on its button.
+fn letter(i: usize) -> char {
+    char::from(b'A' + (i as u8).min(25))
+}
+
 impl Page<'_> {
+    /// Where the storm may be more than one core: which is it?
+    pub(super) fn choices(
+        &self,
+        ui: &mut egui::Ui,
+        path: Option<&scans::Path>,
+        act: &mut Option<Act>,
+    ) {
+        for c in path.iter().flat_map(|p| &p.choices).rev().take(3) {
+            let at = self.clock(c.time);
+            // Followed for now: the track still has it.
+            let rows = path.iter().flat_map(|p| &p.rows);
+            let on = rows.filter(|r| r.time == c.time).map(|r| r.ll).next();
+            let going = match c.cores.iter().position(|k| Some(k.ll) == on) {
+                Some(i) => format!("{} is followed until you", letter(i)),
+                None => "None is followed until you".into(),
+            };
+            let words = format!("At {at} more than one core lies where it was going. {going} say.");
+            self.note(ui, words, self.t.warn);
+            ui.horizontal_wrapped(|ui| {
+                for (i, k) in c.cores.iter().enumerate() {
+                    let size = area(k.area_km2, self.metric);
+                    let words = format!("{}: {size}", letter(i));
+                    let hint = format!(
+                        "Go on with this one. {:.0}% of the storm as it was lies in it.",
+                        100.0 * k.share
+                    );
+                    if ui.button(words).on_hover_text(hint).clicked() {
+                        *act = Some(Act::Continue(Seed {
+                            time: c.time,
+                            ll: k.ll,
+                        }));
+                    }
+                }
+                if self.shown != Some(c.time) && ui.button("Show them").clicked() {
+                    *act = Some(Act::Goto(c.time, c.cores[0].ll));
+                }
+            });
+        }
+    }
+
+    /// A mark a scan, hollow after the one shown; the one pressed is the answer. On a phone only
+    /// presses count: a drag that begins here scrolls the page.
+    fn scans_strip(
+        &self,
+        ui: &mut egui::Ui,
+        wide: f32,
+        seen: &[&scans::Row],
+        on: usize,
+        shown: i64,
+    ) -> Option<usize> {
+        let phone = crate::platform::phone_layout();
+        let sense = if phone {
+            egui::Sense::click()
+        } else {
+            egui::Sense::click_and_drag()
+        };
+        let size = egui::vec2(wide, ui.spacing().interact_size.y);
+        let (rect, resp) = ui.allocate_exact_size(size, sense);
+        let resp = resp.named("Scan whose outline is shown. Press a mark");
+        let step = rect.width() / seen.len() as f32;
+        let at = |i: usize| egui::pos2(rect.left() + step * (i as f32 + 0.5), rect.center().y);
+        let paint = ui.painter();
+        paint.rect_filled(rect, 4.0, self.t.field);
+        paint.line_segment([at(0), at(seen.len() - 1)], (1.0, self.t.text_faint));
+        for (i, r) in seen.iter().enumerate() {
+            let big = if i == on { 7.0 } else { 3.5 };
+            if r.time <= shown + 60 {
+                paint.circle_filled(at(i), big, self.t.text);
+            } else {
+                paint.circle(at(i), big, self.t.field, (1.5, self.t.text));
+            }
+        }
+        let held = resp.clicked() || resp.dragged();
+        let x = resp.interact_pointer_pos().filter(|_| held)?.x;
+        Some((((x - rect.left()) / step).max(0.0) as usize).min(seen.len() - 1))
+    }
+
+    /// What the picked storm's outline is, and those of its earlier scans.
+    fn outline(
+        &self,
+        ui: &mut egui::Ui,
+        board: &Board,
+        list: &scans::Watchlist,
+        s: &StormInspector,
+        act: &mut Option<Act>,
+    ) {
+        let Some(w) = s.selected.and_then(|id| list.get(id)) else {
+            return;
+        };
+        if w.fixed || w.pinned {
+            return;
+        }
+        ws::section_rule(ui, self.t, &format!("Outline of {}", w.name));
+        self.choices(ui, s.path(w.id), act);
+        let seen: Vec<&scans::Row> = w.rows.iter().filter(|r| r.link != Link::Missing).collect();
+        let at = s.impact.past.unwrap_or(board.at);
+        let near = |r: &&scans::Row| (r.time - at).abs();
+        let Some(i) = seen
+            .iter()
+            .map(near)
+            .enumerate()
+            .min_by_key(|x| x.1)
+            .map(|x| x.0)
+        else {
+            return self.note(ui, "No scan of it is read.", self.t.text_dim);
+        };
+        let row = seen[i];
+        let mut pick = i;
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(i > 0, egui::Button::new("\u{25c0}"))
+                .named("Scan before")
+                .clicked()
+            {
+                pick = i - 1;
+            }
+            let wide = (ui.available_width() - 60.0).max(80.0);
+            pick = self
+                .scans_strip(ui, wide, &seen, i, board.at)
+                .unwrap_or(pick);
+            let last = seen.len() - 1;
+            let more = ui.add_enabled(i < last, egui::Button::new("\u{25b6}"));
+            if more.named("Scan after").clicked() {
+                pick = i + 1;
+            }
+        });
+        if pick != i && pick < seen.len() {
+            let t = seen[pick].time;
+            let past = ((t - board.at).abs() > 60).then_some(t);
+            *act = Some(Act::Impact(ImpactAct::Past(past)));
+        }
+        let when = self.clock(row.time);
+        match &row.outline {
+            None => self.note(ui, format!("{when}: not read yet."), self.t.text_dim),
+            Some(f) => {
+                let clock = |ms: i64| {
+                    chrono::DateTime::from_timestamp_millis(ms)
+                        .map(|t| crate::timefmt::fmt_clock(t, self.tz, true))
+                        .unwrap_or_default()
+                };
+                let scanned = f.scanned_ms.map_or(String::new(), |(a, b)| {
+                    format!(", scanned {} to {}", clock(a), clock(b))
+                });
+                let words = format!(
+                    "{} dBZ and over on the {:.1}\u{b0} tilt of {}, scan of {when}{scanned}.",
+                    f.threshold_dbz, f.elevation_deg, w.site
+                );
+                self.note(ui, words, self.t.text);
+                let mut words = area(f.area_km2, self.metric);
+                words += &match f.holes() {
+                    0 => ", no gaps in it".to_string(),
+                    1 => ", one gap in it".to_string(),
+                    n => format!(", {n} gaps in it"),
+                };
+                if f.open_share >= 0.005 {
+                    words += &format!(
+                        "; {:.0}% of its edge is on ground not measured (dotted)",
+                        100.0 * f.open_share
+                    );
+                }
+                if let Some(cc) = f.cc {
+                    words += &format!("; median CC {cc:.2}");
+                }
+                self.note(ui, words + ".", self.t.text_dim);
+            }
+        }
+        if let Some(why) = row.doubt {
+            let words = format!("In that scan {}.", doubt_words(Some(why)));
+            self.note(ui, words, self.t.warn);
+        }
+        if s.impact.past.is_some() {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Open that scan").clicked() {
+                    *act = Some(Act::At(w.id, row.time, row.ll));
+                }
+                if ui.button("Back to the scan shown").clicked() {
+                    *act = Some(Act::Impact(ImpactAct::Past(None)));
+                }
+            });
+        }
+        let words = "On the map: a full line is the edge as measured; dashed lines are how far \
+                     it may reach in the next hour, and where it would lie at the end of it.";
+        self.note(ui, words, self.t.text_dim);
+    }
+
     fn note(&self, ui: &mut egui::Ui, words: impl Into<String>, color: egui::Color32) {
         ui.add(egui::Label::new(ws::text(words, 12.0, color)).wrap());
     }
@@ -621,7 +1047,7 @@ impl Page<'_> {
             }
             for r in &board.storms {
                 let Some(w) = list.get(r.id) else { continue };
-                if let Some(a) = self.run(ui, board, p, r, w, picked) {
+                if let Some(a) = self.run(ui, board, p, r, w, (picked, &s.impact)) {
                     inner = Some(a);
                 }
             }
@@ -640,6 +1066,7 @@ impl Page<'_> {
         if inner.is_some() {
             *act = inner;
         }
+        self.outline(ui, board, list, s, act);
         self.hand(ui, board, list, s, act);
         self.assumed(ui);
         self.summary(ui, board, list, s, act);
@@ -653,7 +1080,7 @@ impl Page<'_> {
         p: &Place,
         r: &Runner,
         w: &scans::Watch,
-        picked: Option<u64>,
+        (picked, impact): (Option<u64>, &Impact),
     ) -> Option<Act> {
         let t = self.t;
         let mut act = None;
@@ -663,12 +1090,12 @@ impl Page<'_> {
         let name = egui::RichText::new(&r.name).color(r.color).strong();
         if ui
             .selectable_label(picked == Some(r.id), name)
-            .on_hover_text("Its corridor on the map")
+            .on_hover_text("Its outline and where it may go, on the map")
             .clicked()
         {
             act = Some(Act::Choose(r.id));
         }
-        let near = impact::nearest_seen(w, p.ll, board.at);
+        let near = crate::storm_impact::nearest_seen(w, board.at, |f| impact.near(f, p.ll));
         if !w.fixed && !w.pinned {
             if let Some(last) = w
                 .rows
@@ -676,16 +1103,18 @@ impl Page<'_> {
                 .rfind(|q| q.time <= board.at + 60 && q.link != Link::Missing)
             {
                 let (d, from) = crate::geo::great_circle(p.ll, last.ll);
-                self.note(
-                    ui,
-                    format!(
-                        "{} {} of it at {}",
-                        km(d),
-                        storm_track::compass(from),
+                let middle = format!("its middle {} {}", km(d), storm_track::compass(from));
+                let words = match &last.outline {
+                    Some(f) => {
+                        let edge = edge_words(&impact.near(f, p.ll), self.metric);
+                        format!("{}: {edge}; {middle}.", clock(last.time))
+                    }
+                    None => format!(
+                        "{}: {middle}. Its outline is not read yet.",
                         clock(last.time)
                     ),
-                    t.text,
-                );
+                };
+                self.note(ui, words, t.text);
             }
         }
         match &r.basis {
@@ -696,17 +1125,21 @@ impl Page<'_> {
                     format!("Moving {}", motion_words(b, &clock, self.metric)),
                     t.text_dim,
                 );
-                let e = b.estimate(p.ll);
+                let e = impact.told(b, p.ll).estimate;
                 self.note(ui, outlook_words(b, &e, &clock, self.metric), t.text);
             }
         }
         if w.fixed || w.pinned || w.rows.is_empty() {
             return act;
         }
-        act = self.line(ui, board, p, r, w).or(act);
+        act = self.line(ui, board, p, r, w, impact).or(act);
         ui.horizontal_wrapped(|ui| {
-            if let Some((q, d)) = near {
-                let words = format!("Nearest seen {}, {}", clock(q.time), km(d));
+            if let Some((q, n)) = near {
+                let words = if n.inside {
+                    format!("Over it {}", clock(q.time))
+                } else {
+                    format!("Edge nearest {}, {}", clock(q.time), km(n.km))
+                };
                 if ui.button(words).on_hover_text("Open that scan").clicked() {
                     act = Some(Act::At(r.id, q.time, q.ll));
                 }
@@ -730,13 +1163,14 @@ impl Page<'_> {
         p: &Place,
         r: &Runner,
         w: &scans::Watch,
+        impact: &Impact,
     ) -> Option<Act> {
         let t = self.t;
         let seen: Vec<(&scans::Row, f64)> = w
             .rows
             .iter()
             .filter(|q| q.link != Link::Missing)
-            .map(|q| (q, crate::geo::great_circle(p.ll, q.ll).0))
+            .filter_map(|q| Some((q, impact.near(q.outline.as_ref()?, p.ll).km)))
             .collect();
         let first = seen.first()?.0.time.max(board.at - 5400);
         let last = seen.last()?.0.time;
@@ -761,12 +1195,13 @@ impl Page<'_> {
         let paint = ui.painter().with_clip_rect(rect);
         paint.rect_filled(rect, 4.0, t.field);
         if let Ok(b) = &r.basis {
+            let told = impact.told(b, p.ll);
             let step = |m: usize| {
-                let min = m as f64 * 5.0;
-                let (a, z) = b.distance_at(p.ll, min);
+                let min = m as f64 * impact::HORIZON_MIN / impact::STEPS as f64;
+                let (a, z) = told.band[m];
                 (x(b.at as f64 + min * 60.0), y(a), y(z))
             };
-            for m in 0..24 {
+            for m in 0..impact::STEPS {
                 let ((xa, a0, a1), (xb, b0, b1)) = (step(m), step(m + 1));
                 let quad = [(xa, a1), (xb, b1), (xb, b0), (xa, a0)];
                 paint.add(egui::Shape::convex_polygon(
@@ -775,7 +1210,7 @@ impl Page<'_> {
                     egui::Stroke::NONE,
                 ));
             }
-            if let Outlook::Reaches { from, to, .. } = b.estimate(p.ll).outlook {
+            if let Outlook::Reaches { from, to, .. } = told.estimate.outlook {
                 let at = |m: f64| x(b.at as f64 + m * 60.0);
                 let bar = egui::Rect::from_min_max(
                     egui::pos2(at(from), plot.bottom() - 5.0),
@@ -918,9 +1353,11 @@ impl Page<'_> {
         ws::section_rule(ui, self.t, "What this assumes");
         for words in [
             "The storm keeps its speed and direction. Storms turn, speed up, split, grow and die.",
-            "It is a circle the size of its 45 dBZ core. Wind, hail and lightning reach further.",
-            "The range is two standard errors of its motion, from how far its centres were off a \
-             straight line over at most 6 scans; for one set by hand, 20%.",
+            "It keeps the shape of its 45 dBZ core in the scan shown. Wind, hail and lightning \
+             reach further.",
+            "The range is what different motions give: two standard errors from how far its middles \
+             were off a straight line over at most 6 scans, and its motion over each shorter run \
+             of them; for one set by hand, 20%. It is not a chance of anything.",
             "Estimates are not warnings. No estimate, or a storm moving away, is not an all-clear.",
         ] {
             self.note(ui, format!("\u{2022} {words}"), self.t.text_dim);
@@ -937,12 +1374,12 @@ impl Page<'_> {
     ) {
         ws::section_rule(ui, self.t, "Share");
         ui.checkbox(&mut s.impact.detail, "Say which places and where");
-        let text = summary(board, list, s.impact.detail, self.tz, self.metric);
+        let text = || summary(board, list, &s.impact, self.tz, self.metric);
         egui::CollapsingHeader::new("What will be sent").show(ui, |ui| {
-            ui.add(egui::Label::new(ws::text(&text, 11.5, self.t.text_dim)).wrap());
+            ui.add(egui::Label::new(ws::text(text(), 11.5, self.t.text_dim)).wrap());
         });
         if ui.button("Share this summary").clicked() {
-            *act = Some(Act::Impact(ImpactAct::Share(text)));
+            *act = Some(Act::Impact(ImpactAct::Share(text())));
         }
     }
 }
@@ -952,10 +1389,11 @@ impl Page<'_> {
 pub(super) fn summary(
     board: &Board,
     list: &scans::Watchlist,
-    detail: bool,
+    impact: &Impact,
     tz: Option<wxdata::tz::Tz>,
     metric: bool,
 ) -> String {
+    let detail = impact.detail;
     let clock = |t: i64| {
         chrono::DateTime::from_timestamp(t, 0)
             .map(|t| crate::timefmt::fmt_clock(t, tz, false))
@@ -981,7 +1419,7 @@ pub(super) fn summary(
             let said = match &r.basis {
                 Err(why) => withheld_words(*why, &clock, metric),
                 Ok(b) => {
-                    let e = b.estimate(p.ll);
+                    let e = impact.told(b, p.ll).estimate;
                     let said = match e.outlook {
                         Outlook::Reaches { .. } | Outlook::Passes { .. } if !detail => {
                             match e.outlook {
@@ -1000,11 +1438,10 @@ pub(super) fn summary(
             };
             let last = list.get(r.id).and_then(|w| w.at(board.at, 600));
             let place = match last.filter(|q| detail && q.link != Link::Missing) {
-                Some(q) => {
-                    let (d, from) = crate::geo::great_circle(p.ll, q.ll);
-                    let d = storm_track::distance(d, metric);
-                    format!("{d} {} of it. ", storm_track::compass(from))
-                }
+                Some(q) => match &q.outline {
+                    Some(f) => edge_words(&impact.near(f, p.ll), metric) + ". ",
+                    None => String::new(),
+                },
                 None => String::new(),
             };
             out += &format!("- {} ({}): {place}{said}\n", r.name, r.site);
@@ -1016,7 +1453,7 @@ pub(super) fn summary(
             out += "- Official warnings were not loaded.\n";
         }
     }
-    out += "\nEstimates assume each storm keeps its motion. They are not official warnings, and \
+    out += "\nEstimates assume each storm keeps its shape and motion. They are not official warnings, and \
             none is an all-clear.\nRadar: NOAA/NWS NEXRAD Level II. ";
     out += if board.live {
         "Warnings: National Weather Service. "
@@ -1049,13 +1486,13 @@ mod tests {
                 basis: Ok(Basis {
                     at: 1_369_080_749,
                     ll: [-97.7, 35.4],
-                    radius_km: 3.0,
+                    outline: Arc::new(Footprint::circle([-97.28, 35.33], [-97.7, 35.4], 3.0)),
+                    ways: Vec::new(),
                     toward_deg: 90.0,
                     kmh: 50.0,
                     spread_kmh: 8.0,
                     scans: 5,
                     from: 1_369_079_549,
-                    turned_deg: None,
                     by_hand: false,
                 }),
             }],
@@ -1070,7 +1507,8 @@ mod tests {
             }],
         };
         let list = scans::Watchlist::default();
-        let hidden = summary(&board(false), &list, false, None, true);
+        let mut how = Impact::default();
+        let hidden = summary(&board(false), &list, &how, None, true);
         for word in ["Grandma", "35.4", " km ", "miss by"] {
             assert!(!hidden.contains(word), "{word}: {hidden}");
         }
@@ -1078,7 +1516,8 @@ mod tests {
         assert!(hidden.contains("Official: Recorded: Tornado Warning"));
         assert!(hidden.contains("EXPIRED") && hidden.contains("Iowa Environmental Mesonet"));
         assert!(hidden.contains("not official warnings") && hidden.contains("all-clear"));
-        let told = summary(&board(true), &list, true, None, true);
+        how.detail = true;
+        let told = summary(&board(true), &list, &how, None, true);
         assert!(told.contains("Grandma (35.400, -97.400)") && !told.contains("ecorded"));
     }
 }

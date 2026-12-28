@@ -251,3 +251,136 @@ fn gpu_impact_on_a_desktop() {
     assert!(board(&p).storms.iter().any(|s| s.basis.is_ok()));
     p.shot("impact-desk");
 }
+
+#[test]
+#[ignore = "GPU + HOOKECHO_PHONE + HOOKECHO_MOORE_DIR + HOOKECHO_SBW_DIR: run in its own process"]
+fn gpu_impact_outlines_past_and_split() {
+    let f = archive_feeds();
+    let mut p = Phone::new(390.0, 844.0);
+    p.draws = true;
+    serve(&f);
+    recorded_warnings(&f);
+    let ctx = p.rig.ctx.clone();
+    p.rig.app.start_replay(moore_event(None), false, &ctx);
+    settle(&mut p, "the scan");
+    p.rig.app.inspect_storm(SOUTH, None);
+    read_all(&mut p);
+    at_scan(&mut p, "201229", "20:12:29");
+    p.rig.app.impact_drop(MOORE);
+    press(&mut p, "Places");
+    p.rig.app.views[0].camera = crate::render::mercator::Camera::at_lonlat(-97.5, 34.75, 9.3);
+    p.rest(8);
+    let b = board(&p);
+    let core = b.storms[0].basis.clone().unwrap();
+    assert!(core.outline.threshold_dbz == 45.0 && core.outline.area_km2 > 100.0);
+    // What the page says of the edge is the nearest gate of the sweep itself.
+    let said = core.outline.near(core.outline.plane(MOORE));
+    let by_hand = nearest_gate(&p, MOORE, core.ll);
+    println!("edge {} by the gates {by_hand}", said.km);
+    assert!((said.km - by_hand).abs() < 0.6);
+    p.shot("outline-1-now");
+    p.scroll(egui::pos2(195.0, 700.0), -200.0);
+    p.rest(5);
+    let told = p.says("The measured edge of its core is") || p.says("Its core is over");
+    assert!(told, "{:#?}", p.texts);
+
+    press(&mut p, "Scan before");
+    p.rest(5);
+    let past = p.rig.app.storm_inspector.impact.past.unwrap();
+    assert!(
+        past < board(&p).at,
+        "an earlier scan, with the one shown kept"
+    );
+    assert_eq!(shown(&p, 0).as_deref(), Some("201229"));
+    assert!(p.says("45 dBZ and over on the 0.5"), "{:#?}", p.texts);
+    p.shot("outline-2-past");
+    // A finger that scrolls over the marks picks none of them.
+    let strip = p.find("Scan whose outline is shown").unwrap().rect;
+    p.scroll(strip.center(), -60.0);
+    p.rest(3);
+    assert_eq!(p.rig.app.storm_inspector.impact.past, Some(past));
+    let strip = p.find("Scan whose outline is shown").unwrap().rect;
+    p.tap_at(strip.left_center() + egui::vec2(6.0, 0.0));
+    p.rest(3);
+    let first = watch(&p).rows[0].time;
+    assert_eq!(p.rig.app.storm_inspector.impact.past, Some(first));
+    press(&mut p, "Back to the scan shown");
+    press(&mut p, "Scan before");
+    press(&mut p, "Open that scan");
+    settle(&mut p, "that scan");
+    assert_eq!(shown(&p, 0).as_deref(), Some("200811"));
+
+    // A core that split in like halves: the user says which.
+    let (seed, split) = p.rig.app.storm_inspector.split().expect("one splits");
+    p.rig.app.settings.watchlist.storms.clear();
+    let ctx = p.rig.ctx.clone();
+    let seek = crate::app::PaletteAction::SeekTime(seed.time);
+    p.rig.app.apply_palette(seek, &ctx);
+    settle(&mut p, "its scan");
+    p.rig.app.inspect_storm(seed.ll, Some("Splits".into()));
+    read_all(&mut p);
+    let clock = DateTime::from_timestamp(split.time, 0).unwrap();
+    let t = clock.format("%H%M%S").to_string();
+    at_scan(&mut p, &t, &clock.format("%H:%M:%S").to_string());
+    let why = board(&p).storms[0].basis.clone().unwrap_err();
+    assert!(
+        matches!(why, Withheld::Unsure { .. } | Withheld::Parted { .. }),
+        "{why:?}"
+    );
+    let ll = split.cores[1].ll;
+    p.rig.app.views[0].camera =
+        crate::render::mercator::Camera::at_lonlat(ll[0], ll[1] - 0.06, 10.0);
+    p.rest(8);
+    if !p.says("more than one core") {
+        press(&mut p, "Places");
+        p.rest(5);
+    }
+    assert!(p.says("more than one core"), "{:#?}", p.texts);
+    assert_eq!(p.rig.app.storm_inspector.impact.past, None);
+    p.shot("outline-3-split");
+    press(&mut p, "B: ");
+    p.rest(8);
+    let w = watch(&p);
+    assert_eq!(w.seeds.len(), 2);
+    let row = w.at(split.time, 0).unwrap();
+    assert_eq!((row.ll, row.link), (ll, Link::Picked));
+    let path = p.rig.app.storm_inspector.path(w.id).unwrap();
+    assert!(path.choices.iter().all(|c| c.time != split.time));
+    p.shot("outline-4-chosen");
+}
+
+/// From `place` to the nearest gate of 45 dBZ or more that belongs to the core around `core`,
+/// from the decoded sweep, by another way than the outline: the gates flooded on a grid.
+fn nearest_gate(p: &Phone, place: [f64; 2], core: [f64; 2]) -> f64 {
+    let scan = &p.rig.app.views[0].volume.as_ref().unwrap().scan;
+    let s = wxdata::level2::bin_scan(scan, wxdata::level2::Moment::Reflectivity, 0).unwrap();
+    let radar = [f64::from(s.radar_lon), f64::from(s.radar_lat)];
+    let strong = |i: usize| {
+        let v = s.data[i];
+        v >= 2 && s.value_min + (f32::from(v) - 2.0) / 253.0 * (s.value_max - s.value_min) >= 45.0
+    };
+    let ll = |i: usize| {
+        let (row, g) = (i / s.gate_count, i % s.gate_count);
+        let km = f64::from(s.first_gate_km + g as f32 * s.gate_interval_km);
+        let az = (row as f64 + 0.5) * 360.0 / s.az_bins as f64;
+        crate::geo::destination_point(radar, az, km)
+    };
+    let km = |i: usize, to: [f64; 2]| crate::geo::great_circle(ll(i), to).0;
+    let all: Vec<usize> = (0..s.data.len()).filter(|&i| strong(i)).collect();
+    // The strong gate nearest the middle, and what hangs together with it.
+    let first = all
+        .iter()
+        .copied()
+        .min_by(|a, b| km(*a, core).total_cmp(&km(*b, core)));
+    let mut group = std::collections::BTreeSet::from([first.unwrap()]);
+    let mut edge = vec![first.unwrap()];
+    while let Some(i) = edge.pop() {
+        let (n, all) = (s.gate_count, s.data.len());
+        for j in [(i + n) % all, (i + all - n) % all, i + 1, i.wrapping_sub(1)] {
+            if j < all && strong(j) && group.insert(j) {
+                edge.push(j);
+            }
+        }
+    }
+    group.iter().map(|&i| km(i, place)).fold(f64::MAX, f64::min)
+}
