@@ -264,11 +264,16 @@ pub fn build_at(
     half_km: f32,
     top_km: f32,
 ) -> Option<Volume3d> {
-    build_at_while(sweeps, n, nz, center_km, half_km, top_km, &|| true)
+    build_at_while(sweeps, n, nz, center_km, half_km, top_km, true, &|| true)
 }
 
 /// [`build_at`], given up (`None`) as soon as `wanted` says no: it is asked before every row, so
 /// a build nobody waits for any more frees its worker within one.
+///
+/// Without `fill`, only what a beam measured: a voxel takes the gate of the nearest beam whose
+/// half-power width reaches into it, by the rule of [`crate::columns`], and air no beam passed
+/// stays empty. A beam is drawn no thinner than one voxel, or it would vanish near the radar.
+#[allow(clippy::too_many_arguments)]
 pub fn build_at_while(
     sweeps: &[BinnedSweep],
     n: usize,
@@ -276,6 +281,7 @@ pub fn build_at_while(
     center_km: [f32; 2],
     half_km: f32,
     top_km: f32,
+    fill: bool,
     wanted: &(dyn Fn() -> bool + Sync),
 ) -> Option<Volume3d> {
     let (cx, cy) = (center_km[0] as f64, center_km[1] as f64);
@@ -301,6 +307,18 @@ pub fn build_at_while(
                 continue; // cone of silence at the radar
             }
             let az = x.atan2(y).to_degrees().rem_euclid(360.0);
+            if !fill {
+                let beams = sweeps.iter().filter_map(|s| {
+                    let (beam, scanned) = crate::columns::beam_of(s, ground, az)?;
+                    scanned.then_some(beam)
+                });
+                let dz = top_km / (nz - 1) as f32;
+                measured_column(beams, dz, nz, |k, v| {
+                    let t = ((v - value_min) / span).clamp(0.0, 1.0);
+                    out[k * n + i] = 2 + (t * 253.0).round() as u8;
+                });
+                continue;
+            }
 
             // Vertical profile of (beam_height, dBZ) from every tilt at this ground range/azimuth.
             let mut samples: Vec<(f64, f32)> = Vec::with_capacity(sweeps.len());
@@ -366,6 +384,41 @@ pub fn build_at_while(
         value_min,
         value_max,
     })
+}
+
+/// The voxels of one column that lie in a beam with a value: each voxel `dz` apart goes to the
+/// nearest beam centre among those reaching into it, whether or not that beam found an echo.
+fn measured_column(
+    beams: impl Iterator<Item = crate::columns::Beam>,
+    dz: f32,
+    nz: usize,
+    mut put: impl FnMut(usize, f32),
+) {
+    let mut nearest: [(f32, Option<f32>); 128] = [(f32::INFINITY, None); 128];
+    let nz = nz.min(nearest.len());
+    let (mut lo, mut hi) = (nz, 0);
+    for b in beams {
+        let reach = b.half_km + dz / 2.0;
+        let from = ((b.height_km - reach) / dz).ceil().max(0.0) as usize;
+        let to = (((b.height_km + reach) / dz).floor().max(-1.0) + 1.0) as usize;
+        for (k, slot) in nearest.iter_mut().enumerate().take(to.min(nz)).skip(from) {
+            let off = (k as f32 * dz - b.height_km).abs();
+            if off < slot.0 {
+                let value = match b.gate {
+                    crate::columns::Gate::Value(v) => Some(v),
+                    _ => None,
+                };
+                *slot = (off, value);
+            }
+        }
+        lo = lo.min(from);
+        hi = hi.max(to.min(nz));
+    }
+    for (k, slot) in nearest.iter().enumerate().take(hi).skip(lo) {
+        if let Some(v) = slot.1 {
+            put(k, v);
+        }
+    }
 }
 
 /// Clear every voxel of `v3` where `by` — a volume on the same grid, usually reflectivity — is
@@ -630,6 +683,71 @@ mod tests {
             }
         }
         assert!(checked > 5_000, "{checked}");
+    }
+
+    /// Unfilled, a voxel is one gate's own code or empty: never a value from between beams.
+    #[test]
+    fn an_unfilled_voxel_is_the_gate_of_the_beam_it_is_in() {
+        let sweeps: Vec<BinnedSweep> = [0.5f32, 1.5, 4.0, 9.9]
+            .iter()
+            .map(|&e| {
+                let mut s = sweep(e);
+                for (i, c) in s.data.iter_mut().enumerate() {
+                    *c = ((i * 7 + i / 200) % 256) as u8; // no echo and folded among them
+                }
+                s.bin_time_ms = vec![1; s.az_bins];
+                s.bin_time_ms[100..140].fill(0); // no radials here
+                s
+            })
+            .collect();
+        let (n, nz, half_km, top_km) = (81, 73, 90.0f32, 18.0f32);
+        let yes = || true;
+        let v = build_at_while(&sweeps, n, nz, [0.0, 0.0], half_km, top_km, false, &yes).unwrap();
+        let dz = top_km / (nz - 1) as f32;
+        let (mut inside, mut air, mut lost) = (0, 0, 0);
+        for j in 0..n {
+            for i in 0..n {
+                let at = |i: usize| -half_km as f64 + 2.0 * half_km as f64 * i as f64 / 80.0;
+                let (x, y) = (at(i), at(j));
+                let (ground, az) = (x.hypot(y), x.atan2(y).to_degrees().rem_euclid(360.0));
+                if ground < 0.5 {
+                    continue;
+                }
+                let mut beams: Vec<_> = sweeps
+                    .iter()
+                    .filter_map(|s| crate::columns::beam_of(s, ground, az).zip(Some(s)))
+                    .collect();
+                lost += beams.iter().filter(|b| !b.0 .1).count();
+                beams.retain(|b| b.0 .1);
+                for k in 0..nz {
+                    let (z, got) = (k as f32 * dz, v.data[i + n * j + n * n * k]);
+                    let off = |b: &crate::columns::Beam| (b.height_km - z).abs();
+                    let near = beams
+                        .iter()
+                        .min_by(|a, b| off(&a.0 .0).total_cmp(&off(&b.0 .0)));
+                    let native = near.map(|((b, _), s)| {
+                        let cell = usize::from(b.at.row) * s.gate_count + usize::from(b.at.gate);
+                        (off(b) - b.half_km, s.data[cell])
+                    });
+                    match native {
+                        Some((out, code)) if out <= 0.0 => {
+                            assert_eq!(got, if code < 2 { 0 } else { code }, "{i} {j} {k}");
+                            inside += 1;
+                        }
+                        // Reached into by the beam from the next voxel, at most.
+                        Some((out, code)) if out <= dz / 2.0 => assert!(got == 0 || got == code),
+                        _ => {
+                            assert_eq!(got, 0, "{i} {j} {k}");
+                            air += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            inside > 5_000 && air > 100_000 && lost > 1_000,
+            "{inside} {air} {lost}"
+        );
     }
 
     #[test]

@@ -86,6 +86,7 @@ pub struct SmoothKey {
     pub source: SourceKey,
     pub moment: Moment,
     pub full_range: bool,
+    pub fill: bool,
     pub loop_quality: bool,
     pub storm_uv: Option<(u32, u32)>,
     pub product: Option<u64>,
@@ -503,6 +504,8 @@ pub struct SmoothSpec {
     pub invert: bool,
     /// Keep every gate rather than cropping the box to the echo.
     pub full_range: bool,
+    /// Work out values between beams; otherwise only what a beam measured is in the volume.
+    pub fill: bool,
     pub table: crate::colormap::ColorTable,
     /// The device's 3D texture edge limit.
     pub max_dim: usize,
@@ -676,6 +679,11 @@ impl TiltKey {
     pub(crate) fn acquisition(&self) -> Option<&crate::live_scan::AcquisitionSnapshot> {
         self.source.acquisition()
     }
+
+    /// Whether these are tilts of the scan `source` is.
+    pub(crate) fn is_of(&self, source: &SourceKey) -> bool {
+        self.source == *source
+    }
 }
 
 impl SmoothKey {
@@ -767,13 +775,23 @@ pub fn resample(
     );
     let center = spec.roi.map_or([0.0, 0.0], |r| r.center_km);
     let mut v3 = timed("smooth: cells", || {
-        wxdata::volume3d::build_at_while(sweeps, n, nz, center, half_km, spec.top_km, wanted)
+        wxdata::volume3d::build_at_while(
+            sweeps,
+            n,
+            nz,
+            center,
+            half_km,
+            spec.top_km,
+            spec.fill,
+            wanted,
+        )
     })?;
     // ZDR and KDP are noise in weak echo, and a maximum-intensity raymarch finds the noise
     // first; they are masked by reflectivity on the same grid.
     if let Some(mask) = tilts.mask.as_deref() {
         let top = spec.top_km;
-        match wxdata::volume3d::build_at_while(mask, n, nz, center, half_km, top, wanted) {
+        match wxdata::volume3d::build_at_while(mask, n, nz, center, half_km, top, spec.fill, wanted)
+        {
             Some(refl) => {
                 wxdata::volume3d::mask_by(&mut v3, &refl, POLARIMETRIC_MASK_DBZ);
             }
@@ -1341,6 +1359,7 @@ mod tests {
             moment,
             invert: false,
             full_range: true,
+            fill: true,
             table: crate::colormap::default_table(moment).clone(),
             max_dim: 32,
             max_voxels: 32 * 32 * 16,
@@ -1774,6 +1793,7 @@ mod tests {
             source: source(scan, policy),
             moment: Moment::Reflectivity,
             full_range: true,
+            fill: true,
             loop_quality: false,
             storm_uv: None,
             product: None,

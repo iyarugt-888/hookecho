@@ -9,7 +9,7 @@ use crate::storm_scans::{Link, Watch};
 use crate::ui::a11y::Named as _;
 use crate::ui::workstation as ws;
 use crate::ui::xsection_window::{self as panel, RulerEnd, XsControls};
-use wxdata::columns::{self, Beam, Gate};
+use wxdata::columns::{self, Beam, Gate, GateId, Place, Support};
 use xsection_edit::SectionLine;
 
 const MI: f64 = 1.609_344;
@@ -23,12 +23,12 @@ const NOTHING: egui::Color32 = egui::Color32::from_gray(18);
 
 /// What the readings are said in.
 #[derive(Clone, Copy)]
-struct Say {
-    moment: Moment,
-    factor: f32,
-    unit: &'static str,
-    metric: bool,
-    tz: Option<wxdata::tz::Tz>,
+pub(super) struct Say {
+    pub moment: Moment,
+    pub factor: f32,
+    pub unit: &'static str,
+    pub metric: bool,
+    pub tz: Option<wxdata::tz::Tz>,
 }
 
 impl Say {
@@ -37,9 +37,10 @@ impl Say {
             Moment::CorrelationCoefficient | Moment::SpecificDifferentialPhase => 2,
             _ => 1,
         };
-        format!("{:.digits$} {}", v * self.factor, self.unit)
-            .trim_end()
-            .to_owned()
+        // Adding a plain zero keeps one just under it from reading "-0.0".
+        let ten = 10f32.powi(digits as i32);
+        let v = (v * self.factor * ten).round() / ten + 0.0;
+        format!("{v:.digits$} {}", self.unit).trim_end().to_owned()
     }
 
     fn gate(&self, g: Gate) -> String {
@@ -66,52 +67,95 @@ impl Say {
         }
     }
 
-    fn clock(&self, ms: i64) -> String {
+    pub(super) fn clock(&self, ms: i64) -> String {
         chrono::DateTime::from_timestamp_millis(ms)
             .map(|t| crate::timefmt::fmt_clock(t, self.tz, true))
             .unwrap_or_default()
     }
 
-    /// What was measured `height` km above the radar over a place: the value, then the beam and
-    /// when it was there. Between beams, only what the nearest one found, and how far off it is.
-    fn reading(&self, beams: &[Beam], height: f32) -> (String, String) {
+    /// Which gate it is.
+    fn which(&self, g: GateId) -> String {
+        let out = f64::from(g.range_m) / 1000.0;
+        format!(
+            "Gate {}, {} out on the {:.1}\u{b0} radial",
+            u32::from(g.gate) + 1,
+            self.along(out),
+            g.azimuth_deg()
+        )
+    }
+
+    /// What was measured `height` km above the radar over a place: the value, then the beam, its
+    /// gate and when it was there. Where no beam passed, why not, and what the nearest found;
+    /// with `filled`, also what the display was filled in with there.
+    pub(super) fn reading(&self, place: &Place, height: f32, filled: bool) -> (String, String) {
         let when = |b: &Beam| {
             b.time_ms.map_or("scan time unknown".into(), |t| {
                 format!("scanned {}", self.clock(t))
             })
         };
-        if let Some(b) = columns::through(beams, height) {
-            let mut value = self.gate(b.gate);
-            value[..1].make_ascii_uppercase();
-            return (
-                value,
+        let support = place.support(height);
+        let (value, mut detail) = match support {
+            Support::In(b) => {
+                let mut value = self.gate(b.gate);
+                value[..1].make_ascii_uppercase();
+                let nothing = if b.gate == Gate::NoEcho {
+                    "Scanned, nothing above the radar's threshold\n"
+                } else {
+                    ""
+                };
+                return (
+                    value,
+                    format!(
+                        "{nothing}{:.1}\u{b0} beam, centre {}, {} wide \u{b7} {}\n{}",
+                        b.elevation_deg,
+                        self.height(f64::from(b.height_km)),
+                        self.height(f64::from(b.half_km) * 2.0),
+                        when(&b),
+                        self.which(b.at)
+                    ),
+                );
+            }
+            Support::Outside => {
+                return (
+                    "Not scanned".into(),
+                    "No beam passes over this place".into(),
+                )
+            }
+            Support::NoRadial(b) => (
+                "Not measured: missing from the scan",
                 format!(
-                    "{:.1}\u{b0} beam, centre {}, {} wide \u{b7} {}",
-                    b.elevation_deg,
-                    self.height(f64::from(b.height_km)),
-                    self.height(f64::from(b.half_km) * 2.0),
-                    when(b)
+                    "The {:.1}\u{b0} tilt has nothing in this direction\n",
+                    b.elevation_deg
                 ),
-            );
-        }
-        let Some(b) = columns::nearest(beams, height) else {
-            return (
-                "Not scanned".into(),
-                "No beam passes over this place".into(),
-            );
+            ),
+            Support::Between { km } => (
+                "Not measured: no beam here",
+                format!("In {} of air between beams\n", self.height(f64::from(km))),
+            ),
+            Support::Under => ("Not measured: under the lowest beam", String::new()),
+            Support::Over => (
+                "Not measured: over the highest beam",
+                "The cone of silence\n".into(),
+            ),
         };
-        let off = f64::from(b.height_km - height);
-        let way = if off > 0.0 { "higher" } else { "lower" };
-        (
-            "Not measured: no beam here".into(),
-            format!(
+        if let Some(b) = columns::nearest(&place.beams, height) {
+            let off = f64::from(b.height_km - height);
+            let way = if off > 0.0 { "higher" } else { "lower" };
+            detail.push_str(&format!(
                 "Nearest {:.1}\u{b0} beam, {} {way}: {} \u{b7} {}",
                 b.elevation_deg,
                 self.height(off.abs()),
                 self.gate(b.gate),
                 when(b)
-            ),
-        )
+            ));
+        }
+        if let Some(v) = place.estimate(height).filter(|_| filled) {
+            detail.push_str(&format!(
+                "\nDrawn as about {}: an estimate from the beams around it",
+                self.value(v)
+            ));
+        }
+        (value.into(), detail)
     }
 }
 
@@ -424,6 +468,31 @@ impl HookEchoApp {
                     self.section_history_here(ll);
                 }
             }
+            let pin = self.views[pane].map_3d.pin;
+            if let (Some(ll), Some(c)) = (self.section_cursor_ll(), self.section.kept.cursor) {
+                if ui
+                    .button("Pin")
+                    .on_hover_text("Keep this place and height while the line and the scan change")
+                    .clicked()
+                {
+                    self.pin_at(pane, ll, c[1] as f32);
+                }
+            }
+            if let Some(pin) = pin {
+                if ui
+                    .button("Through the pin")
+                    .on_hover_text("Move the line's middle, and the cursor, to the pinned place")
+                    .clicked()
+                {
+                    let through = line.moved_to(pin.ll);
+                    self.set_xsection_line(pane, through, &ctx);
+                    let up = f64::from(self.pin_height(pane, &pin));
+                    self.section.kept.cursor = Some([through.length_km() / 2.0, up]);
+                }
+                if ui.button("Unpin").clicked() {
+                    self.views[pane].map_3d.pin = None;
+                }
+            }
             if ui
                 .button("Reset")
                 .on_hover_text("The line as it was placed, the whole height, no cursor")
@@ -612,6 +681,14 @@ impl HookEchoApp {
             }
             return r;
         }
+        if let Some(pin) = self.views[self.section_pane()].map_3d.pin {
+            let (km, toward) = crate::geo::great_circle(line.a, pin.ll);
+            let (out, along) = (toward - line.bearing()).to_radians().sin_cos();
+            if (km * out).abs() < 1.0 && (0.0..=length).contains(&(km * along)) {
+                let up = self.pin_height(self.section_pane(), &pin);
+                probe::pin_mark(&painter, place(km * along, f64::from(up)));
+            }
+        }
         let mut cursor = self.section.kept.cursor;
         let floor = zero(0.5);
         if let Some(p) = resp.interact_pointer_pos() {
@@ -638,7 +715,13 @@ impl HookEchoApp {
     }
 
     /// What is under the cursor.
-    fn section_reading(&self, ui: &mut egui::Ui, t: &ws::Tokens, line: &SectionLine, say: &Say) {
+    fn section_reading(
+        &mut self,
+        ui: &mut egui::Ui,
+        t: &ws::Tokens,
+        line: &SectionLine,
+        say: &Say,
+    ) {
         let Some(c) = &self.section.columns else {
             return;
         };
@@ -652,10 +735,16 @@ impl HookEchoApp {
             .flatten();
         let relative = motion.as_ref().map(|m| c.storm_relative(m.0));
         let c = relative.as_ref().unwrap_or(c);
-        let Some(beams) = c.columns.get(c.index(along)) else {
+        let i = c.index(along);
+        let Some(beams) = c.columns.get(i).cloned() else {
             return;
         };
-        let (mut value, beam) = say.reading(beams, height as f32);
+        let lost = c.lost.get(i).cloned().unwrap_or_default();
+        let place = Place { beams, lost };
+        let (fill, ll) = (k.fill, self.section_cursor_ll().unwrap_or(line.a));
+        let (pane, ctx) = (self.section_pane(), ui.ctx().clone());
+        let at = (ll, height as f32);
+        let (mut value, beam) = self.say_reading(pane, say, &place, at, fill, &ctx);
         if let Some((_, m)) = motion {
             value.push_str(&format!(" relative to a storm going {m}"));
         }
@@ -832,11 +921,14 @@ impl HookEchoApp {
         ctx: &egui::Context,
     ) {
         ui.add_enabled_ui(!self.xs_fusion.on, |ui| self.height_choice(ui, t));
-        ui.checkbox(&mut self.section.kept.fill, "Fill between beams")
-            .on_hover_text(
-                "Work out values between beams that are near each other. They were not measured, \
+        let fill = &mut self.section.kept.fill;
+        let changed = ui.checkbox(fill, "Fill between beams").on_hover_text(
+            "Work out values between beams that are near each other. They were not measured, \
                  and the reading still says so",
-            );
+        );
+        if changed.changed() && self.xsection_cut_3d {
+            self.views[pane].map_3d.measured = !self.section.kept.fill;
+        }
         ui.checkbox(&mut self.xsection_beam_rise, "Beam lines")
             .on_hover_text("Each tilt's middle, as it climbs away from the radar");
         if say.moment == Moment::Velocity {
@@ -864,6 +956,7 @@ impl HookEchoApp {
             let m = &self.views[pane].map_3d;
             if cut && !(m.enabled && m.representation.smooth_moment().is_some()) {
                 self.set_volume_inspect(pane, true);
+                self.views[pane].map_3d.measured = !self.section.kept.fill;
             }
             if cut {
                 self.sync_xsection_3d(pane);
@@ -1198,7 +1291,11 @@ impl HookEchoApp {
                 "Nothing is drawn where the storm was last seen".into(),
             ),
             (Some(beams), Some(km)) => {
-                let (value, mut beam) = say.reading(beams, km);
+                let place = Place {
+                    beams: beams.clone(),
+                    ..Place::default()
+                };
+                let (value, mut beam) = say.reading(&place, km, false);
                 let old = columns::through(beams, km).is_some_and(|b| stale(b, c.time));
                 if old {
                     beam.push_str("\nStale: that beam is from another scan than this column's");
@@ -1254,7 +1351,12 @@ fn crosshair(painter: &egui::Painter, rect: egui::Rect, at: egui::Pos2) {
 }
 
 /// A height above the radar, said from everything it can be measured from.
-fn altitudes(say: &Say, km: f64, antenna_km: Option<f64>, ground_m: Option<f64>) -> String {
+pub(super) fn altitudes(
+    say: &Say,
+    km: f64,
+    antenna_km: Option<f64>,
+    ground_m: Option<f64>,
+) -> String {
     let mut words = format!("{} above the radar", say.height(km));
     if let Some(a) = antenna_km {
         words.push_str(&format!(" \u{b7} {} sea level", say.height(km + a)));
@@ -1277,6 +1379,12 @@ mod tests {
             half_km: 0.4,
             time_ms: Some(s * 1000),
             gate,
+            at: GateId {
+                row: 142,
+                rows: 720,
+                gate: 230,
+                range_m: 57_625,
+            },
         }
     }
 
@@ -1289,18 +1397,38 @@ mod tests {
             metric: true,
             tz: None,
         };
-        let beams = [
-            beam(1.0, Gate::Value(47.5), 60),
-            beam(3.0, Gate::NoEcho, 120),
-        ];
-        let (value, detail) = say.reading(&beams, 1.2);
+        let place = Place {
+            beams: vec![
+                beam(1.0, Gate::Value(47.5), 60),
+                beam(3.0, Gate::Value(-0.02), 120),
+                beam(6.0, Gate::NoEcho, 180),
+            ],
+            lost: vec![beam(9.0, Gate::NoEcho, 0)],
+        };
+        let read = |h| say.reading(&place, h, false);
+        let (value, detail) = read(1.2);
         assert_eq!(value, "47.5 dBZ");
         assert!(detail.contains("centre 1.0 km, 0.8 km wide"), "{detail}");
-        assert_eq!(say.reading(&beams, 3.1).0, "No echo");
-        let (value, detail) = say.reading(&beams, 1.8);
+        assert!(
+            detail.contains("Gate 231, 57.6 km out on the 71.2"),
+            "{detail}"
+        );
+        assert_eq!(read(3.1).0, "0.0 dBZ", "a measured zero is a value");
+        assert_eq!(read(6.1).0, "No echo");
+        let (value, detail) = read(1.8);
         assert_eq!(value, "Not measured: no beam here");
         assert!(detail.contains("0.8 km lower: 47.5 dBZ"), "{detail}");
-        assert_eq!(say.reading(&[], 1.0).0, "Not scanned");
+        assert!(!detail.contains("estimate"), "{detail}");
+        let (value, detail) = say.reading(&place, 2.0, true);
+        assert_eq!(value, "Not measured: no beam here", "filled or not");
+        assert!(
+            detail.contains("Drawn as about 23.7 dBZ: an estimate"),
+            "{detail}"
+        );
+        assert_eq!(read(0.2).0, "Not measured: under the lowest beam");
+        assert_eq!(read(7.0).0, "Not measured: over the highest beam");
+        assert_eq!(read(9.0).0, "Not measured: missing from the scan");
+        assert_eq!(say.reading(&Place::default(), 1.0, true).0, "Not scanned");
     }
 
     #[test]

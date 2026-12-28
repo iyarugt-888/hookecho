@@ -837,6 +837,11 @@ pub(crate) fn map_3d_panel(
                      which keeps its cells small. On: everything the radar reported, with \
                      coarser cells.",
             );
+            ws::check(ui, &t, &mut view.map_3d.measured, "Only where a beam measured")
+                .on_hover_text(
+                    "Off: the air between beams is filled with values worked out from the beams \
+                     around it. On: it stays empty.",
+                );
             if let Some((cell_km, outside)) = smooth_info {
                 let mut line = format!("{cell_km:.2} km cells");
                 if outside > 0.0005 {

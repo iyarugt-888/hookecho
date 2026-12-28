@@ -21,17 +21,46 @@ pub fn to_image(xs: &CrossSection, table: &ColorTable) -> egui::ColorImage {
 }
 
 /// The panel from columns ([`wxdata::columns::LineColumns::section`]): scanned with no echo is dark,
-/// and what no beam passed through is hatched, unless a value was worked out for it.
+/// and what no beam passed through is hatched. A value worked out for such a place is faded into
+/// the hatching, so it is never taken for one that was measured.
 pub fn to_measured_image(xs: &CrossSection, table: &ColorTable) -> egui::ColorImage {
     let mut buf = Vec::with_capacity(xs.cols * xs.rows * 4);
     for r in 0..xs.rows {
         for c in 0..xs.cols {
             let color = match xs.at(c, r) {
-                Some(v) => table.sample(v).unwrap_or([18, 18, 18, 255]),
+                Some(v) if xs.is_covered(c, r) => table.sample(v).unwrap_or([18, 18, 18, 255]),
                 None if xs.is_covered(c, r) => [18, 18, 18, 255],
-                None if (c + r) % 8 < 2 => [66, 70, 80, 255],
-                None => [38, 40, 46, 255],
+                Some(v) if (c + r) % 8 >= 2 => {
+                    let v = table.sample(v).unwrap_or([18, 18, 18, 255]);
+                    [0, 1, 2, 3]
+                        .map(|k| ((u16::from(v[k]) * 3 + [38, 40, 46, 255][k] * 2) / 5) as u8)
+                }
+                _ if (c + r) % 8 < 2 => [66, 70, 80, 255],
+                _ => [38, 40, 46, 255],
             };
+            buf.extend_from_slice(&color);
+        }
+    }
+    egui::ColorImage::from_rgba_unmultiplied([xs.cols, xs.rows], &buf)
+}
+
+/// The same panel to lay over a scene: what no beam passed through is clear, scanned with no echo a
+/// light shade, and a worked-out value half clear.
+pub fn to_face_image(xs: &CrossSection, table: &ColorTable) -> egui::ColorImage {
+    let mut buf = Vec::with_capacity(xs.cols * xs.rows * 4);
+    for r in 0..xs.rows {
+        for c in 0..xs.cols {
+            let mut color = [18, 18, 18, 80];
+            match xs.at(c, r) {
+                Some(v) => {
+                    color = table.sample(v).unwrap_or(color);
+                    if !xs.is_covered(c, r) {
+                        color[3] /= 2;
+                    }
+                }
+                None if xs.is_covered(c, r) => {}
+                None => color[3] = 0,
+            }
             buf.extend_from_slice(&color);
         }
     }

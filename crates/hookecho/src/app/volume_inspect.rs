@@ -9,14 +9,14 @@ use crate::render3d::VerticalPlane;
 use crate::ui::a11y::Named as _;
 use crate::ui::workstation as ws;
 use egui_phosphor::regular as ph;
-use wxdata::xsection::{PointReading, PointSample};
+use wxdata::columns::{LineColumns, Place};
 
 /// Height of the section panel, points.
 const PANEL_H: f32 = 118.0;
 /// Room beside it for the altitude handles.
 const GRIP_W: f32 = 34.0;
 /// The panel's sampling. Coarse: the reading goes back to the gates.
-const PANEL_CELLS: (usize, usize) = (200, 60);
+const PANEL_CELLS: (usize, usize) = (240, 120);
 const CUT: egui::Color32 = egui::Color32::from_rgb(200, 130, 255);
 const CURSOR: egui::Color32 = egui::Color32::from_rgb(255, 240, 120);
 
@@ -41,6 +41,9 @@ pub struct SavedVolumeView {
     pub slab: Option<f32>,
     pub inspect: bool,
     pub small: bool,
+    /// Only what a beam measured is drawn. Not in older saves: then as inspecting has it.
+    pub measured: Option<bool>,
+    pub pin: Option<Pin>,
 }
 
 impl Default for SavedVolumeView {
@@ -54,6 +57,8 @@ impl Default for SavedVolumeView {
             slab: None,
             inspect: false,
             small: false,
+            measured: None,
+            pin: None,
         }
     }
 }
@@ -78,6 +83,8 @@ impl SavedVolumeView {
             slab: m.plane.and_then(|p| p.thickness),
             inspect: m.inspect,
             small: m.inspect_small,
+            measured: (m.measured != m.inspect).then_some(m.measured),
+            pin: m.pin,
         }
     }
 
@@ -119,6 +126,8 @@ impl SavedVolumeView {
         });
         m.inspect = self.inspect;
         m.inspect_small = self.small;
+        m.measured = self.measured.unwrap_or(self.inspect);
+        m.pin = self.pin.and_then(Pin::sound);
         if m.enabled {
             (v.camera.pitch, v.camera.bearing) = camera;
         }
@@ -226,62 +235,28 @@ struct PanelKey {
     ends: [[f64; 2]; 2],
     palette: u64,
     theme: crate::settings::Theme,
+    fill: bool,
+}
+
+/// The section along the cut: opaque for the card, and with its gaps clear for the cut's face in
+/// the scene.
+struct Drawn {
+    key: PanelKey,
+    panel: egui::TextureHandle,
+    face: egui::TextureHandle,
+    span: (f32, f32),
 }
 
 /// A pane's section panel, drawn once per scan and cut.
 #[derive(Default)]
 pub(crate) struct CutPanel {
-    drawn: Option<(PanelKey, egui::TextureHandle)>,
+    drawn: Option<Drawn>,
     /// The scan on screen has no tilts of this product.
     empty: Option<crate::loop3d::TiltKey>,
     card: Option<egui::Rect>,
     /// The cut's numbers are unfolded.
     numbers: bool,
-}
-
-/// The reading in words: the value line and what stands behind it.
-fn reading_text(
-    r: &PointReading,
-    p: CutPoint,
-    antenna_km: f64,
-    (factor, unit): (f32, &str),
-    tz: Option<wxdata::tz::Tz>,
-) -> (String, String) {
-    let value = match r.sample {
-        PointSample::Value { value, .. } => {
-            let digits = if unit.is_empty() || matches!(unit, "dB" | "°/km") {
-                2
-            } else {
-                1
-            };
-            format!("{:.digits$} {unit}", value * factor)
-                .trim_end()
-                .to_owned()
-        }
-        PointSample::BelowThreshold => "No echo: scanned, nothing measured".into(),
-        PointSample::RangeFolded => "Range folded: echo of unknown place".into(),
-        PointSample::NotScanned => "Not scanned: no beam passed here".into(),
-    };
-    let msl = f64::from(p.height_km) + antenna_km;
-    let mut detail = format!(
-        "{:.1} km above the radar · {msl:.1} km ({:.0} kft) MSL",
-        p.height_km,
-        msl * 3.280_84
-    );
-    if let Some((elevation, height, time)) = r.beam {
-        let off = (height - f64::from(p.height_km)).abs();
-        detail.push_str(&format!("\nNearest beam {elevation:.1}°, {off:.1} km away"));
-        if let Some(t) = time.and_then(chrono::DateTime::from_timestamp_millis) {
-            detail.push_str(&format!(
-                ", scanned {}",
-                crate::timefmt::fmt_clock(t, tz, true)
-            ));
-        }
-    }
-    if matches!(r.sample, PointSample::Value { between: false, .. }) {
-        detail.push_str("\nCarried from that beam: none on the other side");
-    }
-    (value, detail)
+    pub(super) trail: probe::Trail,
 }
 
 impl HookEchoApp {
@@ -295,6 +270,8 @@ impl HookEchoApp {
         if on {
             v.set_map_3d(true);
             v.map_3d.inspect_small = false;
+            let was = std::mem::replace(&mut v.map_3d.measured, true);
+            v.map_3d.before_measured.get_or_insert(was);
             if v.map_3d.plane.is_none() {
                 v.map_3d.plane = Some(VerticalPlane {
                     bearing_deg: v.camera.bearing.rem_euclid(360.0),
@@ -313,6 +290,7 @@ impl HookEchoApp {
             v.map_3d.plane = None;
             v.map_3d.clip = WHOLE;
             v.map_3d.cut_point = None;
+            v.map_3d.measured = v.map_3d.before_measured.take().unwrap_or(false);
             if let Some(rep) = v.map_3d.before_inspect.take() {
                 v.map_3d.representation = rep;
             }
@@ -370,6 +348,7 @@ impl HookEchoApp {
                 moment,
                 invert: false,
                 full_range: false,
+                fill: false,
                 table: crate::colormap::effective_table(
                     &self.palettes,
                     moment,
@@ -533,7 +512,10 @@ impl HookEchoApp {
     }
 
     fn inspect_button(&mut self, idx: usize, ui: &mut egui::Ui, t: &ws::Tokens) {
+        let m = &self.views[idx].map_3d;
+        let filled = m.representation.smooth_moment().is_some() && !m.measured;
         let said = self.volume_state(idx);
+        let said = said.or(filled.then_some("Filled between beams"));
         ws::card_frame(t).show(ui, |ui| {
             ui.horizontal(|ui| {
                 if let Some(said) = said {
@@ -627,6 +609,12 @@ impl HookEchoApp {
                 "No solid volume on this device; the cut still reads full detail",
             );
         }
+        let span = cut.and_then(|c| c.window(self.cut_middle(idx, &c), self.view_km(idx, vp)));
+        if let (Some(cut), Some(span), Some(key), Some(tilts)) = (&cut, span, &key, &tilts) {
+            self.draw_section(idx, &ctx, key.clone(), cut, span, tilts);
+        } else {
+            self.cut_panels[idx].drawn = None;
+        }
         if small {
             self.inspect_reading(idx, ui, t, cut.as_ref(), tilts.as_deref(), true);
             return;
@@ -638,8 +626,33 @@ impl HookEchoApp {
             .min_scrolled_height(room - 40.0)
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                self.inspect_section(idx, ui, t, cut.as_ref(), key, tilts.as_deref(), vp);
-                self.inspect_reading(idx, ui, t, cut.as_ref(), tilts.as_deref(), false);
+                self.inspect_section(idx, ui, t, cut.as_ref(), key, tilts.as_deref(), span);
+                let m = &self.views[idx].map_3d;
+                let row = m.cut_point.is_some() || m.pin.is_some();
+                // On the smallest screens the reading comes first, so it needs no scrolling to.
+                let last = room < 300.0;
+                if last {
+                    self.inspect_reading(idx, ui, t, cut.as_ref(), tilts.as_deref(), false);
+                }
+                if row {
+                    ui.horizontal_wrapped(|ui| self.pin_buttons(idx, ui, cut.as_ref()));
+                }
+                if !last {
+                    self.inspect_reading(idx, ui, t, cut.as_ref(), tilts.as_deref(), false);
+                }
+                let measured = &mut self.views[idx].map_3d.measured;
+                let mut fill = !*measured;
+                let check = ui.checkbox(&mut fill, "Fill between beams (estimate)");
+                let check = check.on_hover_text(
+                    "Draw values worked out from the beams around a gap. They were not measured, \
+                     and the reading still says so",
+                );
+                if check.changed() {
+                    *measured = !fill;
+                    if self.xsection_cut_3d && self.section_pane() == idx {
+                        self.section.kept.fill = fill;
+                    }
+                }
                 ui.horizontal(|ui| {
                     ui.menu_button("Views", |ui| camera_views(ui, &mut self.views[idx]));
                     let numbers = &mut self.cut_panels[idx].numbers;
@@ -655,7 +668,9 @@ impl HookEchoApp {
                     }
                 });
                 if self.cut_panels[idx].numbers {
+                    let was = self.views[idx].map_3d.plane;
                     self.inspect_numbers(idx, ui, t);
+                    self.keep_through_pin(idx, was);
                 }
             });
     }
@@ -670,7 +685,7 @@ impl HookEchoApp {
         cut: Option<&Cut>,
         key: Option<crate::loop3d::TiltKey>,
         tilts: Option<&Tilts>,
-        vp: (f32, f32),
+        window: Option<(f32, f32)>,
     ) {
         let (all, _) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), PANEL_H),
@@ -680,7 +695,6 @@ impl HookEchoApp {
         let painter = ui.painter_at(all.expand(1.0));
         painter.rect_filled(rect, 0.0, egui::Color32::from_gray(18));
         let top_km = cut.map_or(VOL3D_TOP_KM, |c| c.top_km);
-        let window = cut.and_then(|c| c.window(self.cut_middle(idx, c), self.view_km(idx, vp)));
         let say = |text: &str| {
             painter.text(
                 rect.center(),
@@ -697,12 +711,10 @@ impl HookEchoApp {
                 say("This scan has none of this product")
             }
             (.., None) => say("Reading the scan…"),
-            (Some(cut), Some((from, to)), Some(tilts)) => {
-                let ends = [cut.ground(from), cut.ground(to)];
-                self.draw_section(idx, ui.ctx(), key, ends, top_km, tilts);
-                if let Some((_, tex)) = &self.cut_panels[idx].drawn {
+            (Some(cut), Some((from, to)), Some(_)) => {
+                if let Some(d) = &self.cut_panels[idx].drawn {
                     let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
-                    painter.image(tex.id(), rect, uv, egui::Color32::WHITE);
+                    painter.image(d.panel.id(), rect, uv, egui::Color32::WHITE);
                 }
                 let y_of = |km: f32| rect.bottom() - km / top_km * rect.height();
                 let x_of =
@@ -731,6 +743,13 @@ impl HookEchoApp {
                 let id = ui.id().with(("cut cursor", idx));
                 let resp = ui.interact(rect, id, egui::Sense::click_and_drag());
                 let resp = resp.named("Section along the cut. Arrow keys move the cursor");
+                if let Some(pin) = self.views[idx].map_3d.pin {
+                    let (along, out) = cut.along_and_out(pin.ll);
+                    if (out - cut.offset_km()).abs() < 1.0 && (from..=to).contains(&along) {
+                        let up = self.pin_height(idx, &pin);
+                        probe::pin_mark(&painter, egui::pos2(x_of(along), y_of(up)));
+                    }
+                }
                 let point = &mut self.views[idx].map_3d.cut_point;
                 if resp.clicked() {
                     resp.request_focus();
@@ -831,34 +850,34 @@ impl HookEchoApp {
         }
     }
 
+    /// Draw the section along the cut from `span.0` to `span.1` km, unless it is drawn already.
     fn draw_section(
         &mut self,
         idx: usize,
         ctx: &egui::Context,
-        key: Option<crate::loop3d::TiltKey>,
-        ends: [[f64; 2]; 2],
-        top_km: f32,
+        tilts_key: crate::loop3d::TiltKey,
+        cut: &Cut,
+        span: (f32, f32),
         tilts: &Tilts,
     ) {
-        let Some(tilts_key) = key else { return };
+        let ends = [cut.ground(span.0), cut.ground(span.1)];
+        let fill = !self.views[idx].map_3d.measured;
         let key = PanelKey {
             tilts: tilts_key,
             ends,
             palette: self.palettes.gen,
             theme: self.settings.theme,
+            fill,
         };
-        if self.cut_panels[idx]
-            .drawn
-            .as_ref()
-            .is_some_and(|(k, _)| *k == key)
-        {
+        let drawn = self.cut_panels[idx].drawn.as_ref();
+        if drawn.is_some_and(|d| d.key == key) {
             return;
         }
         let (cols, rows) = PANEL_CELLS;
-        let [a, b] = ends.map(|p| (p[0], p[1]));
-        let Some(section) = wxdata::xsection::build(&tilts.sweeps, a, b, cols, rows, top_km) else {
+        let Some(columns) = LineColumns::along(&tilts.sweeps, ends[0], ends[1], cols) else {
             return;
         };
+        let section = columns.section(rows, cut.top_km, |_| 0.0, fill);
         let v = &self.views[idx];
         let product = (v.map_3d.representation == Map3dRepresentation::SmoothProduct)
             .then(|| self.product_spec(idx))
@@ -873,17 +892,40 @@ impl HookEchoApp {
             }),
             None => crate::colormap::effective_table(&self.palettes, v.moment, self.settings.theme),
         };
-        let image = ui::xsection_window::to_image(&section, &table);
-        let tex = ctx.load_texture(
-            format!("volume_cut_{idx}"),
-            image,
-            egui::TextureOptions::LINEAR,
-        );
-        self.cut_panels[idx].drawn = Some((key, tex));
+        let load = |name: &str, image| {
+            let name = format!("volume_cut_{name}_{idx}");
+            ctx.load_texture(name, image, egui::TextureOptions::NEAREST)
+        };
+        self.cut_panels[idx].drawn = Some(Drawn {
+            panel: load(
+                "panel",
+                ui::xsection_window::to_measured_image(&section, &table),
+            ),
+            face: load("face", ui::xsection_window::to_face_image(&section, &table)),
+            key,
+            span,
+        });
+    }
+
+    /// How pane `idx`'s cut and pin are read out.
+    fn cut_say(&self, idx: usize) -> super::section_window::Say {
+        let v = &self.views[idx];
+        let (factor, unit) = if v.map_3d.representation == Map3dRepresentation::SmoothProduct {
+            (1.0, "")
+        } else {
+            display_units(v.moment, &self.settings)
+        };
+        super::section_window::Say {
+            moment: v.moment,
+            factor,
+            unit,
+            metric: self.metric_in(idx),
+            tz: self.active_tz(),
+        }
     }
 
     fn inspect_reading(
-        &self,
+        &mut self,
         idx: usize,
         ui: &mut egui::Ui,
         t: &ws::Tokens,
@@ -891,31 +933,46 @@ impl HookEchoApp {
         tilts: Option<&Tilts>,
         brief: bool,
     ) {
-        let (Some(cut), Some(p)) = (cut, self.views[idx].map_3d.cut_point) else {
-            if !brief && cut.is_some() {
-                ws::note(ui, t, "Tap the cut or drag here to read a value");
-            }
+        let m = &self.views[idx].map_3d;
+        let (point, pin, filled) = (m.cut_point, m.pin, !m.measured);
+        let point = cut.zip(point);
+        if point.is_none() && !brief && cut.is_some() {
+            ws::note(ui, t, "Tap the cut or drag here to read a value");
+        }
+        if point.is_none() && pin.is_none() {
             return;
-        };
+        }
         let Some(tilts) = tilts else {
-            ws::note(ui, t, "Reading the scan…");
+            ws::note(ui, t, "Reading the scan\u{2026}");
             return;
         };
-        let ll = cut.ground(p.along_km);
-        let r = wxdata::xsection::read_at(&tilts.sweeps, ll[0], ll[1], f64::from(p.height_km));
-        let v = &self.views[idx];
-        let units = if v.map_3d.representation == Map3dRepresentation::SmoothProduct {
-            (1.0, "")
-        } else {
-            display_units(v.moment, &self.settings)
+        let ctx = ui.ctx().clone();
+        let say = self.cut_say(idx);
+        let over = |ll: [f64; 2]| Place::new(&tilts.sweeps, ll[0], ll[1]);
+        // A cursor on the pin says nothing the pin does not.
+        let on_pin = |cut: &Cut, p: &CutPoint| {
+            pin.is_some_and(|pin| {
+                let km = crate::geo::great_circle(cut.ground(p.along_km), pin.ll).0;
+                km < 0.2 && (p.height_km - self.pin_height(idx, &pin)).abs() < 0.02
+            })
         };
-        let (value, detail) = reading_text(&r, p, self.antenna_km(idx), units, self.active_tz());
-        ui.label(ws::text(value, 15.0, t.text).strong());
-        if brief {
-            let first = detail.lines().next().unwrap_or_default();
-            ws::note(ui, t, first);
-        } else {
-            ws::note(ui, t, detail);
+        let point = point.filter(|(cut, p)| !on_pin(cut, p));
+        if let Some((cut, p)) = point {
+            let ll = cut.ground(p.along_km);
+            let at = (ll, p.height_km);
+            let (value, detail) = self.say_reading(idx, &say, &over(ll), at, filled, &ctx);
+            ui.label(ws::text(value, 15.0, t.text).strong());
+            let antenna = self.antenna_msl_km(idx);
+            let ground = self.ground_under(ll, &ctx);
+            let height = f64::from(p.height_km);
+            let mut words = super::section_window::altitudes(&say, height, antenna, ground);
+            if !brief {
+                words.push_str(&format!("\n{detail}"));
+            }
+            ws::note(ui, t, words);
+        }
+        if let Some(pin) = pin {
+            self.pin_reading(idx, ui, t, &say, &over(pin.ll), (filled, brief));
         }
     }
 
@@ -1035,6 +1092,57 @@ impl HookEchoApp {
         }
     }
 
+    fn pin_buttons(&mut self, idx: usize, ui: &mut egui::Ui, cut: Option<&Cut>) {
+        if let (Some(cut), Some(p)) = (cut, self.views[idx].map_3d.cut_point) {
+            let hint = "Keep reading this place while the view, the cut and the scan change";
+            if ui.button("Pin").on_hover_text(hint).clicked() {
+                self.pin_at(idx, cut.ground(p.along_km), p.height_km);
+            }
+        }
+        if let Some(pin) = self.views[idx].map_3d.pin {
+            if ui.button("Cut through the pin").clicked() {
+                self.cut_through(idx, &pin);
+            }
+            if ui.button("Unpin").clicked() {
+                self.views[idx].map_3d.pin = None;
+            }
+        }
+    }
+
+    /// Move the cut, as it faces, onto the pinned place, with its cursor there.
+    fn cut_through(&mut self, idx: usize, pin: &Pin) {
+        if self.views[idx].map_3d.plane.is_none() {
+            self.reset_cut(idx);
+        }
+        let Some(cut) = self.cut_of(idx) else { return };
+        let (along_km, out) = cut.along_and_out(pin.ll);
+        let height_km = self.pin_height(idx, pin);
+        let m = &mut self.views[idx].map_3d;
+        if let Some(p) = &mut m.plane {
+            p.offset = (out / cut.half_km).clamp(-1.0, 1.0);
+        }
+        m.cut_point = Some(CutPoint {
+            along_km,
+            height_km,
+        });
+    }
+
+    /// A cut through the pin that is turned swings about it.
+    fn keep_through_pin(&mut self, idx: usize, was: Option<VerticalPlane>) {
+        let m = &self.views[idx].map_3d;
+        let (Some(pin), Some(was), Some(now)) = (m.pin, was, m.plane) else {
+            return;
+        };
+        if was.bearing_deg == now.bearing_deg || was.offset != now.offset {
+            return;
+        }
+        let Some(cut) = self.cut_of(idx) else { return };
+        let out = Cut { plane: was, ..cut }.along_and_out(pin.ll).1;
+        if (out - was.offset * cut.half_km).abs() < 0.3 {
+            self.cut_through(idx, &pin);
+        }
+    }
+
     /// The whole altitudes and a cut through the middle, facing the viewer.
     fn reset_cut(&mut self, idx: usize) {
         let bearing_deg = self.views[idx].camera.bearing.rem_euclid(360.0);
@@ -1062,6 +1170,60 @@ impl HookEchoApp {
         (f64::from(vp.0) / km_to_px(cam, lat)) as f32
     }
 
+    /// What the beams measured, painted on the cut itself, seen from its open side. A device
+    /// without solid volumes gets it too, over the whole tilts.
+    fn cut_face(
+        &self,
+        idx: usize,
+        cut: &Cut,
+        painter: &egui::Painter,
+        at: impl Fn(f32, f32) -> Option<egui::Pos2>,
+    ) {
+        let v = &self.views[idx];
+        let Some(d) = &self.cut_panels[idx].drawn else {
+            return;
+        };
+        // Never one scan's face under another's time.
+        let shown = self.shown_volume_key(idx);
+        if shown.is_none_or(|k| !d.key.tilts.is_of(&k)) {
+            return;
+        }
+        let toward = (v.camera.bearing - cut.plane.bearing_deg)
+            .to_radians()
+            .cos();
+        let solid = v.map_3d.representation.smooth_moment().is_some();
+        if solid && toward < 0.1 {
+            return;
+        }
+        const N: (u32, u32) = (24, 6);
+        let [.., z0, z1] = v.map_3d.clip;
+        let mut mesh = egui::Mesh::with_texture(d.face.id());
+        for r in 0..=N.1 {
+            let up = z0 + (z1 - z0) * r as f32 / N.1 as f32;
+            for c in 0..=N.0 {
+                let x = c as f32 / N.0 as f32;
+                let along = d.span.0 + (d.span.1 - d.span.0) * x;
+                let Some(pos) = at(along, up * cut.top_km) else {
+                    return; // behind the eye
+                };
+                mesh.vertices.push(egui::epaint::Vertex {
+                    pos,
+                    uv: egui::pos2(x, 1.0 - up),
+                    color: egui::Color32::WHITE,
+                });
+            }
+        }
+        let w = N.0 + 1;
+        for r in 0..N.1 {
+            for c in 0..N.0 {
+                let i = r * w + c;
+                mesh.indices
+                    .extend([i, i + 1, i + w, i + 1, i + w + 1, i + w]);
+            }
+        }
+        painter.add(egui::Shape::mesh(mesh));
+    }
+
     /// The cut's outline and cursor in the scene, and the handle that slides it over the ground.
     fn cut_handle(
         &mut self,
@@ -1081,6 +1243,7 @@ impl HookEchoApp {
         };
         let layer = egui::LayerId::new(egui::Order::Background, egui::Id::new(("cut", idx)));
         let painter = ctx.layer_painter(layer).with_clip_rect(prect);
+        self.cut_face(idx, cut, &painter, at);
         let middle = self.cut_middle(idx, cut);
         if let Some((lo, hi)) = cut.window(middle, self.view_km(idx, vp)) {
             let [.., z0, z1] = self.views[idx].map_3d.clip;
@@ -1298,9 +1461,15 @@ mod tests {
             slab: Some(-1.0),
             inspect: true,
             small: false,
+            measured: None,
+            pin: Some(Pin {
+                ll: [f64::NAN, 35.0],
+                msl_km: 3.0,
+            }),
         }
         .apply(&mut v);
         assert_eq!(v.map_3d.last_camera, Some((50.0, 180.0)));
+        assert!(v.map_3d.measured && v.map_3d.pin.is_none());
         assert_eq!(v.map_3d.vertical_exaggeration, 1.0);
         assert_eq!(v.map_3d.clip, [0.1, 0.9, 0.0, 0.0, 0.0, 1.0]);
         let p = v.map_3d.plane.unwrap();
@@ -1308,24 +1477,5 @@ mod tests {
             (p.bearing_deg, p.offset, p.thickness),
             (0.0, 1.0, Some(0.02))
         );
-    }
-
-    #[test]
-    fn nothing_measured_and_not_scanned_read_apart_from_zero() {
-        let p = CutPoint {
-            along_km: 0.0,
-            height_km: 3.0,
-        };
-        let said = |sample| {
-            let r = PointReading { sample, beam: None };
-            reading_text(&r, p, 0.4, (1.0, "dBZ"), None).0
-        };
-        let zero = PointSample::Value {
-            value: 0.0,
-            between: true,
-        };
-        assert_eq!(said(zero), "0.0 dBZ");
-        assert!(said(PointSample::BelowThreshold).starts_with("No echo: scanned"));
-        assert!(said(PointSample::NotScanned).starts_with("Not scanned"));
     }
 }

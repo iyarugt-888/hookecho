@@ -15,6 +15,7 @@ mod chrome;
 mod column_product;
 mod column_trail;
 mod figure;
+mod probe;
 mod section_tool;
 mod section_window;
 mod trail;
@@ -189,6 +190,7 @@ mod touch_hover;
 mod view3d_state;
 mod volume_inspect;
 pub use chrome::QuickTray;
+pub use probe::Pin;
 pub use volume_inspect::{CutPoint, SavedVolumeView};
 mod workspace_apply;
 pub(crate) use overlay_toggle::OverlayToggle;
@@ -6529,6 +6531,7 @@ impl HookEchoApp {
             }
             self.paint_xsection_handles(&painter, screen);
             self.paint_section_cursor(&painter, prect, cam, vp, idx);
+            self.paint_pin(&painter, prect, cam, vp, idx);
         }
 
         // The open native RHI's sweep on the map.

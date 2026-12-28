@@ -33,38 +33,145 @@ pub struct Beam {
     /// When it was scanned, ms since 1970; `None` when the scan does not say.
     pub time_ms: Option<i64>,
     pub gate: Gate,
+    pub at: GateId,
+}
+
+/// Which gate of a sweep a value was read from: the same one is the same measurement, whatever
+/// view shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GateId {
+    /// Row of the sweep, of `rows` around the compass.
+    pub row: u16,
+    pub rows: u16,
+    /// Gate along it, and its slant range in metres.
+    pub gate: u16,
+    pub range_m: u32,
+}
+
+impl GateId {
+    /// Compass bearing of the middle of the row, degrees.
+    pub fn azimuth_deg(self) -> f32 {
+        (f32::from(self.row) + 0.5) * 360.0 / f32::from(self.rows.max(1))
+    }
+}
+
+/// How a height over a place stands to the beams there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Support {
+    /// Inside this beam: measured.
+    In(Beam),
+    /// Inside a tilt that has no radial in this direction.
+    NoRadial(Beam),
+    /// Between two beams, `km` of air apart.
+    Between { km: f32 },
+    /// Under the lowest beam.
+    Under,
+    /// Over the highest: the cone of silence.
+    Over,
+    /// Past every tilt's last gate, or none was scanned here.
+    Outside,
+}
+
+/// The beams over one place: those that measured, and those a tilt should have had but no radial
+/// was recorded in.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Place {
+    pub beams: Vec<Beam>,
+    pub lost: Vec<Beam>,
+}
+
+impl Place {
+    pub fn new(sweeps: &[BinnedSweep], lon: f64, lat: f64) -> Self {
+        let mut out = Self::default();
+        for s in sweeps {
+            let (ground, az) =
+                dist_bearing(f64::from(s.radar_lon), f64::from(s.radar_lat), lon, lat);
+            match beam_of(s, ground, az) {
+                Some((beam, true)) => out.beams.push(beam),
+                Some((beam, false)) => out.lost.push(beam),
+                None => {}
+            }
+        }
+        let height = |a: &Beam, b: &Beam| a.height_km.total_cmp(&b.height_km);
+        out.beams.sort_by(height);
+        out.lost.sort_by(height);
+        out
+    }
+
+    pub fn support(&self, height_km: f32) -> Support {
+        support(&self.beams, &self.lost, height_km)
+    }
+
+    /// The value the filled display shows at a height no beam passed, worked out from beams above
+    /// and below. An estimate, never a measurement: `None` inside a beam.
+    pub fn estimate(&self, height_km: f32) -> Option<f32> {
+        if through(&self.beams, height_km).is_some() {
+            return None;
+        }
+        sample_profile(&known(&self.beams), f64::from(height_km)).0
+    }
+}
+
+fn known(beams: &[Beam]) -> Vec<(f64, f32)> {
+    let value = |b: &Beam| match b.gate {
+        Gate::Value(v) => Some((f64::from(b.height_km), v)),
+        _ => None,
+    };
+    beams.iter().filter_map(value).collect()
+}
+
+/// How `height_km` stands to `beams` and to the ones `lost`, each lowest first.
+pub fn support(beams: &[Beam], lost: &[Beam], height_km: f32) -> Support {
+    if let Some(b) = through(beams, height_km) {
+        return Support::In(*b);
+    }
+    if let Some(b) = through(lost, height_km) {
+        return Support::NoRadial(*b);
+    }
+    let up = beams.partition_point(|b| b.height_km < height_km);
+    match (up.checked_sub(1).map(|i| &beams[i]), beams.get(up)) {
+        (Some(a), Some(b)) => Support::Between {
+            km: (b.height_km - b.half_km) - (a.height_km + a.half_km),
+        },
+        (None, Some(_)) => Support::Under,
+        (Some(_), None) => Support::Over,
+        (None, None) => Support::Outside,
+    }
+}
+
+/// `s`'s beam over a place `ground` km out toward `az`, and whether a radial was recorded there.
+/// Every view reads its gates through this.
+pub(crate) fn beam_of(s: &BinnedSweep, ground: f64, az: f64) -> Option<(Beam, bool)> {
+    let (cell, slant) = gate_over_ground(s, ground, az)?;
+    let (row, gate) = (cell / s.gate_count, cell % s.gate_count);
+    let time_ms = s.bin_time_ms.get(row).copied();
+    let scanned = time_ms != Some(0);
+    let found = match s.data[cell] {
+        0 => Gate::NoEcho,
+        1 => Gate::Folded,
+        code => {
+            Gate::Value(s.value_min + (f32::from(code) - 2.0) / 253.0 * (s.value_max - s.value_min))
+        }
+    };
+    let beam = Beam {
+        elevation_deg: s.elevation_deg,
+        height_km: beam_height_km(slant, f64::from(s.elevation_deg)) as f32,
+        half_km: (slant * HALF_BEAM_DEG.to_radians().tan()) as f32,
+        time_ms: time_ms.filter(|_| scanned),
+        gate: found,
+        at: GateId {
+            row: row as u16,
+            rows: s.az_bins as u16,
+            gate: gate as u16,
+            range_m: ((s.first_gate_km + gate as f32 * s.gate_interval_km) * 1000.0).round() as u32,
+        },
+    };
+    Some((beam, scanned))
 }
 
 /// Every beam over `(lon, lat)`, lowest first. A direction no radial was recorded in has none.
 pub fn beams_at(sweeps: &[BinnedSweep], lon: f64, lat: f64) -> Vec<Beam> {
-    let mut out: Vec<Beam> = sweeps
-        .iter()
-        .filter_map(|s| {
-            let (ground, az) =
-                dist_bearing(f64::from(s.radar_lon), f64::from(s.radar_lat), lon, lat);
-            let (cell, slant) = gate_over_ground(s, ground, az)?;
-            let time_ms = s.bin_time_ms.get(cell / s.gate_count).copied();
-            if time_ms == Some(0) {
-                return None;
-            }
-            let gate = match s.data[cell] {
-                0 => Gate::NoEcho,
-                1 => Gate::Folded,
-                code => Gate::Value(
-                    s.value_min + (f32::from(code) - 2.0) / 253.0 * (s.value_max - s.value_min),
-                ),
-            };
-            Some(Beam {
-                elevation_deg: s.elevation_deg,
-                height_km: beam_height_km(slant, f64::from(s.elevation_deg)) as f32,
-                half_km: (slant * HALF_BEAM_DEG.to_radians().tan()) as f32,
-                time_ms,
-                gate,
-            })
-        })
-        .collect();
-    out.sort_by(|a, b| a.height_km.total_cmp(&b.height_km));
-    out
+    Place::new(sweeps, lon, lat).beams
 }
 
 /// The beam whose centre is nearest `height_km`.
@@ -83,6 +190,8 @@ pub fn through(beams: &[Beam], height_km: f32) -> Option<&Beam> {
 pub struct LineColumns {
     pub length_km: f64,
     pub columns: Vec<Vec<Beam>>,
+    /// Beside each, the beams of tilts with no radial in that direction.
+    pub lost: Vec<Vec<Beam>>,
     /// Compass bearing from the radar to each column, degrees.
     pub azimuths: Vec<f32>,
 }
@@ -97,17 +206,18 @@ impl LineColumns {
             let t = i as f64 / (n - 1) as f64;
             [0, 1].map(|k| a[k] + (b[k] - a[k]) * t)
         });
-        let (columns, azimuths) = places
-            .map(|p| {
-                let azimuth = dist_bearing(radar.0, radar.1, p[0], p[1]).1 as f32;
-                (beams_at(sweeps, p[0], p[1]), azimuth)
-            })
-            .unzip();
-        Some(Self {
+        let mut out = Self {
             length_km: dist_bearing(a[0], a[1], b[0], b[1]).0,
-            columns,
-            azimuths,
-        })
+            ..Self::default()
+        };
+        for p in places {
+            let place = Place::new(sweeps, p[0], p[1]);
+            out.columns.push(place.beams);
+            out.lost.push(place.lost);
+            out.azimuths
+                .push(dist_bearing(radar.0, radar.1, p[0], p[1]).1 as f32);
+        }
+        Some(out)
     }
 
     /// The column nearest `along_km` from the first end.
@@ -150,13 +260,7 @@ impl LineColumns {
         let mut beam_lines: Vec<BeamRiseLine> = Vec::new();
         for (c, beams) in self.columns.iter().enumerate() {
             let foot = base(c);
-            let known: Vec<(f64, f32)> = beams
-                .iter()
-                .filter_map(|b| match b.gate {
-                    Gate::Value(v) => Some((f64::from(b.height_km), v)),
-                    _ => None,
-                })
-                .collect();
+            let known = known(beams);
             for r in 0..rows {
                 let above = top_km * (1.0 - r as f32 / (rows - 1) as f32);
                 if let Some(b) = through(beams, foot + above) {
@@ -254,6 +358,47 @@ mod tests {
         );
         assert!(through(&beams, beams[1].height_km + beams[1].half_km * 1.1).is_none());
         assert_eq!(nearest(&beams, 40.0).unwrap().elevation_deg, 5.0);
+    }
+
+    #[test]
+    fn every_way_of_not_being_measured_is_told_apart() {
+        let mut dead = sweep(3.0, 200, 3_000);
+        dead.bin_time_ms.fill(0);
+        let sweeps = [sweep(5.0, 1, 2_000), sweep(0.5, 102, 1_000), dead];
+        let p = Place::new(&sweeps, A[0], A[1]);
+        assert_eq!((p.beams.len(), p.lost.len()), (2, 1));
+        let [low, high] = [p.beams[0], p.beams[1]];
+        // A measured zero, and an echo of unknown place, are both measurements.
+        assert!(matches!(p.support(low.height_km), Support::In(b) if b.gate == Gate::Value(0.0)));
+        assert!(matches!(p.support(high.height_km), Support::In(b) if b.gate == Gate::Folded));
+        let gone = p.lost[0].height_km;
+        assert!(matches!(p.support(gone), Support::NoRadial(b) if b.elevation_deg == 3.0));
+        assert_eq!(p.lost[0].time_ms, None);
+        let gap = high.height_km - high.half_km - 0.1;
+        let Support::Between { km } = p.support(gap) else {
+            panic!("{:?}", p.support(gap));
+        };
+        let air = high.height_km - high.half_km - low.height_km - low.half_km;
+        assert!((km - air).abs() < 1e-4);
+        assert_eq!(p.support(0.0), Support::Under);
+        assert_eq!(p.support(high.height_km * 2.0), Support::Over);
+        assert_eq!(
+            Place::new(&sweeps, -92.0, 35.0).support(3.0),
+            Support::Outside
+        );
+        assert_eq!(
+            p.estimate(low.height_km),
+            None,
+            "measured, so not worked out"
+        );
+        // The gate under the place, by its own number.
+        let at = low.at;
+        let (km, az) = dist_bearing(-97.0, 35.0, A[0], A[1]);
+        assert!((f64::from(at.azimuth_deg()) - az).abs() <= 0.5);
+        assert!((f64::from(at.range_m) / 1000.0 - km).abs() < 0.5);
+        let s = &sweeps[1];
+        let cell = usize::from(at.row) * s.gate_count + usize::from(at.gate);
+        assert_eq!(s.data[cell], 102);
     }
 
     #[test]

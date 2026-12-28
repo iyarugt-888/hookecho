@@ -423,6 +423,12 @@ pub struct Map3dState {
     pub inspect_small: bool,
     /// The point read on the cut.
     pub cut_point: Option<crate::app::CutPoint>,
+    /// The solid volume holds only what a beam measured; otherwise it is filled between beams.
+    pub measured: bool,
+    /// What `measured` was before the inspection turned it on.
+    pub before_measured: Option<bool>,
+    /// A place in the air kept while the view, the cut and the scan change.
+    pub pin: Option<crate::app::Pin>,
     /// What the pane drew before the inspection chose a volume.
     pub before_inspect: Option<Map3dRepresentation>,
     /// Pitch and bearing when 3D was last on, for when it is turned on again.
@@ -499,6 +505,9 @@ impl Default for Map3dState {
             inspect: false,
             inspect_small: false,
             cut_point: None,
+            measured: false,
+            before_measured: None,
+            pin: None,
             before_inspect: None,
             last_camera: None,
             cappi_marker: false,

@@ -9,7 +9,12 @@ use crate::storm_scans::Link;
 
 /// The gate a beam of the shown scan measured at a height over a place, worked out here from the
 /// decoded sweeps alone: `(elevation, value or none, ms)`.
-fn gate(p: &mut Phone, moment: Moment, ll: [f64; 2], km: f64) -> Option<(f32, Option<f32>, i64)> {
+pub(super) fn gate(
+    p: &mut Phone,
+    moment: Moment,
+    ll: [f64; 2],
+    km: f64,
+) -> Option<(f32, Option<f32>, i64)> {
     const R: f64 = 6371.0;
     let vol = p.rig.app.views[0].volume.as_mut().unwrap();
     let sweeps = match moment {
@@ -61,14 +66,14 @@ fn gate(p: &mut Phone, moment: Moment, ll: [f64; 2], km: f64) -> Option<(f32, Op
     best.map(|(_, e, v, t)| (e, v, t))
 }
 
-fn panel(p: &Phone) -> egui::Rect {
+pub(super) fn panel(p: &Phone) -> egui::Rect {
     p.find("Cross-section, A at the left")
         .unwrap_or_else(|| panic!("no panel: {:#?}", p.names()))
         .rect
 }
 
 /// Tap `name`, scrolled to from the foot of the half sheet: over the panel a finger moves the cursor.
-fn reach(p: &mut Phone, name: &str) {
+pub(super) fn reach(p: &mut Phone, name: &str) {
     for _ in 0..12 {
         let at = p.items.iter().find(|i| i.name.contains(name));
         if at.is_some_and(|i| (535.0..775.0).contains(&i.rect.center().y)) {
@@ -123,7 +128,7 @@ fn agrees(p: &mut Phone, moment: Moment) -> bool {
             v.is_some()
         }
         None => {
-            assert!(p.says("Not measured: no beam here"), "{:#?}", p.texts);
+            assert!(p.says("Not measured"), "{:#?}", p.texts);
             false
         }
     }

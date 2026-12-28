@@ -126,6 +126,7 @@ impl HookEchoApp {
             source,
             moment,
             full_range: state.smooth_full_range,
+            fill: !state.measured,
             loop_quality,
             storm_uv: v.storm_motion_uv().map(|(u, n)| (u.to_bits(), n.to_bits())),
             product: match state.representation {
@@ -185,6 +186,7 @@ impl HookEchoApp {
             moment,
             invert,
             full_range: state.smooth_full_range,
+            fill: !state.measured,
             table: crate::colormap::effective_table(&self.palettes, moment, self.settings.theme),
             max_dim: self.vol3d_max_dim,
             max_voxels: if loop_quality {

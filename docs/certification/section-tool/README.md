@@ -46,8 +46,8 @@ time-height view, and its 3D switch did nothing while the 3D view showed the swe
 
 ## Limits
 
-- The solid 3D volume, and the small panel of the 3D cut, still interpolate between beams; only the
-  section page keeps the gaps. The two can read slightly differently at one point.
+- The solid 3D volume and the small panel of the 3D cut interpolated between beams here. Since then they keep the
+  gaps too: see [volume-coverage](../volume-coverage/README.md).
 - One radar at a time in the history. Each new scan or place must be read once.
 - Heights above the ground need the terrain tiles; without them the page says so.
 - Not run on a phone, a watch or in a browser; the pictures are the desktop build at those sizes.
