@@ -22,7 +22,7 @@ impl Satellite {
     /// The bucket of the satellite that held this position at time `t`: GOES-19 has been East
     /// since 7 April 2025 (GOES-16 before), GOES-18 West since 4 January 2023 (GOES-17 before), so
     /// an archive case from 2021 reads the satellite that actually took it.
-    fn bucket_at(self, t: chrono::DateTime<chrono::Utc>) -> &'static str {
+    pub(crate) fn bucket_at(self, t: chrono::DateTime<chrono::Utc>) -> &'static str {
         let since = |y, m, d| {
             chrono::NaiveDate::from_ymd_opt(y, m, d)
                 .and_then(|d| d.and_hms_opt(0, 0, 0))
@@ -370,7 +370,17 @@ fn all_keys(xml: &str) -> Vec<String> {
 /// 18:01:17.3 UTC. Confirmed against a real listing from the live bucket, not assumed from
 /// documentation alone (see this module's own `#[ignore = "network"]` tests).
 pub(crate) fn key_time(key: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    let i = key.find("_s")?;
+    named_time(key, "_s")
+}
+
+/// The middle of the scan `key` holds: the time its data is stamped with.
+pub fn scan_middle(key: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    let start = key_time(key)?;
+    Some(start + (named_time(key, "_e")? - start) / 2)
+}
+
+fn named_time(key: &str, mark: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    let i = key.find(mark)?;
     let digits = key.get(i + 2..i + 2 + 14)?;
     if !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -680,6 +690,15 @@ pub async fn decode_ahead(
     }
 }
 
+/// Keep at most `bytes` of decoded scans: a phone has less to spare than the default 96 MB.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn set_decoded_budget(bytes: usize) {
+    decoded::BUDGET.store(
+        bytes.min(decoded::BUDGET_BYTES),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
 /// Decoded scans, newest use last, bounded by bytes: what [`decode_ahead`] prepared and what
 /// [`fetch_key`] decoded, so a loop that wraps or steps back does not decode the same scan again.
 /// Native only.
@@ -692,6 +711,9 @@ pub(crate) mod decoded {
     /// Most bytes of decoded values kept: about 28 CONUS frames at 1200×700, or 100 mesoscale
     /// frames at 480×480.
     pub(crate) const BUDGET_BYTES: usize = 96 << 20;
+    /// The budget in force: a phone asks for less.
+    pub(crate) static BUDGET: std::sync::atomic::AtomicUsize =
+        std::sync::atomic::AtomicUsize::new(BUDGET_BYTES);
 
     type Entry = ((String, usize, usize), Arc<MrmsField>);
     static CACHE: Mutex<VecDeque<Entry>> = Mutex::new(VecDeque::new());
@@ -720,7 +742,8 @@ pub(crate) mod decoded {
         cache.retain(|((k, x, y), _)| !(k == key && *x == nx && *y == ny));
         cache.push_back(((key.to_string(), nx, ny), field));
         let mut total: usize = cache.iter().map(|(_, f)| size(f)).sum();
-        while total > BUDGET_BYTES && cache.len() > 1 {
+        let budget = BUDGET.load(std::sync::atomic::Ordering::Relaxed);
+        while total > budget && cache.len() > 1 {
             if let Some((_, f)) = cache.pop_front() {
                 total -= size(&f);
             }

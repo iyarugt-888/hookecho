@@ -18,7 +18,7 @@ impl HookEchoApp {
             // A phone shows one pane at a time. Two 400x400 pt panes stacked is two views of
             // nothing; the pane strip above the scrubber is how you get to the others.
             // Only where one pane is all that fits: a tablet shows the split.
-            let solo = cfg!(target_os = "android") && n > 1 && chrome::compact(ctx);
+            let solo = cfg!(target_os = "android") && n > 1 && chrome::compact(ctx) && !self.observe.on;
             let mut rects = if solo {
                 vec![full; n]
             } else {
@@ -36,9 +36,13 @@ impl HookEchoApp {
             // ponytail: one GOES cursor + one vector palette for all panes; split them when
             // someone actually wants two satellite times or two vector palettes side by side.
             use crate::tiles::BasemapStyle;
-            let style = self.views[self.active.min(n - 1)]
-                .basemap
-                .resolve(ctx.theme() == egui::Theme::Dark);
+            let dark = ctx.theme() == egui::Theme::Dark;
+            #[cfg(not(target_arch = "wasm32"))]
+            let saved_map = self.drive_saved_map();
+            #[cfg(not(target_arch = "wasm32"))]
+            let style = self.basemap_drawn(self.active.min(n - 1), dark);
+            #[cfg(target_arch = "wasm32")]
+            let style = self.views[self.active.min(n - 1)].basemap.resolve(dark);
             let is_vector = style.vector_palette().is_some();
             let raster_style = if style.is_raster() {
                 style
@@ -107,6 +111,9 @@ impl HookEchoApp {
                 self.goes_times.clear();
                 self.tiles.set_goes_time(None);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            let mut clear_vector = saved_map;
+            #[cfg(target_arch = "wasm32")]
             let mut clear_vector = false;
             if is_vector {
                 clear_vector |= self
@@ -154,6 +161,7 @@ impl HookEchoApp {
             self.paint_storm_notes(ui, &rects);
             self.paint_scale_bar(ui, &rects);
             self.paint_linked_time_badges(ui, &rects, solo);
+            self.paint_observe_labels(ui, &rects);
             self.paint_linked_cursor(ui, &rects, solo);
             self.paint_layer_probe(ui, &rects);
             self.paint_selected_storm(ui, &rects, solo);

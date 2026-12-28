@@ -36,18 +36,22 @@ pub(crate) struct CoreJob {
     tilts: usize,
     next: usize,
     parts: Vec<Vec<RegionSamples>>,
+    /// The beams over each centre.
+    columns: Vec<Vec<crate::storm_scans::Over>>,
 }
 
 impl CoreJob {
     pub(crate) fn new(scan: Arc<Scan>, centres: Vec<(f64, f64)>) -> Self {
         let tilts = level2::elevation_angles(&scan).len();
         let parts = vec![Vec::new(); centres.len()];
+        let columns = vec![Vec::new(); centres.len()];
         Self {
             scan,
             centres,
             tilts,
             next: 0,
             parts,
+            columns,
         }
     }
 
@@ -61,9 +65,22 @@ impl CoreJob {
                 .map(|&m| level2::bin_scan_opts(&self.scan, m, t, m == Moment::Velocity).ok())
                 .collect();
             let refs: Vec<Option<&BinnedSweep>> = sweeps.iter().map(Option::as_ref).collect();
-            for (part, &(lon, lat)) in self.parts.iter_mut().zip(&self.centres) {
-                if let Some(s) = regionstats::gather_tilt(&Moment::ALL, &refs, core_bbox(lon, lat))
-                {
+            let into = self.parts.iter_mut().zip(&mut self.columns);
+            for ((part, column), &(lon, lat)) in into.zip(&self.centres) {
+                let core = regionstats::gather_tilt(&Moment::ALL, &refs, core_bbox(lon, lat));
+                for (k, sweep) in refs.iter().enumerate() {
+                    let over =
+                        sweep.map(|s| wxdata::columns::beams_at(std::slice::from_ref(s), lon, lat));
+                    let strongest = core.as_ref().and_then(|c| strongest(c, k));
+                    column.extend(over.into_iter().flatten().map(|beam| {
+                        crate::storm_scans::Over {
+                            moment: Moment::ALL[k],
+                            beam,
+                            strongest,
+                        }
+                    }));
+                }
+                if let Some(s) = core {
                     part.push(s);
                 }
             }
@@ -76,6 +93,11 @@ impl CoreJob {
         (self.next, self.tilts)
     }
 
+    /// The beams over each centre, in the order the centres were given.
+    pub(crate) fn take_columns(&mut self) -> Vec<Vec<crate::storm_scans::Over>> {
+        std::mem::take(&mut self.columns)
+    }
+
     /// Each centre's core over every tilt, `None` where no tilt has a gate there.
     pub(crate) fn finish(self) -> Gathered {
         self.centres
@@ -83,6 +105,29 @@ impl CoreJob {
             .map(|&(lon, lat)| key_of(lon, lat))
             .zip(self.parts.into_iter().map(regionstats::stack))
             .collect()
+    }
+}
+
+/// The most telling value of moment `k` on one tilt of a core: the fastest velocity either way, the
+/// lowest CC, the highest of the rest. CC, ZDR and KDP only where the echo is 40 dBZ or more, as
+/// the card's core numbers are.
+fn strongest(core: &RegionSamples, k: usize) -> Option<f32> {
+    let z = core.index_of(Moment::Reflectivity);
+    let moment = core.moments[k];
+    let in_echo = matches!(
+        moment,
+        Moment::CorrelationCoefficient
+            | Moment::DifferentialReflectivity
+            | Moment::SpecificDifferentialPhase
+    );
+    let values = core.rows.iter().filter_map(|r| {
+        let dbz = z.and_then(|z| r.values[z]);
+        r.values[k].filter(|_| !in_echo || dbz.is_some_and(|d| d >= 40.0))
+    });
+    match moment {
+        Moment::Velocity => values.max_by(|a, b| a.abs().total_cmp(&b.abs())),
+        Moment::CorrelationCoefficient => values.min_by(f32::total_cmp),
+        _ => values.max_by(f32::total_cmp),
     }
 }
 

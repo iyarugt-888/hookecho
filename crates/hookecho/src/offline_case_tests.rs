@@ -71,6 +71,7 @@ fn case(from: &str, to: &str) -> SavedCase {
         partner: true,
         warnings: true,
         reports: true,
+        discussions: false,
     };
     let (a, b) = (volumes("KTLX", 0..60), volumes("KINX", 0..60));
     SavedCase::plan(&event, &a, &b, all, None, Utc::now())
@@ -225,7 +226,7 @@ fn a_case_travels_and_only_what_it_promised_gets_in() {
     lib(|l| l.failed(&c.id, "nothing", "/home/me/secret", false));
     let file = d.0.join("moore.hookcase");
     let p = Progress::default();
-    let size = export(&c.id, &file, &p).unwrap();
+    let size = export(&c.id, &file, true, &p).unwrap();
     let whole = std::fs::read(&file).unwrap();
     assert_eq!(size, whole.len() as u64);
     assert!(is_package(&whole[..512]));
@@ -345,4 +346,193 @@ fn a_case_travels_and_only_what_it_promised_gets_in() {
     p.stop.store(true, Ordering::Relaxed);
     assert!(import(&f, CAP, &p).is_err());
     assert_eq!(lib(|l| (l.cases.len(), l.used())), (0, 0));
+}
+
+// ---- Maps ----
+
+use crate::map_pack::{packed, Area, MapPack, Shown};
+use crate::render::TileId;
+
+const MAP_CAP: u64 = 1 << 24;
+
+fn area(half: f64, depth: u8) -> Area {
+    Area::around(-97.48, 35.33, half, depth)
+}
+
+/// A tile that is the size of its zoom, so that no two zooms are one file.
+fn tile_body(t: TileId) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut z = flate2::GzBuilder::new()
+        .comment(format!("{t:?}"))
+        .write(Vec::new(), flate2::Compression::fast());
+    z.write_all(&[]).unwrap();
+    packed(z.finish().unwrap()).unwrap()
+}
+
+/// Bring at most `most` tiles the map lacks. How many were asked for.
+fn fill_map(id: &str, most: usize) -> usize {
+    let left = lib(|l| l.map_pending(id)).unwrap();
+    for t in left.iter().take(most) {
+        let build = Some("20261220_080001_pt");
+        lib(|l| l.put_tile(id, *t, &tile_body(*t), build, MAP_CAP)).unwrap();
+    }
+    lib(|l| l.map_stopped(id, None));
+    left.len().min(most)
+}
+
+fn missing(id: &str) -> usize {
+    lib(|l| l.map(id).unwrap().missing().len())
+}
+
+fn two_cases() -> (SavedCase, SavedCase) {
+    let a = case("2013-05-20T20:00:00Z", "2013-05-20T20:20:00Z");
+    let mut b = case("2013-05-20T20:30:00Z", "2013-05-20T20:40:00Z");
+    b.id = "00112233445566ff".into();
+    (a, b)
+}
+
+#[test]
+fn two_cases_share_a_map_and_each_can_lose_only_its_own() {
+    let d = Dir::new();
+    let (a, b) = two_cases();
+    for c in [&a, &b] {
+        lib(|l| l.add(c.clone())).unwrap();
+        fill(&c.id);
+    }
+    let scans = lib(|l| l.used());
+    lib(|l| l.add_map(&a.id, area(60.0, 10), Shown::default())).unwrap();
+    let all = fill_map(&a.id, 10_000);
+    assert_eq!((missing(&a.id), all > 20), (0, true));
+    let with_map = lib(|l| l.used());
+    let a_map = with_map - scans;
+    assert_eq!(lib(|l| l.map_alone(&a.id)), a_map);
+
+    // The second one's is a little wider: only what the first lacks is asked for.
+    lib(|l| l.add_map(&b.id, area(80.0, 10), Shown::default())).unwrap();
+    let whole = lib(|l| l.map(&b.id).unwrap().wanted().len());
+    let asked = fill_map(&b.id, 10_000);
+    assert!(
+        asked + all / 2 < whole && missing(&b.id) == 0,
+        "{asked} of {whole}"
+    );
+    assert_eq!(lib(|l| l.map_alone(&a.id)), 0);
+
+    // The first case's map goes: its scans stay, and the second's map is whole.
+    lib(|l| l.remove_map(&a.id)).unwrap();
+    assert!(tally(&a.id).whole() && lib(|l| l.map(&a.id).is_none()));
+    assert_eq!(
+        (missing(&b.id), verify(&b.id, &Progress::default())),
+        (0, Ok(0))
+    );
+    // Closed and opened again it is the same.
+    reopen(&d.0.join("a"));
+    assert_eq!((lib(|l| l.cases.len()), missing(&b.id)), (2, 0));
+    // The second goes, map and all: what is left is the first one's scans.
+    lib(|l| l.remove(&b.id)).unwrap();
+    assert!(tally(&a.id).whole());
+    let on_disk = std::fs::read_dir(d.0.join("a/objects")).unwrap().count();
+    let named: HashSet<_> = a.items.iter().map(|i| &i.name).collect();
+    assert_eq!(on_disk, named.len());
+    assert_eq!(std::fs::read_dir(d.0.join("a/maps")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_map_download_goes_on_where_it_stopped_and_mends_itself() {
+    let d = Dir::new();
+    let (a, _) = two_cases();
+    lib(|l| l.add(a.clone())).unwrap();
+    // The case is one from before there were maps. It gets one now.
+    let before = std::fs::read(d.0.join(format!("a/cases/{}.json", a.id))).unwrap();
+    assert!(!String::from_utf8_lossy(&before).contains("map"));
+    lib(|l| l.add_map(&a.id, area(60.0, 11), Shown::default())).unwrap();
+    let whole = missing(&a.id);
+    fill_map(&a.id, 70);
+    assert_eq!(missing(&a.id), whole - 70);
+    // The app is killed with a few more on the disk than were written down.
+    let more = lib(|l| l.map_pending(&a.id)).unwrap();
+    for t in &more[..5] {
+        lib(|l| l.put_tile(&a.id, *t, &tile_body(*t), None, MAP_CAP)).unwrap();
+    }
+    reopen(&d.0.join("a"));
+    assert_eq!(missing(&a.id), whole - 70, "those five are asked for again");
+    assert_eq!(fill_map(&a.id, 10_000), whole - 70);
+    assert_eq!(missing(&a.id), 0);
+    let after = std::fs::read(d.0.join(format!("a/cases/{}.json", a.id))).unwrap();
+    assert_eq!(
+        after, before,
+        "the case file is as an older version left it"
+    );
+
+    // A tile goes bad: reading it says so, and it alone is missing.
+    let t = *lib(|l| l.map(&a.id).unwrap().wanted()).last().unwrap();
+    assert!(tile(&a.id, t).is_ok());
+    let sha = lib(|l| l.map(&a.id).unwrap().tiles[&t].sha.clone());
+    let rev = map_rev();
+    std::fs::write(lib(|l| l.object(&sha)), b"rubbish").unwrap();
+    assert!(tile(&a.id, t).is_err());
+    assert!(missing(&a.id) == 1 && map_rev() > rev);
+    assert_eq!(fill_map(&a.id, 10_000), 1);
+    assert!(tile(&a.id, t).is_ok());
+
+    // More detail in a smaller place, and the space it may take is kept to.
+    lib(|l| l.add_map(&a.id, area(10.0, 14), Shown::default())).unwrap();
+    let t = lib(|l| l.map_pending(&a.id)).unwrap()[0];
+    let full = lib(|l| l.put_tile(&a.id, t, &tile_body(t), None, 100));
+    assert_eq!(full, Err(Refused::Full));
+}
+
+#[test]
+fn a_map_travels_with_its_case_or_stays_behind() {
+    let d = Dir::new();
+    let (a, _) = two_cases();
+    lib(|l| l.add(a.clone())).unwrap();
+    fill(&a.id);
+    lib(|l| l.add_map(&a.id, area(60.0, 10), Shown::default())).unwrap();
+    let whole = missing(&a.id);
+    fill_map(&a.id, whole - 3);
+    let out = |map| {
+        let file = d.0.join(format!("{map}.hookcase"));
+        let size = export(&a.id, &file, map, &Progress::default()).unwrap();
+        assert_eq!(size, std::fs::metadata(&file).unwrap().len());
+        file
+    };
+    let (with, without) = (out(true), out(false));
+    let inside = wxdata::tar::entries(&std::fs::read(&without).unwrap()).unwrap();
+    assert!(!inside.iter().any(|e| e.name.contains("map")));
+
+    reopen(&d.0.join("b"));
+    let got = import(&without, MAP_CAP, &Progress::default()).unwrap();
+    assert!(!got.map && tally(&a.id).whole() && lib(|l| l.map(&a.id).is_none()));
+    // The one with the map, into the same case: it gains it.
+    let got = import(&with, MAP_CAP, &Progress::default()).unwrap();
+    assert_eq!((got.map, got.map_missing, got.ignored), (true, 3, 0));
+    assert!(got.words().contains("part of its map"), "{}", got.words());
+    assert_eq!(missing(&a.id), 3);
+    assert_eq!(verify(&a.id, &Progress::default()), Ok(0));
+    let credit = lib(|l| l.map(&a.id).unwrap().credit.clone());
+    assert_eq!(credit, crate::map_pack::CREDIT);
+    assert_eq!(fill_map(&a.id, 100), 3, "and the rest can be had here");
+
+    // No room for the map: the scans are in all the same.
+    reopen(&d.0.join("c"));
+    let room: u64 = 200
+        + a.items
+            .iter()
+            .map(|i| body(&i.name).len() as u64)
+            .sum::<u64>();
+    let got = import(&with, room, &Progress::default()).unwrap();
+    assert!(got.missing == 0 && got.map_missing > 0 && tally(&a.id).whole());
+    assert!(lib(|l| l.map(&a.id).unwrap().error.is_some()));
+
+    // A map that cannot be read is not touched, nor is a file it may name.
+    reopen(&d.0.join("b"));
+    let at = d.0.join(format!("b/maps/{}.json", a.id));
+    std::fs::write(&at, b"{\"version\": 9}").unwrap();
+    reopen(&d.0.join("b"));
+    assert_eq!(
+        lib(|l| (l.unreadable_maps, l.map(&a.id).is_none())),
+        (1, true)
+    );
+    assert!(at.exists() && tally(&a.id).whole());
+    let _ = MapPack::read(b"");
 }

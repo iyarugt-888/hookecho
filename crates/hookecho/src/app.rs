@@ -15,8 +15,14 @@ mod chrome;
 mod column_product;
 mod column_trail;
 mod figure;
+mod section_tool;
+mod section_window;
 mod trail;
 mod xsection_edit;
+pub use section_tool::SavedSection;
+pub(crate) use section_tool::Through;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use tornado_history_projection::map_context;
 #[cfg(test)]
 use trail::trail_status_line;
 use trail::TrailState;
@@ -49,9 +55,13 @@ mod pane_time;
 mod radar_wind;
 mod region_stats;
 mod report;
+mod observe;
+mod observe_ui;
 mod sat_loop;
-pub(crate) use archive_replay::{browse as browse_archive, Archive, Span as ArchiveSpan, Status as ReplayStatus};
 pub(crate) use actions::{decode_site_id, encode_site_id, AppWindow, NavStep, PaletteAction};
+pub(crate) use archive_replay::{
+    browse as browse_archive, Archive, Span as ArchiveSpan, Status as ReplayStatus,
+};
 pub(crate) use contours::{summarize_contours, ContourEntry, ContourKind};
 use fetch_schedule::field_refresh_secs;
 pub(crate) use pane_detect::PaneDetections;
@@ -63,8 +73,6 @@ mod alerts_watch;
 mod archive_fetch;
 mod archive_loads;
 mod archive_replay;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod offline_cases;
 mod beam_tools;
 pub(crate) mod camera_flight;
 mod capture_upload;
@@ -73,6 +81,8 @@ mod construct;
 mod contours;
 mod ensemble_stamps;
 mod gis_bundle;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod offline_cases;
 mod radar_outlines;
 mod wire_alerts;
 /// The export's outline thresholds, for Settings.
@@ -87,7 +97,6 @@ mod digest_brief;
 mod draw_panes;
 mod feature_chooser;
 mod feature_tracking;
-mod storm_inspector;
 mod fetch_schedule;
 mod field_series;
 mod floating_windows;
@@ -95,7 +104,9 @@ mod frame_end;
 mod frame_intake;
 mod gis_import;
 mod goto;
+pub(crate) mod guidance;
 mod model_groups;
+mod model_retry;
 mod models;
 mod near_storm;
 mod nearby_radars;
@@ -119,6 +130,10 @@ mod rebuild;
 mod route_frame;
 mod self_update_ui;
 mod spatial_groups;
+pub(crate) mod storm_impact_ui;
+pub(crate) mod view_library;
+mod view_library_ui;
+mod storm_inspector;
 mod tornado_history;
 mod tornado_history_projection;
 mod tornado_history_window;
@@ -149,6 +164,8 @@ mod pane_legends;
 mod pane_marks;
 mod pane_overlays;
 mod pane_places;
+#[cfg(not(target_arch = "wasm32"))]
+mod pane_saved_map;
 mod pane_points;
 mod pane_products;
 mod pane_stations;
@@ -199,6 +216,8 @@ mod run_browser;
 mod run_compare;
 pub(crate) use mrms_context::MrmsContext;
 pub(crate) use run_browser::{note_drawn, RunRow, RunState, RunStrip};
+use observe::{glm_flashes_for, glm_slot, GLM_ARCHIVE_MINUTES};
+pub(crate) use observe::ObservePrefs;
 pub(crate) use run_compare::{CompareInput, CompareState, RunCompare, RunView, SavedRunCompare};
 mod mobile;
 
@@ -655,6 +674,8 @@ pub(crate) struct Toast {
     pub text: String,
     pub kind: ToastKind,
     pub at: Instant,
+    /// The forecast hour that failed, to be asked for again.
+    pub retry: Option<Box<model_retry::ModelRetry>>,
 }
 
 /// A registry row: what it's called, where it lives, what it does, and (for toggles) its state.
@@ -1671,6 +1692,8 @@ pub struct HookEchoApp {
     /// A feature the analyst picked, followed through the loop (ROADMAP_NEW R4).
     feature_tracking: feature_tracking::FeatureTracking,
     storm_inspector: storm_inspector::StormInspector,
+    /// Saved views, briefings and the snapshot opened last.
+    library: view_library::ViewLibrary,
     /// The cross-section's nearby radars, when its switch is on (ROADMAP_NEW R1).
     xs_fusion: xsection_fuse::XsFusion,
     /// The 3D window's box fused from nearby radars (1010.md V18).
@@ -1744,6 +1767,8 @@ pub struct HookEchoApp {
     goes_follow_radar: bool,
     /// Satellite-native playback (ROADMAP_PARITY M5.2); drives the GOES clock while on.
     sat_loop: sat_loop::SatLoop,
+    /// Radar, satellite and lightning on one clock (`app/observe.rs`).
+    observe: observe::Observe,
     /// The model field browser (ROADMAP_PARITY M5.3).
     field_browser: model_field::ModelFieldBrowser,
     /// The range-height beam diagram (WeatherWise-class beam rise).
@@ -2243,6 +2268,9 @@ pub struct HookEchoApp {
     toasts: Vec<Toast>,
     /// Recent Station provider errors stay available after the transient chip fades.
     service_failures: Vec<Toast>,
+    preset_edit: chrome::PresetEdit,
+    /// The run on the line under the map this frame, whose listing is wanted.
+    lined_run: Option<DateTime<Utc>>,
     service_details: bool,
     /// Auxiliary feeds already reported to the user; see [`HookEchoApp::drain_feed_errors`].
     feed_errors_told: std::collections::HashMap<String, Instant>,
@@ -2273,6 +2301,7 @@ pub struct HookEchoApp {
     /// What the shown section was sampled from — pane, volume, revision, moment — so it is rebuilt
     /// when that pane's volume grows or changes, and its tilt time span for the window.
     xsection_source: Option<XsectionSource>,
+    section: section_tool::SectionTool,
     /// Lazily-loaded textures for uploaded marker icons, keyed by filename. `None` = load failed
     /// (negative-cached so a missing/corrupt file isn't retried every frame).
     marker_icon_tex: ui::marker_window::IconTextures,
@@ -5132,6 +5161,9 @@ impl HookEchoApp {
         // This pane's own basemap: panes are independent, the tile caches are keyed by style.
         // `Auto` resolves here rather than where it is stored, so the stored choice keeps
         // following the theme instead of being frozen the first time it is rendered.
+        #[cfg(not(target_arch = "wasm32"))]
+        let pane_style = self.basemap_drawn(idx, ui.visuals().dark_mode);
+        #[cfg(target_arch = "wasm32")]
         let pane_style = self.views[idx].basemap.resolve(ui.visuals().dark_mode);
         // Hybrid satellite is both: Esri imagery from the raster path, roads and boundaries from
         // the vector one drawn on top of it.
@@ -5180,7 +5212,7 @@ impl HookEchoApp {
 
         // Per-pane product picker (multi-pane only): set THIS pane's moment directly, without
         // clicking to activate it first. Single-pane keeps using the product pill.
-        if self.views.len() > 1 && !self.obs_mode && self.output.painting.is_none() {
+        if self.views.len() > 1 && self.pane_picks(idx) && self.output.painting.is_none() {
             let cur = self.views[idx].moment;
             // Same union as the sidebar uses, so this picker doesn't blink either.
             let have = self.views[idx].moments();
@@ -5349,6 +5381,8 @@ impl HookEchoApp {
         );
         self.labels = labels;
 
+        #[cfg(not(target_arch = "wasm32"))]
+        self.paint_saved_map(&painter, prect, cam, vp);
         // Raster basemap attribution (provider styles + USGS satellite).
         if pane_style.is_raster() {
             let col = egui::Color32::from_gray(200).gamma_multiply(0.6);
@@ -5380,6 +5414,7 @@ impl HookEchoApp {
         }
 
         // GOES lightning: one dot per flash, fading as it ages.
+        let dot = if self.observe.on { 0.5 } else { 1.0 }; // the radar is to be seen under it
         if self.show_glm {
             if let Ok(feed) = self.glm.lock() {
                 // Live, the feed aged against now; scrubbed back, the archive window aged
@@ -5411,7 +5446,7 @@ impl HookEchoApp {
                     }
                     let age = (now - f.time).num_seconds().max(0) as f32;
                     let (col, r) = glm_style(age);
-                    painter.circle_filled(p, r, col);
+                    painter.circle_filled(p, r * dot, col);
                 }
             }
         }
@@ -6473,7 +6508,8 @@ impl HookEchoApp {
         );
 
         // Cross-section endpoints + line (cyan, distinct from the yellow measure tool).
-        if !self.xsection_pts.is_empty() {
+        let drawing = self.section.open || self.tool == MapTool::CrossSection;
+        if drawing && !self.xsection_pts.is_empty() {
             let col = egui::Color32::from_rgb(90, 220, 255);
             let screen = |ll: [f64; 2]| {
                 let w = crate::render::mercator::lonlat_to_world(ll[0], ll[1]);
@@ -6491,6 +6527,7 @@ impl HookEchoApp {
                 painter.text(b, egui::Align2::LEFT_BOTTOM, "B", font, col);
             }
             self.paint_xsection_handles(&painter, screen);
+            self.paint_section_cursor(&painter, prect, cam, vp, idx);
         }
 
         // The open native RHI's sweep on the map.
@@ -7241,35 +7278,6 @@ fn goes_grid(sector: wxdata::goes_abi::Sector) -> (usize, usize) {
     }
 }
 
-/// How many minutes of GLM flashes a scrubbed-back view shows: the dots' fade is fifteen, but
-/// the last ten carry all but the faintest, at a third fewer granules to read.
-const GLM_ARCHIVE_MINUTES: i64 = 10;
-
-/// The GLM flashes a view at `target` shows, and the time their age is told against: live, the
-/// feed and now; scrubbed back, the archive window when it is the one for this minute (else
-/// nothing, rather than today's flashes over an old scan).
-fn glm_flashes_for<'a>(
-    target: Option<DateTime<Utc>>,
-    live: &'a std::collections::VecDeque<wxdata::glm::Flash>,
-    archive: Option<&'a (DateTime<Utc>, Vec<wxdata::glm::Flash>)>,
-    now: DateTime<Utc>,
-) -> (Vec<&'a wxdata::glm::Flash>, DateTime<Utc>) {
-    match target {
-        None => (live.iter().collect(), now),
-        Some(t) => match archive {
-            Some((end, flashes)) if glm_slot(*end) == glm_slot(t) => {
-                (flashes.iter().filter(|f| f.time <= t).collect(), t)
-            }
-            _ => (Vec::new(), t),
-        },
-    }
-}
-
-/// The minute a GLM archive window belongs to.
-fn glm_slot(t: DateTime<Utc>) -> i64 {
-    t.timestamp().div_euclid(60)
-}
-
 /// Exposure along the chosen route and what it was computed for: (route generation, overlay
 /// generation, progress in 100 m steps) and `(alert kind, km ahead, seconds ahead)` lines.
 type RouteExposure = (
@@ -7986,6 +7994,7 @@ impl HookEchoApp {
         self.drive_snapshot_push(ctx);
         self.drive_widget_snapshot(ctx);
         self.save_pending_screenshot(ctx);
+        self.drive_library(ctx);
         self.load_marker_icons(ctx);
         self.drive_loop_export(ctx);
         self.apply_chase();
@@ -8057,7 +8066,7 @@ impl HookEchoApp {
         // Embedded panes keep their chrome: without it there is no play button, no site picker and
         // no product menu, and an iframe is exactly where a user can't reach those any other way.
         // `embed` still buys the idle heartbeat and the state postMessage.
-        let bare = self.obs_mode;
+        let bare = self.obs_mode || self.library.shooting();
 
         // The WSV3 ribbon layout: desktop/web only, off under OBS. Docked before `chrome_rect` is
         // read so the floating windows and the scrubber constrain to the map area between the
@@ -8283,10 +8292,15 @@ impl HookEchoApp {
         }
 
         // Floating windows (`app/floating_windows.rs`).
-        self.floating_windows(ctx, root, dock_layout);
+        // None of them stands over the map while a saved view's picture is taken.
+        if !self.library.shooting() {
+            self.floating_windows(ctx, root, dock_layout);
+        }
 
         self.sync_model_groups();
+        let private = self.hide_private();
         self.draw_panes(ctx, root);
+        self.show_private(private);
 
         self.frame_end(ctx, root);
         figure::clean_if_figure_frame(ctx);
@@ -8391,7 +8405,10 @@ fn archive_day_text_input(ui: &mut egui::Ui, date: chrono::NaiveDate) -> Option<
 /// usually closed the outer menu first. The calendar below is homegrown specifically to avoid
 /// that — it is plain widgets drawn straight into the already-open menu, no nested popup and no
 /// extra dependency — so native and web now share one implementation.
-pub(crate) fn archive_day_input(ui: &mut egui::Ui, date: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
+pub(crate) fn archive_day_input(
+    ui: &mut egui::Ui,
+    date: chrono::NaiveDate,
+) -> Option<chrono::NaiveDate> {
     let open_id = egui::Id::new("archive-day-calendar-open");
     let mut open: bool = ui.data_mut(|d| d.get_temp(open_id)).unwrap_or(false);
     if ui
@@ -8409,7 +8426,10 @@ pub(crate) fn archive_day_input(ui: &mut egui::Ui, date: chrono::NaiveDate) -> O
 /// a day grid, drawn below the typed-field row rather than inside it so the grid gets the menu's
 /// full width. `Some` on the frame a day is clicked. Closes itself on a pick, since picking a day
 /// is the natural end of browsing.
-pub(crate) fn archive_day_calendar(ui: &mut egui::Ui, date: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
+pub(crate) fn archive_day_calendar(
+    ui: &mut egui::Ui,
+    date: chrono::NaiveDate,
+) -> Option<chrono::NaiveDate> {
     use crate::ui::a11y::Named as _;
     use chrono::Datelike;
     let open_id = egui::Id::new("archive-day-calendar-open");

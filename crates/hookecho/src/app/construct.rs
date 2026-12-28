@@ -119,7 +119,11 @@ impl HookEchoApp {
         let mut settings = Settings::load();
         let mut point_models = point_models::PointModels::default();
         point_models.restore(&settings.point_models, &settings.point_product);
-        point_models.restore_view(settings.point_table, &settings.point_sizes);
+        point_models.restore_view(
+            settings.point_table,
+            &settings.point_sizes,
+            settings.point_low_data,
+        );
         point_models.load_cache();
         let compare_view = settings.compare_view;
         // The starter arrangements worth having before you have built any of your own. Once
@@ -127,6 +131,12 @@ impl HookEchoApp {
         if settings.workspaces.is_empty() && !settings.seeded_workspaces {
             settings.workspaces = crate::workspace::starters();
             settings.seeded_workspaces = true;
+            settings.save();
+        }
+        // One way into the forecast to begin with, and the models pinned before there were presets.
+        if !settings.seeded_model_presets {
+            settings.model_presets = crate::model_presets::seeded(&settings.model_favorites);
+            settings.seeded_model_presets = true;
             settings.save();
         }
         let seeded = settings.seeded_workspaces;
@@ -526,6 +536,7 @@ impl HookEchoApp {
             route_forecast: Default::default(),
             feature_tracking: Default::default(),
             storm_inspector: Default::default(),
+            library: Default::default(),
             xs_fusion: Default::default(),
             vol3d_fusion: Default::default(),
             field_series: Default::default(),
@@ -564,6 +575,7 @@ impl HookEchoApp {
             goes_time_idx: None,
             goes_follow_radar: true,
             sat_loop: sat_loop::SatLoop::new(),
+            observe: Default::default(),
             field_browser: Default::default(),
             beam_diagram: Default::default(),
             goes_times_rx: None,
@@ -828,6 +840,8 @@ impl HookEchoApp {
             warning_banners: Vec::new(),
             toasts: Vec::new(),
             service_failures: Vec::new(),
+            preset_edit: Default::default(),
+            lined_run: None,
             service_details: false,
             feed_errors_told: std::collections::HashMap::new(),
             show_alert_panel: false,
@@ -838,6 +852,7 @@ impl HookEchoApp {
             measure_drag: None,
             xsection_cut_3d: false,
             xsection_source: None,
+            section: Default::default(),
             xsection_pts: Vec::new(),
             xsection: None,
             xsection_tex: None,
@@ -913,6 +928,9 @@ impl HookEchoApp {
             app.apply_model_engine(sel);
         }
         app.palettes.reload(&app.settings.palette_paths());
+        // On a phone the page would cover half the map before anything was asked for.
+        let section = app.settings.section.clone();
+        app.restore_section(&section, !crate::platform::phone_layout());
         app.reload_gis_layers();
         app.apply_goto_env();
         app.drain_goto_file();

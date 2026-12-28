@@ -11,6 +11,7 @@ const GFS: PointModel = PointModel::Global(GlobalModel::Gfs);
 fn models(which: &[PointModel]) -> PointModels {
     let mut pm = PointModels {
         models: which.to_vec(),
+        low: Some(false),
         ..Default::default()
     };
     let cell = crate::app::point_forecast::point_key(POINT.0, POINT.1);
@@ -25,6 +26,7 @@ fn hold(pm: &mut PointModels, m: PointModel, run: i64, read: i64, leads: &[(u16,
         model: m,
         product,
         run: t(run),
+        small: pm.small(m),
     };
     pm.cache.seen(key.clone(), None, t(read));
     for (l, v) in leads {
@@ -63,7 +65,7 @@ fn an_estimate_counts_only_what_is_left_and_owns_up_to_the_rest() {
     hold(&mut pm, HRRR, 0, 6, &have);
     assert_eq!(
         pm.estimate(POINT, Span::H6, t(6)).text(),
-        "nothing to download"
+        "already on this device"
     );
     let rest = pm.estimate(POINT, Span::H24, t(6));
     assert_eq!(rest.leads, day.leads - have.len());
@@ -83,7 +85,7 @@ fn an_estimate_counts_only_what_is_left_and_owns_up_to_the_rest() {
         pm.estimate(POINT, Span::H6, t(6)).text(),
         "size not known yet"
     );
-    pm.sizes.insert(size_name(HRRR, &odd), 2_000_000);
+    pm.sizes.insert(size_name(HRRR, &odd, false), 2_000_000);
     let text = pm.estimate(POINT, Span::H6, t(6)).text();
     assert!(text.ends_with("+ GFS (size not known)"), "{text}");
 }
@@ -141,4 +143,46 @@ fn range_choices_show_cadence_and_only_uncached_samples() {
     let full = estimate.choice(Span::D10);
     assert!(full.starts_with("Full range · every 6 h\n2 samples"));
     assert!(full.ends_with("+ GFS (size not known)"));
+}
+
+/// Low data reads three models as a few points and none of the others by itself; each way of
+/// reading has its own size, and the user's choice moves the estimate at once.
+#[test]
+fn low_data_costs_kilobytes_and_leaves_whole_fields_to_be_asked_for() {
+    const ECMWF: PointModel = PointModel::Global(GlobalModel::Ecmwf);
+    let mut pm = models(&[HRRR, GFS, ECMWF]);
+    let whole = pm.estimate(POINT, Span::H6, t(6));
+    pm.set_low(true);
+    let low = pm.estimate(POINT, Span::H6, t(6));
+    assert!(low.bytes < 5_000 && whole.bytes > 10_000_000, "{low:?} {whole:?}");
+    assert!(low.unknown.is_empty() && low.text().ends_with(" kB"), "{}", low.text());
+    assert_eq!(pm.way(ECMWF), Way::Ask);
+    // Wind is two fields, and is estimated as two.
+    pm.product = Product::Quick(Quick::Wind10m);
+    assert!(pm.estimate(POINT, Span::H6, t(6)).bytes > low.bytes);
+    pm.product = Product::default();
+    // One model's whole field, by name; the others stay small.
+    pm.read_whole(HRRR);
+    assert_eq!((pm.way(HRRR), pm.way(GFS)), (Way::Whole, Way::Small(Cut::Gfs)));
+    assert!(pm.estimate(POINT, Span::H6, t(6)).bytes > 5_000_000);
+    pm.set_low(false);
+    assert!(pm.whole.is_empty() && pm.wanted.is_none() && pm.changed);
+}
+
+/// The device decides until the user does.
+#[test]
+fn a_metered_link_is_low_data_until_told_otherwise() {
+    let mut pm = PointModels { metered: true, ..Default::default() };
+    assert!(pm.low());
+    pm.restore_view(false, &BTreeMap::new(), Some(false));
+    assert!(!pm.low());
+}
+
+/// Both sea-level pressures go by their own names in the files.
+#[test]
+fn small_reads_name_the_field_as_each_model_does() {
+    let p = Product::Quick(Quick::Mslp);
+    assert_eq!(small_names(&p, Cut::Hrrr).var, "MSLMA");
+    assert_eq!(small_names(&p, Cut::Gfs).var, "PRMSL");
+    assert_eq!(small_names(&Product::Quick(Quick::Height500), Cut::Rap).level, "500 mb");
 }

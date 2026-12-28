@@ -8,8 +8,9 @@
 //! them only after that, so an app killed at any point finds a case that lacks some items and
 //! nothing half written.
 //!
-//! The travelling file is a plain tar: `case.json`, then `data/<name>` for each item. Every name
-//! and path in it is worked out again from what the item is, never taken from the file.
+//! The travelling file is a plain tar: `case.json`, then `data/<name>` for each item, then
+//! `map.json` and `tiles/<sha256>` where it has a map. Every name and path in it is worked out
+//! again from what the item is, never taken from the file.
 
 use crate::archive_events::Event;
 use chrono::{DateTime, Duration, Utc};
@@ -22,11 +23,15 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use wxdata::archive_inventory::{self as inventory, StoredVolume};
 
+mod maps;
+pub use maps::{drawn, free_space, map_rev, tile, PART_STOP, TILE_MAX};
+
 /// The manifest this build writes, and the newest it reads.
 pub const VERSION: u32 = 1;
 /// The travelling file's extension.
 pub const EXTENSION: &str = "hookcase";
 const MANIFEST: &str = "case.json";
+const MAP: &str = "map.json";
 const MAX_MANIFEST: u64 = 8 * 1024 * 1024;
 const MAX_ITEMS: usize = 4000;
 /// The largest single item. A Level II volume is 5 to 25 MB.
@@ -44,6 +49,8 @@ pub enum Kind {
     Warnings,
     /// The six hours of storm reports up to a half-hour mark.
     Reports,
+    /// The storm centre's mesoscale discussions out during a half hour.
+    Discussions,
     /// From a newer version.
     #[serde(other)]
     Unknown,
@@ -120,6 +127,11 @@ impl Item {
             Kind::Reports => {
                 let (from, to) = report_window(bucket);
                 ("reports", at(bucket + 1)?, wxdata::lsr::url(&from, &to))
+            }
+            Kind::Discussions => {
+                let t = at(bucket + 1)?;
+                // Half an hour more than the live question looks back, for the first of it.
+                ("discussions", t, wxdata::archive_mds::url(t, 7))
             }
             _ => return None,
         };
@@ -198,6 +210,7 @@ pub struct Choice {
     pub partner: bool,
     pub warnings: bool,
     pub reports: bool,
+    pub discussions: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -261,6 +274,7 @@ impl SavedCase {
         for (on, kind) in [
             (choice.warnings, Kind::Warnings),
             (choice.reports, Kind::Reports),
+            (choice.discussions, Kind::Discussions),
         ] {
             if on {
                 let at = |i: &Item| i.time.timestamp().div_euclid(marks(kind));
@@ -431,6 +445,11 @@ pub struct Library {
     pub cases: Vec<SavedCase>,
     /// Manifests here that could not be read. Left alone.
     pub unreadable: usize,
+    /// The same of maps.
+    pub unreadable_maps: usize,
+    maps: std::collections::BTreeMap<String, crate::map_pack::MapPack>,
+    /// Tiles that came since the pack was last written.
+    unsaved: u32,
 }
 
 static TMP: AtomicU64 = AtomicU64::new(0);
@@ -445,6 +464,9 @@ impl Library {
             root,
             cases: Vec::new(),
             unreadable: 0,
+            unreadable_maps: 0,
+            maps: Default::default(),
+            unsaved: 0,
         };
         let files = |dir: &str| {
             let dir = std::fs::read_dir(me.root.join(dir));
@@ -464,35 +486,35 @@ impl Library {
                 None => unreadable += 1,
             }
         }
+        cases.sort_by_key(|c| std::cmp::Reverse(c.created));
         let mut sizes: HashMap<String, u64> = HashMap::new();
+        let mut old = Vec::new();
         for f in files("objects") {
             let Ok(meta) = f.metadata() else { continue };
             // Another window of the app may be writing: only what is old was abandoned.
-            let old = meta.modified().is_ok_and(|t| {
+            let aged = meta.modified().is_ok_and(|t| {
                 let age = t.elapsed().unwrap_or_default();
                 age > std::time::Duration::from_secs(24 * 3600)
             });
             let name = f.file_name().to_string_lossy().into_owned();
-            let named = |c: &SavedCase| {
-                let mine = |i: &Item| i.sha256.as_deref() == Some(&name);
-                c.items.iter().any(mine)
-            };
-            if old && unreadable == 0 && !cases.iter().any(named) {
-                let _ = std::fs::remove_file(f.path());
-            } else {
-                sizes.insert(name, meta.len());
+            if aged {
+                old.push(name.clone());
             }
+            sizes.insert(name, meta.len());
         }
-        for i in cases.iter_mut().flat_map(|c| &mut c.items) {
+        me.cases = cases;
+        me.unreadable = unreadable;
+        me.open_maps(&sizes);
+        if unreadable + me.unreadable_maps == 0 {
+            me.reclaim(old.into_iter());
+        }
+        for i in me.cases.iter_mut().flat_map(|c| &mut c.items) {
             let here = |s: &String| sizes.get(s) == Some(&i.bytes);
             if !i.sha256.as_ref().is_none_or(here) {
                 i.sha256 = None;
                 i.error = Some("the saved file is gone".into());
             }
         }
-        cases.sort_by_key(|c| std::cmp::Reverse(c.created));
-        me.cases = cases;
-        me.unreadable = unreadable;
         me
     }
 
@@ -523,22 +545,15 @@ impl Library {
         self.sum(|_| true)
     }
 
-    fn sum(&self, which: impl Fn(&SavedCase) -> bool) -> u64 {
+    fn sum(&self, which: impl Fn(&str) -> bool + Copy) -> u64 {
         let mut seen = HashSet::new();
-        let items = self
-            .cases
-            .iter()
-            .filter(|c| which(c))
-            .flat_map(|c| &c.items);
-        items
-            .filter(|i| i.sha256.as_ref().is_some_and(|s| seen.insert(s)))
-            .map(|i| i.bytes)
-            .sum()
+        let once = self.files(which).filter(|f| seen.insert(f.0));
+        once.map(|f| f.1).sum()
     }
 
     /// What removing `id` gives back.
     pub fn alone(&self, id: &str) -> u64 {
-        self.used() - self.sum(|c| c.id != id)
+        self.used() - self.sum(|c| c != id)
     }
 
     /// Add a case with nothing downloaded yet, taking what other cases already have of it.
@@ -606,17 +621,22 @@ impl Library {
         Ok(())
     }
 
-    /// Put a finished file under its own hash and name it in the case.
-    fn adopt(&mut self, id: &str, name: &str, file: Finished, cap: u64) -> Result<(), Refused> {
-        self.case(id).ok_or(Refused::Gone)?;
+    /// Put a finished file under its own hash, if it is not there already.
+    fn place(&self, file: &Finished, cap: u64) -> Result<(), Refused> {
         let to = self.object(&file.sha);
-        let there = std::fs::metadata(&to).is_ok_and(|m| m.len() == file.bytes);
-        if !there {
+        if !std::fs::metadata(&to).is_ok_and(|m| m.len() == file.bytes) {
             if self.used() + file.bytes > cap {
                 return Err(Refused::Full);
             }
             std::fs::rename(&file.path, &to).map_err(disk)?;
         }
+        Ok(())
+    }
+
+    /// Put a finished file under its own hash and name it in the case.
+    fn adopt(&mut self, id: &str, name: &str, file: Finished, cap: u64) -> Result<(), Refused> {
+        self.case(id).ok_or(Refused::Gone)?;
+        self.place(&file, cap)?;
         let (sha, bytes) = (file.sha.clone(), file.bytes);
         self.set(id, name, |i| {
             (i.sha256, i.bytes, i.error) = (Some(sha), bytes, None);
@@ -656,16 +676,11 @@ impl Library {
         // The manifest first: a crash after it leaves files to sweep, not a case with holes.
         std::fs::remove_file(self.root.join("cases").join(format!("{id}.json"))).map_err(disk)?;
         self.cases.retain(|c| c.id != id);
-        let mut left = Vec::new();
-        for sha in gone.items.into_iter().filter_map(|i| i.sha256) {
-            let used = |i: &Item| i.sha256.as_ref() == Some(&sha);
-            if !self.cases.iter().any(|c| c.items.iter().any(used)) {
-                let path = self.object(&sha);
-                let _ = std::fs::remove_file(&path);
-                left.push(path);
-            }
-        }
-        Ok(left)
+        let tiles = self.maps.remove(id).map(|m| m.tiles).unwrap_or_default();
+        let _ = std::fs::remove_file(self.root.join("maps").join(format!("{id}.json")));
+        let items = gone.items.into_iter().filter_map(|i| i.sha256);
+        maps::changed();
+        Ok(self.reclaim(items.chain(tiles.into_values().map(|t| t.sha))))
     }
 
     /// A file turned out not to be what its hash says: no case has it any more.
@@ -685,6 +700,7 @@ impl Library {
         for id in touched {
             let _ = self.write(&id);
         }
+        self.tile_damaged(sha);
     }
 }
 
@@ -733,9 +749,13 @@ impl Writer {
 
     fn finish(self) -> std::io::Result<Finished> {
         self.file.sync_all()?;
+        Ok(self.close())
+    }
+
+    fn close(self) -> Finished {
         let mut out = self.out;
         out.sha = hex(&self.hash.finalize());
-        Ok(out)
+        out
     }
 }
 
@@ -811,9 +831,14 @@ impl Progress {
 /// Read every file of `id` and take out the damaged ones. How many there were.
 pub fn verify(id: &str, p: &Progress) -> Result<usize, String> {
     let files = with(|l| {
-        let c = l.case(id)?;
-        let files = c.items.iter().filter_map(|i| i.sha256.clone());
-        Some(files.map(|s| (l.object(&s), s)).collect::<Vec<_>>())
+        l.case(id)?;
+        let files: HashSet<&str> = l.files(|c| c == id).map(|f| f.0).collect();
+        Some(
+            files
+                .into_iter()
+                .map(|s| (l.object(s), s.to_string()))
+                .collect::<Vec<_>>(),
+        )
     });
     let files = files.flatten().ok_or("the case was removed")?;
     p.total.store(files.len() as u64, Ordering::Relaxed);
@@ -850,12 +875,15 @@ fn padding(size: u64) -> usize {
     ((512 - size % 512) % 512) as usize
 }
 
-/// Write case `id` to `to`: the manifest and every file that is here, each checked on the way.
-/// Nothing is left at `to` unless all of it was written.
-pub fn export(id: &str, to: &Path, p: &Progress) -> Result<u64, String> {
-    let (mut case, root) = with(|l| l.case(id).cloned().map(|c| (c, l.root.clone())))
-        .flatten()
-        .ok_or("the case was removed")?;
+/// Write case `id` to `to`: the manifest and every file that is here, each checked on the way,
+/// and its map if `map` says so. Nothing is left at `to` unless all of it was written.
+pub fn export(id: &str, to: &Path, map: bool, p: &Progress) -> Result<u64, String> {
+    let (mut case, root, mut pack) = with(|l| {
+        let c = l.case(id).cloned()?;
+        Some((c, l.root.clone(), l.map(id).filter(|_| map).cloned()))
+    })
+    .flatten()
+    .ok_or("the case was removed")?;
     // The view a case opens on is part of it, to about a kilometre. Nothing else of the user's is.
     for x in [&mut case.event.lon, &mut case.event.lat] {
         *x = (*x * 100.0).round() / 100.0;
@@ -864,9 +892,11 @@ pub fn export(id: &str, to: &Path, p: &Progress) -> Result<u64, String> {
         i.error = None;
     }
     let json = serde_json::to_vec_pretty(&case).map_err(|e| e.to_string())?;
-    p.total.store(case.tally().bytes, Ordering::Relaxed);
+    let map_bytes = pack.as_ref().map_or(0, |m| m.bytes());
+    p.total
+        .store(case.tally().bytes + map_bytes, Ordering::Relaxed);
     let part = to.with_extension("part");
-    let write = || -> Result<u64, String> {
+    let mut write = || -> Result<u64, String> {
         let io = |e: std::io::Error| format!("this device could not write it: {e}");
         let mut out = std::io::BufWriter::new(std::fs::File::create(&part).map_err(io)?);
         let mut size = 1024u64;
@@ -886,6 +916,19 @@ pub fn export(id: &str, to: &Path, p: &Progress) -> Result<u64, String> {
                 .map_err(|_| format!("{} is damaged. Download it again, then export.", i.name))?;
             one(&format!("data/{}", i.name), &bytes).map_err(io)?;
             p.on(bytes.len())?;
+        }
+        if let Some(m) = &mut pack {
+            m.error = None;
+            one(MAP, &serde_json::to_vec(m).map_err(|e| e.to_string())?).map_err(io)?;
+            let mut seen = HashSet::new();
+            for t in m.tiles.values().filter(|t| seen.insert(&t.sha)) {
+                let path = root.join("objects").join(&t.sha);
+                let bytes = read_checked(&path, &t.sha).map_err(|_| {
+                    "a piece of the map is damaged. Download it again, then export.".to_string()
+                })?;
+                one(&format!("tiles/{}", t.sha), &bytes).map_err(io)?;
+                p.on(bytes.len())?;
+            }
         }
         out.write_all(&[0; 1024]).map_err(io)?;
         let f = out.into_inner().map_err(|e| e.to_string())?;
@@ -910,6 +953,10 @@ pub struct Imported {
     pub ignored: usize,
     /// Still to download.
     pub missing: usize,
+    /// It brought a map.
+    pub map: bool,
+    /// Pieces of its map still to download.
+    pub map_missing: usize,
 }
 
 impl Imported {
@@ -921,6 +968,12 @@ impl Imported {
             self.added,
             s(self.added)
         );
+        if self.map {
+            out += match self.map_missing {
+                0 => " and its map",
+                _ => " and part of its map",
+            };
+        }
         if self.damaged > 0 {
             out += &format!(", {} damaged and left out", self.damaged);
         }
@@ -1035,9 +1088,33 @@ pub fn import(path: &Path, cap: u64, p: &Progress) -> Result<Imported, String> {
     })
     .ok_or_else(none)??;
     let mut buf = vec![0u8; 256 * 1024];
+    // Which places of the map each promised tile is for.
+    let mut tiles: HashMap<String, Vec<crate::render::TileId>> = HashMap::new();
+    let mut room = true;
     let read = (|| -> Result<(), String> {
         while let Some((name, size, plain)) = member(&mut from) {
             p.on(512)?;
+            if name == MAP && plain && size <= MAX_MANIFEST {
+                let mut json = vec![0; size as usize];
+                if fill(&mut from, &mut json).map_err(io)? < json.len() {
+                    return Ok(());
+                }
+                let _ = fill(&mut from, &mut [0; 512][..padding(size)]);
+                p.on(json.len())?;
+                let Some(m) = crate::map_pack::MapPack::read(&json) else {
+                    out.ignored += 1;
+                    continue;
+                };
+                with(|l| l.import_map(&id, &m))
+                    .ok_or_else(none)?
+                    .map_err(|e| e.to_string())?;
+                out.map = true;
+                for (at, t) in m.tiles {
+                    promised.insert(format!("tiles/{}", t.sha), (t.sha.clone(), t.bytes));
+                    tiles.entry(t.sha).or_default().push(at);
+                }
+                continue;
+            }
             let want = promised.remove(&name).filter(|_| plain);
             let wrong_size = want.as_ref().is_some_and(|w| w.1 != size);
             let mut w = match &want {
@@ -1062,6 +1139,21 @@ pub fn import(path: &Path, cap: u64, p: &Progress) -> Result<Imported, String> {
                 out.ignored += 1;
                 continue;
             };
+            if let Some(sha) = name.strip_prefix("tiles/") {
+                let places = tiles.remove(sha).unwrap_or_default();
+                match w.map(Writer::close).filter(|d| d.sha == sha) {
+                    Some(_) if !room => {}
+                    Some(d) => match with(|l| l.adopt_tile(&id, &places, d, cap)) {
+                        Some(Ok(())) => {}
+                        // The scans matter more than the map: they stay without it.
+                        Some(Err(Refused::Full)) => room = false,
+                        Some(Err(e)) => return Err(e.to_string()),
+                        None => return Err(none()),
+                    },
+                    None => out.damaged += 1,
+                }
+                continue;
+            }
             let name = &name["data/".len()..];
             let done = w.map(Writer::finish).transpose().map_err(io)?;
             match done.filter(|d| d.sha == sha) {
@@ -1086,6 +1178,10 @@ pub fn import(path: &Path, cap: u64, p: &Progress) -> Result<Imported, String> {
         }
         Ok(())
     })();
+    if out.map {
+        let why = (!room).then(|| Refused::Full.to_string());
+        with(|l| l.map_stopped(&id, why));
+    }
     if let Err(why) = read {
         // Called off, or no room: a case that was here before keeps what it gained.
         if new {
@@ -1095,6 +1191,8 @@ pub fn import(path: &Path, cap: u64, p: &Progress) -> Result<Imported, String> {
     }
     let left = with(|l| l.case(&id).map(SavedCase::tally)).flatten();
     out.missing = left.map_or(0, |t| t.total - t.have - t.absent);
+    let map = with(|l| l.map(&id).map(|m| m.missing().len())).flatten();
+    out.map_missing = map.filter(|_| out.map).unwrap_or(0);
     Ok(out)
 }
 

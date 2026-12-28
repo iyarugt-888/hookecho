@@ -228,7 +228,7 @@ class PointRunsTest {
     @Test fun aViewSurvivesBeingKept() {
         val v = ModelView(35.33, -97.6, "Home", PointModel.Rap, PointField.Wind, 12, 0, PointModel.Hrrr, Recorded.OLD, "Morning wind")
         assertEquals(v, ModelView.parse(v.json()))
-        assertNull(ModelView.parse(v.json().put("lead", 7)))
+        assertNull(ModelView.parse(v.json().put("lead", 49)))
         assertEquals("GFS has no 1 h rain", PointField.Temp, v.copy(field = PointField.Rain).with(PointModel.Gfs).field)
     }
 }

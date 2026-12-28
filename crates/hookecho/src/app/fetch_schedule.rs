@@ -112,6 +112,7 @@ impl HookEchoApp {
             }
         }
         self.update_sat_loop(ctx);
+        self.drive_observe(ctx);
         self.schedule_goes(ctx);
         // NDFD elements: also no forecast hour to scrub — each fetch is the whole short-range
         // bundle and this always shows the message valid nearest to now.
@@ -342,7 +343,9 @@ impl HookEchoApp {
         // Scrubbed back: the flashes of the window ending at the view's time, once per minute of
         // scrubbing (ROADMAP_NEW E6).
         if let Some(target) = self.view_target_time() {
-            if (self.show_glm || glm_fed_on) && self.glm_archive_slot != Some(glm_slot(target)) {
+            if (self.show_glm || glm_fed_on)
+                && !self.radar_goes_first()
+                && self.glm_archive_slot != Some(glm_slot(target)) {
                 self.glm_archive_slot = Some(glm_slot(target));
                 self.spawn_overlay(
                     ctx,

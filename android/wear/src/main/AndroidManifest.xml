@@ -152,6 +152,20 @@
         </service>
 
         <service
+            android:name=".ModelTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_model_change"
+            android:label="@string/model_tile_label"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+            <meta-data
+                android:name="androidx.wear.tiles.PREVIEW"
+                android:resource="@drawable/model_tile_preview" />
+        </service>
+
+        <service
             android:name=".RadarComplicationService"
             android:exported="true"
             android:icon="@drawable/ic_radar"
@@ -432,6 +446,23 @@
                 android:name="android.support.wearable.complications.SUPPORTED_TYPES"
                 android:value="SHORT_TEXT,LONG_TEXT" />
             <!-- The radar refresh and the phone's cells push updates; this is the system's fallback poll. -->
+            <meta-data
+                android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
+                android:value="1800" />
+        </service>
+        <service
+            android:name=".ModelChangeComplication"
+            android:exported="true"
+            android:icon="@drawable/ic_model_change"
+            android:label="@string/model_change_label"
+            android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter>
+                <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+            </intent-filter>
+            <meta-data
+                android:name="android.support.wearable.complications.SUPPORTED_TYPES"
+                android:value="SHORT_TEXT,LONG_TEXT" />
+            <!-- A new reading pushes updates; this is the system's fallback poll. -->
             <meta-data
                 android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
                 android:value="1800" />

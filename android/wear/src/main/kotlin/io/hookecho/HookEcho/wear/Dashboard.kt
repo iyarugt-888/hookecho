@@ -64,7 +64,7 @@ internal class RouteHistory<T>(private val root: T) {
 }
 
 /** What the dashboard can show above its tools. A person picks which, and in what order. */
-enum class DashCard(val label: String, val about: String) {
+enum class DashCard(val label: String, val about: String) : Card {
     Now("Conditions", "Temperature · dew · wind"),
     Rain("Rain timing", "Next 12 hours"),
     Alerts("NWS alerts", "Warnings in force"),
@@ -74,8 +74,9 @@ enum class DashCard(val label: String, val about: String) {
 
     companion object {
         /** A saved order; names this version does not know are dropped, and an empty one is a choice. */
-        fun parse(saved: String): List<DashCard> =
-            saved.split(',').mapNotNull { name -> entries.firstOrNull { it.name == name } }.distinct()
+        fun parse(saved: String): List<Card> = saved.split(',').mapNotNull { name ->
+            entries.firstOrNull { it.name == name } ?: name.removePrefix(PinCard.PREFIX).takeIf { it != name }?.toIntOrNull()?.let(::PinCard)
+        }.distinct()
     }
 }
 
@@ -114,17 +115,28 @@ internal fun Dashboard(
     here: DoubleArray? = null,
     phone: String? = null,
     precip: () -> Unit = {},
+    board: PinBoard = PinBoard(),
 ) {
     var editing by rememberSaveable { mutableStateOf(false) }
+    /** The card being moved, by its saved name. */
+    var chosen by rememberSaveable { mutableStateOf<String?>(null) }
     if (editing) {
-        BackHandler { editing = false }
-        WeatherMenu("dashboard-cards", dashCardRows(settings, update), { editing = false })
+        val card = chosen?.let { DashCard.parse(it).firstOrNull() }?.takeIf { board.label(it) != null }
+        val back = { if (card != null) chosen = null else editing = false }
+        BackHandler { back() }
+        if (card != null) WeatherMenu("dashboard-card-" + card.name, cardRows(card, settings, update, board) { chosen = null }, back)
+        else WeatherMenu("dashboard-cards", cardListRows(settings, update, board) { chosen = it.name }, back)
         return
     }
     SwipeToDismissBox(onDismissed = dismiss) { behind ->
         if (behind) return@SwipeToDismissBox
         val rows = mutableListOf<Row>()
         for (card in settings.cards) when (card) {
+            is PinCard -> when (val pin = board.find(card)) {
+                is ModelPin -> rows += { ModelCard(pin, board.models[pin.id], settings, now) { board.open(pin) } }
+                is RadarPin -> rows += { RadarCard(pin, board.scans[pin.id], settings, now) { board.open(pin) } }
+                null -> Unit
+            }
             DashCard.Now -> rows += { NowCard(today, settings, now) { go(MapAction.Today) } }
             DashCard.Rain -> if (today != null) rows += { RainCard(today, settings, now, precip) }
             DashCard.Alerts -> rows += {
@@ -167,6 +179,7 @@ internal fun Dashboard(
             }
             DashCard.Phone -> if (phone != null) rows += { ValueChip("Phone link", phone) { go(MapAction.Settings) } }
         }
+        if (board.pins.isNotEmpty()) rows += { ValueChip("Refresh pins", "Models and radar · now", board.refresh) }
         rows += { ListHeader { Text("Tools") } }
         rows += { ValueChip("Radar · ${site.id}", site.city, dismiss) }
         rows += { ValueChip("Map layers", "HRRR · RAP · NAM · MRMS") { go(MapAction.Layers) } }
@@ -187,7 +200,7 @@ internal fun Dashboard(
         rows += { ValueChip("Saved places", "Radar · forecasts · METAR") { go(MapAction.Places) } }
         rows += { ValueChip("Archive", "Historical scans") { go(MapAction.Archive) } }
         rows += { ValueChip("Settings", "Radar · phone · tiles") { go(MapAction.Settings) } }
-        rows += { ValueChip("Edit dashboard", "Choose and order cards") { editing = true } }
+        rows += { ValueChip("Edit dashboard", "Order, hide and pin cards") { editing = true } }
         WatchList(rows, static = static, centre = 0, clock = WatchTime.time(now), lift = 26.dp)
     }
 }
@@ -264,19 +277,4 @@ private fun RainCard(data: TodayData, s: WatchSettings, now: Instant, open: () -
         }
         Text(words, fontSize = 12.sp, color = if (fresh) Ink.quiet else Ink.caution, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
-}
-
-/** Choose the dashboard's cards: turning one off hides it, and turning it on puts it last. */
-internal fun dashCardRows(s: WatchSettings, update: (WatchSettings) -> Unit) = buildList<Row> {
-    add { ListHeader { Text("Dashboard cards") } }
-    info("Turn a card off and on to move it to the end. Tools always show below.")
-    for (card in s.cards + (DashCard.entries - s.cards.toSet())) {
-        val at = s.cards.indexOf(card)
-        add {
-            Toggle(if (at >= 0) "${at + 1} · ${card.label}" else card.label, at >= 0) { on ->
-                update(s.copy(cards = if (on) s.cards + card else s.cards - card))
-            }
-        }
-    }
-    pick("Reset cards", "All, in the first order") { update(s.copy(cards = DashCard.entries)) }
 }

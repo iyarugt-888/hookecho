@@ -138,7 +138,7 @@ impl super::HookEchoApp {
             || self.detail.is_some()
             || self.warning_popup.is_some()
             || self.cell_popup.is_some()
-            || self.xsection.is_some()
+            || self.section.open
             || self.site_dialog.is_some()
             || self.sounding_window.open
             || self.show_hodo
@@ -198,10 +198,10 @@ impl super::HookEchoApp {
             self.detail,
             self.warning_popup,
             self.cell_popup,
-            self.xsection,
             self.site_dialog,
         );
         close!(
+            self.section.open,
             self.sounding_window.open,
             self.show_hodo,
             self.show_cappi,

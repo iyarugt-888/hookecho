@@ -72,15 +72,18 @@ pub fn parse(json: &str, at: chrono::DateTime<chrono::Utc>) -> anyhow::Result<Ve
     Ok(out)
 }
 
+/// Where the discussions of the `hours` before `at` are listed.
+pub fn url(at: chrono::DateTime<chrono::Utc>, hours: u32) -> String {
+    let at = at.format("%Y-%m-%dT%H:%M:%SZ");
+    format!("{MCD_URL}?valid={at}&hours={hours}")
+}
+
 /// The discussions in effect at `at`, each with its text appended to its details.
 pub async fn fetch(
     client: &reqwest::Client,
     at: chrono::DateTime<chrono::Utc>,
 ) -> anyhow::Result<Vec<GeoFeature>> {
-    let url = format!(
-        "{MCD_URL}?valid={}&hours={LOOKBACK_HOURS}",
-        at.format("%Y-%m-%dT%H:%M:%SZ")
-    );
+    let url = url(at, LOOKBACK_HOURS);
     let body = client
         .get(crate::net::fetch_url(&url))
         .timeout(crate::net::FEED_TIMEOUT)

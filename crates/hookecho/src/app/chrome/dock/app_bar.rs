@@ -1064,6 +1064,10 @@ pub(super) fn share_rows(
     }
     ui.separator();
     ui.label(ws::text("WORKSPACES", 10.5, t.text_faint));
+    if ui.button("Saved views and briefings\u{2026}").clicked() {
+        crate::app::view_library::show_saved_views(ui.ctx());
+        ui.close();
+    }
     if ui.button("Save this layout as a workspace").clicked() {
         pick = Some(MenuPick::Palette(A::SaveWorkspace));
     }

@@ -45,7 +45,13 @@ impl HookEchoApp {
             // A sounding open when the snapshot is taken is part of how this analyst works here.
             sound_center: self.sounding_window.open,
             gis: self.settings.gis_snapshot(self.show_imported_gis),
-            extra: Default::default(),
+            extra: [
+                ("section", serde_json::to_value(self.section_to_keep())),
+                ("observe", serde_json::to_value(self.observe_to_keep())),
+            ]
+            .into_iter()
+            .filter_map(|(k, v)| Some((k.to_string(), v.ok().filter(|v| !v.is_null())?)))
+                .collect(),
         }
     }
 
@@ -59,6 +65,7 @@ impl HookEchoApp {
         if ws.panes.is_empty() {
             return;
         }
+        self.drop_observe();
         // What this build skips from the file is said, not silently dropped (ROADMAP_2 §12.2).
         let problems = crate::workspace::problems(ws);
         if !problems.is_empty() {
@@ -109,6 +116,11 @@ impl HookEchoApp {
             }
         }
         self.active = ws.active.min(self.views.len() - 1);
+        let section = ws.extra.get("section").cloned();
+        match section.and_then(|s| serde_json::from_value(s).ok()) {
+            Some(s) => self.restore_section(&s, true),
+            None => self.close_section(),
+        }
         crate::workspace::restore_spatial_memberships(ws, &mut self.views, self.active);
         self.link_times = ws.link_times;
         self.lock_source_time = ws.lock_source_time;
@@ -150,6 +162,10 @@ impl HookEchoApp {
         }
         if ws.sound_center {
             self.fetch_sounding(looking_at.0, looking_at.1);
+        }
+        let observe = ws.extra.get("observe").cloned();
+        if let Some(saved) = observe.and_then(|s| serde_json::from_value(s).ok()) {
+            self.restore_observe(saved);
         }
         self.rebuild_overlays();
         self.pane_shown.clear();

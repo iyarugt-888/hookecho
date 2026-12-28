@@ -55,6 +55,10 @@ pub(crate) enum AppWindow {
     TornadoLog,
     /// A storm picked on the map, measured in every scan, and the ones watched.
     StormInspector,
+    /// Radar, satellite and lightning on one clock.
+    Observation,
+    /// Layouts and snapshots, and briefings made from them.
+    SavedViews,
 }
 
 /// A step through the analysis: tilt, frame, an hour, product, or play/pause the loop. The keys
@@ -160,6 +164,8 @@ pub(crate) enum PaletteAction {
     KeepValidTime(bool),
     /// Ask again about runs whose listing gave no answer.
     RetryRuns,
+    /// Show the radar at this forecast's time (Unix seconds) in a pane beside it, or close that.
+    ScanBeside(Option<i64>),
     /// Which side of that comparison the map shows.
     ShowRun(crate::app::RunView),
     /// Model browser: swipe the selected model against its natural counterpart at this lead.

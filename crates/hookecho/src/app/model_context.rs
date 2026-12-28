@@ -210,6 +210,38 @@ impl ModelRequest {
         }
     }
 
+    /// The run asked for by name, and the lead.
+    pub(super) fn run(self) -> Option<DateTime<Utc>> {
+        match self {
+            Self::Reflectivity(_, _, run)
+            | Self::Subhourly(_, run)
+            | Self::Environment(.., run)
+            | Self::RegionalProduct(_, _, run)
+            | Self::Global(.., run)
+            | Self::Discovered(_, _, run)
+            | Self::Analysis(_, run) => run,
+            Self::RunPair(pair) => Some(pair.run),
+        }
+    }
+
+    pub(super) fn lead_min(self) -> Option<u16> {
+        match self {
+            Self::Subhourly(m, _) => Some(m),
+            Self::Reflectivity(_, h, _)
+            | Self::Environment(.., h, _)
+            | Self::RegionalProduct(_, h, _) => Some(u16::from(h) * 60),
+            Self::Global(.., h, _) | Self::Discovered(_, h, _) => Some(h * 60),
+            Self::Analysis(..) | Self::RunPair(_) => None,
+        }
+    }
+
+    /// "Composite reflectivity".
+    pub(super) fn product_name(self) -> String {
+        let all = self.description();
+        let what = all.split(';').next().unwrap_or(&all);
+        what.split_once(" / ").map_or(what, |(_, p)| p).to_string()
+    }
+
     pub(super) fn layer(self) -> crate::render::FieldLayer {
         match self {
             Self::Reflectivity(..) | Self::Subhourly(..) => crate::render::FieldLayer::Hrrr,

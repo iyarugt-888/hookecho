@@ -41,6 +41,15 @@ pub struct Reading {
     pub absent: Vec<String>,
 }
 
+/// One beam over a place, in one moment.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Over {
+    pub moment: wxdata::level2::Moment,
+    pub beam: wxdata::columns::Beam,
+    /// The most telling value on that tilt within the storm's core around the place.
+    pub strongest: Option<f32>,
+}
+
 /// What was read of one scan.
 #[derive(Debug, Clone, Default)]
 pub struct Record {
@@ -50,6 +59,8 @@ pub struct Record {
     pub cells: Vec<Blob>,
     /// Places measured. `None`: no gate of it reached there.
     pub readings: Vec<([f64; 2], Option<Reading>)>,
+    /// The beams over the same places, in the same order.
+    pub columns: Vec<Vec<Over>>,
 }
 
 impl Record {
@@ -57,6 +68,13 @@ impl Record {
         // A place read back from the settings file can differ in its last digit.
         let same = |a: [f64; 2]| (a[0] - at[0]).abs().max((a[1] - at[1]).abs()) < 1e-9;
         self.readings.iter().find(|r| same(r.0)).map(|r| &r.1)
+    }
+
+    /// The beams over a place that was measured.
+    pub fn column(&self, at: [f64; 2]) -> Option<&[Over]> {
+        let same = |a: [f64; 2]| (a[0] - at[0]).abs().max((a[1] - at[1]).abs()) < 1e-9;
+        let i = self.readings.iter().position(|r| same(r.0))?;
+        self.columns.get(i).map(Vec::as_slice)
     }
 }
 
@@ -164,6 +182,9 @@ pub struct Watch {
     /// What was known when last read, kept for the next start.
     #[serde(default)]
     pub rows: Vec<Row>,
+    /// A motion the user set in place of the one observed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_hand: Option<crate::storm_impact::ByHand>,
 }
 
 /// The storms kept on this device.
@@ -191,6 +212,7 @@ impl Watchlist {
             fixed: false,
             pinned: false,
             rows: Vec::new(),
+            by_hand: None,
         });
         Ok(self.next)
     }
@@ -528,6 +550,7 @@ mod tests {
             volume: format!("V{i}"),
             cells: c.iter().map(|&(x, y)| cell(x, y)).collect(),
             readings: Vec::new(),
+            columns: Vec::new(),
         };
         cells.iter().enumerate().map(scan).collect()
     }
@@ -596,6 +619,7 @@ mod tests {
             fixed: false,
             pinned: false,
             rows: Vec::new(),
+            by_hand: None,
         };
         w.take(&p);
         w.continue_with(Seed {

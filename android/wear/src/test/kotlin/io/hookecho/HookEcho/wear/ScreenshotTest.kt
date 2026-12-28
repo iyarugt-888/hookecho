@@ -516,7 +516,7 @@ class ScreenshotTest {
     })
     @Test fun dashboardGlanceEmpty() = glance(today = null, warned = false)
     @Test fun dashboardWarningFirst() = glance(WatchSettings(cards = listOf(DashCard.Alerts, DashCard.Now, DashCard.Storms), accent = Accent.Mint, compact = true))
-    @Test fun dashboardCards() = round { WatchList(dashCardRows(WatchSettings(cards = listOf(DashCard.Now, DashCard.Rain)), {}).take(4), static = true) }
+    @Test fun dashboardCards() = round { WatchList(cardListRows(WatchSettings(cards = listOf(PinCard(1), DashCard.Now, DashCard.Rain)), {}, pinBoard()) {}.take(4), static = true) }
     @Test fun settingsIndexList() {
         val groups = settingsGroups(WatchSettings(), katx, {}, {}, LocationActions(), {}, alertCount = 13, here = doubleArrayOf(47.61, -122.33))
         round { WatchList(settingsIndex(groups) {}.drop(7), static = true) }
@@ -830,6 +830,51 @@ class ScreenshotTest {
                 Recorded.NEW + 9900, line.key.run + hour * 3600L, {}, {}) { emptyList() }
         }
     }
+    /** Recorded HRRR runs, 00Z against 18Z, with one hour not published; and the one real KATX scan as a pinned product. */
+    private fun pinBoard(lead: Int = 5, gap: Int = 9, run: Long = 0): PinBoard {
+        val (line, ref) = runs(PointField.Temp, last = 17)
+        val short = line.copy(published = (2..16).toList(), samples = line.samples.filterKeys { it in 2..16 && it != gap }, missing = mapOf(gap to "not published"), part = true)
+        val model = ModelPin(1, ModelView(35.33, -97.6, "Home", lead = lead, run = run, pinRun = Recorded.OLD), before = false)
+        val radar = RadarPin(2, "KATX", Product.Reflectivity, 0, 48.19, -122.5, 8.0)
+        val scan = Snapshot.Meta("KATX", Product.Reflectivity, Instant.ofEpochSecond(pinNow - 420), 31f, 48.19, -122.5, level3Code = "N0B")
+        return PinBoard(listOf(model, radar), mapOf(1 to ModelReading(short, ref, pinNow - 600)),
+            mapOf(2 to (scan to res("/katx_n0b_20261209_172721.png"))), face = 1)
+    }
+    private val pinNow = Recorded.NEW + 9900
+    private fun pins(board: PinBoard, settings: WatchSettings = WatchSettings(), now: Long = pinNow, order: List<Card> = listOf(DashCard.Alerts, PinCard(1), PinCard(2))) {
+        val inForce = alerts.filter { it.event == "Flood Warning" }.take(1).map { it.copy(expires = Instant.ofEpochSecond(now + 3600)) }
+        round(500, settings.look()) { Dashboard(katx, WatchAlerts(here = inForce, area = inForce), null, null, Instant.ofEpochSecond(now), {}, {}, {}, static = true,
+            settings = settings.copy(cards = order), here = doubleArrayOf(47.61, -122.33), board = board) }
+    }
+    @Test fun dashboardPins() = pins(pinBoard())
+    @Test fun smallDashboardPins() { smallRound(); pins(pinBoard()) }
+    @Test fun smallDashboardPinsMissing() { smallRound(); pins(pinBoard(lead = 9)) }
+    @Test fun smallDashboardPinsLarge() { smallRound(1.24f); pins(pinBoard()) }
+    @Test fun smallDashboardRadarPin() { smallRound(); pins(pinBoard(), order = listOf(PinCard(2), PinCard(1))) }
+    @Test fun dashboardPinDated() = pins(pinBoard(run = Recorded.NEW), now = pinNow + 5 * 86400)
+    @Test fun smallCardMoves() { smallRound(); round(500) { WatchList(cardRows(PinCard(1), WatchSettings(cards = listOf(PinCard(2), PinCard(1), DashCard.Now)), {}, pinBoard()) {}, static = true) } }
+
+    private fun modelTile(board: PinBoard?, warning: String?, at: Long = pinNow, scale: Float = 1f) {
+        val pin = board?.pins?.first() as ModelPin?
+        val b = PinTile.render(pin?.glance(board!!.models[1], WatchSettings(), at), warning, WatchSettings(), scale)
+        round { androidx.compose.foundation.Image(b.asImageBitmap(), null, Modifier.fillMaxSize()) }
+    }
+    @Test fun modelTile() = modelTile(pinBoard(), null)
+    @Test fun modelTileWarned() = modelTile(pinBoard(), "Severe Thunderstorm Warning")
+    @Test fun smallModelTileWarned() { smallRound(); modelTile(pinBoard(), "Flood Warning") }
+    @Test fun smallModelTileMissing() { smallRound(); modelTile(pinBoard(lead = 9), "Flood Warning") }
+    @Test fun smallModelTileLarge() { smallRound(); modelTile(pinBoard(), "Severe Thunderstorm Warning", scale = 1.24f) }
+    @Test fun modelTileStale() = modelTile(pinBoard(), null, at = pinNow + 8 * 3600)
+    @Test fun smallModelTileDated() { smallRound(); modelTile(pinBoard(run = Recorded.NEW), "Hurricane Force Wind Warning", at = pinNow + 5 * 86400) }
+    @Test fun modelTileUnpinned() = modelTile(null, null)
+    /** The picker's picture is the tile itself over the recorded runs: written out for the resource when asked. */
+    @Test fun modelTilePreview() {
+        val out = System.getenv("TILE_PREVIEW") ?: return
+        java.io.File(out).outputStream().use {
+            val b = pinBoard()
+            PinTile.render((b.pins[0] as ModelPin).glance(b.models[1], WatchSettings(), pinNow), null, WatchSettings()).compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
     private val shelf = listOf(ModelView(35.33, -97.6, "Home", lead = 12, pinRun = Recorded.OLD, name = "Home temperature"),
         ModelView(47.6, -122.3, "Seattle", PointModel.Hrrr, PointField.Rain, 6, name = "Seattle rain"))
     @Test fun runFavorites() { smallRound(); round(500) { WatchList(modelHome(shelf[0], shelf, { _, _ -> }, {}), static = true) } }
@@ -841,9 +886,9 @@ class ScreenshotTest {
     @Test fun runChangeRejected() = runChart(PointField.Total, seattle = true)
     @Test fun runOffline() { smallRound(); runChart(PointField.Temp, status = "No connection · read 3 h ago") }
 
-    private fun smallRound() {
+    private fun smallRound(text: Float = 1f) {
         paparazzi.unsafeUpdateConfig(deviceConfig = DeviceConfig.WEAR_OS_SMALL_ROUND.copy(
-            screenWidth = 384, screenHeight = 384, xdpi = 320, ydpi = 320, density = Density.XHIGH, screenRound = ScreenRound.ROUND,
+            screenWidth = 384, screenHeight = 384, xdpi = 320, ydpi = 320, density = Density.XHIGH, screenRound = ScreenRound.ROUND, fontScale = text,
         ))
     }
 }

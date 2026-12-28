@@ -279,6 +279,96 @@ pub fn build_tile_with_theme(
     tess_zoom: f64,
     theme: crate::settings::Theme,
 ) -> (Vec<OverlayVertex>, Vec<u32>, Vec<PlaceLabel>) {
+    build_tile_of(bytes, id, palette, tess_zoom, theme, true)
+}
+
+/// Whether a world point is inside tile `id`.
+#[cfg(not(target_arch = "wasm32"))]
+fn in_tile(p: [f32; 2], id: TileId) -> bool {
+    let n = (1u64 << id.0) as f32;
+    (p[0] * n).floor() == id.1 as f32 && (p[1] * n).floor() == id.2 as f32
+}
+
+/// Cut triangles to tile `id`, so that a piece of a coarser tile can stand in for it.
+#[cfg(not(target_arch = "wasm32"))]
+fn clip_to_tile(verts: &mut Vec<OverlayVertex>, indices: &mut Vec<u32>, id: TileId) {
+    let n = (1u64 << id.0) as f64;
+    let lo = [(id.1 as f64 / n) as f32, (id.2 as f64 / n) as f32];
+    let hi = [
+        ((id.1 as f64 + 1.0) / n) as f32,
+        ((id.2 as f64 + 1.0) / n) as f32,
+    ];
+    // How far inside each of the four sides.
+    let sides = |v: &OverlayVertex| {
+        [
+            v.world[0] - lo[0],
+            hi[0] - v.world[0],
+            v.world[1] - lo[1],
+            hi[1] - v.world[1],
+        ]
+    };
+    let between = |a: &OverlayVertex, b: &OverlayVertex, t: f32| {
+        let mut v = *a;
+        let mix = |x: &mut f32, y: f32| *x += (y - *x) * t;
+        v.world.iter_mut().zip(b.world).for_each(|(x, y)| mix(x, y));
+        v.offset
+            .iter_mut()
+            .zip(b.offset)
+            .for_each(|(x, y)| mix(x, y));
+        v.color.iter_mut().zip(b.color).for_each(|(x, y)| mix(x, y));
+        v
+    };
+    let mut out = Vec::new();
+    let mut index = Vec::new();
+    let mut moved = vec![u32::MAX; verts.len()];
+    for t in indices.chunks_exact(3) {
+        let tri = [t[0], t[1], t[2]].map(|i| verts[i as usize]);
+        let far = tri.map(|v| sides(&v));
+        if (0..4).any(|s| far.iter().all(|f| f[s] < 0.0)) {
+            continue;
+        }
+        if far.iter().flatten().all(|d| *d >= 0.0) {
+            for &i in t {
+                if moved[i as usize] == u32::MAX {
+                    moved[i as usize] = out.len() as u32;
+                    out.push(verts[i as usize]);
+                }
+                index.push(moved[i as usize]);
+            }
+            continue;
+        }
+        let mut poly = tri.to_vec();
+        for s in 0..4 {
+            let old = std::mem::take(&mut poly);
+            for (i, b) in old.iter().enumerate() {
+                let a = &old[(i + old.len() - 1) % old.len()];
+                let (da, db) = (sides(a)[s], sides(b)[s]);
+                if (da < 0.0) != (db < 0.0) {
+                    poly.push(between(a, b, da / (da - db)));
+                }
+                if db >= 0.0 {
+                    poly.push(*b);
+                }
+            }
+        }
+        let base = out.len() as u32;
+        for i in 2..poly.len() as u32 {
+            index.extend([base, base + i - 1, base + i]);
+        }
+        out.append(&mut poly);
+    }
+    (*verts, *indices) = (out, index);
+}
+
+/// [`build_tile_with_theme`], with or without the state and county lines.
+fn build_tile_of(
+    bytes: &[u8],
+    id: TileId,
+    palette: basemap_style::Palette,
+    tess_zoom: f64,
+    theme: crate::settings::Theme,
+    borders: bool,
+) -> (Vec<OverlayVertex>, Vec<u32>, Vec<PlaceLabel>) {
     let (z, tx, ty) = id;
     let n = (1u64 << z) as f64;
     let (txf, tyf) = (tx as f64, ty as f64);
@@ -392,6 +482,9 @@ pub fn build_tile_with_theme(
 
     // Strokes.
     for (layer, key, pass) in STROKE_LAYERS {
+        if *layer == "boundary" && !borders {
+            continue;
+        }
         let Some(i) = names.iter().position(|nm| nm == layer) else {
             continue;
         };
@@ -963,6 +1056,10 @@ pub struct VectorTileManager {
     template_rx: Receiver<Option<String>>,
     template_requested: bool,
     template_failed: Option<wxdata::clock::Instant>,
+    /// A saved case's map, drawn in place of the live one while that case is played. Nothing is
+    /// asked of the network then.
+    #[cfg(not(target_arch = "wasm32"))]
+    pack: Option<crate::map_pack::Drawn>,
 }
 
 impl VectorTileManager {
@@ -1001,6 +1098,8 @@ impl VectorTileManager {
             template_rx,
             template_requested: false,
             template_failed: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            pack: None,
         }
     }
 
@@ -1027,6 +1126,82 @@ impl VectorTileManager {
         self.roads.clear();
         self.label_gen += 1;
         true
+    }
+
+    /// Draw from a saved map, or from the live one again. Returns true if changed (caller should
+    /// clear the GPU vector cache).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_pack(&mut self, pack: Option<crate::map_pack::Drawn>) -> bool {
+        if self.pack == pack {
+            return false;
+        }
+        self.pack = pack;
+        self.render_generation += 1;
+        self.requested.clear();
+        self.failed.clear();
+        self.uploaded.clear();
+        self.labels.clear();
+        self.roads.clear();
+        self.label_gen += 1;
+        true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn pack(&self) -> Option<&crate::map_pack::Drawn> {
+        self.pack.as_ref()
+    }
+
+    /// Bring the visible tiles from the saved map. Where it has less detail than the view asks
+    /// for, or none of the area, the nearest coarser tile it has stands in, cut to the place.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn request_saved(&mut self, visible: &[VisibleTile]) {
+        let Some(pack) = &self.pack else { return };
+        let (generation, palette, theme) = (self.render_generation, self.palette, self.theme);
+        for v in visible {
+            let failed = self.failed.get(&v.id);
+            if failed.is_some_and(|t| t.elapsed() < RETRY_AFTER) {
+                continue;
+            }
+            if self.inflight.load(std::sync::atomic::Ordering::Relaxed) >= MAX_INFLIGHT {
+                break;
+            }
+            let id = v.id;
+            let up = |by: u8| (id.0 - by, id.1 >> by, id.2 >> by);
+            let Some(from) = (0..=id.0).map(up).find(|t| pack.have.contains(t)) else {
+                continue;
+            };
+            if !self.requested.insert(id) {
+                continue;
+            }
+            let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+            let (case, borders) = (pack.case.clone(), pack.shown.borders);
+            let inflight = self.inflight.clone();
+            inflight.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.spawner.spawn_blocking(move || {
+                let built = crate::offline_case::tile(&case, from).map(|bytes| {
+                    let (mut vertices, mut indices, mut labels) =
+                        build_tile_of(&bytes, from, palette, id.0 as f64, theme, borders);
+                    let mut roads = extract_major_roads(&bytes, from);
+                    if from != id {
+                        clip_to_tile(&mut vertices, &mut indices, id);
+                        labels.retain(|l| in_tile(l.world, id));
+                        roads.retain(|r| r.pts.iter().any(|p| in_tile(*p, id)));
+                    }
+                    FetchedVector {
+                        id,
+                        vertices,
+                        indices,
+                        labels,
+                        roads,
+                    }
+                });
+                let _ = tx.send((generation, built.map_err(|_| id)));
+                inflight.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                if let Some(ctx) = ctx {
+                    ctx.request_repaint();
+                }
+            });
+        }
     }
 
     /// Switch theme-driven stroke scale (high contrast). Returns true if changed.
@@ -1082,6 +1257,10 @@ impl VectorTileManager {
     }
 
     pub fn request_missing(&mut self, visible: &[VisibleTile]) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.pack.is_some() {
+            return self.request_saved(visible);
+        }
         self.ensure_template();
         let Some(template) = self.template.clone() else {
             return;
@@ -1296,6 +1475,12 @@ impl VectorTileManager {
         }
     }
 
+    /// Whether tile `id` is ready to draw.
+    #[cfg(test)]
+    pub fn resident(&self, id: &TileId) -> bool {
+        self.labels.contains_key(id)
+    }
+
     /// Bumped whenever the label set changes, so callers can cache derived views of it.
     pub fn label_generation(&self) -> u64 {
         self.label_gen
@@ -1422,6 +1607,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let (template_tx, template_rx) = std::sync::mpsc::channel();
         VectorTileManager {
+            pack: None,
             spawner: crate::rt::Spawner::new(tokio::runtime::Handle::current()),
             client: reqwest::Client::new(),
             tx,

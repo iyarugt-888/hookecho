@@ -1740,6 +1740,18 @@ impl HookEchoApp {
                 false,
             ),
             (
+                W::Observation,
+                "Radar, satellite and lightning\u{2026}",
+                "GOES imagery beside, against or under the radar with GLM lightning, on one clock",
+                false,
+            ),
+            (
+                W::SavedViews,
+                "Saved views and briefings\u{2026}",
+                "Layouts and snapshots you saved, and a briefing made from them",
+                false,
+            ),
+            (
                 W::Events,
                 "Event library…",
                 "Jump to a famous storm and watch it replay",

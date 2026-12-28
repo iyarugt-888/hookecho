@@ -81,63 +81,6 @@ fn submit_search(
 }
 
 impl HookEchoApp {
-    fn model_shortcuts(
-        &mut self,
-        ui: &mut egui::Ui,
-        input: &crate::ui::model_panel::Input,
-    ) -> Option<crate::model_browser::Selection> {
-        use crate::model_browser::Selection;
-        let slug = input.sel.slug();
-        let pinned = self.settings.model_favorites.contains(&slug);
-        let mut choice = None;
-        egui::ScrollArea::horizontal()
-            .id_salt("quick_models")
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().interact_size.y = ws::touch_size(26.0, 48.0);
-                    if ui
-                        .button(if pinned { "Unpin" } else { "Pin" })
-                        .named("Pin or unpin this model and product")
-                        .clicked()
-                    {
-                        if pinned {
-                            self.settings.model_favorites.retain(|x| x != &slug);
-                        } else {
-                            self.settings.model_favorites.push(slug.clone());
-                        }
-                        self.settings.save();
-                    }
-                    let mut seen = std::collections::HashSet::new();
-                    let hrrr = Selection::default().slug();
-                    for key in self
-                        .settings
-                        .model_favorites
-                        .iter()
-                        .chain(std::iter::once(&hrrr))
-                        .chain(&self.settings.model_recent)
-                    {
-                        if !seen.insert(key) {
-                            continue;
-                        }
-                        let Some(sel) = Selection::from_slug(key) else {
-                            continue;
-                        };
-                        let label = format!("{} · {}", sel.model.label(), sel.product.label());
-                        if ui
-                            .add_enabled(
-                                sel.model.unreadable_here().is_none(),
-                                egui::Button::selectable(input.sel == sel, label),
-                            )
-                            .clicked()
-                        {
-                            choice = Some(sel);
-                        }
-                    }
-                });
-            });
-        choice
-    }
-
     pub(super) fn dock_layers(&mut self, host: Host<'_>, ctx: &egui::Context) {
         if !self.dock.layers.open {
             return;
@@ -211,6 +154,17 @@ impl HookEchoApp {
                                 self.dock.tab = DockTab::ALL[i];
                             }
                             ui.add_space(4.0);
+                        }
+                        // In the short sheet of a small phone the presets come first: search and
+                        // the filter are there again when it is drawn up, or once in use.
+                        if self.dock.phone
+                            && self.dock.tab == DockTab::Models
+                            && !focus_search
+                            && self.dock.query.is_empty()
+                            && self.dock.filter == LayerFilter::All
+                            && ui.available_height() < 170.0
+                        {
+                            return;
                         }
                         let search = ui.add(
                             egui::TextEdit::singleline(&mut self.dock.query)

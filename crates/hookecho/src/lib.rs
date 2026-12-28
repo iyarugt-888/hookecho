@@ -22,6 +22,7 @@ pub mod cam;
 pub mod capture_manifest;
 pub mod case;
 /// Dead reckoning ahead of the car, for the next radar handoff.
+pub mod briefing;
 pub mod chase;
 pub mod chaselog;
 /// Caption, color bar and city labels blitted onto an off-screen render.
@@ -48,6 +49,7 @@ pub mod ensemble_layer;
 pub mod archive_events;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod offline_case;
+pub mod map_pack;
 pub mod events;
 /// ROADMAP_NEW B6.11 step 8: the per-site failover decision state machine. Pure logic (no
 /// network, no platform dependency), so unlike `relay_provider`/`provider_health` this one builds
@@ -82,6 +84,7 @@ pub mod loop3d;
 pub mod loopexport;
 pub mod model_browser;
 mod model_pane;
+pub mod model_presets;
 /// MQTT publishing for home automation; native only (no TCP socket in a browser).
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 pub mod mqtt;
@@ -156,6 +159,8 @@ pub mod status;
 /// storage stats in the Storage settings tab.
 pub mod storage;
 pub mod storm_brief;
+mod storm_impact;
+pub mod library;
 pub mod storm_scans;
 pub mod textview;
 /// ROADMAP_NEW B6.11 step 10: `Level2LiveProvider` for NOAA's TGFTP completed-volume mirror, the

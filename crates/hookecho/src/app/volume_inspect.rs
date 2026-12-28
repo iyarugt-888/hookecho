@@ -178,6 +178,11 @@ impl Cut {
         crate::geo::destination_point(foot, b + 90.0, f64::from(along_km))
     }
 
+    /// Km along the cut of a ground point on it.
+    pub(super) fn along(&self, ll: [f64; 2]) -> f32 {
+        self.along_and_out(ll).0
+    }
+
     /// Where the box begins and ends along the cut; `None` when the cut misses it.
     fn span(&self) -> Option<(f32, f32)> {
         let (sin, cos) = self.plane.bearing_deg.to_radians().sin_cos();
@@ -316,9 +321,12 @@ impl HookEchoApp {
 
     pub(super) fn cut(&self, idx: usize) -> Option<Cut> {
         let m = &self.views[idx].map_3d;
-        if !m.enabled || !m.inspect {
-            return None;
-        }
+        (m.enabled && m.inspect).then(|| self.cut_of(idx)).flatten()
+    }
+
+    /// The pane's cut, whether or not it is being inspected.
+    pub(super) fn cut_of(&self, idx: usize) -> Option<Cut> {
+        let m = &self.views[idx].map_3d;
         let center = self.smooth_box_center(idx)?;
         let (half_km, top_km) = match self.smooth_vol_dims[idx] {
             Some((_, _, half, top, _)) if m.representation.smooth_moment().is_some() => (half, top),

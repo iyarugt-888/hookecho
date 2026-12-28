@@ -125,7 +125,7 @@ pub(super) struct StrictPlayback {
     /// to be listed first): the step is allowed, and the set is held afterwards instead.
     blind: Vec<usize>,
     /// The section was taken down because its radar changed; its line is kept.
-    section_down: bool,
+    pub(super) section_down: bool,
 }
 
 /// Panes that move together, the one whose timeline drives them first.
@@ -244,7 +244,7 @@ impl HookEchoApp {
     }
 
     fn strict_section_pane(&self, g: &Group) -> Option<usize> {
-        self.xsection_line()?;
+        self.xsection_line().filter(|_| self.section.open)?;
         let pane = self.xsection_source.as_ref()?.pane;
         g.panes.contains(&pane).then_some(pane)
     }
@@ -648,8 +648,11 @@ impl HookEchoApp {
         let section = self
             .strict_section_pane(g)
             .and_then(of)
-            .zip(self.xsection_line())
-            .map(|((m, volume, scan), line)| SectionKey {
+            .and_then(|(m, volume, scan)| {
+                let line = self.section_line_for(m.scan.as_ref()?.1)?;
+                Some((m, volume, scan, line))
+            })
+            .map(|(m, volume, scan, line)| SectionKey {
                 pane: m.pane,
                 volume,
                 scan: crate::volume::ScanIdentity::new(scan),
@@ -819,7 +822,8 @@ impl HookEchoApp {
         let Some((key, built)) = built else {
             return;
         };
-        if let Some(k) = key.section {
+        // Not for one closed since it was asked for.
+        if let Some(k) = key.section.filter(|_| self.section.open) {
             match built.section {
                 Some(sample) => {
                     self.show_section(sample, k.line, ctx);
@@ -829,6 +833,8 @@ impl HookEchoApp {
                     // the last scan's, and remember which scan that was.
                     self.xsection = None;
                     self.xsection_tex = None;
+                    self.section.columns = None;
+                    self.section.why = Some("This scan has none of this product");
                     self.strict.section_down = true;
                     if let Some(src) = self.xsection_source.as_mut() {
                         *src = XsectionSource {

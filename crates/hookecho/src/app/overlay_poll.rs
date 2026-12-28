@@ -146,7 +146,10 @@ impl HookEchoApp {
                                 }
                                 _ => {}
                             }
-                            note_feed_error(lane.label(), err);
+                            match model_context {
+                                Some(request) => self.model_failed(request, &err),
+                                None => note_feed_error(lane.label(), err),
+                            }
                             continue;
                         }
                     }
@@ -371,8 +374,9 @@ impl HookEchoApp {
                         self.goes_footprint = Some((request, fp));
                     }
                 }
-                OverlayMsg::GlmWindow(end, flashes) => {
-                    self.glm_archive = Some((end, flashes));
+                OverlayMsg::GlmWindow(end, window) => {
+                    self.observe.glm_covered = Some((end, window.covered));
+                    self.glm_archive = Some((end, window.flashes));
                     // The density grid is rebuilt from these now, not on its next tick.
                     self.glm_fed_last = None;
                 }

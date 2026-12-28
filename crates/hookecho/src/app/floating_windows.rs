@@ -612,6 +612,7 @@ impl HookEchoApp {
         }
         self.goes_time_bar(ctx);
         self.sat_loop_bar(ctx);
+        self.observe_card(ctx);
         self.model_fields_window(ctx);
         self.ensemble_stamps_window(ctx);
         self.beam_diagram_window(ctx);
@@ -845,6 +846,7 @@ impl HookEchoApp {
         }
         self.feature_track_window(ctx);
         self.storm_inspector_window(ctx);
+        self.library_window(ctx);
         self.tornado_history_window(ctx);
         self.tornado_log_window(ctx);
         self.field_series_window(ctx);
@@ -938,102 +940,7 @@ impl HookEchoApp {
             self.show_hodo = false;
         }
         self.show_region_stats(ctx);
-        // The ground along the cut (M3.6): its tiles asked for, and what is here sampled the way
-        // the section samples its columns (straight between A and B in longitude and latitude).
-        let ground = self.xsection_line().map(|line| {
-            const N: usize = 101;
-            let at = |i: usize| {
-                let t = i as f64 / (N - 1) as f64;
-                [
-                    line.a[0] + (line.b[0] - line.a[0]) * t,
-                    line.a[1] + (line.b[1] - line.a[1]) * t,
-                ]
-            };
-            for i in (0..N).step_by(10) {
-                let p = at(i);
-                self.request_ground(p[0], p[1], ctx);
-            }
-            let mut profile = ui::xsection_window::GroundProfile::default();
-            for i in 0..N {
-                let p = at(i);
-                profile.msl_m.push(match self.terrain.ground(p[0], p[1]) {
-                    terrain_cache::Ground::Known {
-                        msl_m,
-                        resolution_m,
-                    } => {
-                        profile.resolution_m = Some(resolution_m);
-                        Some(msl_m as f32)
-                    }
-                    terrain_cache::Ground::Loading => {
-                        profile.loading = true;
-                        None
-                    }
-                    terrain_cache::Ground::Unknown => None,
-                });
-            }
-            profile
-        });
-        self.poll_xs_fusion(ctx);
-        if let (Some(xs), Some(tex), Some(line)) =
-            (&self.xsection, &self.xsection_tex, self.xsection_line())
-        {
-            let source_pane = self
-                .xsection_source
-                .as_ref()
-                .map_or(self.active, |s| s.pane);
-            let column_height = self.column_height_line(source_pane, &line);
-            let mut moment = self.xsection_moment;
-            let before = ui::xsection_window::XsControls {
-                bearing_deg: line.bearing(),
-                length_km: line.length_km(),
-                cut_3d: self.xsection_cut_3d,
-                fused: self.xs_fusion.on,
-                can_fuse: moment == Moment::Reflectivity,
-                info: match &self.xs_fusion.status {
-                    Some(s) => format!("{}\n{s}", self.xsection_info(xs)),
-                    None => self.xsection_info(xs),
-                },
-                antenna_msl_km: self.views[self
-                    .xsection_source
-                    .as_ref()
-                    .map_or(self.active, |s| s.pane)]
-                .site
-                .as_deref()
-                .and_then(wxdata::sites::site_by_id)
-                .map(|s| (f64::from(s.elevation_meters) + wxdata::towers::tower_m(s.id)) / 1000.0),
-                ground: ground.clone().unwrap_or_default(),
-                column_height,
-                ..Default::default()
-            };
-            let mut ctl = before.clone();
-            let open = ui::xsection_window::show(
-                ctx,
-                xs,
-                tex,
-                &mut moment,
-                &mut self.xsection_beam_rise,
-                &mut ctl,
-                &mut self.drawer,
-            );
-            let pane = self
-                .xsection_source
-                .as_ref()
-                .map_or(self.active, |s| s.pane);
-            if !open {
-                self.xsection = None;
-                self.xsection_tex = None;
-                self.xsection_pts.clear();
-                self.xsection_source = None;
-            } else if moment != self.xsection_moment {
-                self.xsection_moment = moment;
-                self.build_xsection(pane, ctx);
-            } else if ctl.fused != before.fused {
-                self.xs_fusion.on = ctl.fused;
-                self.build_xsection(pane, ctx);
-            } else if ctl != before {
-                self.apply_xsection_controls(pane, line, &before, &ctl, ctx);
-            }
-        }
+        self.section_page(ctx);
         // The workstation shows the volume in its 3D volume tool window (`chrome/dock/volume.rs`).
         if self.show_3d {
             // Source revisions, sweep policy, selected beams and palette all belong to the grid.
@@ -1094,6 +1001,7 @@ impl HookEchoApp {
             );
         }
         self.archive_bar(ctx);
+        self.returned_strip(ctx);
         self.show_warning_banners(ctx);
         self.show_toasts(ctx);
 

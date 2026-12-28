@@ -28,7 +28,6 @@ import java.io.File
 import java.io.IOException
 import java.time.Instant
 import java.util.Locale
-import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -70,7 +69,7 @@ data class ModelView(
             ModelView(requireNotNull(o).getDouble("lat"), o.getDouble("lon"), o.optString("place").take(24),
                 PointModel.valueOf(o.getString("model")), PointField.valueOf(o.getString("field")), o.getInt("lead"),
                 o.getLong("run"), PointModel.valueOf(o.getString("pinModel")), o.getLong("pin"), o.optString("name").take(24))
-                .also { require(it.lat in -90.0..90.0 && it.lon in -180.0..180.0 && it.lead in LEADS && it.field in it.model.fields) }
+                .also { require(it.lat in -90.0..90.0 && it.lon in -180.0..180.0 && it.lead in 0..PointModel.MAX_LEAD && it.field in it.model.fields) }
         }.getOrNull()
     }
 }
@@ -98,12 +97,6 @@ internal fun ageWords(seconds: Long): String = when {
     seconds < 5400 -> "${seconds / 60} min ago"
     seconds < 172800 -> "${Math.round(seconds / 3600.0)} h ago"
     else -> "${seconds / 86400} days ago"
-}
-
-private fun signed(v: Double, unit: String, decimals: Int): String {
-    val size = ChartMath.format(abs(v), unit, decimals)
-    val zero = ChartMath.format(0.0, unit, decimals)
-    return if (size == zero) "No change" else (if (v > 0) "▲ +" else "▼ −") + size
 }
 
 /** The chart of one line, and of the run pinned beside it. */
@@ -161,7 +154,7 @@ internal fun RunChart(view: ModelView, line: RunLine?, pinned: RunLine?, status:
 }
 
 /** The pinned run's line, apart from every accent and from the cursor's amber. */
-private const val PINNED = 0xFFB9A6E8
+internal const val PINNED = 0xFFB9A6E8
 
 /**
  * Model forecasts the watch reads for itself. [start] is what to open, when a screen asked for
@@ -169,7 +162,7 @@ private const val PINNED = 0xFFB9A6E8
  */
 @Composable
 internal fun ModelWorkspace(start: ModelView?, fallback: ModelView, places: List<Pair<String, DoubleArray>>, settings: WatchSettings,
-    radar: () -> Unit, dismiss: () -> Unit, source: PointRuns? = null) {
+    radar: () -> Unit, dismiss: () -> Unit, source: PointRuns? = null, pin: (ModelView) -> Unit = {}) {
     val context = LocalContext.current
     val runs = remember { source ?: PointRuns(File(context.filesDir, "models")) }
     val saver = androidx.compose.runtime.saveable.Saver<ModelView, String>(
@@ -218,7 +211,8 @@ internal fun ModelWorkspace(start: ModelView?, fallback: ModelView, places: List
         if (!chart || !visible) return@LaunchedEffect
         val force = refresh != asked
         val older = withContext(Dispatchers.IO) { runs.savedRuns(view.key(0)) }
-        if (line == null) line = if (view.run != 0L) older.firstOrNull { it.key.run == view.run } else older.firstOrNull()
+        if (line == null) line = if (view.run != 0L) older.firstOrNull { it.key.run == view.run } ?: withContext(Dispatchers.IO) { runs.saved(view.key(view.run)) }
+            else older.firstOrNull()
         val pin = view.pin
         if (pin != null) pinned = withContext(Dispatchers.IO) { runs.saved(pin) }
         try {
@@ -279,6 +273,12 @@ internal fun ModelWorkspace(start: ModelView?, fallback: ModelView, places: List
         "chart" -> RunChart(view, line, pinned, status ?: newer?.let { "${cycleName(it).take(3)} is out · More, Refresh" }, settings, now, cursor, { cursor = it }, ::back) { close -> buildList {
             if (view.pin != null) pick("Remove pinned run", cycleName(view.pinRun)) { change(view.copy(pinRun = 0)); close() }
             else pick("Compare with a run", "Pin one to see the change") { close(); pinModel = view.model; go("pin") }
+            line?.key?.run?.let { run ->
+                val hour = cursor?.let { ((it - run) / 3600).toInt() } ?: view.lead
+                pick("Pin to dashboard", "f%02d · ".format(Locale.ROOT, hour) + if (view.pin != null) "vs ${cycleName(view.pinRun).take(3)}" else "vs the run before") {
+                    pin(view.copy(lead = hour)); close()
+                }
+            }
             pick("Refresh", if (view.run == 0L) "Look for a newer run" else "Fixed run") { latest = 0; refresh++; close() }
             pick("Runs", if (view.run == 0L) "Latest" else cycleName(view.run)) { close(); go("runs") }
             pick("Settings", "Place · model · field · hour") { close(); go("setup") }

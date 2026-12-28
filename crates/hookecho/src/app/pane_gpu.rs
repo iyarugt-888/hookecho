@@ -142,7 +142,7 @@ impl HookEchoApp {
             draw_radar = false;
         }
         // In the forecast-scrub tail there's no observed volume — show the HRRR field instead.
-        if self.views[idx].timeline.forecast_hour().is_some() {
+        if self.views[idx].timeline.forecast_hour().is_some() || self.forecast_instead(idx) {
             draw_radar = false;
             draw_observed = false;
         }

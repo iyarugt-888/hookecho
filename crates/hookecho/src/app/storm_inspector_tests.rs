@@ -5,10 +5,10 @@ use super::*;
 use crate::storm_scans::Link;
 
 /// At 20:00Z, by eye on the picture: the big storm in the south, and the hook west of the radar.
-const SOUTH: [f64; 2] = [-97.75, 34.71];
-const HOOK: [f64; 2] = [-97.62, 35.33];
+pub(super) const SOUTH: [f64; 2] = [-97.75, 34.71];
+pub(super) const HOOK: [f64; 2] = [-97.62, 35.33];
 
-fn moore_event(partner: Option<&str>) -> crate::archive_events::Event {
+pub(super) fn moore_event(partner: Option<&str>) -> crate::archive_events::Event {
     let at = |t: &str| t.parse::<DateTime<Utc>>().unwrap().timestamp();
     crate::archive_events::Event {
         name: "Moore".into(),
@@ -25,17 +25,17 @@ fn moore_event(partner: Option<&str>) -> crate::archive_events::Event {
     }
 }
 
-fn watch(p: &Phone) -> &crate::storm_scans::Watch {
+pub(super) fn watch(p: &Phone) -> &crate::storm_scans::Watch {
     let id = p.rig.app.storm_inspector.selected.expect("one is picked");
     p.rig.app.settings.watchlist.get(id).unwrap()
 }
 
-fn measured(p: &Phone) -> usize {
+pub(super) fn measured(p: &Phone) -> usize {
     watch(p).rows.iter().filter(|r| r.reading.is_some()).count()
 }
 
 /// Find `name` in the half sheet, scrolled to, and tap it.
-fn press(p: &mut Phone, name: &str) {
+pub(super) fn press(p: &mut Phone, name: &str) {
     let mid = egui::pos2(195.0, 700.0);
     for _ in 0..12 {
         p.scroll(mid, 400.0);
@@ -52,7 +52,7 @@ fn press(p: &mut Phone, name: &str) {
 }
 
 /// Every scan near, downloading what is offered; reading one takes seconds unoptimized.
-fn read_all(p: &mut Phone) {
+pub(super) fn read_all(p: &mut Phone) {
     // "8 scans read", not "5 of 8 scans read".
     let done = |p: &Phone| {
         p.items
@@ -205,7 +205,9 @@ fn gpu_storm_inspected_on_a_desktop() {
     p.draws = true;
     serve(&f);
     let ctx = p.rig.ctx.clone();
-    p.rig.app.start_replay(moore_event(Some("KINX")), false, &ctx);
+    p.rig
+        .app
+        .start_replay(moore_event(Some("KINX")), false, &ctx);
     settle(&mut p, "the scans");
     p.rig.app.inspect_storm(SOUTH, Some("South of town".into()));
     p.until("the scan shown", |p| measured(p) >= 1);

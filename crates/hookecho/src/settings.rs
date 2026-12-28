@@ -827,12 +827,21 @@ pub struct Settings {
     /// User-saved view bookmarks (time-machine library, alongside the curated events).
     #[serde(default)]
     pub bookmarks: Vec<Bookmark>,
-    /// The archive browser: its clock and matching, events opened lately, and the screen to go
-    /// back to from a replay (`crate::archive_events`).
-    #[serde(default)]
     /// Storms and places watched by the storm inspector.
     pub watchlist: crate::storm_scans::Watchlist,
+    /// The places its storms are read against.
+    pub impact: crate::app::storm_impact_ui::ImpactPrefs,
+    /// The archive browser: its clock and matching, events opened lately, and the screen to go
+    /// back to from a replay (`crate::archive_events`).
     pub archive: crate::archive_events::ArchivePrefs,
+    /// The saved view to open with, by its id (`crate::library`); `None` starts where the app was
+    /// left.
+    pub startup_view: Option<String>,
+    /// The briefing being put together.
+    pub briefing: crate::briefing::Draft,
+    /// The combined radar, satellite and lightning view.
+    #[serde(default)]
+    pub observe: crate::app::ObservePrefs,
     /// Anthropic API key for the optional plain-language storm digest (held locally only). Used
     /// when `ai_provider` is Anthropic; empty = the built-in templated summary.
     #[serde(default)]
@@ -898,12 +907,19 @@ pub struct Settings {
     /// Each pane's 3D camera and cut, as last left.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub volume_views: Vec<crate::app::SavedVolumeView>,
+    /// The cross-section: its line, cursor and options, as last left.
+    #[serde(default, skip_serializing_if = "section_untouched")]
+    pub section: crate::app::SavedSection,
     /// Its common product's slug; empty for 2 m temperature.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub point_product: String,
     /// The comparison is read as a table rather than a graph.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub point_table: bool,
+    /// Only the nearest grid point is read where a model can be cut down to it. Until it is set it
+    /// goes by the device: on for phones and metered links.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_low_data: Option<bool>,
     /// Bytes for one hour of a model's product, as last read (`model/product`): what the next
     /// transfer is estimated from.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -1070,6 +1086,16 @@ pub struct Settings {
     pub model_favorites: Vec<String>,
     #[serde(default)]
     pub model_recent: Vec<String>,
+    /// Saved ways into a forecast, in the user's order (`model_presets`). `model_favorites` is
+    /// what they were made from once; it is kept for versions that know only that.
+    #[serde(default, deserialize_with = "crate::model_presets::known")]
+    pub model_presets: Vec<crate::model_presets::ModelPreset>,
+    /// Made once, so that deleting them all sticks.
+    #[serde(default)]
+    pub seeded_model_presets: bool,
+    /// The presets used last, newest first.
+    #[serde(default)]
+    pub model_preset_recent: Vec<u64>,
     /// NOAA Weather Radio relays to listen to. Empty by default on purpose: NOAA runs no streams of
     /// its own, so every URL here is a third-party relay someone runs for their own county, and
     /// shipping a guessed list would mostly ship dead links. Add the one for your area.
@@ -1449,6 +1475,10 @@ fn default_mp4_fps() -> u32 {
 
 fn default_particle_pct() -> u32 {
     100
+}
+
+fn section_untouched(s: &crate::app::SavedSection) -> bool {
+    *s == Default::default()
 }
 
 fn default_true() -> bool {
@@ -2243,7 +2273,11 @@ impl Default for Settings {
             close_to_tray: false,
             bookmarks: Vec::new(),
             watchlist: Default::default(),
+            impact: Default::default(),
+            startup_view: None,
+            briefing: Default::default(),
             archive: Default::default(),
+            observe: Default::default(),
             anthropic_key: String::new(),
             gemini_key: String::new(),
             ai_provider: Default::default(),
@@ -2260,9 +2294,11 @@ impl Default for Settings {
             whats_new_seen: String::new(),
             model_keep_valid: true,
             volume_views: Vec::new(),
+            section: Default::default(),
             point_models: Vec::new(),
             point_product: String::new(),
             point_table: false,
+            point_low_data: None,
             point_sizes: Default::default(),
             desktop_notify: false,
             chase_log: false,
@@ -2304,6 +2340,9 @@ impl Default for Settings {
             model_pick: String::new(),
             model_favorites: Vec::new(),
             model_recent: Vec::new(),
+            model_presets: Vec::new(),
+            seeded_model_presets: false,
+            model_preset_recent: Vec::new(),
             last_view: None,
             nwr_streams: Vec::new(),
             mute_alerts: false,
@@ -2825,12 +2864,12 @@ pub fn atomic_write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()>
 }
 
 #[cfg(not(target_os = "windows"))]
-fn replace_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+pub(crate) fn replace_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     std::fs::rename(from, to)
 }
 
 #[cfg(target_os = "windows")]
-fn replace_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+pub(crate) fn replace_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
         MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
@@ -3597,6 +3636,9 @@ mod tests {
             model_pick: String::new(),
             model_favorites: Vec::new(),
             model_recent: Vec::new(),
+            model_presets: Vec::new(),
+            seeded_model_presets: false,
+            model_preset_recent: Vec::new(),
             smooth_radar: false,
             live_scan_indicator: false,
             live_sweep_mode: LiveSweepMode::StrictCurrentSweep,
@@ -3741,7 +3783,11 @@ mod tests {
             plugins: Vec::new(),
             close_to_tray: true,
             watchlist: Default::default(),
+            impact: Default::default(),
+            startup_view: None,
+            briefing: Default::default(),
             archive: Default::default(),
+            observe: Default::default(),
             bookmarks: vec![Bookmark {
                 name: "Storm".to_string(),
                 site: "KTLX".to_string(),
@@ -3767,9 +3813,11 @@ mod tests {
             whats_new_seen: String::new(),
             model_keep_valid: true,
             volume_views: Vec::new(),
+            section: Default::default(),
             point_models: Vec::new(),
             point_product: String::new(),
             point_table: false,
+            point_low_data: None,
             point_sizes: Default::default(),
             desktop_notify: false,
             chase_log: false,

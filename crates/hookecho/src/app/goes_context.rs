@@ -380,6 +380,9 @@ impl HookEchoApp {
         })
     }
     pub(super) fn schedule_goes(&mut self, ctx: &egui::Context) {
+        if self.radar_goes_first() {
+            return;
+        }
         let now = Instant::now();
         let mut wanted = std::collections::HashSet::new();
         for layer in GOES_FRAME_LAYERS.into_iter().chain([

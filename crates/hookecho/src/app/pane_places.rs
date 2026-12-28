@@ -18,6 +18,10 @@ impl HookEchoApp {
         vlabels: &[crate::vector_tiles::PlaceLabel],
         placer: &mut crate::labelplace::Placer,
     ) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.vtiles.pack().is_some_and(|p| !p.shown.names) {
+            return;
+        }
         if !vlabels.is_empty() {
             let (text_col, halo_col, big) = if is_vector {
                 let st = crate::basemap_style::style(basemap.vector_palette().unwrap_or_default());
@@ -217,6 +221,11 @@ impl HookEchoApp {
                 painter.galley_with_override_text_color(p, galley, text_col);
             }
             // OpenMapTiles/OpenStreetMap credit for the label data (raster imagery is credited below).
+            // A saved map says so itself, whatever it shows (`app/pane_saved_map.rs`).
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.vtiles.pack().is_some() {
+                return;
+            }
             painter.text(
                 egui::pos2(prect.left() + 6.0, prect.bottom() - 18.0),
                 egui::Align2::LEFT_BOTTOM,

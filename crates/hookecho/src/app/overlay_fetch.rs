@@ -159,7 +159,7 @@ pub(crate) enum OverlayMsg {
     /// Where a GOES mesoscale sector is pointed now.
     GoesFootprint(wxdata::goes_abi::Sector, wxdata::goes_abi::Footprint),
     /// GLM flashes in the window before a past time.
-    GlmWindow(DateTime<Utc>, Vec<wxdata::glm::Flash>),
+    GlmWindow(DateTime<Utc>, wxdata::glm::Window),
     /// HRRR model contour polylines for a kind, plus the forecast valid time.
     Contours(
         ContourKind,
@@ -1267,6 +1267,16 @@ impl OverlaySource {
             }
             OverlaySource::ArchiveMds(bucket) => {
                 let at = chrono::DateTime::from_timestamp(bucket * 300, 0).unwrap_or_default();
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    use crate::offline_case::{feed, Kind};
+                    let saved = feed(Kind::Discussions, (bucket * 300).div_euclid(1800));
+                    let saved = saved.and_then(|j| wxdata::archive_mds::parse(&j, at).ok());
+                    if let Some(got) = saved {
+                        let feats = got.into_iter().map(|m| m.feature).collect();
+                        return Ok(OverlayMsg::ArchiveMds(bucket, feats));
+                    }
+                }
                 let feats = match wxdata::archive_mds::fetch(http, at).await {
                     Ok(f) => f,
                     Err(e) => {

@@ -1110,6 +1110,8 @@ pub struct MapView {
     pub(crate) flight: Option<crate::app::camera_flight::Flight>,
     /// Archive/live playback state; `timeline.following` is the live auto-update flag.
     pub timeline: crate::timeline::Timeline,
+    /// The way from the scan shown into the forecast and back (`app::guidance`); session state.
+    pub(crate) guidance: crate::app::guidance::Guidance,
     pub(crate) model_playback: crate::timeline::ModelPlayback,
     /// This pane's field crossfades in progress (`crate::field_fade`).
     pub(crate) field_fade: crate::field_fade::FadeState,
@@ -1357,6 +1359,7 @@ impl MapView {
             shown_camera: None,
             flight: None,
             timeline: crate::timeline::Timeline::default(),
+            guidance: Default::default(),
             model_playback: crate::timeline::ModelPlayback::default(),
             field_fade: Default::default(),
             models: crate::model_pane::ModelControls::default(),

@@ -4,7 +4,7 @@ use super::*;
 use crate::ui::forecast_window::{self as page, button, card_time, touch_rows};
 use egui::RichText;
 
-const WARN: egui::Color32 = egui::Color32::from_rgb(245, 190, 90);
+pub(super) const WARN: egui::Color32 = egui::Color32::from_rgb(245, 190, 90);
 const BAD: egui::Color32 = egui::Color32::from_rgb(230, 120, 120);
 /// How far from the cursor a model's nearest hour may be and still be read out, with its time.
 const NEAR_H: i64 = 3;
@@ -24,7 +24,20 @@ const MEASURED_KB: &[(&str, &[(&str, u32)])] = &[
     ("gefs-mean", &[("t2m", 231), ("rh2m", 203), ("wind10m", 497), ("pwat", 149), ("t850", 127), ("z500", 223), ("snod", 86)]),
 ];
 
-pub(super) fn measured(m: PointModel, p: &Product) -> Option<u32> {
+/// The most an hour took as the grid points around a place (the same day, all three models): a wind
+/// is two fields, a total comes with the other totals of its hour.
+fn measured_small(p: &Product) -> u32 {
+    match p {
+        Product::Quick(Quick::Precip) => 640,
+        Product::Quick(Quick::Wind10m | Quick::Cloud) | Product::Field { vector: true, .. } => 390,
+        _ => 200,
+    }
+}
+
+pub(super) fn measured(m: PointModel, p: &Product, small: bool) -> Option<u32> {
+    if small {
+        return Some(measured_small(p));
+    }
     let Product::Quick(q) = p else { return None };
     let (_, row) = MEASURED_KB.iter().find(|(id, _)| *id == m.id())?;
     let (_, kb) = row.iter().find(|(slug, _)| *slug == q.slug())?;
@@ -34,7 +47,8 @@ pub(super) fn measured(m: PointModel, p: &Product) -> Option<u32> {
 pub(super) fn size_text(bytes: u64) -> String {
     match bytes {
         0 => "nothing".into(),
-        1..100_000 => "under 0.1 MB".into(),
+        1..1_000 => "under 1 kB".into(),
+        1_000..100_000 => format!("{:.0} kB", bytes as f64 / 1e3),
         100_000..10_000_000 => format!("{:.1} MB", bytes as f64 / 1e6),
         _ => format!("{:.0} MB", bytes as f64 / 1e6),
     }
@@ -62,6 +76,7 @@ impl Estimate {
     /// In a few words: a size, a lower bound with what is not in it, or that it is not known.
     pub(super) fn text(&self) -> String {
         match (self.leads, self.bytes, self.unknown.len()) {
+            (0, ..) if self.held > 0 => "already on this device".into(),
             (0, ..) => "nothing to download".into(),
             (_, b, 0) => format!("about {}", size_text(b)),
             (_, 0, _) => "size not known yet".into(),
@@ -96,7 +111,7 @@ pub(super) fn at(points: &Series, t: DateTime<Utc>) -> At {
         .map_or(At::None, |(x, v)| At::Near(x, v))
 }
 
-fn ago(d: chrono::Duration) -> String {
+pub(super) fn ago(d: chrono::Duration) -> String {
     match d.num_minutes() {
         ..1 => "just now".into(),
         m if m < 90 => format!("{m} min ago"),
@@ -116,6 +131,7 @@ impl PointModels {
     ) {
         let now = crate::app::point_forecast::clock();
         self.pickers(ui, point);
+        self.data_mode(ui);
         self.reach(ui, point, now);
         let unit = self.product.unit();
         let to_f = unit == "°C" && temp == crate::settings::TempUnit::Fahrenheit;
@@ -144,6 +160,7 @@ impl PointModels {
             for (m, _) in &lines {
                 self.row(ui, *m, None, now, tz);
             }
+            self.history(ui, point, tz, now, (shown_unit, decimals, &convert));
             return;
         }
         let near = |t: DateTime<Utc>| {
@@ -228,6 +245,7 @@ impl PointModels {
             "Each line is one model run read at this point, on its own hours: a break is an hour \
              the run does not have. Model guidance is not the official forecast.",
         );
+        self.history(ui, point, tz, now, (shown_unit, decimals, &convert));
     }
 
     /// Which product and which models.
@@ -313,6 +331,27 @@ impl PointModels {
         if self.models.len() >= MAX_MODELS {
             ui.weak(format!("Up to {MAX_MODELS} models at once"));
         }
+    }
+
+    /// The nearest grid point alone, or the national fields.
+    fn data_mode(&mut self, ui: &mut egui::Ui) {
+        if cfg!(target_arch = "wasm32") {
+            return; // The browser cannot reach the service that cuts them.
+        }
+        let low = self.low();
+        ui.horizontal_wrapped(|ui| {
+            touch_rows(ui);
+            for (on, name) in [(true, "Low data"), (false, "Whole fields")] {
+                if ui.selectable_label(low == on, name).clicked() && low != on {
+                    self.set_low(on);
+                }
+            }
+        });
+        ui.weak(if low {
+            "Reads only the grid point nearest this place, from the HRRR, RAP and GFS."
+        } else {
+            "Reads each model's whole national or global field."
+        });
     }
 
     /// How far to read, what that takes, and stopping it.
@@ -446,9 +485,24 @@ impl PointModels {
         let read = key.as_ref().and_then(|k| self.cache.get(k)).map(|s| s.read);
         let line = self.lines.get(&m);
         let status = line.map(|l| &l.status);
-        if value.is_none() && status.is_none() && !self.waiting.contains(m.id()) {
+        let way = self.way(m);
+        let asks = way == Way::Ask && m.unreadable_here().is_none();
+        if value.is_none() && status.is_none() && !self.waiting.contains(m.id()) && !asks {
             return;
         }
+        // What this model's whole fields would take, said on the button that reads them.
+        let whole = || {
+            let one = PointModels {
+                models: vec![m],
+                low: Some(false),
+                product: self.product.clone(),
+                sizes: self.sizes.clone(),
+                ..Default::default()
+            };
+            let at = self.at.unwrap_or_default();
+            one.estimate(at, self.wanted.unwrap_or(Span::H6), now).text()
+        };
+        let mut fields = false;
         let touch = |ui: &mut egui::Ui| {
             if gaps > 0 || !matches!(status, None | Some(LineStatus::Done)) {
                 touch_rows(ui);
@@ -494,6 +548,10 @@ impl PointModels {
                     });
                     ui.colored_label(BAD, format!("failed: {e}.{kept}").replace("..", "."));
                     again = button(ui, &format!("Retry {}", m.label()));
+                    if matches!(way, Way::Small(_)) {
+                        let text = format!("Read whole {} fields\n{}", m.label(), whole());
+                        fields = button(ui, &text);
+                    }
                 }
                 Some(LineStatus::Done) if key.is_none() => {
                     ui.weak("no values for these hours");
@@ -501,16 +559,26 @@ impl PointModels {
                 }
                 Some(LineStatus::Done) if gaps > 0 => {
                     let s = if gaps == 1 { "hour" } else { "hours" };
-                    ui.colored_label(WARN, format!("{gaps} {s} missing"));
+                    let why = line.and_then(|l| l.why.as_deref()).map(|w| format!(": {w}"));
+                    let why = why.unwrap_or_default();
+                    ui.colored_label(WARN, format!("{gaps} {s} missing{why}"));
                     again = button(ui, &format!("Retry {}", m.label()));
                 }
                 None if self.waiting.contains(m.id()) => {
                     ui.weak("not loaded");
                     again = button(ui, &format!("Load {} on mobile data", m.label()));
                 }
+                None if asks => {
+                    ui.weak("only comes as whole fields");
+                    fields = button(ui, &format!("Read {}\n{}", m.label(), whole()));
+                }
                 _ => {}
             }
         });
+        if fields {
+            self.read_whole(m);
+            ui.ctx().request_repaint();
+        }
         if again {
             self.retry(m);
             ui.ctx().request_repaint();

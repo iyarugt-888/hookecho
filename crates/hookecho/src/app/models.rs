@@ -51,6 +51,7 @@ impl HookEchoApp {
                 self.views[idx].model_playback.pause();
                 continue;
             }
+            self.meet_valid(idx);
             let run = self.views[idx].models.model_run;
             let range = scrub_range(&self.views[idx], Utc::now());
             let lead = range.clamp(self.views[idx].models.lead_min());
@@ -61,25 +62,31 @@ impl HookEchoApp {
             }
             let group = self.views[idx].model_group;
             let ready = crate::platform::activity::is_active()
-                && self
-                    .views
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, v)| *i == idx || group.is_some() && v.model_group == group)
-                    .all(|(i, v)| {
-                        // A comparison moves on when what it shows is there.
-                        if let Some((c, pair)) = self.run_compare(i) {
-                            return self.compare_state(c, pair) == CompareState::Ready;
-                        }
-                        !v.fields_on.contains(&v.models.model_sel.layer())
-                            || self.model_field_ready_for(i, v.models.model_sel.layer())
-                                && self
-                                    .field_state_for(i, v.models.model_sel.layer())
-                                    .and_then(|s| s.stamp.as_ref())
-                                    .is_some_and(|stamp| {
-                                        model_frame_matches(stamp, v.models.model_sel, lead, run)
-                                    })
-                    });
+                && (self.known_missing(idx)
+                    || self
+                        .views
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, v)| *i == idx || group.is_some() && v.model_group == group)
+                        .all(|(i, v)| {
+                            // A comparison moves on when what it shows is there.
+                            if let Some((c, pair)) = self.run_compare(i) {
+                                return self.compare_state(c, pair) == CompareState::Ready;
+                            }
+                            !v.fields_on.contains(&v.models.model_sel.layer())
+                                || self.model_field_ready_for(i, v.models.model_sel.layer())
+                                    && self
+                                        .field_state_for(i, v.models.model_sel.layer())
+                                        .and_then(|s| s.stamp.as_ref())
+                                        .is_some_and(|stamp| {
+                                            model_frame_matches(
+                                                stamp,
+                                                v.models.model_sel,
+                                                lead,
+                                                run,
+                                            )
+                                        })
+                        }));
             if let Some(next) =
                 self.views[idx]
                     .model_playback
@@ -119,6 +126,7 @@ impl HookEchoApp {
             range: scrub_range(&self.views[self.active], now),
             compare: self.compare_input(self.active),
             strip: self.run_strip(self.active),
+            beside: self.beside_input(),
         }
     }
 
@@ -138,6 +146,7 @@ impl HookEchoApp {
 
     /// Scrub the selected model to `minutes`, snapped to that model's own range and steps.
     pub(crate) fn set_model_lead_min(&mut self, minutes: u16) {
+        self.drop_hold();
         self.write_model_lead_min(minutes);
         self.activate_model_timeline();
     }
