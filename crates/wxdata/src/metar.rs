@@ -11,7 +11,7 @@ const METAR_URL: &str = "https://aviationweather.gov/api/data/metar";
 const TAF_URL: &str = "https://aviationweather.gov/api/data/taf";
 
 /// One surface observation (station plot).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SurfaceOb {
     pub icao: String,
     pub name: String,

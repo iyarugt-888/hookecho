@@ -486,6 +486,9 @@ impl HookEchoApp {
     }
 
     pub(crate) fn active_alert_features(&self) -> &[GeoFeature] {
+        if let Some(kept) = self.kept_warnings() {
+            return kept;
+        }
         archived_or_live(
             self.arch_warn_shown,
             |b| self.arch_warns.peek(&b).map(Vec::as_slice),
@@ -500,6 +503,10 @@ impl HookEchoApp {
         &self,
     ) -> (Option<&[GeoFeature]>, chrono::DateTime<chrono::Utc>) {
         let v = &self.views[self.active];
+        if let Some(kept) = self.kept_warnings().filter(|k| !k.is_empty()) {
+            let at = v.volume.as_ref().map_or_else(chrono::Utc::now, |v| v.time);
+            return (Some(kept), at);
+        }
         let bucket = crate::app::chrome::broadcast::warning_bucket(v);
         let fetched = |b: i64| self.arch_warns.peek(&b).map(Vec::as_slice);
         let (list, at) = match (bucket, &v.volume) {

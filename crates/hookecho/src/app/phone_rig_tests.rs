@@ -22,6 +22,8 @@ mod a11y;
 mod archive;
 #[path = "phone_buffer_tests.rs"]
 mod buffer;
+#[path = "exact_replay_tests.rs"]
+mod exact;
 #[path = "forecast_phone_tests.rs"]
 mod forecast;
 #[path = "guidance_phone_tests.rs"]

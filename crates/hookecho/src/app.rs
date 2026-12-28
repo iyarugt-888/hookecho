@@ -135,6 +135,8 @@ mod spatial_groups;
 pub(crate) mod storm_impact_ui;
 pub(crate) mod view_library;
 mod view_library_ui;
+mod exact_replay;
+mod exact_replay_ui;
 mod storm_inspector;
 mod tornado_history;
 mod tornado_history_projection;
@@ -4204,6 +4206,7 @@ impl HookEchoApp {
     }
 
     fn active_storm_reports(&self) -> &[wxdata::spc::StormReport] {
+        if let Some(kept) = self.kept_reports() { return kept; }
         alerts_watch::archived_or_live(
             self.arch_lsr_shown,
             |b| self.arch_lsr.peek(&b).map(Vec::as_slice),
@@ -4722,6 +4725,7 @@ impl HookEchoApp {
     ) -> impl Iterator<Item = (&wxdata::placefile::PlaceItem, f32, usize)> {
         let range = self.view_range_nmi();
         let now = Utc::now();
+        let past = self.only_past();
         // Configured placefiles in Layer-Manager order, then plugin output on top of them: a
         // plugin is something the user wrote for this session, so it should not be buried.
         let sources = self
@@ -4740,7 +4744,7 @@ impl HookEchoApp {
                 .iter()
                 .enumerate()
                 .find(|(_, lp)| lp.url == url)
-                .filter(|(_, lp)| lp.enabled)
+                .filter(|(_, lp)| lp.enabled && !past)
                 .into_iter()
                 .flat_map(move |(li, lp)| {
                     lp.pf
@@ -8303,7 +8307,9 @@ impl HookEchoApp {
 
         self.sync_model_groups();
         let private = self.hide_private();
+        let held = self.stand_in();
         self.draw_panes(ctx, root);
+        self.stand_back(held);
         self.show_private(private);
 
         self.frame_end(ctx, root);

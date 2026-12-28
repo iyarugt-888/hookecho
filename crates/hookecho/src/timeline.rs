@@ -247,6 +247,11 @@ impl Timeline {
         (at == self.playhead && self.visits > 1 && i + 1 < self.visits).then_some(i)
     }
 
+    /// Show visit `i` to the tilt within the frame at the playhead.
+    pub(crate) fn show_visit(&mut self, i: usize) {
+        self.visit = Some((self.playhead, i));
+    }
+
     /// The visit on screen as an index, the newest when [`Self::visit`] is `None`.
     fn visit_index(&self) -> usize {
         self.visit().unwrap_or(self.visits.saturating_sub(1))

@@ -105,14 +105,14 @@ fn at(day: u32, hour: u32) -> DateTime<Utc> {
 }
 
 /// One storm of `peak` dBZ at `lon`, and nothing (the HRRR's -10) around it.
-fn storm(lon: f64, peak: f64) -> impl Fn(f64, f64) -> f64 {
+pub(super) fn storm(lon: f64, peak: f64) -> impl Fn(f64, f64) -> f64 {
     move |x, y| {
         let d = (((x - lon) / 0.5).powi(2) + ((y - 35.4) / 0.4).powi(2)).sqrt();
         (peak - 45.0 * d).max(-10.0)
     }
 }
 
-fn file(run: DateTime<Utc>, lead: u32) -> String {
+pub(super) fn file(run: DateTime<Utc>, lead: u32) -> String {
     format!(
         "hrrr.{}/conus/hrrr.t{:02}z.wrfsfcf{lead:02}.grib2",
         run.format("%Y%m%d"),

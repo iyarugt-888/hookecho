@@ -1,11 +1,11 @@
 //! The Saved views page: the list, the briefing put together from its snapshots, the look of that
 //! before it leaves the device, and the strip that says what of a reopened snapshot came back.
 
+use super::exact_replay_ui::Before;
 use super::*;
 use crate::briefing::{self, Pick, Scene};
-use crate::library::{self, pictures, Back};
+use crate::library::{self, pictures};
 use crate::ui::a11y::Named as _;
-use egui_phosphor::regular as ph;
 use std::collections::HashMap;
 
 pub(super) const PAGE: &str = "Saved views";
@@ -17,6 +17,8 @@ enum Tab {
     Views,
     Briefing,
     Preview,
+    /// The open snapshot, layer by layer.
+    Layers,
 }
 
 /// The export under way.
@@ -33,6 +35,8 @@ pub(crate) struct Page {
     bookmarks: bool,
     /// The view whose name, note and place in the list are being changed.
     editing: Option<String>,
+    /// The snapshot looked over before it is opened.
+    looking: Option<String>,
     note: String,
     /// Start at the top of the page, not where it was left.
     top: bool,
@@ -68,7 +72,9 @@ impl Page {
 /// Asked for on the page, done once it is drawn.
 enum Ask {
     Save(bool),
-    Open(String),
+    Look(String),
+    Open(String, bool),
+    Back,
     Picture(String),
     Copy(usize),
     Move(usize, usize),
@@ -79,21 +85,13 @@ enum Ask {
     Text,
 }
 
-/// What a returned snapshot says of a layer that is not as it was.
-fn said(f: &library::Fact, b: &Back, done: bool, tz: Option<wxdata::tz::Tz>) -> Option<String> {
-    let was = briefing::line(f, 1, tz, false).words;
-    match b {
-        Back::Same => None,
-        Back::Missing | Back::Other(_) if !done => Some(format!("Loading: {was}")),
-        Back::Missing => Some(format!("Not available now: {was}")),
-        Back::Other(now) => {
-            let now = briefing::line(now, 1, tz, false).words;
-            Some(format!("Not as saved. It was {was}. Shown now: {now}"))
-        }
-    }
-}
-
 impl HookEchoApp {
+    /// The page, on the layers of the open snapshot.
+    pub(super) fn open_layers(&mut self) {
+        self.library.page.tab = Tab::Layers;
+        self.open_library();
+    }
+
     pub(super) fn drive_briefing(&mut self) {
         let Some(job) = &self.library.page.job else {
             return;
@@ -123,6 +121,7 @@ impl HookEchoApp {
         let mut open = self.library.open;
         let opened = open && !self.library.was_open;
         self.library.was_open = open;
+        self.library.drawn = false;
         if !open {
             return;
         }
@@ -139,19 +138,28 @@ impl HookEchoApp {
         let window = self.drawer.page(ctx, PAGE, &mut open, false, window);
         self.library.open = open;
         let Some(window) = window else { return };
+        self.library.drawn = true;
         let mut ask = None;
         window.show(ctx, |ui| {
             if crate::platform::phone_layout() {
                 ui.spacing_mut().interact_size.y = 44.0;
                 ui.spacing_mut().button_padding.y = 8.0;
             }
+            let open = self.library.returned.is_some();
             let page = &mut self.library.page;
+            if page.tab == Tab::Layers && !open {
+                page.tab = Tab::Views;
+            }
             let tabs = ui.horizontal(|ui| {
+                let layers = open.then_some((Tab::Layers, "Snapshot"));
                 for (tab, name) in [
                     (Tab::Views, "Views"),
                     (Tab::Briefing, "Briefing"),
                     (Tab::Preview, "Preview"),
-                ] {
+                ]
+                .into_iter()
+                .chain(layers)
+                {
                     let on = page.tab == tab;
                     if ui
                         .selectable_label(on, name)
@@ -159,6 +167,7 @@ impl HookEchoApp {
                         .clicked()
                     {
                         page.tab = tab;
+                        page.looking = None;
                     }
                 }
             });
@@ -169,7 +178,17 @@ impl HookEchoApp {
             }
             ui.separator();
             match page.tab {
-                Tab::Views => self.views_tab(ui, &mut ask),
+                Tab::Views => match self.library.page.looking.clone() {
+                    Some(id) => {
+                        ask = match self.before_open(ui, &id) {
+                            Some(Before::Open(exact)) => Some(Ask::Open(id, exact)),
+                            Some(Before::Back) => Some(Ask::Back),
+                            None => None,
+                        }
+                    }
+                    None => self.views_tab(ui, &mut ask),
+                },
+                Tab::Layers => self.layers_tab(ui),
                 Tab::Briefing => self.briefing_tab(ui, &mut ask),
                 Tab::Preview => self.preview_tab(ui, &mut ask),
             }
@@ -188,16 +207,23 @@ impl HookEchoApp {
                 self.save_view(snapshot, &name, bookmarks, ctx);
                 return;
             }
-            Ask::Open(id) => {
-                self.open_view(&id, ctx);
+            Ask::Look(id) => {
+                (page.looking, page.top) = (Some(id), true);
+                return;
+            }
+            Ask::Open(id, exact) => {
+                page.looking = None;
+                self.open_view_as(&id, exact, ctx);
+                return;
+            }
+            Ask::Back => {
+                page.looking = None;
                 return;
             }
             Ask::Picture(id) => return self.take_picture(&id, ctx),
             Ask::Copy(i) => {
                 if let Some((new, Some(from))) = library::duplicate(list, i) {
-                    if let Some(jpeg) = pictures::get(&from) {
-                        let _ = pictures::put(&new, &jpeg);
-                    }
+                    pictures::copy(&from, &new);
                 }
             }
             Ask::Move(a, b) => {
@@ -353,7 +379,10 @@ impl HookEchoApp {
                         ui.horizontal(|ui| {
                             let open = ui.button("Open").named(&format!("Open {}", w.name));
                             if open.clicked() {
-                                *ask = Some(Ask::Open(id.clone()));
+                                *ask = Some(match snapshot {
+                                    Some(_) => Ask::Look(id.clone()),
+                                    None => Ask::Open(id.clone(), true),
+                                });
                             }
                             let on = page.editing.as_ref() == Some(&id);
                             let edit = ui.selectable_label(on, "Change");
@@ -685,82 +714,6 @@ impl HookEchoApp {
                 ctx.request_repaint();
             });
             self.library.page.job = Some(Job { stop, rx });
-        }
-    }
-
-    /// Over the map after a snapshot is opened: what of it is back, and what is not.
-    pub(crate) fn returned_strip(&mut self, ctx: &egui::Context) {
-        // Not over what a full sheet leaves of the map.
-        let small = self.chrome_rect.height() < 240.0;
-        if self.mobile_chrome_hidden || self.obs_mode || self.library.open || small {
-            return;
-        }
-        let tz = self.active_tz();
-        let Some(r) = self.library.returned.as_ref() else {
-            return;
-        };
-        let lines: Vec<String> = r
-            .back
-            .iter()
-            .filter_map(|(f, b)| said(f, b, r.done, tz))
-            .collect();
-        let same = r.back.len() - lines.len();
-        let head = if r.back.is_empty() {
-            "Opening".to_string()
-        } else if lines.is_empty() {
-            "Everything is as it was saved".to_string()
-        } else {
-            format!("{same} of {} layers as saved", r.back.len())
-        };
-        let phone = crate::platform::phone_layout();
-        // A desktop's panes have their product rows along the top.
-        let (side, off) = if phone {
-            let top = if self.phone_station() {
-                chrome::PHONE_PILL_CLEAR
-            } else {
-                crate::ui::style::LANE_TOP_BANNER
-            };
-            (egui::Align2::CENTER_TOP, top + self.archive.bar_h)
-        } else {
-            (egui::Align2::CENTER_BOTTOM, -40.0)
-        };
-        let room = self.chrome_rect.width() - 20.0;
-        let mut close = false;
-        let area = egui::Area::new(egui::Id::new("returned_view"))
-            .constrain_to(self.chrome_rect)
-            .anchor(side, egui::vec2(0.0, off))
-            .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(egui::Color32::from_rgb(20, 30, 44))
-                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_gray(110)))
-                    .corner_radius(8.0)
-                    .inner_margin(egui::Margin::symmetric(10, 4))
-                    .show(ui, |ui| {
-                        ui.set_width(room.min(620.0) - 22.0);
-                        ui.horizontal(|ui| {
-                            let side = if phone { 44.0 } else { 28.0 };
-                            ui.vertical(|ui| {
-                                ui.set_width((ui.available_width() - side - 10.0).max(80.0));
-                                ui.spacing_mut().item_spacing.y = 1.0;
-                                let name = format!("SNAPSHOT  {}", r.name);
-                                let white = egui::Color32::WHITE;
-                                let name = egui::RichText::new(name).strong().color(white);
-                                ui.add(egui::Label::new(name).truncate());
-                                let gray = egui::Color32::from_gray(225);
-                                ui.label(egui::RichText::new(head).size(11.5).color(gray));
-                                for l in r.also.iter().chain(&lines) {
-                                    let words = egui::RichText::new(l).size(11.5).color(WARN);
-                                    ui.add(egui::Label::new(words).wrap());
-                                }
-                            });
-                            let x = egui::Button::new(ph::X).min_size(egui::vec2(side, side));
-                            close = ui.add(x).named("Close the snapshot's note").clicked();
-                        });
-                    });
-            });
-        self.mobile_occlusion.push(area.response.rect);
-        if close {
-            self.library.returned = None;
         }
     }
 }

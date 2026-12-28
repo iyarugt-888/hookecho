@@ -11,6 +11,7 @@ impl HookEchoApp {
         // occupy disjoint screen rects, so sharing it between them costs nothing and saves
         // resetting it per pane.
         self.labels.begin();
+        self.library.painted.clear();
         egui::CentralPanel::default().show(root, |ui| {
             let full = ui.available_rect_before_wrap();
             self.maps_rect = full;

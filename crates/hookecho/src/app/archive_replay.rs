@@ -268,6 +268,7 @@ impl HookEchoApp {
     /// Replay `event`. The screen as it is now comes back with [`Self::end_replay`]; going from
     /// one replay to the next keeps the first one's.
     pub(crate) fn start_replay(&mut self, event: Event, play: bool, ctx: &egui::Context) {
+        self.leave_snapshot(ctx);
         let e = event.tidy(Utc::now());
         // A saved case is played from this device's files as opened files are, so that nothing it
         // lacks is ever fetched in its place.

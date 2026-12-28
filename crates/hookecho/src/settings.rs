@@ -828,6 +828,8 @@ pub struct Settings {
     /// The saved view to open with, by its id (`crate::library`); `None` starts where the app was
     /// left.
     pub startup_view: Option<String>,
+    /// The screen a snapshot was opened over, while one is open.
+    pub view_before: Option<Box<crate::archive_events::Before>>,
     /// The briefing being put together.
     pub briefing: crate::briefing::Draft,
     /// The combined radar, satellite and lightning view.
@@ -2272,6 +2274,7 @@ impl Default for Settings {
             watchlist: Default::default(),
             impact: Default::default(),
             startup_view: None,
+            view_before: None,
             briefing: Default::default(),
             archive: Default::default(),
             observe: Default::default(),
@@ -3783,6 +3786,7 @@ mod tests {
             watchlist: Default::default(),
             impact: Default::default(),
             startup_view: None,
+            view_before: None,
             briefing: Default::default(),
             archive: Default::default(),
             observe: Default::default(),

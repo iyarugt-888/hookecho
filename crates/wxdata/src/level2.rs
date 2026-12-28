@@ -1946,9 +1946,10 @@ pub fn moment_cuts(scan: &Scan, moment: Moment, tilt: usize) -> Vec<(usize, i64)
 }
 
 /// Passes of one moment at one tilt that finish closer together than this are one visit to the
-/// tilt: a split cut's surveillance and Doppler rotations, about 17 s apart. SAILS and MRLE
-/// revisits come minutes apart (a median 1.8 minutes in the backtest's volumes).
-pub const VISIT_GAP_MS: i64 = 60_000;
+/// tilt: a split cut's surveillance and Doppler rotations, 17 to 25 s apart. SAILS revisits come
+/// minutes apart (a median 1.8 minutes in the backtest's volumes), MRLE's as little as 59 s
+/// (KTLX, 7 May 2024 00:07).
+pub const VISIT_GAP_MS: i64 = 45_000;
 
 /// One pass per visit to `tilt` ([`moment_cuts`] grouped by [`VISIT_GAP_MS`]), oldest first,
 /// each the newest pass of its visit, as [`bin_scan`] reads the newest of the last. Two or more

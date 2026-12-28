@@ -14,7 +14,7 @@ fn at(h: u32, m: u32, s: u32) -> DateTime<Utc> {
 }
 
 /// Every file at its own address, and the listings they are found by.
-fn evening(f: &Feeds) {
+pub(super) fn evening(f: &Feeds) {
     let dir = std::env::var("HOOKECHO_OBS_DIR").expect("HOOKECHO_OBS_DIR");
     let mut files: Vec<(String, std::path::PathBuf)> = std::fs::read_dir(dir)
         .unwrap()
@@ -49,7 +49,7 @@ fn evening(f: &Feeds) {
     }
 }
 
-fn open(p: &mut Phone, time: DateTime<Utc>) {
+pub(super) fn open(p: &mut Phone, time: DateTime<Utc>) {
     p.draws = true;
     let v = &mut p.rig.app.views[0];
     v.site = Some("KTLX".into());

@@ -444,6 +444,10 @@ impl HookEchoApp {
             draw_radar = false;
             draw_observed = false;
         }
+        let radar = draw_radar || smooth_volume.is_some() || draw_observed;
+        let made = v.cappi.is_some() || v.rain.is_some() || v.attn.is_some() || v.dprf.is_some();
+        let fields = field_draws.iter().map(|d| d.0).collect();
+        self.library.painted.insert(idx, (radar || made, fields));
         let (center, scale) = cam.world_to_clip_uniform(vp);
         let (wind_upload, wind) = if cam.is_3d() {
             // The particle compositor is a screen-space trail buffer and cannot be pitched without

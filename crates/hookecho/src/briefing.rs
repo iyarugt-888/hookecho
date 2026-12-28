@@ -46,10 +46,26 @@ pub struct Scene {
     pub credits: Vec<String>,
 }
 
+/// One layer's row in the table of sources.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Cells {
+    pub layer: String,
+    pub source: String,
+    pub level: String,
+    pub run: String,
+    pub time: String,
+    pub units: String,
+    pub file: String,
+}
+
 /// One layer in words.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
     pub sort: &'static str,
+    /// What the table of sources says of it.
+    pub cells: Cells,
+    /// It was turned on and is not on the map, and why.
+    pub gap: Option<String>,
     pub model: bool,
     pub words: String,
     pub late: Option<String>,
@@ -57,7 +73,7 @@ pub struct Line {
     pub legend: Vec<([u8; 3], String)>,
 }
 
-fn stamp(t: i64, tz: Option<Tz>, hide: bool) -> String {
+pub fn stamp(t: i64, tz: Option<Tz>, hide: bool) -> String {
     let Some(t) = chrono::DateTime::from_timestamp(t, 0) else {
         return "time unknown".into();
     };
@@ -69,8 +85,16 @@ fn stamp(t: i64, tz: Option<Tz>, hide: bool) -> String {
     format!("{day} ({})", t.format("%H:%M:%S UTC"))
 }
 
-/// A layer as the briefing and its preview say it.
-pub fn line(f: &Fact, panes: usize, tz: Option<Tz>, hide: bool) -> Line {
+/// "3 h", "45 min".
+fn lead(min: i64) -> String {
+    match min % 60 {
+        0 => format!("{} h", min / 60),
+        _ => format!("{min} min"),
+    }
+}
+
+/// What a layer is and whose, without a time.
+pub fn named(f: &Fact, panes: usize, hide: bool) -> String {
     let mut words = String::new();
     if panes > 1 {
         let _ = write!(words, "Pane {}: ", f.pane + 1);
@@ -84,8 +108,58 @@ pub fn line(f: &Fact, panes: usize, tz: Option<Tz>, hide: bool) -> Line {
             let _ = write!(words, ", {}", f.source);
         }
     }
+    words
+}
+
+fn cells(f: &Fact, panes: usize, tz: Option<Tz>, hide: bool) -> Cells {
+    let mut c = Cells {
+        layer: named(
+            &Fact {
+                site: None,
+                source: String::new(),
+                ..f.clone()
+            },
+            panes,
+            hide,
+        )
+        .trim_end_matches(", ")
+        .into(),
+        source: f.source.clone(),
+        level: f.level.clone().unwrap_or_default(),
+        units: f.units.clone(),
+        ..Default::default()
+    };
+    if let Some(site) = f.site.as_ref().filter(|_| !hide) {
+        c.source = format!("{site} {}", f.source);
+    }
+    if let Some(run) = f.run {
+        c.run = stamp(run, None, true);
+        if let Some(m) = f.lead {
+            c.run += &format!(", {} ahead", lead(m));
+        }
+    }
+    c.time = match (f.time, f.to, f.got) {
+        (Some(a), Some(b), _) => format!("{} to {}", stamp(a, tz, hide), stamp(b, tz, hide)),
+        (Some(t), None, _) => stamp(t, tz, hide),
+        (None, _, Some(t)) => format!("fetched {}", stamp(t, tz, hide)),
+        _ => "unknown".into(),
+    };
+    // A file's name says which radar.
+    c.file = f.revision.clone().filter(|_| !hide).unwrap_or_default();
+    if let Some(n) = f.kept {
+        c.file = format!("{n} copied");
+    }
+    c
+}
+
+/// A layer as the briefing and its preview say it.
+pub fn line(f: &Fact, panes: usize, tz: Option<Tz>, hide: bool) -> Line {
+    let mut words = named(f, panes, hide);
     if let Some(run) = f.run {
         let _ = write!(words, ", run of {}", stamp(run, None, true));
+        if let Some(m) = f.lead {
+            let _ = write!(words, ", {} ahead", lead(m));
+        }
     }
     let valid = if f.run.is_some() { "valid " } else { "" };
     match (f.time, f.to) {
@@ -95,11 +169,19 @@ pub fn line(f: &Fact, panes: usize, tz: Option<Tz>, hide: bool) -> Line {
         (Some(t), None) => {
             let _ = write!(words, ", {valid}{}", stamp(t, tz, hide));
         }
-        (None, _) => words += ", not loaded when this was saved",
+        (None, _) => match (&f.gap, f.got) {
+            (Some(_), _) => {}
+            (None, Some(t)) => {
+                let _ = write!(words, ", fetched {}", stamp(t, tz, hide));
+            }
+            (None, None) => words += ", not loaded when this was saved",
+        },
     }
     use crate::library::Sort;
     Line {
         sort: f.sort.words(),
+        cells: cells(f, panes, tz, hide),
+        gap: f.gap.clone(),
         model: matches!(f.sort, Sort::Forecast | Sort::Analysis),
         words,
         late: f.late.clone(),
@@ -169,7 +251,10 @@ border:1px solid #cfd8e3}ul{padding-left:0;list-style:none}li{margin:.6rem 0}\
 .m{background:#16202c;color:#fff}.l{font-weight:700;color:#8a3b00}.k{display:flex;\
 flex-wrap:wrap;gap:.15rem .5rem;font-size:.8rem;margin-top:.25rem}.k i{display:inline-block;\
 width:1rem;height:.8rem;border:1px solid #777;margin-right:.25rem;vertical-align:middle}\
-footer{border-top:2px solid #cfd8e3;padding-top:1rem;font-size:.85rem}\
+h3{font-size:1rem;margin:1rem 0 .25rem}.w{overflow-x:auto}table{border-collapse:collapse;\
+font-size:.8rem}th,td{border:1px solid #cfd8e3;padding:.25rem .5rem;text-align:left;\
+vertical-align:top}.g i{display:inline-block;width:1rem;height:.8rem;margin-right:.4rem;\
+border:1px dashed #8a3b00;vertical-align:middle}footer{border-top:2px solid #cfd8e3;padding-top:1rem;font-size:.85rem}\
 @media (prefers-color-scheme:dark){body{background:#0e141b;color:#e8eef5}.s{border-color:#e8eef5}\
 .m{background:#e8eef5;color:#0e141b}.l{color:#ffc27a}}";
 
@@ -181,7 +266,7 @@ pub fn text(d: &Draft, scenes: &[Scene], made: i64) -> Vec<String> {
     }
     for (i, s) in scenes.iter().enumerate() {
         out.push(format!("{}. {}. {}.", i + 1, s.heading, s.when));
-        for l in &s.lines {
+        for l in s.lines.iter().filter(|l| l.gap.is_none()) {
             let units = if l.units == crate::library::COUNTS {
                 // What is there is the point, not its colours.
                 let each: Vec<&str> = l.legend.iter().map(|k| k.1.as_str()).collect();
@@ -196,6 +281,11 @@ pub fn text(d: &Draft, scenes: &[Scene], made: i64) -> Vec<String> {
             };
             let late = l.late.as_ref().map_or(String::new(), |w| format!(" {w}."));
             out.push(format!("{}: {}.{units}{late}", l.sort, l.words));
+        }
+        for l in &s.lines {
+            if let Some(gap) = &l.gap {
+                out.push(format!("Not on this map: {}. {gap}", l.words));
+            }
         }
         if !s.note.is_empty() {
             out.push(format!("Note: {}", s.note));
@@ -285,7 +375,8 @@ pub fn html(
         let bytes = s.picture.as_deref().and_then(picture).filter(|b| jpeg(b));
         match (&bytes, s.no_picture) {
             (Some(b), _) => {
-                let of: Vec<&str> = s.lines.iter().map(|l| l.words.as_str()).collect();
+                let on = s.lines.iter().filter(|l| l.gap.is_none());
+                let of: Vec<&str> = on.map(|l| l.words.as_str()).collect();
                 let _ = write!(out, "<img alt=\"Map. {}\" src=\"data:image/jpeg;base64,", {
                     esc(&of.join("; "))
                 });
@@ -298,7 +389,7 @@ pub fn html(
             }
         }
         out += "<ul>";
-        for l in &s.lines {
+        for l in s.lines.iter().filter(|l| l.gap.is_none()) {
             let class = if l.model { "s m" } else { "s" };
             let _ = write!(
                 out,
@@ -327,6 +418,8 @@ pub fn html(
             out += "</li>";
         }
         out += "</ul>";
+        out += &missing(s);
+        out += &table(i, s);
         if !s.note.is_empty() {
             let _ = write!(out, "<p>{}</p>", esc(&s.note));
         }
@@ -343,6 +436,59 @@ pub fn html(
         esc(&credits(scenes))
     );
     Ok(out)
+}
+
+/// What was turned on and is not on the map: an empty place there does not say there was nothing.
+fn missing(s: &Scene) -> String {
+    let gone: Vec<&Line> = s.lines.iter().filter(|l| l.gap.is_some()).collect();
+    if gone.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("<h3>Not on this map</h3><ul class=\"g\">");
+    for l in gone {
+        let why = l.gap.as_deref().unwrap_or_default();
+        let _ = write!(
+            out,
+            "<li><i aria-hidden=\"true\"></i>{}: {}</li>",
+            esc(&l.words),
+            esc(why)
+        );
+    }
+    out + "</ul>"
+}
+
+/// Where each layer is from, to be found again.
+fn table(i: usize, s: &Scene) -> String {
+    const HEADS: [&str; 8] = [
+        "Layer",
+        "Kind",
+        "Source",
+        "Level",
+        "Run",
+        "Observed or valid",
+        "Units",
+        "File or product",
+    ];
+    let mut out = format!(
+        "<h3 id=\"t{i}\">Sources</h3><div class=\"w\" tabindex=\"0\" role=\"region\" \
+         aria-labelledby=\"t{i}\"><table><thead><tr>"
+    );
+    for h in HEADS {
+        let _ = write!(out, "<th scope=\"col\">{h}</th>");
+    }
+    out += "</tr></thead><tbody>";
+    for l in s.lines.iter().filter(|l| l.gap.is_none()) {
+        let c = &l.cells;
+        let _ = write!(out, "<tr><th scope=\"row\">{}</th>", esc(&c.layer));
+        for v in [
+            l.sort, &c.source, &c.level, &c.run, &c.time, &c.units, &c.file,
+        ] {
+            let v = if v.is_empty() { "\u{2013}" } else { v };
+            let _ = write!(out, "<td>{}</td>", esc(v));
+        }
+        out += "</tr>";
+    }
+    out + "</tbody></table></div>"
 }
 
 /// Write `bytes` to `to` whole or not at all: what was there stays until the new file is ready.
@@ -392,6 +538,7 @@ mod tests {
             strokes: Vec::new(),
             bookmarks: Vec::new(),
             credits: vec!["\u{a9} OpenStreetMap contributors".into()],
+            ..Default::default()
         };
         let pick = Pick {
             view: "aabbccdd".into(),
@@ -411,6 +558,40 @@ mod tests {
     }
 
     const JPEG: &[u8] = &[0xff, 0xd8, 0xff, 1, 2, 3];
+
+    #[test]
+    fn a_briefing_has_a_table_of_sources_and_names_what_is_missing() {
+        let page = |hide| {
+            let mut radar = fact("Reflectivity", Sort::Observed, 1_369_080_749);
+            radar.level = Some("0.5\u{b0}".into());
+            radar.revision = Some("KTLX20130520_201229_V06".into());
+            let mut stations = fact("Stations <i>", Sort::Observed, 0);
+            (stations.time, stations.site) = (None, None);
+            stations.gap = Some("Left off: its source has only today's.".into());
+            let s = Snapshot {
+                time: 1_369_080_749,
+                facts: vec![radar, stations],
+                ..Default::default()
+            };
+            let (d, _) = draft(hide);
+            let of = scene(&d.scenes[0], "Moore", &s, None, hide);
+            html(&d, &[of], 0, &|_| None, &AtomicBool::new(false)).unwrap()
+        };
+        let whole = page(false);
+        for want in [
+            "<th scope=\"col\">Observed or valid</th>",
+            "<td>KTLX20130520_201229_V06</td>",
+            "<td>0.5\u{b0}</td>",
+            "Not on this map",
+            "Stations &lt;i&gt;",
+            "only today&#39;s",
+        ] {
+            assert!(whole.contains(want), "{want}: {whole}");
+        }
+        assert_eq!(whole.matches("<th scope=\"row\">").count(), 1);
+        let hidden = page(true);
+        assert!(!hidden.contains("KTLX") && hidden.contains("Not on this map"));
+    }
 
     #[test]
     fn a_briefing_is_one_closed_file_that_says_what_each_layer_is() {

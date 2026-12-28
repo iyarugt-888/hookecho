@@ -420,7 +420,7 @@ pub async fn fetch_mesoscale_discussions(
 }
 
 /// Kind of a local storm report (drives the marker color/label).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ReportKind {
     Tornado,
     Wind,
@@ -443,7 +443,7 @@ impl ReportKind {
 }
 
 /// One SPC local storm report (today's preliminary log).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct StormReport {
     pub kind: ReportKind,
     pub lat: f64,

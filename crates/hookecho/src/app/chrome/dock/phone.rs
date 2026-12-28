@@ -557,7 +557,7 @@ impl HookEchoApp {
             map.left() + 172.0,
         );
         // And under the bar that says a replay is up, which starts at the same height.
-        let banner = match self.archive.bar_h {
+        let banner = match self.archive.bar_h + self.library.strip_h {
             h if h > 0.0 => banner.max(map.top() + PHONE_PILL_CLEAR + h),
             _ => banner,
         };

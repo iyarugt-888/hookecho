@@ -57,8 +57,7 @@ library check exit 0. The one-line Kotlin change was not compiled.
 ## Limits
 
 - The missing forecast in the test is a record put in by hand, not a real run that expired.
-- A pane has one run setting. If its model layers were of different runs, only one is pinned; the strip names the rest.
-- Layers without a grid (storm reports, stations, placefiles and so on) come back on, but their times are not recorded.
+- Runs per layer, overlay times and strict replay came later: [exact replay](../exact-replay/README.md).
 - Leaving out the place does not change what you typed. The time and the radar tilt stay in.
 - Pictures are not in a settings export, nor on other synced devices.
 - A picture is of the map as the window shows it, so a phone's is tall.

@@ -512,6 +512,9 @@ impl HookEchoApp {
         idx: usize,
         layer: crate::render::FieldLayer,
     ) -> Option<ModelRequest> {
+        if let Some(saved) = self.pinned_model(idx, layer) {
+            return Some(saved);
+        }
         if let Some(shown) = self.compared_request(idx, layer) {
             return Some(shown);
         }
@@ -578,6 +581,10 @@ impl HookEchoApp {
         }
     }
     pub(super) fn model_target_time(&self, idx: usize) -> Option<DateTime<Utc>> {
+        // A snapshot keeps its own, whatever scan the radar has come to.
+        if let Some(t) = self.exact().and_then(|r| r.clock(idx)) {
+            return Some(t);
+        }
         // The pane's own time group's clock (M5.1): never another group's. A pane with time
         // linking off resolves its own archive playhead.
         analysis_target_time(

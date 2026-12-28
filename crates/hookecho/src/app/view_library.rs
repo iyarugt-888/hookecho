@@ -2,17 +2,16 @@
 //! snapshot opened again at its own times. The page is `view_library_ui`; what is stored is
 //! `crate::library`.
 
+use super::exact_replay::{Returned, LIGHTNING, RADAR, WARNINGS};
 use super::observe::Sat;
 use super::*;
-use crate::library::{self, pictures, Back, CaseRef, Fact, Key, Snapshot, Sort, StormRef};
+use crate::library::{self, pictures, CaseRef, Fact, Key, Snapshot, Sort, StormRef};
 use crate::render::field_ramps::{ramp_for, FieldScale, RampScale};
 use crate::render::FieldLayer as FL;
 use std::collections::{HashMap, HashSet};
 
 /// How long the map stands alone before its picture is taken, so that it is drawn to the edges.
 const STAND_S: f64 = 0.5;
-/// How long a reopened snapshot is given to load before what is missing counts as missing.
-const LAND_S: f64 = 40.0;
 /// Nothing but radar has a setting for this: older than it, a live layer is late.
 const LATE_S: i64 = 20 * 60;
 /// Further than this from the clock of a replay is worth saying.
@@ -32,18 +31,6 @@ struct Shoot {
     record: bool,
 }
 
-/// A snapshot just opened, checked until all of it is back or its time is up.
-pub(crate) struct Returned {
-    pub name: String,
-    saved: Vec<Fact>,
-    since: f64,
-    checked: f64,
-    /// Said beside the layers: a case that is not here.
-    pub also: Option<String>,
-    pub back: Vec<(Fact, Back)>,
-    pub done: bool,
-}
-
 #[derive(Default)]
 pub(crate) struct ViewLibrary {
     pub open: bool,
@@ -54,6 +41,11 @@ pub(crate) struct ViewLibrary {
     started: bool,
     shoot: Option<Shoot>,
     pub(crate) returned: Option<Returned>,
+    /// The page is on screen, and how much of a phone's map the open snapshot's strip takes.
+    pub(super) drawn: bool,
+    pub(crate) strip_h: f32,
+    /// What was drawn of each pane when it was last drawn: its radar, and its fields.
+    pub(super) painted: HashMap<usize, (bool, Vec<FL>)>,
 }
 
 impl ViewLibrary {
@@ -71,6 +63,16 @@ pub(crate) struct Private {
     peers: HashMap<String, crate::share::Peer>,
     track: crate::chaselog::Track,
     places: bool,
+}
+
+/// What a field is called apart from any model it is from.
+pub(super) fn plain_name(layer: FL) -> String {
+    if goes_context::is_goes(layer) {
+        return format!("Satellite, {}", super::observe::band_name(layer));
+    }
+    let name = layer.descriptor().map(|d| d.name.to_string());
+    let name = name.or_else(|| ramp_for(layer).map(|r| r.label.to_string()));
+    name.unwrap_or_else(|| layer.slug().into())
 }
 
 fn open_id() -> egui::Id {
@@ -171,6 +173,8 @@ impl HookEchoApp {
                 units: String::new(),
                 late: late.then(|| "stops short of the clock".into()),
                 legend: Vec::new(),
+                layer: LIGHTNING.into(),
+                ..Default::default()
             });
         }
         if self.filters.show_alerts {
@@ -180,22 +184,12 @@ impl HookEchoApp {
                 .get(pane)
                 .map_or(self.chrome_rect.size(), |r| r.size());
             let b = self.views[pane].camera.bounds((size.x, size.y));
-            let mut kinds: Vec<(String, [u8; 3], usize)> = Vec::new();
-            for f in list.unwrap_or_default() {
-                let shown = f
-                    .bbox()
-                    .is_some_and(|w| w.0 <= b.2 && w.2 >= b.0 && w.1 <= b.3 && w.3 >= b.1);
-                if !shown || f.kind != wxdata::overlay::FeatureKind::Warning {
-                    continue;
-                }
-                match kinds.iter_mut().find(|k| k.0 == f.title) {
-                    Some(k) => k.2 += 1,
-                    None => {
-                        let [r, g, b, _] = f.stroke;
-                        kinds.push((f.title.clone(), [r, g, b], 1));
-                    }
-                }
-            }
+            let mut here = crate::evidence::shapes_in(list.unwrap_or_default(), &[b]);
+            here.retain(|f| f.kind == wxdata::overlay::FeatureKind::Warning);
+            // Drawn from the copy in a snapshot, they are as of when it was made.
+            let copied = self.kept_warnings().filter(|k| !k.is_empty());
+            let copied = copied.and(self.library.returned.as_ref());
+            let as_of = copied.map_or(at.timestamp(), |r| r.warned.unwrap_or(r.time));
             out.push(Fact {
                 pane,
                 what: "Warnings in this view".into(),
@@ -206,20 +200,18 @@ impl HookEchoApp {
                 .into(),
                 site: None,
                 sort: Sort::Official,
-                time: list.map(|_| at.timestamp()),
+                time: list.map(|_| as_of),
                 to: None,
                 run: None,
                 units: library::COUNTS.into(),
                 late: None,
-                legend: kinds
-                    .into_iter()
-                    .map(|(title, rgb, n)| Key {
-                        rgb,
-                        says: format!("{title}: {n}"),
-                    })
-                    .collect(),
+                legend: super::exact_replay::kinds(&here),
+                layer: WARNINGS.into(),
+                kept: list.map(|_| here.len()),
+                ..Default::default()
             });
         }
+        self.overlay_facts(&mut out);
         out
     }
 
@@ -256,6 +248,12 @@ impl HookEchoApp {
             }
         };
         let tilt = v.volume.as_ref().and_then(|vol| vol.elevations.get(v.tilt));
+        let drawn = self.library.painted.get(&idx).is_none_or(|p| p.0);
+        let gap = match &v.error {
+            _ if drawn && time.is_some() => None,
+            Some(e) => Some(run_compare::brief(e).to_string()),
+            None => Some("Not loaded.".into()),
+        };
         out.push(Fact {
             pane: idx,
             what,
@@ -275,6 +273,12 @@ impl HookEchoApp {
             units,
             late,
             legend,
+            layer: RADAR.into(),
+            level: tilt.map(|deg| format!("{deg:.1}\u{b0}")),
+            revision: v.volume.as_ref().map(|vol| vol.name.clone()),
+            // An open snapshot takes a scan off the map itself, and still asks what came.
+            gap: gap.filter(|_| self.exact().is_none()),
+            ..Default::default()
         });
     }
 
@@ -336,17 +340,41 @@ impl HookEchoApp {
                     (r.product_name(), source, sort, scale)
                 }
                 None if goes => {
-                    let what = format!("Satellite, {}", super::observe::band_name(layer));
-                    (what, self.sat_name().into(), Sort::Observed, scale)
+                    let source = self.sat_name().into();
+                    (plain_name(layer), source, Sort::Observed, scale)
                 }
                 None => {
-                    let name = layer.descriptor().map(|d| d.name.to_string());
-                    let name = name.or_else(|| ramp_for(layer).map(|r| r.label.to_string()));
-                    let what = name.unwrap_or_else(|| layer.slug().into());
                     let source = stamp.map_or("not loaded".into(), |s| s.source_id.clone());
-                    (what, source, Sort::Derived, scale)
+                    (plain_name(layer), source, Sort::Derived, scale)
                 }
             };
+            let run = request
+                .and_then(|r| stamp.and_then(|s| s.run_time).or(r.run()))
+                .map(|t| t.timestamp());
+            let lead = request.and_then(|r| r.lead_min()).map(i64::from);
+            let drawn = self.library.painted.get(&idx);
+            let drawn = drawn.is_none_or(|p| p.1.contains(&layer));
+            let gap = match &sat {
+                _ if drawn && time.is_some() => None,
+                Some(Sat::None(_)) => Some("The satellite has no scan near this time.".into()),
+                Some(Sat::Failed(e)) => Some(run_compare::brief(e).to_string()),
+                _ if matches!(request, Some(ModelRequest::RunPair(_))) => {
+                    Some("The difference of two runs is not kept.".into())
+                }
+                _ => {
+                    let lane = request.map(RequestLane::Model).or_else(|| {
+                        let q = self.selected_mrms_context_for(idx, layer);
+                        q.map(RequestLane::Mrms)
+                    });
+                    let error = lane.and_then(|l| self.acquisition.health(&l).error);
+                    Some(error.map_or("Not loaded.".into(), |e| run_compare::brief(&e).to_string()))
+                }
+            };
+            let pin = request.filter(|_| gap.is_none()).and_then(|_| {
+                let mut c = self.views[idx].models.clone();
+                c.model_run = run.and_then(|t| DateTime::from_timestamp(t, 0));
+                serde_json::to_value(c).ok()
+            });
             let late = time
                 .filter(|_| request.is_none())
                 .and_then(|t| match clock {
@@ -365,12 +393,17 @@ impl HookEchoApp {
                 sort,
                 time: time.map(|t| t.timestamp()),
                 to: None,
-                run: request
-                    .and_then(|r| stamp.and_then(|s| s.run_time).or(r.run()))
-                    .map(|t| t.timestamp()),
+                run,
                 units,
                 late,
                 legend,
+                layer: layer.slug().into(),
+                level: None,
+                lead,
+                revision: stamp.map(|s| s.product_id.clone()),
+                gap: gap.filter(|_| self.exact().is_none()),
+                pin,
+                ..Default::default()
             });
         }
     }
@@ -409,6 +442,7 @@ impl HookEchoApp {
             plain += &format!(", {}", crate::archive_events::stamp(time, self.active_tz()));
             card.snapshot = Some(Snapshot {
                 time: time.timestamp(),
+                version: library::VERSION,
                 live: clock.is_none(),
                 scans: (0..self.views.len()).map(|i| self.shown_time(i)).collect(),
                 facts,
@@ -432,6 +466,9 @@ impl HookEchoApp {
         self.settings.workspaces.insert(0, ws);
         self.settings.save();
         self.take_picture(&card.id, ctx);
+        if snapshot {
+            self.rebuild_overlays(); // today's are not in a picture of a past moment
+        }
         if let Some(s) = self.library.shoot.as_mut().filter(|_| snapshot) {
             s.record = true;
             for v in &mut self.views {
@@ -496,6 +533,8 @@ impl HookEchoApp {
             self.settings.save();
         }
         if !std::mem::replace(&mut self.library.started, true) {
+            // Closed while a snapshot was open: start on the screen it was opened over.
+            self.back_from_view(&[], ctx);
             self.start_library(ctx);
         }
         if ctx.data_mut(|d| d.remove_temp::<bool>(open_id())).is_some() {
@@ -547,10 +586,11 @@ impl HookEchoApp {
         id: &str,
         image: &egui::ColorImage,
     ) {
-        let record = self.library.shoot.take().is_some_and(|s| s.record);
-        if record {
+        if self.library.shoot.as_ref().is_some_and(|s| s.record) {
             self.record_as_pictured(id);
         }
+        self.library.shoot = None;
+        self.rebuild_overlays();
         let ppp = ctx.pixels_per_point();
         let kept = view_jpeg(image, self.chrome_rect * ppp).ok_or("it was empty".to_string());
         match kept.and_then(|jpeg| pictures::put(id, &jpeg)) {
@@ -568,7 +608,16 @@ impl HookEchoApp {
     }
 
     fn record_as_pictured(&mut self, id: &str) {
-        let facts = self.view_facts();
+        let mut facts = self.summed(self.view_facts());
+        let kept = self.copy_evidence(&facts);
+        if !kept.is_empty() {
+            if let Err(e) = kept.put(id) {
+                for f in facts.iter_mut().filter(|f| f.kept.is_some()) {
+                    f.kept = None;
+                    f.late = Some(format!("not copied into the snapshot: {e}"));
+                }
+            }
+        }
         let scans = (0..self.views.len()).map(|i| self.shown_time(i)).collect();
         let list = &mut self.settings.workspaces;
         let Some(ws) = list.iter_mut().find(|w| w.id() == Some(id)) else {
@@ -609,12 +658,18 @@ impl HookEchoApp {
     }
 
     pub(crate) fn open_view(&mut self, id: &str, ctx: &egui::Context) {
-        let Some(mut ws) = library::find(&self.settings.workspaces, id).cloned() else {
+        self.open_view_as(id, true, ctx);
+    }
+
+    /// `exact` leaves off what a snapshot cannot have back as it was; without it the nearest is
+    /// shown in its place.
+    pub(super) fn open_view_as(&mut self, id: &str, exact: bool, ctx: &egui::Context) {
+        let Some(ws) = library::find(&self.settings.workspaces, id).cloned() else {
             return self.toast(ToastKind::Error, "That view is not saved here any more");
         };
-        self.library.returned = None;
         self.library.open = false;
         self.close_browser();
+        self.leave_snapshot(ctx);
         if self.replaying() || self.settings.archive.before.is_some() {
             self.end_replay(ctx);
         }
@@ -628,85 +683,17 @@ impl HookEchoApp {
             }
             return self.apply_workspace(&ws, ctx);
         };
-        let also = s
-            .case
-            .as_ref()
-            .and_then(|c| self.play_linked(c, s.time, ctx));
-        // In a saved case each radar goes by the name of its files.
-        let named: Vec<(String, String)> = self
-            .views
-            .iter()
-            .filter_map(|v| v.site.clone())
-            .map(|site| (self.archive_name(&site), site))
-            .collect();
-        let here = |site: &str| {
-            let of = named.iter().find(|n| n.0 == site && self.replaying());
-            of.map_or(site.to_string(), |n| n.1.clone())
-        };
-        for p in &mut ws.panes {
-            p.site = p.site.as_deref().map(here);
-        }
-        let storm = s.storm.clone().map(|st| StormRef {
-            site: here(&st.site),
-            ..st
-        });
-        self.apply_workspace(&ws, ctx);
-        for (i, v) in self.views.iter_mut().enumerate() {
-            let at = s.scans.get(i).copied().flatten().unwrap_or(s.time);
-            let Some(t) = DateTime::from_timestamp(at, 0) else {
-                continue;
-            };
-            v.timeline.playing = false;
-            v.timeline.replay_span_min = 0;
-            let site = v.site.clone().unwrap_or_default();
-            if v.timeline.seek_to_valid_time(&site, t) {
-                v.volume = None; // of another day or radar
-                v.loading = false;
-            }
-        }
-        let at = s
-            .scans
-            .get(self.active)
-            .copied()
-            .flatten()
-            .unwrap_or(s.time);
-        self.select_linked_explicit(self.active, DateTime::from_timestamp(at, 0));
-        let drawn = scenes::drawn_strokes(&s.strokes);
-        crate::case::merge_by(&mut self.strokes, &drawn, |s| s.points.clone());
-        let known = &mut self.settings.bookmarks;
-        if crate::case::merge_by(known, &s.bookmarks, |b| b.name.clone()) > 0 {
-            self.settings.save();
-        }
-        if let Some(st) = storm {
-            let list = &mut self.settings.watchlist;
-            let same = |w: &&crate::storm_scans::Watch| {
-                w.site == st.site && w.seeds.first() == Some(&st.seed)
-            };
-            let known = list.storms.iter().find(same).map(|w| w.id);
-            let id = known.or_else(|| list.add(&st.site, st.seed, Some(st.name)).ok());
-            self.storm_inspector.selected = id.or(self.storm_inspector.selected);
-            self.storm_inspector.revisit();
-            self.open_storm_inspector();
-        }
-        if self.settings.archive.before.is_none() {
-            self.filters.show_alerts |= s.facts.iter().any(|f| f.sort == Sort::Official);
-        }
-        self.library.returned = Some(Returned {
-            name: ws.name,
-            saved: s.facts,
-            since: ctx.input(|i| i.time),
-            checked: f64::MIN,
-            also,
-            back: Vec::new(),
-            done: false,
-        });
-        self.rebuild_overlays();
-        ctx.request_repaint();
+        self.open_snapshot(id, ws, s, exact, ctx);
     }
 
     /// Open the saved case a snapshot was taken in. `Some` says why it is not from there.
     #[cfg(not(target_arch = "wasm32"))]
-    fn play_linked(&mut self, c: &CaseRef, at: i64, ctx: &egui::Context) -> Option<String> {
+    pub(super) fn play_linked(
+        &mut self,
+        c: &CaseRef,
+        at: i64,
+        ctx: &egui::Context,
+    ) -> Option<String> {
         let event = crate::offline_case::with(|l| l.case(&c.id).map(|c| c.event.clone())).flatten();
         if let Some(e) = event {
             let e = crate::archive_events::Event {
@@ -720,7 +707,12 @@ impl HookEchoApp {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn play_linked(&mut self, c: &CaseRef, _at: i64, _: &egui::Context) -> Option<String> {
+    pub(super) fn play_linked(
+        &mut self,
+        c: &CaseRef,
+        _at: i64,
+        _: &egui::Context,
+    ) -> Option<String> {
         self.gone(c)
     }
 
@@ -731,24 +723,6 @@ impl HookEchoApp {
                 c.name
             )
         })
-    }
-
-    fn check_returned(&mut self, now: f64, ctx: &egui::Context) {
-        let Some(r) = self.library.returned.as_ref().filter(|r| !r.done) else {
-            return;
-        };
-        ctx.request_repaint_after(std::time::Duration::from_millis(500));
-        if now - r.checked < 0.5 {
-            return;
-        }
-        let shown = self.view_facts();
-        let Some(r) = self.library.returned.as_mut() else {
-            return;
-        };
-        r.checked = now;
-        let back = library::compare(&r.saved, &shown);
-        r.done = back.iter().all(|b| *b == Back::Same) || now - r.since > LAND_S;
-        r.back = r.saved.iter().cloned().zip(back).collect();
     }
 }
 

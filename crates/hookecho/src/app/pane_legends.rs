@@ -223,7 +223,12 @@ impl HookEchoApp {
         (
             (right - left - 20.0).max(120.0),
             (left + right) / 2.0,
-            prect.top() + chrome::phone_top(ui.ctx()) + 56.0 + chrome::MODE_BAR_H + 8.0,
+            prect.top()
+                + chrome::phone_top(ui.ctx())
+                + 56.0
+                + chrome::MODE_BAR_H
+                + 8.0
+                + (self.library.strip_h - chrome::MODE_BAR_H).max(0.0),
         )
     }
 
@@ -235,7 +240,11 @@ impl HookEchoApp {
         prect: egui::Rect,
         idx: usize,
     ) {
-        if self.paint_run_compare(ui, painter, prect, idx) {
+        let pinned = self.pinned_model(idx, crate::render::FieldLayer::Hrrr);
+        let paired = self.compared_request(idx, crate::render::FieldLayer::Hrrr);
+        // A snapshot can hold the layer to a run that is neither of the two compared.
+        let another = pinned.is_some() && pinned != paired;
+        if !another && self.paint_run_compare(ui, painter, prect, idx) {
             return;
         }
         let view = &self.views[idx];
@@ -246,7 +255,9 @@ impl HookEchoApp {
                 .and_then(|state| state.stamp.as_ref().map(|stamp| stamp.valid_time))
                 .map(|v| crate::timefmt::fmt_date_clock(v, self.active_tz()))
                 .unwrap_or_else(|| "loading…".to_string());
-            let lead_min = if self.views[idx].models.hrrr_subhourly {
+            let lead_min = if let Some(lead) = pinned.and_then(|r| r.lead_min()) {
+                lead
+            } else if self.views[idx].models.hrrr_subhourly {
                 self.views[idx].models.hrrr_fcst_min
             } else {
                 u16::from(self.views[idx].models.hrrr_fcst_hour) * 60

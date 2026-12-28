@@ -163,6 +163,7 @@ pub mod storm_brief;
 mod storm_impact;
 #[cfg(test)]
 mod storm_impact_eval;
+pub mod evidence;
 pub mod library;
 pub mod storm_scans;
 pub mod textview;

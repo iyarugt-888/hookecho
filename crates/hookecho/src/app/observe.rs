@@ -674,7 +674,7 @@ impl HookEchoApp {
         self.play_on(ctx, now, clock);
     }
 
-    fn list_scans(&mut self, ctx: &egui::Context, now: f64) {
+    pub(super) fn list_scans(&mut self, ctx: &egui::Context, now: f64) {
         let l = &mut self.observe.listing;
         while let Some((key, result)) = l.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             if l.key != Some(key) {
@@ -699,7 +699,8 @@ impl HookEchoApp {
         if self.radar_goes_first() {
             return;
         }
-        let Some((idx, layer)) = self.imagery_panes().first().copied() else {
+        let panes = self.imagery_panes();
+        let Some((idx, layer)) = panes.first().copied().or_else(|| self.saved_imagery()) else {
             return;
         };
         let Some(request) = self.selected_goes_request_for(idx, layer) else {

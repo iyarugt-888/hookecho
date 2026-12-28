@@ -293,7 +293,10 @@ impl HookEchoApp {
         if !is_goes(layer) {
             return None;
         }
-        let at = self.goes_clock_for(idx)?;
+        let at = match self.pinned_time(idx, layer) {
+            Some(t) => Some(t),
+            None => self.goes_clock_for(idx)?,
+        };
         let derived = matches!(
             layer,
             crate::render::FieldLayer::GoesDustDiff | crate::render::FieldLayer::GoesCoolingRate

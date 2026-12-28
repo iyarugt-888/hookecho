@@ -118,6 +118,40 @@ impl HookEchoApp {
     pub(crate) fn rebuild_overlays(&mut self) {
         // Reference lines first, so every product draws over them.
         let mut v: Vec<GeoFeature> = self.boundaries.features().cloned().collect();
+        // Over a past moment, only what is of it (`exact_replay`).
+        let past = self.only_past();
+        if past {
+            v.extend(self.past_shapes());
+        } else {
+            self.todays_shapes(&mut v);
+        }
+        if self.filters.show_alerts {
+            for f in self.active_alert_features() {
+                if self.filters.alert_cats[alerts::category(&f.title).index()] {
+                    v.push(f.clone());
+                }
+            }
+        }
+        if !past {
+            self.todays_other_shapes(&mut v);
+        }
+        // Imported GIS layers (ROADMAP_PARITY M4.1), each in its own place in the paint order:
+        // first is underneath, and a layer set to draw under the official products goes first.
+        let [below, above] = self.gis_overlay_parts();
+        let official = v.len();
+        let mut layer_of: Vec<Option<(u64, usize)>> =
+            below.iter().map(|(_, at)| Some(*at)).collect();
+        layer_of.extend(std::iter::repeat_n(None, official));
+        layer_of.extend(above.iter().map(|(_, at)| Some(*at)));
+        v.splice(0..0, below.into_iter().map(|(f, _)| f));
+        v.extend(above.into_iter().map(|(f, _)| f));
+        self.overlay_layer = layer_of;
+        self.overlays = v;
+        self.overlay_gen = self.overlay_gen.wrapping_add(1);
+    }
+
+    /// Outlooks, discussions and watches: under the warnings.
+    fn todays_shapes(&self, v: &mut Vec<GeoFeature>) {
         if (1..=8).contains(&self.filters.outlook_day) {
             v.extend(
                 self.outlook_features[(self.filters.outlook_day - 1) as usize]
@@ -153,13 +187,10 @@ impl HookEchoApp {
         if self.show_outages {
             v.extend(self.outage_features.iter().cloned());
         }
-        if self.filters.show_alerts {
-            for f in self.active_alert_features() {
-                if self.filters.alert_cats[alerts::category(&f.title).index()] {
-                    v.push(f.clone());
-                }
-            }
-        }
+    }
+
+    /// What draws over the warnings.
+    fn todays_other_shapes(&self, v: &mut Vec<GeoFeature>) {
         if self.show_probsevere {
             v.extend(self.active_probsevere().iter().cloned());
         }
@@ -188,18 +219,5 @@ impl HookEchoApp {
         if self.show_fires {
             v.extend(self.fire_perims.iter().cloned());
         }
-        // Imported GIS layers (ROADMAP_PARITY M4.1), each in its own place in the paint order:
-        // first is underneath, and a layer set to draw under the official products goes first.
-        let [below, above] = self.gis_overlay_parts();
-        let official = v.len();
-        let mut layer_of: Vec<Option<(u64, usize)>> =
-            below.iter().map(|(_, at)| Some(*at)).collect();
-        layer_of.extend(std::iter::repeat_n(None, official));
-        layer_of.extend(above.iter().map(|(_, at)| Some(*at)));
-        v.splice(0..0, below.into_iter().map(|(f, _)| f));
-        v.extend(above.into_iter().map(|(f, _)| f));
-        self.overlay_layer = layer_of;
-        self.overlays = v;
-        self.overlay_gen = self.overlay_gen.wrapping_add(1);
     }
 }

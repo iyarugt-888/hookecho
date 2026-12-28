@@ -7,17 +7,17 @@ use super::storms::{moore_event, SOUTH};
 use super::*;
 use crate::library::{self, pictures, Back, Snapshot, Sort};
 
-fn views(p: &Phone) -> &[crate::workspace::Workspace] {
+pub(super) fn views(p: &Phone) -> &[crate::workspace::Workspace] {
     &p.rig.app.settings.workspaces
 }
 
-fn newest(p: &Phone) -> (String, Snapshot) {
+pub(super) fn newest(p: &Phone) -> (String, Snapshot) {
     let w = views(p).first().unwrap();
     let c = w.card().unwrap();
     (c.id, c.snapshot.unwrap())
 }
 
-fn open_page(p: &mut Phone) {
+pub(super) fn open_page(p: &mut Phone) {
     crate::app::view_library::show_saved_views(&p.rig.ctx.clone());
     p.rest(5);
     assert!(
@@ -27,7 +27,7 @@ fn open_page(p: &mut Phone) {
     );
 }
 
-fn save(p: &mut Phone, button: &str) {
+pub(super) fn save(p: &mut Phone, button: &str) {
     let n = views(p).len();
     press(p, button);
     p.until("the picture", |p| !p.rig.app.library.shooting());
@@ -36,7 +36,7 @@ fn save(p: &mut Phone, button: &str) {
 }
 
 /// Every layer as it was, or why not.
-fn landed(p: &mut Phone) -> Vec<Back> {
+pub(super) fn landed(p: &mut Phone) -> Vec<Back> {
     let done = |p: &Phone| p.rig.app.library.returned.as_ref().is_some_and(|r| r.done);
     p.until_long("the snapshot back", 90, done);
     let r = p.rig.app.library.returned.as_ref().unwrap();
@@ -151,7 +151,14 @@ fn gpu_views_saved_reopened_and_briefed_on_a_phone() {
     p.rig.app.views[0].moment = Moment::Velocity;
     p.rest(5);
     open_page(&mut p);
+    let own = p.rig.app.capture_workspace();
     press(&mut p, "Open Hook over Moore");
+    p.rest(5);
+    // First what it holds and where that will come from.
+    assert!(p.says("a recorded event") && p.says("Copied into this snapshot"));
+    assert!(p.rig.app.library.returned.is_none());
+    p.shot("views-3-before");
+    press(&mut p, "Open exactly");
     p.rest(5);
     assert!(!p.rig.app.library.open);
     let back = landed(&mut p);
@@ -164,6 +171,16 @@ fn gpu_views_saved_reopened_and_briefed_on_a_phone() {
     p.shot("views-3-back");
     assert!(p.says("Everything is as it was saved"), "{:#?}", p.texts);
 
+    // Out of it: the screen it was opened over, live, without its drawing.
+    p.tap("Exit the snapshot");
+    p.rest(5);
+    assert!(p.rig.app.library.returned.is_none() && p.rig.app.strokes.is_empty());
+    assert!(p.rig.app.views[0].timeline.following);
+    assert_eq!(p.rig.app.views[0].moment, Moment::Velocity);
+    let after = p.rig.app.capture_workspace();
+    assert_eq!(after.overlays_on, own.overlays_on);
+    assert!(p.rig.app.settings.view_before.is_none());
+
     // One that also had a forecast nobody keeps any more, from a case that is not here.
     let w = &mut p.rig.app.settings.workspaces[0];
     let mut card = w.card().unwrap();
@@ -171,6 +188,7 @@ fn gpu_views_saved_reopened_and_briefed_on_a_phone() {
     let mut hrrr = s.facts[0].clone();
     hrrr.what = "Composite reflectivity".into();
     hrrr.source = "HRRR".into();
+    hrrr.layer = "hrrr".into();
     hrrr.site = None;
     hrrr.sort = Sort::Forecast;
     hrrr.run = Some(1_369_072_800);

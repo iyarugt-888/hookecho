@@ -94,7 +94,8 @@ impl HookEchoApp {
         layer: crate::render::FieldLayer,
     ) -> Option<MrmsContext> {
         let timeline = &self.views.get(idx)?.timeline;
-        let target = self.model_target_time(idx);
+        let target = self.pinned_time(idx, layer);
+        let target = target.or_else(|| self.model_target_time(idx));
         if target.is_none() && !timeline.following && timeline.forecast_hour().is_none() {
             return None;
         }
