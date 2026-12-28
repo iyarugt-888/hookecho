@@ -532,6 +532,7 @@ impl HookEchoApp {
                 W::UdpProducts => self.udp_window.open = true,
                 W::Palettes => self.palette_editor.open = true,
                 W::Events => self.event_window.open = true,
+                W::ScanBuffer => self.buffer.open = true,
                 W::ChaseReplay => self.chase_replay.open = true,
                 W::Digest => {
                     self.digest_window.open = true;

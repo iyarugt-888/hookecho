@@ -6,6 +6,7 @@
 //! module's automatic archive-volume cache for everything else archived. Every timeline fetch
 //! goes through here so all three caches are one seam, not several call sites each.
 
+pub use wxdata::level2::Wanted;
 use wxdata::level2::{self, Identifier, Scan};
 
 /// Runtime scan allocation identity without retaining its gate buffers. This is never a
@@ -43,7 +44,7 @@ pub enum Raw {
     /// From a file the user opened, which is read and decoded in one.
     Decoded(Box<Scan>),
     #[cfg(not(target_arch = "wasm32"))]
-    File(level2::VolumeFile),
+    File(Box<level2::VolumeFile>),
     #[cfg(target_arch = "wasm32")]
     Bytes {
         name: String,
@@ -90,11 +91,40 @@ pub async fn read(
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = archived;
-        Ok(Raw::File(level2::read_volume(id, cache).await?))
+        Ok(Raw::File(Box::new(level2::read_volume(id, cache).await?)))
     }
 }
 
+/// [`read`] for a volume the timeline names, telling `early` of the volume as far as it has come
+/// once the picture `want`ed is whole in it. In a browser the whole volume always comes at once.
+pub async fn read_early(
+    id: Identifier,
+    cache: Option<std::path::PathBuf>,
+    want: Option<Wanted>,
+    early: impl FnMut(Scan),
+) -> anyhow::Result<Raw> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::open_volume::frame(id.name()).is_none() {
+        return Ok(Raw::File(Box::new(
+            level2::read_volume_early(id, cache, want, early).await?,
+        )));
+    }
+    let _ = (want, early);
+    read(id, true, cache).await
+}
+
 impl Raw {
+    /// How long the file is, when that is known.
+    pub fn bytes(&self) -> u64 {
+        match self {
+            Raw::Decoded(_) => 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            Raw::File(file) => file.len(),
+            #[cfg(target_arch = "wasm32")]
+            Raw::Bytes { bytes, .. } => bytes.len() as u64,
+        }
+    }
+
     /// Whether it came over the network, rather than from this device.
     pub fn downloaded(&self) -> bool {
         match self {

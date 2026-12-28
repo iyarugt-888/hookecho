@@ -14,6 +14,10 @@ mod archive;
 #[path = "program_output_tests.rs"]
 mod program;
 
+/// From asking for a scan to its paint, over a link of a known speed.
+#[path = "playable_buffer_tests.rs"]
+mod buffer;
+
 /// How fast whole sets follow one another, and which stage they wait for.
 #[path = "volume_throughput_tests.rs"]
 mod throughput;

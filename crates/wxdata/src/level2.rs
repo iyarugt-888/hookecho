@@ -8,6 +8,8 @@
 use nexrad_model::data::{DataMoment, MomentData, MomentValue, Sweep};
 use std::path::PathBuf;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod arriving;
 pub mod temporal;
 
 /// Re-exported so the app can name decoded volumes without depending on `nexrad-model`.
@@ -1125,7 +1127,7 @@ pub fn scan_from_wire(bytes: &[u8]) -> anyhow::Result<Scan> {
 pub async fn volume_bytes(id: Identifier) -> anyhow::Result<Vec<u8>> {
     let f = nexrad_data::aws::archive::download_file(id)
         .await
-        .map_err(|e| anyhow::anyhow!("download_file: {e}"))?;
+        .map_err(download_error)?;
     crate::stats::net(f.data().len());
     Ok(f.data().to_vec())
 }
@@ -1142,10 +1144,7 @@ pub async fn scan_from_volume_bytes(name: &str, bytes: Vec<u8>) -> anyhow::Resul
         Err(crate::wasm_worker::Error::Unavailable) => decode_file(file)?,
         Err(e) => anyhow::bail!("{e}"),
     };
-    Ok(match scan.site() {
-        Some(_) => scan,
-        None => with_registry_site(scan, &name[..4.min(name.len())]),
-    })
+    Ok(with_site_of(scan, name))
 }
 
 /// Download and decode a specific volume to a [`Scan`].
@@ -1218,42 +1217,102 @@ pub async fn download_scan(id: Identifier, cache_dir: Option<PathBuf>) -> anyhow
     read_volume(id, cache_dir).await?.decode().await
 }
 
-/// A volume read from the disk cache or downloaded, not decoded yet: the half of
+/// The archive says it has no volume of this name, which asking again will not change soon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotInArchive;
+
+impl std::fmt::Display for NotInArchive {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the archive does not have this scan")
+    }
+}
+
+impl std::error::Error for NotInArchive {}
+
+fn download_error(e: nexrad_data::result::Error) -> anyhow::Error {
+    use nexrad_data::result::{aws::AWSError, Error};
+    match e {
+        Error::AWS(AWSError::S3ObjectNotFound) => NotInArchive.into(),
+        e => anyhow::anyhow!("download_file: {e}"),
+    }
+}
+
+/// A volume read from the disk cache or downloaded, not all decoded yet: the half of
 /// [`download_scan`] that can be given up partway.
 pub struct VolumeFile {
     name: String,
-    file: nexrad_data::volume::File,
+    bytes: Vec<u8>,
+    /// The part of it unpacked on the way in, and how many of the bytes went into that.
+    #[cfg(not(target_arch = "wasm32"))]
+    begun: (arriving::Arriving, usize),
     cache_file: Option<PathBuf>,
     receipt_file: Option<PathBuf>,
-    /// `Some` only for a fresh download that still needs writing to disk once it proves
+    /// When a fresh download was received, which still needs writing to disk once it proves
     /// decodable; a cache hit needs no rewrite of the bytes it just read.
-    fresh: Option<(Vec<u8>, chrono::DateTime<chrono::Utc>)>,
+    fresh: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// The first half of [`download_scan`]: the volume's bytes, from the disk cache or the bucket.
 pub async fn read_volume(id: Identifier, cache_dir: Option<PathBuf>) -> anyhow::Result<VolumeFile> {
-    use nexrad_data::aws::archive;
+    #[cfg(not(target_arch = "wasm32"))]
+    return read_volume_early(id, cache_dir, None, |_| {}).await;
+    #[cfg(target_arch = "wasm32")]
+    {
+        let name = id.name().to_string();
+        let _ = cache_dir;
+        let f = nexrad_data::aws::archive::download_file(id)
+            .await
+            .map_err(download_error)?;
+        crate::stats::net(f.data().len());
+        Ok(VolumeFile {
+            name,
+            bytes: f.data().to_vec(),
+            cache_file: None,
+            receipt_file: None,
+            fresh: None,
+        })
+    }
+}
+
+/// [`read_volume`], unpacking what is here while the rest is on its way. `early` has the volume as
+/// far as it has come as soon as the picture `want`ed is whole in it
+/// ([`arriving::Arriving::first_tilt`]); never when the whole volume comes as soon.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn read_volume_early(
+    id: Identifier,
+    cache_dir: Option<PathBuf>,
+    want: Option<Wanted>,
+    mut early: impl FnMut(Scan),
+) -> anyhow::Result<VolumeFile> {
     let name = id.name().to_string();
     let receipt_file = cache_dir.as_deref().map(|d| receipt_path(d, &name));
     let cache_file = cache_dir.map(|d| d.join("volumes").join(&name));
-    let cached = cache_file
-        .as_ref()
-        .and_then(|p| std::fs::read(p).ok())
-        .map(nexrad_data::volume::File::new);
-    let (file, fresh) = match cached {
-        Some(f) => (f, None),
+    let held = match cache_file.clone() {
+        Some(p) => crate::task::blocking(move || std::fs::read(p).ok()).await?,
+        None => None,
+    };
+    let (bytes, begun, want, fresh) = match held {
+        Some(bytes) => (bytes, Default::default(), want, None),
         None => {
-            let f = archive::download_file(id)
-                .await
-                .map_err(|e| anyhow::anyhow!("download_file: {e}"))?;
-            crate::stats::net(f.data().len());
-            let bytes = f.data().to_vec();
-            (f, Some((bytes, chrono::Utc::now())))
+            let (bytes, begun, want) = arriving::download(&id, want, &mut early).await?;
+            crate::stats::net(bytes.len());
+            (bytes, begun, want, Some(chrono::Utc::now()))
         }
+    };
+    let (bytes, begun) = match want {
+        Some(want) => {
+            let (bytes, begun, first) = arriving::until_first(bytes, begun, want, &name).await?;
+            if let Some(scan) = first {
+                early(scan);
+            }
+            (bytes, begun)
+        }
+        None => (bytes, begun),
     };
     Ok(VolumeFile {
         name,
-        file,
+        bytes,
+        begun,
         cache_file,
         receipt_file,
         fresh,
@@ -1261,57 +1320,85 @@ pub async fn read_volume(id: Identifier, cache_dir: Option<PathBuf>) -> anyhow::
 }
 
 impl VolumeFile {
+    /// Bytes in the file as the archive has it.
+    pub fn len(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+
     /// Whether it was downloaded, rather than found in the disk cache.
     pub fn downloaded(&self) -> bool {
         self.fresh.is_some()
     }
 
     /// The second half of [`download_scan`]: decode, and keep a fresh download that is whole.
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn decode(self) -> anyhow::Result<Scan> {
         let VolumeFile {
             name,
-            file,
+            bytes,
+            begun: (begun, fed),
             cache_file,
             receipt_file,
             fresh,
         } = self;
         // bzip2 decompression plus the message decode is tens of MB of pure CPU. On the async worker
-        // it blocks every other fetch sharing that thread for as long as it runs; the `parallel`
-        // feature of nexrad-data then spreads the decode itself across rayon.
-        #[cfg(not(target_arch = "wasm32"))]
-        let scan = crate::task::blocking(move || decode_file(file)).await??;
-        // In the browser that "async worker" is the thread drawing the map, so try the Web Worker
-        // first. ponytail: no worker (old browser, `file://`, a worker that already trapped) means
-        // inline decode, jank and all — a frozen map still beats no radar.
-        #[cfg(target_arch = "wasm32")]
-        let scan = match crate::wasm_worker::decode_volume(file.data().to_vec()).await {
-            Ok(wire) => scan_from_wire(&wire)?,
-            Err(crate::wasm_worker::Error::Unavailable) => decode_file(file)?,
-            Err(e) => anyhow::bail!("{e}"),
-        };
+        // it blocks every other fetch sharing that thread for as long as it runs; the records then
+        // spread across rayon.
+        let (scan, bytes) = crate::task::blocking(move || begun.finish(bytes, fed)).await??;
         // Only a whole volume is kept: a truncated download is shown for what it has, and fetched
         // again next time rather than cached as if it were the real thing.
-        if let (Some(p), Some((bytes, received)), true) = (&cache_file, fresh, scan_complete(&scan))
-        {
-            if let Some(dir) = p.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            let receipt = ArchiveReceipt {
-                received_utc: received,
-                source: "AWS unidata-nexrad-level2 archive".into(),
-                bytes: bytes.len() as u64,
-            };
-            let _ = std::fs::write(p, bytes);
-            if let (Some(r), Ok(text)) = (&receipt_file, serde_json::to_string(&receipt)) {
-                let _ = std::fs::write(r, text);
-            }
+        if let (Some(p), Some(received), true) = (cache_file, fresh, scan_complete(&scan)) {
+            crate::task::blocking(move || keep_volume(&p, receipt_file, received, &bytes)).await?;
         }
-        // Legacy (pre-2008) volumes carry no volume data block, so the decoder can't name the radar.
-        // The volume's own filename can: "KTLX19910605_162126".
-        Ok(match scan.site() {
-            Some(_) => scan,
-            None => with_registry_site(scan, &name[..4.min(name.len())]),
-        })
+        Ok(with_site_of(scan, &name))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub async fn decode(self) -> anyhow::Result<Scan> {
+        scan_from_volume_bytes(&self.name, self.bytes).await
+    }
+}
+
+/// Write a volume and its receipt to the disk cache. Under another name first, so that nothing
+/// ever reads half of one.
+#[cfg(not(target_arch = "wasm32"))]
+fn keep_volume(
+    path: &std::path::Path,
+    receipt_file: Option<PathBuf>,
+    received: chrono::DateTime<chrono::Utc>,
+    bytes: &[u8],
+) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let mut part = path.as_os_str().to_owned();
+    part.push(".part");
+    let written = std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, path));
+    if let Err(e) = written {
+        log::debug!("{} was not kept: {e}", path.display());
+        let _ = std::fs::remove_file(&part);
+        return;
+    }
+    let receipt = ArchiveReceipt {
+        received_utc: received,
+        source: "AWS unidata-nexrad-level2 archive".into(),
+        bytes: bytes.len() as u64,
+    };
+    if let (Some(r), Ok(text)) = (receipt_file, serde_json::to_string(&receipt)) {
+        let _ = std::fs::write(r, text);
+    }
+}
+
+/// Legacy (pre-2008) volumes carry no volume data block, so the decoder can't name the radar.
+/// The volume's own filename can: "KTLX19910605_162126".
+fn with_site_of(scan: Scan, name: &str) -> Scan {
+    match scan.site() {
+        Some(_) => scan,
+        None => with_registry_site(scan, &name[..4.min(name.len())]),
     }
 }
 
@@ -1435,6 +1522,13 @@ pub fn available_moments(scan: &Scan) -> [bool; Moment::ALL.len()] {
         }
     }
     got
+}
+
+/// The picture someone is waiting for: this field, at this place in the volume's list of angles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wanted {
+    pub moment: Moment,
+    pub tilt: usize,
 }
 
 /// Bin the sweep at tilt index `tilt` (into [`elevation_angles`]) for `moment`.

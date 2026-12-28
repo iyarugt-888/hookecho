@@ -151,7 +151,7 @@ impl Sim {
     fn fail(&mut self, hhmm: u32) {
         let (n, token) = (name("KTLX", hhmm), self.load(hhmm).token);
         self.book
-            .failed(&n, token, format!("{hhmm} gone"), self.now);
+            .failed(&n, token, format!("{hhmm} gone"), false, self.now);
     }
 
     /// Volumes loading now, oldest first, by their HHMM.
@@ -421,7 +421,7 @@ fn an_answer_from_a_dropped_load_cannot_end_its_successor() {
     assert_ne!(first, second);
 
     assert!(!s.book.decoding(&n, first, true, s.now));
-    s.book.failed(&n, first, "late".into(), s.now);
+    s.book.failed(&n, first, "late".into(), false, s.now);
     s.book.received(&n, first);
     assert_eq!(s.frame(), Ask::Wait);
     assert!(s.book.contains_key(&n));
@@ -506,7 +506,7 @@ fn two_panes_on_one_volume_share_it_until_neither_wants_it() {
     book.release(0);
     assert!(!registration.handle().is_aborted());
     // It fails: the pane still there is told.
-    book.failed(id.name(), token, "gone".into(), now);
+    book.failed(id.name(), token, "gone".into(), false, now);
     assert!(matches!(
         book.ask(1, now),
         Ask::Failed { error: Some(_), .. }

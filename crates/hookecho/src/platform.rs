@@ -457,10 +457,18 @@ pub fn hold_multicast_lock() {
     }
 }
 
+/// Set by a test that stands in for a metered link; it has the process to itself.
+#[cfg(test)]
+pub static TEST_METERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Whether the active network bills by the byte (Android only; a desktop link is never metered
 /// for our purposes). Cached for a minute — the answer changes when the user walks out of Wi-Fi
 /// range, not between frames.
 pub fn is_metered() -> bool {
+    #[cfg(test)]
+    if TEST_METERED.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
     #[cfg(not(target_os = "android"))]
     {
         false

@@ -52,6 +52,16 @@ impl HookEchoApp {
                 self.archive_volume_loaded(view, &site, name, token, scan);
                 continue;
             }
+            if let DataMsg::FirstTilt {
+                site,
+                name,
+                token,
+                tilt,
+            } = msg
+            {
+                self.first_tilt_arrived(&site, name, token, tilt);
+                continue;
+            }
             if idx >= self.views.len() || self.views[idx].site.as_deref() != Some(msg.site()) {
                 continue; // view gone or its site changed since the fetch spawned
             }
@@ -316,7 +326,7 @@ impl HookEchoApp {
                 DataMsg::LiveProgress { view, progress, .. } => {
                     self.views[view].observe_live_progress(progress, Utc::now(), Instant::now());
                 }
-                DataMsg::LiveEnded { .. } | DataMsg::Loaded { .. } => {
+                DataMsg::LiveEnded { .. } | DataMsg::Loaded { .. } | DataMsg::FirstTilt { .. } => {
                     unreachable!("handled above")
                 }
             }

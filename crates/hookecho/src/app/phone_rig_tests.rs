@@ -20,6 +20,8 @@ use std::time::Duration;
 mod a11y;
 #[path = "phone_archive_tests.rs"]
 mod archive;
+#[path = "phone_buffer_tests.rs"]
+mod buffer;
 #[path = "forecast_phone_tests.rs"]
 mod forecast;
 #[path = "guidance_phone_tests.rs"]

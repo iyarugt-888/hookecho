@@ -53,6 +53,7 @@ impl HookEchoApp {
             format!("Scan {} ago", humanize(secs))
         });
         let loading = self.views[self.active].loading;
+        let (states, tokens) = (self.frame_states(self.active), self.ws_tokens());
         // Which mechanism is actually feeding the pane: the sweep-by-sweep chunk stream, or the
         // interval poller it falls back to when the stream can't run.
         let streaming = self.live_session.streaming_for(self.active);
@@ -132,7 +133,7 @@ impl HookEchoApp {
                 }
                 let t = &mut self.views[self.active].timeline;
                 if t.slot_count() > 0 {
-                    scrub_rect = Some(track(ui, t, tz, accent, live_window, compact_live));
+                    scrub_rect = Some(track(ui, t, tz, accent, live_window, compact_live, (&states, &tokens)));
                 }
                 if !narrow { ui.add_space(4.0); ui.separator(); }
                 let row = ui.horizontal(|ui| {
@@ -366,6 +367,10 @@ impl HookEchoApp {
                             }
                             if ui.button("Browse archive events\u{2026}").clicked() {
                                 crate::app::browse_archive(ui.ctx());
+                                ui.close();
+                            }
+                            if ui.button("Scan buffer\u{2026}").clicked() {
+                                playable_buffer::open(ui.ctx());
                                 ui.close();
                             }
                             // A typed jump to an exact hour:minute, next to the day it applies
@@ -751,6 +756,7 @@ impl HookEchoApp {
     /// pixel-exact copy of either — see `TimelineStyle::Compact`'s own doc comment for why.
     fn scrubber_compact_style(&mut self, ctx: &egui::Context) {
         use egui_phosphor::regular as ph;
+        let (states, tokens) = (self.frame_states(self.active), self.ws_tokens());
         let accent = crate::theme::accent(self.settings.theme);
         let tz = self.active_tz();
         let newest_time = self.views[self.active]
@@ -803,7 +809,15 @@ impl HookEchoApp {
                                 t.step(1);
                             }
                             if t.slot_count() > 0 {
-                                scrub_rect = Some(track(ui, t, tz, accent, live_window, true));
+                                scrub_rect = Some(track(
+                                    ui,
+                                    t,
+                                    tz,
+                                    accent,
+                                    live_window,
+                                    true,
+                                    (&states, &tokens),
+                                ));
                             }
                             let col = if t.following && fresh {
                                 mobile::OMEGA_GREEN
@@ -1180,6 +1194,7 @@ fn track(
     accent: egui::Color32,
     live_window: usize,
     compact: bool,
+    (states, tokens): (&[playable_buffer::Frame], &crate::ui::workstation::Tokens),
 ) -> egui::Rect {
     let slots = t.slot_count();
     // On a phone the track is the one control the whole timeline turns on, so it gets a thumb-tall
@@ -1257,13 +1272,8 @@ fn track(
         let mut last_label_x = f32::NEG_INFINITY;
         for (i, id) in t.frames.iter().enumerate() {
             let x = x_of(i);
-            p.line_segment(
-                [
-                    egui::pos2(x, bar.top() - 3.0),
-                    egui::pos2(x, bar.top() - 1.0),
-                ],
-                egui::Stroke::new(1.0, egui::Color32::from_gray(120)),
-            );
+            let state = states.get(i).copied().unwrap_or_default();
+            playable_buffer::mark(&p, tokens, x, bar.top() - 3.5, 0.5, state);
             let Some(dt) = id.date_time() else { continue };
             let hour = hour_key(dt, tz);
             let turned = last_hour != Some(hour);
@@ -1293,6 +1303,11 @@ fn track(
                 egui::Stroke::new(1.0, egui::Color32::from_gray(150)),
             );
             last_label_x = x;
+        }
+    }
+    if phone {
+        for (i, state) in states.iter().enumerate() {
+            playable_buffer::mark(&p, tokens, x_of(i), bar.bottom() + 5.0, 0.6, *state);
         }
     }
     let knob = egui::pos2(x_of(t.playhead), bar.center().y);

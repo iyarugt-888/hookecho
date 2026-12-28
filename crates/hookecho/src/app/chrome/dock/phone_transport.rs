@@ -315,6 +315,17 @@ impl HookEchoApp {
                             self.active_tz(),
                         );
                     }
+                    if line.is_none() && !self.model_timeline_active() && count > 1 {
+                        // What each scan waits for, along the foot of the row.
+                        let r = slider
+                            .rect
+                            .shrink2(egui::vec2(slider.rect.height() / 5.0, 0.0));
+                        let p = ui.painter();
+                        for (i, state) in self.frame_states(self.active).into_iter().enumerate() {
+                            let x = super::timeline::slot_x(i, count, r.left(), r.right());
+                            playable_buffer::mark(p, &t, x, r.bottom() - 5.0, 0.6, state);
+                        }
+                    }
                     let role = egui::accesskit::Role::Slider;
                     crate::ui::reader::describe(ctx, slider.id, role, "Timeline", &value);
                     if slider.changed() {

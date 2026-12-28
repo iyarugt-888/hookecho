@@ -14,6 +14,8 @@
 //!   [`NEIGHBOURS`] of them and [`MAX_PREFETCH_INFLIGHT`] at once. They are neighbours in the
 //!   listing: a gap in the day is a gap, and the scan on its far side is the next one. Panes of a
 //!   strict set take turns: each one's next scan before any one's scan after next.
+//! - **Then a stretch a person asked to have loaded** ([`ArchiveLoads::fill`]), on the slots the
+//!   rest leaves. It is the first to give way, and is taken up again after.
 //! - **What no pane wants any more is dropped**, while it is still downloading. Decoding cannot be
 //!   interrupted, so a volume that got that far keeps its slot until it is done; that is what
 //!   bounds the work a fast scrub can pile up.
@@ -124,12 +126,47 @@ struct Failure {
     tries: u32,
     at: Instant,
     error: String,
+    /// The archive does not have it. Only a person's retry asks again.
+    gone: bool,
+}
+
+/// Where a volume is on its way, for the timeline.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Loading {
+    /// Nobody waits for it.
+    No,
+    /// Wanted, with no slot yet.
+    Queued,
+    Receiving,
+    /// Being unpacked, or on its way to the app thread.
+    Decoding,
+    /// `gives_up`: it is not tried again by itself.
+    Failed {
+        gives_up: bool,
+        why: String,
+    },
+}
+
+/// A stretch of the timeline to load: pane, radar and volume, most wanted first.
+#[derive(Default)]
+struct Fill {
+    left: Vec<(usize, String, String)>,
+    of: usize,
 }
 
 impl Failure {
-    /// Two seconds, doubling to a minute.
+    /// Two seconds, doubling to a minute; ten for a volume the archive does not have, which can
+    /// still come if it is the newest.
     fn wait(&self) -> Duration {
+        if self.gone {
+            return Duration::from_secs(600);
+        }
         Duration::from_secs((1u64 << self.tries.min(6)).min(60))
+    }
+
+    /// Whether only a person selecting or retrying it has it tried again.
+    fn gives_up(&self) -> bool {
+        self.gone || self.tries >= PREFETCH_TRIES
     }
 
     fn left(&self, now: Instant) -> Duration {
@@ -161,6 +198,9 @@ pub(super) struct ArchiveLoads {
     failures: HashMap<String, Failure>,
     /// Volumes the strict sets being prepared still miss.
     reserved: Vec<String>,
+    fill: Fill,
+    /// Bytes of a volume, from the ones seen last.
+    typical: Option<u64>,
     /// The last download seen was a fast one ([`OPEN_LINK`]).
     open_link: bool,
     last_token: u64,
@@ -257,6 +297,90 @@ impl ArchiveLoads {
         }
     }
 
+    /// Load these behind everything else, in place of what was asked for before. None: stop.
+    pub(super) fn fill(&mut self, names: Vec<(usize, String, String)>) {
+        self.fill = Fill {
+            of: names.len(),
+            left: names,
+        };
+        self.drop_unwanted();
+    }
+
+    /// How many of the stretch are still to come, and of how many.
+    pub(super) fn filling(&self) -> Option<(usize, usize)> {
+        (!self.fill.left.is_empty()).then_some((self.fill.left.len(), self.fill.of))
+    }
+
+    /// The next of the stretch to load, when there is a slot for it. What is `held`, what failed
+    /// for good and what is of a radar no longer `on` its pane is off the list.
+    pub(super) fn next_of_fill(
+        &mut self,
+        now: Instant,
+        on: impl Fn(usize, &str) -> bool,
+        held: impl Fn(usize, &str) -> bool,
+    ) -> Option<(usize, String)> {
+        if self.fill.left.is_empty() {
+            return None;
+        }
+        let (failures, jobs) = (&self.failures, &self.jobs);
+        self.fill.left.retain(|(pane, site, name)| {
+            on(*pane, site)
+                && (jobs.contains_key(name)
+                    || !held(*pane, name) && !failures.get(name).is_some_and(Failure::gives_up))
+        });
+        if self.is_full() {
+            return None;
+        }
+        let can = |name: &str| {
+            !self.jobs.contains_key(name)
+                && self
+                    .failures
+                    .get(name)
+                    .is_none_or(|f| f.left(now).is_zero())
+        };
+        let next = self.fill.left.iter().find(|(_, _, name)| can(name))?;
+        Some((next.0, next.2.clone()))
+    }
+
+    /// Where `name` is on its way.
+    pub(super) fn of(&self, name: &str) -> Loading {
+        if let Some(job) = self.jobs.get(name) {
+            return match job.stage {
+                Stage::Receiving => Loading::Receiving,
+                Stage::Decoding | Stage::Landed => Loading::Decoding,
+            };
+        }
+        if let Some(f) = self.failures.get(name) {
+            return Loading::Failed {
+                gives_up: f.gives_up(),
+                why: f.error.clone(),
+            };
+        }
+        let near = |p: &Pane| p.want.as_deref() == Some(name) || p.near.iter().any(|n| n == name);
+        let queued = self.panes.values().any(near)
+            || self.reserved.iter().any(|n| n == name)
+            || self.fill.left.iter().any(|(_, _, n)| n == name);
+        if queued {
+            Loading::Queued
+        } else {
+            Loading::No
+        }
+    }
+
+    /// Bytes of one volume, as far as any has been seen.
+    pub(super) fn typical_bytes(&self) -> Option<u64> {
+        self.typical
+    }
+
+    pub(super) fn saw_bytes(&mut self, bytes: u64) {
+        self.typical = Some(self.typical.map_or(bytes, |t| (t * 3 + bytes) / 4));
+    }
+
+    /// Forget that `names` failed, so they are tried again now.
+    pub(super) fn retry(&mut self, names: &[String]) {
+        self.failures.retain(|name, _| !names.contains(name));
+    }
+
     /// The volume pane `view` is waiting for.
     pub(super) fn wanted(&self, view: usize) -> Option<&str> {
         self.panes.get(&view)?.want.as_deref()
@@ -267,12 +391,13 @@ impl ArchiveLoads {
     }
 
     fn drop_unwanted(&mut self) {
-        let (panes, reserved) = (&self.panes, &self.reserved);
+        let (panes, reserved, fill) = (&self.panes, &self.reserved, &self.fill.left);
         let journal = &mut self.journal;
         self.jobs.retain(|name, job| {
             let keep = job.background
                 || reserved.contains(name)
                 || job.stage != Stage::Receiving
+                || fill.iter().any(|(_, _, n)| n == name)
                 || panes
                     .values()
                     .any(|p| p.want.as_deref() == Some(name) || p.near.contains(name));
@@ -501,18 +626,26 @@ impl ArchiveLoads {
         }
     }
 
-    pub(super) fn failed(&mut self, name: &str, token: u64, error: String, now: Instant) {
+    pub(super) fn failed(
+        &mut self,
+        name: &str,
+        token: u64,
+        error: String,
+        gone: bool,
+        now: Instant,
+    ) {
         if self.job(name, token).is_none() {
             return; // dropped: nobody is waiting for the answer
         }
         self.jobs.remove(name);
-        let old = |f: &Failure| now.saturating_duration_since(f.at) > Duration::from_secs(600);
+        let old = |f: &Failure| now.saturating_duration_since(f.at) > Duration::from_secs(900);
         self.failures.retain(|_, f| !old(f));
         let tries = self.failures.get(name).map_or(0, |f| f.tries) + 1;
         let failure = Failure {
             tries,
             at: now,
             error,
+            gone,
         };
         self.failures.insert(name.into(), failure);
     }
@@ -539,6 +672,10 @@ impl ArchiveLoads {
         job.map(|job| job.background = true).is_some()
     }
 
+    pub(super) fn is_loading(&self, name: &str, token: u64) -> bool {
+        self.jobs.get(name).is_some_and(|job| job.token == token)
+    }
+
     pub(super) fn contains_key(&self, name: &str) -> bool {
         self.jobs.contains_key(name)
     }
@@ -546,6 +683,11 @@ impl ArchiveLoads {
     #[cfg(test)]
     pub(super) fn take_journal(&mut self) -> Vec<(Instant, String, &'static str)> {
         std::mem::take(&mut self.journal.0)
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_empty(&self) -> bool {
+        self.jobs.is_empty()
     }
 
     /// Volumes still on the link, for the tests that count what a scrub leaves behind.

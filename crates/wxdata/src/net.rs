@@ -186,6 +186,12 @@ pub fn install_s3_proxy_rewriter() {
     nexrad_data::aws::client::set_url_rewriter(fetch_url);
 }
 
+/// Send archive volume downloads where `f` says, for a test that stands in for the bucket.
+#[doc(hidden)]
+pub fn set_volume_url_rewriter(f: fn(&str) -> String) {
+    nexrad_data::aws::client::set_url_rewriter(f);
+}
+
 /// Remembered HTTP validators, so a feed that has not changed can answer in a header instead of a
 /// body.
 ///

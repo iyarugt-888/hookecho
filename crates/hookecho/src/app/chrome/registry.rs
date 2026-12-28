@@ -1758,6 +1758,12 @@ impl HookEchoApp {
                 false,
             ),
             (
+                W::ScanBuffer,
+                "Scan buffer\u{2026}",
+                "Load a stretch of the loop, play what is ready, retry missing scans",
+                false,
+            ),
+            (
                 W::ChaseReplay,
                 "Chase replay\u{2026}",
                 "Drive a recorded chase again, with the radar as it was",

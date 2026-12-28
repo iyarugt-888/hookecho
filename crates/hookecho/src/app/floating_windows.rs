@@ -617,6 +617,7 @@ impl HookEchoApp {
         self.ensemble_stamps_window(ctx);
         self.beam_diagram_window(ctx);
         self.event_browser(ctx);
+        self.buffer_window(ctx);
 
         let metric = self.metric();
         if let Some(act) = self

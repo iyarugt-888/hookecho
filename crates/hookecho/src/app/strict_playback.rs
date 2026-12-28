@@ -446,6 +446,7 @@ impl HookEchoApp {
         if self.vol3d.strict && view.volume.is_none() && self.xsection.is_some() {
             self.xsection = None;
             self.xsection_tex = None;
+            self.section.columns = None; // or the window would draw it again
             self.strict.section_down = true;
         }
         if !self.strict.section_down {

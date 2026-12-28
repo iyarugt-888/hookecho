@@ -597,6 +597,10 @@ pub struct Volume {
     /// A loop frame kept light (`level2::trim_scan`): only the displayed tilt of the displayed
     /// moment has data. Shown while a long loop plays; the full volume replaces it on pause.
     pub light: bool,
+    /// The first cuts of a volume whose rest is still on its way (`level2::arriving`): the tilt
+    /// asked for is whole, the ones above it are not here. The full volume replaces it, and it is
+    /// never kept.
+    pub partial: bool,
     /// Live merges applied to this volume, so a build keyed by it goes stale when it grows and
     /// only then (the pane's own revision also moves when a *newer* volume grows).
     revision: u64,
@@ -689,6 +693,7 @@ impl Volume {
             binned: LruCache::new(NonZeroUsize::new(BINNED_CACHE).unwrap()),
             live: false,
             light: false,
+            partial: false,
             revision: 0,
             acquisition: None,
             products: LruCache::new(NonZeroUsize::new(6).unwrap()),
@@ -1453,7 +1458,8 @@ impl MapView {
             .unwrap_or_else(|| Volume::new(scan, name, time));
         if let Some(old) = self.volume.replace(vol) {
             // Not a volume still being written, and not a stale copy of the one just shown.
-            if !old.live && old.name != self.volume.as_ref().expect("just set").name {
+            if !old.live && !old.partial && old.name != self.volume.as_ref().expect("just set").name
+            {
                 self.recent.put(old.name.clone(), old);
             }
         }
@@ -1468,6 +1474,13 @@ impl MapView {
             self.live_scan.nothing_shown();
         }
         self.live_scan.accept_volume(name, time, Utc::now())
+    }
+
+    /// Neither the volume shown nor any kept from before.
+    #[cfg(test)]
+    pub(crate) fn forget_volumes(&mut self) {
+        self.volume = None;
+        self.recent.clear();
     }
 
     /// The whole decoded scan of `name`, when this pane is showing it or still holds it from an
@@ -1499,9 +1512,21 @@ impl MapView {
             v
         });
         if let Some(old) = self.volume.replace(vol) {
-            if !old.live && old.name != self.volume.as_ref().expect("just set").name {
+            if !old.live && !old.partial && old.name != self.volume.as_ref().expect("just set").name
+            {
                 self.recent.put(old.name.clone(), old);
             }
+        }
+    }
+
+    /// Show the first cuts of a volume still on its way; what the pane holds of it already, from
+    /// an earlier visit, is more and is shown instead.
+    pub fn show_partial_volume(&mut self, scan: Arc<Scan>, name: String, time: DateTime<Utc>) {
+        self.show_light_volume(scan, name, time);
+        if let Some(v) = self.volume.as_mut().filter(|v| v.light) {
+            v.partial = true;
+            // Nothing made from it is taken for the whole volume's, which starts at revision 0.
+            v.revision = 1 << 32;
         }
     }
 

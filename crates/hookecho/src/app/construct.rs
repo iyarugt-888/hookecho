@@ -374,6 +374,7 @@ impl HookEchoApp {
             boot_at: Instant::now(),
             scan_cache: LruCache::new(NonZeroUsize::new(scan_cache_cap).unwrap()),
             light_frames: Default::default(),
+            buffer: Default::default(),
             http,
             overlay_rx,
             overlay_tx,

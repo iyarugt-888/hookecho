@@ -14,6 +14,8 @@ pub(crate) enum AppWindow {
     Placefiles,
     Palettes,
     Events,
+    /// What of the loop is here, and loading more of it.
+    ScanBuffer,
     /// Replay a recorded drive against the archive.
     ChaseReplay,
     Digest,

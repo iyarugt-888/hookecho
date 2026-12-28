@@ -110,13 +110,10 @@ impl HookEchoApp {
             .site
             .clone()
             .unwrap_or_else(|| "no site".to_string());
-        // Which frames are already downloaded and decoded: the buffer the loop plays from.
-        let cached: Vec<bool> = self.views[self.active]
-            .timeline
-            .frames
-            .iter()
-            .map(|id| self.scan_cache.contains(&id.name().to_string()))
-            .collect();
+        // What each frame waits for: the buffer the loop plays from.
+        let states = self.frame_states(self.active);
+        let buffered = playable_buffer::summary(&states);
+        let mut buffer: Option<egui::Response> = None;
         let streaming = self.live_session.streaming_for(self.active);
         let progress = self.views[self.active].live_progress;
         let indicator = self.settings.live_scan_indicator;
@@ -189,7 +186,7 @@ impl HookEchoApp {
                 if phone {
                     phone_rows(
                         ui, &t, tl, &site, PhoneClock { tz, valid, now: Utc::now(), fresh_secs },
-                        wide, model, &mut go_head, &mut use_model,
+                        wide, model, &mut go_head, &mut use_model, (&buffered, &mut buffer),
                     );
                 }
                 // Row 1: transport, state, time, speed | archive, jump.
@@ -387,7 +384,7 @@ impl HookEchoApp {
                     });
                 }); }
                 ui.add_space(4.0);
-                // Row 2: the track. One tick per slot, brighter where the frame is downloaded,
+                // Row 2: the track. One mark per slot, shaped by what the frame waits for,
                 // the playhead in the accent, and the hours underneath.
                 let (rect, resp) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width(), 38.0),
@@ -397,7 +394,7 @@ impl HookEchoApp {
                 let when = when.map(|d| crate::timefmt::fmt_clock(d, tz, false));
                 let value = match (slots, when) {
                     (0, _) => "No frames".to_string(),
-                    (n, Some(t)) => format!("{t}, frame {} of {n}", tl.playhead + 1),
+                    (n, Some(t)) => format!("{t}, frame {} of {n}. {buffered}", tl.playhead + 1),
                     (n, None) => format!("Forecast hour, {} of {n}", tl.playhead + 1),
                 };
                 let role = egui::accesskit::Role::Slider;
@@ -425,16 +422,9 @@ impl HookEchoApp {
                     for i in 0..slots {
                         let x = slot_x(i, slots, left, right);
                         let forecast = i >= observed;
-                        let have = cached.get(i).copied().unwrap_or(false);
-                        let color = if forecast {
-                            category_color("Models").gamma_multiply(0.7)
-                        } else if have {
-                            t.text_dim
-                        } else {
-                            t.text_faint.gamma_multiply(0.6)
-                        };
-                        let h = if have || forecast { 6.0 } else { 4.0 };
                         if forecast {
+                            let color = category_color("Models").gamma_multiply(0.7);
+                            let h = 6.0;
                             // Split at the rail: a forecast hour differs from an observed frame
                             // in shape, not only in the models' tint (roadmap Q3).
                             for (a, b) in [(-h, -2.0), (2.0, h)] {
@@ -444,10 +434,8 @@ impl HookEchoApp {
                                 );
                             }
                         } else {
-                            p.line_segment(
-                                [egui::pos2(x, rail_y - h), egui::pos2(x, rail_y + h)],
-                                Stroke::new(1.5, color),
-                            );
+                            let state = states.get(i).copied().unwrap_or_default();
+                            playable_buffer::mark(p, &t, x, rail_y, 1.0, state);
                         }
                     }
                     let x = slot_x(tl.playhead.min(slots - 1), slots, left, right);
@@ -515,7 +503,7 @@ impl HookEchoApp {
                         .max_rect(egui::Rect::from_min_max(egui::pos2(split, row.top()), row.max))
                         .layout(egui::Layout::right_to_left(egui::Align::Center)),
                 );
-                let have = cached.iter().filter(|c| **c).count();
+                let have = states.iter().filter(|s| **s == playable_buffer::Frame::Ready).count();
                 right.label(ws::mono(format!("{have}/{observed}"), 11.0, t.text_dim));
                 let (r, _) = right.allocate_exact_size(egui::vec2(96.0, 6.0), Sense::hover());
                 right.painter().rect_filled(r, 3.0, t.field);
@@ -526,7 +514,9 @@ impl HookEchoApp {
                         .painter()
                         .rect_filled(fill, 3.0, t.live.gamma_multiply(0.8));
                 }
-                ws::caption(&mut right, &t, "Buffer");
+                let text = ws::text("Buffer", 11.5, t.text);
+                let button = right.add(egui::Button::new(text).small());
+                buffer = Some(button.named(&format!("Scan buffer: {buffered}")));
                 let mut left = ui.new_child(
                     egui::UiBuilder::new()
                         .id_salt("dock_tilts")
@@ -597,6 +587,14 @@ impl HookEchoApp {
                     ui.label(ws::mono(&status, 11.0, t.live));
                 }
             });
+        if let Some(button) = buffer {
+            egui::Popup::menu(&button)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    ws::style_scope(ui, &t);
+                    self.buffer_panel(ui, &t, phone);
+                });
+        }
         if go_head {
             self.views[self.active].timeline.go_head();
         }
@@ -700,6 +698,7 @@ fn phone_rows(
     model: Option<&str>,
     go_head: &mut bool,
     use_model: &mut bool,
+    (buffered, buffer): (&str, &mut Option<egui::Response>),
 ) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -710,6 +709,8 @@ fn phone_rows(
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             phone_archive(ui, t, tl, site);
+            let name = format!("Scan buffer: {buffered}");
+            *buffer = Some(touch_button(ui, t, ph::DOWNLOAD_SIMPLE, false).named(&name));
             phone_live(ui, t, tl, go_head);
             if wide {
                 phone_loop(ui, t, tl, model, use_model);

@@ -48,6 +48,7 @@ pub(crate) mod live_sweep;
 #[cfg(not(target_arch = "wasm32"))]
 mod local_api;
 pub(crate) mod long_loop;
+pub(crate) mod playable_buffer;
 pub(crate) mod model_field;
 mod model_particles;
 mod overlay_health;
@@ -983,6 +984,13 @@ enum DataMsg {
         token: u64,
         scan: Scan,
     },
+    /// As much of a volume as was here when the tilt wanted was whole; the rest is loading.
+    FirstTilt {
+        site: String,
+        name: String,
+        token: u64,
+        tilt: (crate::volume::Wanted, Arc<Scan>),
+    },
     /// The live-head poll failed. An archive load that fails is recorded against its own volume
     /// in the book instead.
     Error {
@@ -1003,6 +1011,7 @@ impl DataMsg {
             | DataMsg::UpToDate { view, .. }
             | DataMsg::Loaded { view, .. }
             | DataMsg::Error { view, .. } => *view,
+            DataMsg::FirstTilt { .. } => 0,
         }
     }
     fn site(&self) -> &str {
@@ -1014,6 +1023,7 @@ impl DataMsg {
             | DataMsg::Frames { site, .. }
             | DataMsg::UpToDate { site, .. }
             | DataMsg::Loaded { site, .. }
+            | DataMsg::FirstTilt { site, .. }
             | DataMsg::Error { site, .. } => site,
         }
     }
@@ -1371,6 +1381,7 @@ pub struct HookEchoApp {
     /// Decoded-volume LRU keyed by AWS object name, so scrubbing back and forth on the
     /// timeline doesn't re-download. ~10 volumes; each ~a few MB.
     scan_cache: LruCache<String, Arc<Scan>>,
+    buffer: playable_buffer::Buffer,
     /// Loop frames trimmed to the tilt on screen, so a loop can run past the scan cache.
     light_frames: long_loop::LightFrames,
     /// Archive volumes being loaded: the ones selected and the ones near them.

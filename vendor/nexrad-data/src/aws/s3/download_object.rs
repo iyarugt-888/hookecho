@@ -63,6 +63,34 @@ pub async fn download_object(
     }
 }
 
+/// hookecho patch: ask for an object and hand back the answer with its body still to be read, from
+/// byte `from` of the version `tag` names when part of it is here already. The caller reads it at
+/// its own pace, so the deadline here is the client's own.
+pub async fn open_object(
+    bucket: &str,
+    key: &str,
+    from: Option<(u64, &str)>,
+) -> crate::result::Result<reqwest::Response> {
+    let path = crate::aws::client::rewrite_url(format!("https://{bucket}.s3.amazonaws.com/{key}"));
+    let mut ask = client().get(&path);
+    if let Some((at, tag)) = from {
+        ask = ask
+            .header(reqwest::header::RANGE, format!("bytes={at}-"))
+            .header(reqwest::header::IF_MATCH, tag);
+    }
+    let response = ask.send().await.map_err(S3GetObjectRequest)?;
+    let expected = if from.is_some() {
+        StatusCode::PARTIAL_CONTENT
+    } else {
+        StatusCode::OK
+    };
+    match response.status() {
+        StatusCode::NOT_FOUND => Err(Error::AWS(AWSError::S3ObjectNotFound)),
+        status if status == expected => Ok(response),
+        _ => Err(Error::AWS(S3GetObject(response.text().await.ok()))),
+    }
+}
+
 /// Extracts the `Last-Modified` header from a response and returns it as a `DateTime<Utc>`.
 fn get_last_modified_header(response_headers: &HeaderMap) -> Option<DateTime<Utc>> {
     let header = response_headers.get("Last-Modified");

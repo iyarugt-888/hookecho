@@ -3,12 +3,16 @@
 //! selected at that moment ([`HookEchoApp::sync_archive_frame`]).
 
 use super::*;
+use crate::volume::Wanted;
 
 /// How far along a playing loop's own order prefetch looks for frames it has not kept yet.
 const LONG_LOOP_LOOKAHEAD: usize = 16;
 
 /// Frames kept loaded ahead of an ordinary playing loop, whose cache cannot hold a longer run.
 const LOOP_LOOKAHEAD: usize = 3;
+
+/// First tilts kept for scans whose rest is on its way: the one selected, and one passed.
+const FIRST_TILTS: usize = 2;
 
 /// When a volume started: as its name says, or its own first radial for a name that does not say.
 /// Never the present, which would date an old scan as a new one.
@@ -46,7 +50,7 @@ impl HookEchoApp {
         // A light loop frame on screen stands until the loop stops (or needs the whole
         // volume for 3D, Max or Clean); then the full volume replaces it.
         let need = match self.views[idx].volume.as_ref() {
-            Some(v) if v.name == name => v.light && !light_ok,
+            Some(v) if v.name == name => v.partial || v.light && !light_ok,
             _ => true,
         };
         let light = self.light_frame(idx, &name).filter(|_| light_ok);
@@ -67,6 +71,9 @@ impl HookEchoApp {
                 self.pane_shown.remove(&idx);
             }
         }
+        if need {
+            self.show_first_tilt(idx, &id);
+        }
         let near = self.frames_near(idx);
         let playing = self.views[idx].timeline.playing;
         book(&self.archive_loads).want(idx, missing, near, playing);
@@ -75,6 +82,7 @@ impl HookEchoApp {
         // playback is a serial download per frame with the loop stalled between, and scrubbing,
         // which runs this same path paused, was a cold download per step.
         self.prefetch_frames(idx, ctx);
+        self.fill_stretch(ctx);
         // The trail's window can reach past what the loop keeps; fetch it, bounded.
         self.prefetch_trail_window(idx, ctx);
     }
@@ -128,12 +136,71 @@ impl HookEchoApp {
             crate::loop3d::upcoming(tl, LOOP_LOOKAHEAD)
         } else {
             let travel = book(&self.archive_loads).travel(idx);
-            archive_loads::neighbours(tl.playhead, tl.frames.len(), travel)
+            let mut near = archive_loads::neighbours(tl.playhead, tl.frames.len(), travel);
+            if crate::platform::is_metered() {
+                near.truncate(1);
+            }
+            near
         };
         near.into_iter()
             .filter_map(|i| Some(tl.frames.get(i)?.name().to_string()))
             .filter(|name| !light_ok || self.light_frame(idx, name).is_none())
             .collect()
+    }
+
+    /// Show the first tilt of the scan pane `idx` has selected while the rest of it is on its way,
+    /// if it is the picture the pane asks for. Strict sets, playback and anything that reads the
+    /// whole volume wait for the whole volume.
+    fn show_first_tilt(&mut self, idx: usize, id: &Identifier) {
+        if self.buffer.first_tilts.is_empty() || !self.takes_first_tilt(idx) {
+            return;
+        }
+        let v = &self.views[idx];
+        if v.volume.as_ref().is_some_and(|v| v.name == id.name()) {
+            return;
+        }
+        let fits = |(name, wanted, _): &&(String, Wanted, Arc<Scan>)| {
+            name == id.name() && wanted.tilt >= v.tilt && wanted.moment == v.moment
+        };
+        let Some((name, _, scan)) = self.buffer.first_tilts.iter().find(fits).cloned() else {
+            return;
+        };
+        let time = volume_time(id, &scan);
+        self.views[idx].show_partial_volume(scan, name, time);
+        self.views[idx].error = None;
+        self.pane_shown.remove(&idx);
+    }
+
+    /// Whether the picture pane `idx` shows is one tilt of one field, on a still map, with nothing
+    /// open beside it that reads through the volume.
+    fn takes_first_tilt(&self, idx: usize) -> bool {
+        let v = &self.views[idx];
+        !v.timeline.playing
+            && !v.map_3d.enabled
+            && !(v.moment == Moment::Reflectivity && (v.column_max || v.clean_reflectivity))
+            && v.user_product.is_none()
+            && v.cappi.is_none()
+            && !(self.show_cappi || self.section.open || self.show_3d)
+            && !self.strict_owns(idx)
+    }
+
+    /// The first tilt of a scan still loading: for the pane that has it selected, now or by the
+    /// time the rest is here.
+    pub(super) fn first_tilt_arrived(
+        &mut self,
+        site: &str,
+        name: String,
+        token: u64,
+        (wanted, scan): (Wanted, Arc<Scan>),
+    ) {
+        if !book(&self.archive_loads).is_loading(&name, token)
+            || !self.views.iter().any(|v| v.site.as_deref() == Some(site))
+        {
+            return;
+        }
+        self.buffer.first_tilts.retain(|(n, ..)| *n != name);
+        self.buffer.first_tilts.truncate(FIRST_TILTS - 1);
+        self.buffer.first_tilts.insert(0, (name, wanted, scan));
     }
 
     /// Load the volume pane `idx` has selected, when the pane cannot show it yet, ahead of
@@ -201,21 +268,41 @@ impl HookEchoApp {
         };
         let name = id.name().to_string();
         let loads = self.archive_loads.clone();
+        let v = &self.views[view];
+        let wanted = Wanted {
+            moment: v.moment,
+            tilt: v.tilt,
+        };
+        let early = (!background && self.takes_first_tilt(view)).then_some(wanted);
         let (token, registration) = book(&loads).begin(&name, background, Instant::now());
         let (tx, ctx) = (self.msg_tx.clone(), ctx.clone());
         self.spawner.spawn(async move {
             let raw = wxdata::task::timeout(
                 VOLUME_TIMEOUT,
-                crate::volume::read(id, true, crate::paths::cache_dir()),
+                crate::volume::read_early(id, crate::paths::cache_dir(), early, |scan| {
+                    let _ = tx.send(DataMsg::FirstTilt {
+                        site: site.clone(),
+                        name: name.clone(),
+                        token,
+                        tilt: (wanted, Arc::new(scan)),
+                    });
+                    ctx.request_repaint();
+                }),
             );
             let Ok(raw) = futures_util::future::Abortable::new(raw, registration).await else {
                 return; // dropped, and out of the book already
             };
             let decoded = match raw.unwrap_or_else(Err) {
                 Ok(raw) => {
-                    let downloaded = raw.downloaded();
-                    if !book(&loads).decoding(&name, token, downloaded, Instant::now()) {
-                        return;
+                    let (downloaded, bytes) = (raw.downloaded(), raw.bytes());
+                    {
+                        let mut loads = book(&loads);
+                        if bytes > 0 {
+                            loads.saw_bytes(bytes);
+                        }
+                        if !loads.decoding(&name, token, downloaded, Instant::now()) {
+                            return;
+                        }
                     }
                     wxdata::task::timeout(VOLUME_TIMEOUT, raw.decode())
                         .await
@@ -236,7 +323,8 @@ impl HookEchoApp {
                 }
                 Err(e) => {
                     log::debug!("{name} did not load: {e}");
-                    book(&loads).failed(&name, token, e.to_string(), Instant::now());
+                    let gone = e.is::<wxdata::level2::NotInArchive>();
+                    book(&loads).failed(&name, token, e.to_string(), gone, Instant::now());
                 }
             }
             ctx.request_repaint();
@@ -253,6 +341,7 @@ impl HookEchoApp {
         scan: Scan,
     ) {
         book(&self.archive_loads).received(&name, token);
+        self.buffer.first_tilts.retain(|(n, ..)| *n != name);
         let shows = |v: &MapView| v.site.as_deref() == Some(site);
         if !self.views.iter().any(shows) {
             return;
