@@ -99,32 +99,7 @@ pub async fn published(
         .iter()
         .filter_map(|(u, l)| Some((bucket(u)?.1.to_owned(), *l)))
         .collect();
-    let prefix = common_prefix(&keys);
-    let last = keys.iter().map(|(k, _)| k.as_str()).max().unwrap_or("");
-    let mut found = BTreeSet::new();
-    let mut after = String::new();
-    for _ in 0..PAGES {
-        let url = format!("{host}/?list-type=2&prefix={prefix}{after}");
-        let xml = crate::net::feed_body(
-            http.get(crate::net::fetch_url(&url))
-                .timeout(crate::net::FEED_TIMEOUT),
-        )
-        .await?;
-        let xml = String::from_utf8_lossy(&xml);
-        anyhow::ensure!(
-            xml.contains("<ListBucketResult"),
-            "the listing was not a listing"
-        );
-        let page = crate::level3::keys_in_listing(&xml);
-        let end = page.last().map(|k| k.to_string());
-        found.extend(page.into_iter().map(str::to_owned));
-        match end {
-            Some(end) if xml.contains("<IsTruncated>true") && end.as_str() < last => {
-                after = format!("&start-after={end}");
-            }
-            _ => break,
-        }
-    }
+    let found = list(http, host, common_prefix(&keys), "", &keys).await?;
     Ok(Published {
         asked: leads.iter().copied().collect(),
         there: keys
@@ -133,6 +108,119 @@ pub async fn published(
             .map(|(_, l)| *l)
             .collect(),
     })
+}
+
+/// The keys under `prefix`, of those looked for in `keys`; `extra` narrows the listing.
+async fn list(
+    http: &reqwest::Client,
+    host: &str,
+    prefix: &str,
+    extra: &str,
+    keys: &[(String, u16)],
+) -> anyhow::Result<BTreeSet<String>> {
+    let last = keys.iter().map(|(k, _)| k.as_str()).max().unwrap_or("");
+    let mut found = BTreeSet::new();
+    let mut after = String::new();
+    for _ in 0..PAGES {
+        let url = format!("{host}/?list-type=2&prefix={prefix}{extra}{after}");
+        let xml = page(http, &url).await?;
+        let names = crate::level3::keys_in_listing(&xml);
+        let end = names.last().map(|k| k.to_string());
+        found.extend(names.into_iter().map(str::to_owned));
+        // With a delimiter, a file and its index are told once, by the file's name.
+        found.extend(rolled(&xml).map(str::to_owned));
+        match end {
+            Some(end) if xml.contains("<IsTruncated>true") && end.as_str() < last => {
+                after = format!("&start-after={end}");
+            }
+            _ => break,
+        }
+    }
+    Ok(found)
+}
+
+/// The common prefixes of a listing.
+fn rolled(xml: &str) -> impl Iterator<Item = &str> {
+    xml.split("<CommonPrefixes><Prefix>")
+        .skip(1)
+        .filter_map(|s| s.split_once("</Prefix>").map(|(p, _)| p))
+}
+
+/// Hours of a long run asked about at one time, where each takes half a kilobyte.
+const FEW_FILES: usize = 26;
+
+/// Which of `leads` of `run` are out, by the files themselves and in as few bytes as the listing
+/// allows: two kilobytes for a run of the HRRR or RAP, half a kilobyte for each hour of the
+/// GFS. Of many hours of a long run only the first and the last are asked about; `asked` says which.
+pub async fn files_out(
+    http: &reqwest::Client,
+    files: Files,
+    run: DateTime<Utc>,
+    leads: &[u16],
+) -> anyhow::Result<Published> {
+    let mut keys = Vec::new();
+    let mut host = String::new();
+    for l in leads {
+        let url = files.object(run, *l);
+        let Some((h, k)) = bucket(&url) else {
+            return Ok(Published::default());
+        };
+        host = h.to_owned();
+        keys.push((k.strip_suffix(".idx").unwrap_or(k).to_owned(), *l));
+    }
+    let whole = |keys: &[(String, u16)], found: &BTreeSet<String>| Published {
+        asked: keys.iter().map(|k| k.1).collect(),
+        there: keys
+            .iter()
+            .filter(|k| found.contains(&k.0))
+            .map(|k| k.1)
+            .collect(),
+    };
+    if keys.iter().all(|(k, _)| k.ends_with(".grib2")) {
+        let prefix = common_prefix(&keys);
+        // One hour alone leaves nothing to roll up.
+        let prefix = prefix.strip_suffix(".grib2").unwrap_or(prefix);
+        let found = list(http, &host, prefix, "&delimiter=.grib2", &keys).await?;
+        return Ok(whole(&keys, &found));
+    }
+    let parts = match keys.len() {
+        0..=FEW_FILES => vec![keys.as_slice()],
+        n => vec![&keys[..12], &keys[n - 1..]],
+    };
+    let mut all = Published::default();
+    for part in parts {
+        let (Some((first, a)), Some((_, b))) = (part.first(), part.last()) else {
+            continue;
+        };
+        // Everything up to the file before it in the order of the alphabet.
+        let (stem, last) = first.split_at(first.len() - 1);
+        let before = format!("{stem}{}~", char::from(last.as_bytes()[0] - 1));
+        let most = 2 * (usize::from((b - a) / 60) + 1);
+        let extra = format!("&start-after={before}&max-keys={most}");
+        let dir = &first[..=first.rfind('/').unwrap_or(0)];
+        let stem = first.rfind(".f").map_or(dir, |i| &first[..i + 2]);
+        let url = format!("{host}/?list-type=2&prefix={stem}{extra}");
+        let xml = page(http, &url).await?;
+        let found = crate::level3::keys_in_listing(&xml);
+        let got = whole(part, &found.into_iter().map(str::to_owned).collect());
+        all.asked.extend(got.asked);
+        all.there.extend(got.there);
+    }
+    Ok(all)
+}
+
+async fn page(http: &reqwest::Client, url: &str) -> anyhow::Result<String> {
+    let xml = crate::net::feed_body(
+        http.get(crate::net::fetch_url(url))
+            .timeout(crate::net::FEED_TIMEOUT),
+    )
+    .await?;
+    let xml = String::from_utf8_lossy(&xml).into_owned();
+    anyhow::ensure!(
+        xml.contains("<ListBucketResult"),
+        "the listing was not a listing"
+    );
+    Ok(xml)
 }
 
 #[cfg(test)]
@@ -165,6 +253,42 @@ mod tests {
         assert!(Files::Global(GlobalModel::Ecmwf).listed());
         assert!(!Files::Global(GlobalModel::Gdps).listed());
         assert!(!Files::Regional(Model::Rrfs).listed());
+    }
+
+    /// What S3 answered on 2026-12-28, cut to two files.
+    #[test]
+    fn a_file_and_its_index_are_told_once() {
+        let xml = "<ListBucketResult><KeyCount>2</KeyCount><Delimiter>.grib2</Delimiter>\
+            <CommonPrefixes><Prefix>hrrr.20261227/conus/hrrr.t17z.wrfsfcf00.grib2</Prefix></CommonPrefixes>\
+            <CommonPrefixes><Prefix>hrrr.20261227/conus/hrrr.t17z.wrfsfcf02.grib2</Prefix></CommonPrefixes>\
+            </ListBucketResult>";
+        let names: Vec<_> = rolled(xml).collect();
+        assert_eq!(names.len(), 2);
+        assert!(names[1].ends_with("wrfsfcf02.grib2"));
+    }
+
+    /// `cargo test -p wxdata run_inventory -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "network"]
+    async fn short_listings_say_what_long_ones_do() {
+        let http = reqwest::Client::new();
+        let day = (Utc::now() - chrono::Duration::days(1)).date_naive();
+        let run = day.and_hms_opt(12, 0, 0).unwrap().and_utc();
+        for (files, hours) in [
+            (Files::Regional(Model::Hrrr), (0..=48).collect::<Vec<u16>>()),
+            (Files::Regional(Model::Rap), (0..=21).collect()),
+            (Files::Global(GlobalModel::Gfs), (6..=12).collect()),
+            (Files::Global(GlobalModel::Gfs), (6..=54).collect()),
+        ] {
+            let leads: Vec<u16> = hours.iter().map(|h| h * 60).collect();
+            let tally = std::sync::Arc::<crate::net::Tally>::default();
+            let short = crate::net::tallied(tally.clone(), files_out(&http, files, run, &leads));
+            let short = short.await.unwrap();
+            println!("{files:?}: {} bytes in {}", tally.bytes(), tally.requests());
+            let long = published(&http, files, run, &leads, 0).await.unwrap();
+            assert_eq!(short.asked, short.there);
+            assert!(short.there.is_subset(&long.there) && !short.there.is_empty());
+        }
     }
 
     /// The real buckets. `cargo test -p wxdata run_inventory -- --ignored --nocapture`

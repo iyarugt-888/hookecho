@@ -20,8 +20,8 @@ pub(super) struct History {
     /// What the last reading ran into.
     trouble: Option<String>,
     sure: bool,
-    /// The user wants this place among their own.
-    pub keep: bool,
+    /// The user wants this place's forecasts kept, or no longer.
+    pub keep: Option<bool>,
 }
 
 impl History {
@@ -83,7 +83,7 @@ pub(super) fn cell(
 }
 
 /// The run before `run`.
-fn before(m: PointModel, run: DateTime<Utc>) -> DateTime<Utc> {
+pub(super) fn before(m: PointModel, run: DateTime<Utc>) -> DateTime<Utc> {
     let hours = match m {
         PointModel::Regional(r) => i64::from(r.cycle_hours()),
         PointModel::Global(GlobalModel::Gdps) => 12,
@@ -109,6 +109,9 @@ impl PointModels {
             return;
         };
         line.drain();
+        for (run, i) in line.listed.drain(..) {
+            self.runs.put((key.model, run), i);
+        }
         let Some(run) = line.run else {
             if let LineStatus::Failed(e) | LineStatus::NotOffered(e) = &line.status {
                 h.trouble = Some(e.clone());
@@ -117,8 +120,11 @@ impl PointModels {
             return;
         };
         if !line.points.is_empty() {
-            self.cache
-                .seen_older(key.clone(), super::super::point_forecast::clock());
+            self.cache.seen_older(
+                key.clone(),
+                line.named.clone(),
+                super::super::point_forecast::clock(),
+            );
         }
         for (t, v) in std::mem::take(&mut line.points) {
             if let Ok(lead) = u16::try_from((t - run).num_hours()) {
@@ -443,6 +449,9 @@ impl PointModels {
             step: 1,
             first: from,
             known: Some((old.run, known)),
+            now,
+            picked: Some(old.run),
+            listed: self.runs.of(old.model),
             have: have.into_iter().collect(),
         });
         ui.ctx().request_repaint();
@@ -465,8 +474,12 @@ impl PointModels {
         });
         ui.horizontal_wrapped(|ui| {
             touch_rows(ui);
-            if !own && button(ui, "Save this place to keep it longer") {
-                self.history.keep = true;
+            let kept = |p: &&(f64, f64)| super::super::point_forecast::point_key(p.0, p.1) == id;
+            if !own && button(ui, "Keep this place's forecasts longer") {
+                self.history.keep = Some(true);
+            } else if self.kept.iter().find(kept).is_some() && button(ui, "Stop keeping this place")
+            {
+                self.history.keep = Some(false);
             }
             if !self.history.sure {
                 self.history.sure = button(ui, "Remove this history");
@@ -482,7 +495,34 @@ impl PointModels {
                 self.history.sure = false;
             }
         });
+        let others: Vec<(f64, f64)> = self
+            .kept
+            .iter()
+            .copied()
+            .filter(|p| super::super::point_forecast::point_key(p.0, p.1) != id)
+            .collect();
+        if !others.is_empty() {
+            ui.weak("Forecasts are kept for these places too:");
+            ui.horizontal_wrapped(|ui| {
+                touch_rows(ui);
+                for (lon, lat) in others {
+                    if button(ui, &place_text(lon, lat)) {
+                        self.go = Some((lon, lat));
+                        ui.ctx().request_repaint();
+                    }
+                }
+            });
+        }
     }
+}
+
+/// "35.18° N, 97.44° W".
+fn place_text(lon: f64, lat: f64) -> String {
+    let (ns, ew) = (
+        if lat < 0.0 { 'S' } else { 'N' },
+        if lon < 0.0 { 'W' } else { 'E' },
+    );
+    format!("{:.2}\u{b0} {ns}, {:.2}\u{b0} {ew}", lat.abs(), lon.abs())
 }
 
 fn product_kind(p: &Product) -> TimingKind {

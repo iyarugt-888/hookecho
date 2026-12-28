@@ -78,6 +78,7 @@ impl Estimate {
         match (self.leads, self.bytes, self.unknown.len()) {
             (0, ..) if self.held > 0 => "already on this device".into(),
             (0, ..) => "nothing to download".into(),
+            (_, 1..1_000, 0) => "under 1 kB".into(),
             (_, b, 0) => format!("about {}", size_text(b)),
             (_, 0, _) => "size not known yet".into(),
             (_, b, 1) => format!("{} + {} (size not known)", size_text(b), self.unknown[0]),
@@ -133,6 +134,7 @@ impl PointModels {
         self.pickers(ui, point);
         self.data_mode(ui);
         self.reach(ui, point, now);
+        self.run_picker(ui, now, tz);
         let unit = self.product.unit();
         let to_f = unit == "°C" && temp == crate::settings::TempUnit::Fahrenheit;
         let shown_unit = if to_f { "°F" } else { unit };
@@ -161,6 +163,7 @@ impl PointModels {
                 self.row(ui, *m, None, now, tz);
             }
             self.history(ui, point, tz, now, (shown_unit, decimals, &convert));
+            self.verification(ui, point, tz, now, (shown_unit, decimals, &convert));
             return;
         }
         let near = |t: DateTime<Utc>| {
@@ -246,6 +249,7 @@ impl PointModels {
              the run does not have. Model guidance is not the official forecast.",
         );
         self.history(ui, point, tz, now, (shown_unit, decimals, &convert));
+        self.verification(ui, point, tz, now, (shown_unit, decimals, &convert));
     }
 
     /// Which product and which models.
@@ -500,7 +504,8 @@ impl PointModels {
                 ..Default::default()
             };
             let at = self.at.unwrap_or_default();
-            one.estimate(at, self.wanted.unwrap_or(Span::H6), now).text()
+            one.estimate(at, self.wanted.unwrap_or(Span::H6), now)
+                .text()
         };
         let mut fields = false;
         let touch = |ui: &mut egui::Ui| {
@@ -554,12 +559,18 @@ impl PointModels {
                     }
                 }
                 Some(LineStatus::Done) if key.is_none() => {
-                    ui.weak("no values for these hours");
+                    let why = line
+                        .and_then(|l| l.why.as_deref())
+                        .map(|w| format!(": {w}"));
+                    let why = why.unwrap_or_default();
+                    ui.weak(format!("no values for these hours{why}"));
                     again = gaps > 0 && button(ui, &format!("Retry {}", m.label()));
                 }
                 Some(LineStatus::Done) if gaps > 0 => {
                     let s = if gaps == 1 { "hour" } else { "hours" };
-                    let why = line.and_then(|l| l.why.as_deref()).map(|w| format!(": {w}"));
+                    let why = line
+                        .and_then(|l| l.why.as_deref())
+                        .map(|w| format!(": {w}"));
                     let why = why.unwrap_or_default();
                     ui.colored_label(WARN, format!("{gaps} {s} missing{why}"));
                     again = button(ui, &format!("Retry {}", m.label()));
@@ -695,7 +706,7 @@ impl PointModels {
     }
 }
 
-fn hour(t: DateTime<Utc>, tz: Option<wxdata::tz::Tz>) -> String {
+pub(super) fn hour(t: DateTime<Utc>, tz: Option<wxdata::tz::Tz>) -> String {
     let day = t
         .with_timezone(&tz.unwrap_or(wxdata::tz::Tz::UTC))
         .format("%a");

@@ -211,6 +211,83 @@ pub fn nearest_per_station(
     best.into_values().map(|(_, o)| o).collect()
 }
 
+/// One report, with nothing put where a value is missing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Report {
+    pub icao: String,
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub time: chrono::DateTime<chrono::Utc>,
+    pub temp_c: Option<f32>,
+    pub wspd_kt: Option<f32>,
+}
+
+/// The reports in an answer, newest first as the API sends them.
+pub fn reports(json: &str) -> anyhow::Result<Vec<Report>> {
+    let v: serde_json::Value = serde_json::from_str(json)?;
+    let rows = v
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("METARs: the reply is not a JSON array"))?;
+    let one = |m: &serde_json::Value| {
+        Some(Report {
+            icao: str_of(m, "icaoId"),
+            name: str_of(m, "name"),
+            lat: num(m, "lat")?,
+            lon: num(m, "lon")?,
+            time: chrono::DateTime::from_timestamp(m.get("obsTime")?.as_i64()?, 0)?,
+            temp_c: num(m, "temp").map(|t| t as f32),
+            wspd_kt: num(m, "wspd").map(|s| s as f32),
+        })
+    };
+    Ok(rows.iter().filter_map(one).collect())
+}
+
+/// Every report of the last `hours` over `(west, south, east, north)`. The API ends an answer at
+/// [`API_CAP`] reports, the newest first, so where there are more the next query goes back from the
+/// oldest that came, a few times at most.
+pub async fn fetch_hours(
+    client: &reqwest::Client,
+    (w, s, e, n): (f64, f64, f64, f64),
+    hours: u32,
+) -> anyhow::Result<Vec<Report>> {
+    let bbox = format!("{s:.3},{w:.3},{n:.3},{e:.3}");
+    let start = chrono::Utc::now() - chrono::Duration::hours(hours.into());
+    let mut all: Vec<Report> = Vec::new();
+    let mut end = None::<chrono::DateTime<chrono::Utc>>;
+    for _ in 0..4 {
+        let left = end.map_or(hours.into(), |t| (t - start).num_hours() + 1);
+        let mut query = vec![
+            ("bbox", bbox.clone()),
+            ("format", "json".to_owned()),
+            ("hours", left.to_string()),
+        ];
+        query.extend(end.map(|t| ("date", t.format("%Y-%m-%dT%H:%M:%SZ").to_string())));
+        let request = client
+            .get(crate::net::fetch_url(METAR_URL))
+            .timeout(crate::net::FEED_TIMEOUT)
+            .query(&query)
+            .header("User-Agent", USER_AGENT);
+        let body = crate::net::feed_body(request).await?;
+        // A box with no reports is answered with nothing at all.
+        let got = match body.is_empty() {
+            true => Vec::new(),
+            false => reports(&String::from_utf8_lossy(&body))?,
+        };
+        let (full, oldest) = (got.len() >= API_CAP, got.iter().map(|r| r.time).min());
+        for r in got {
+            if !all.iter().any(|o| o.icao == r.icao && o.time == r.time) {
+                all.push(r);
+            }
+        }
+        match oldest {
+            Some(t) if full && t > start && end != Some(t) => end = Some(t),
+            _ => break,
+        }
+    }
+    Ok(all)
+}
+
 /// Fetch the current TAFs over the same bbox as [`fetch_bbox`], as `ICAO -> raw TAF text`.
 ///
 /// Raw text, not the decoded `fcsts` array: a TAF is written to be read as a TAF, and every pilot

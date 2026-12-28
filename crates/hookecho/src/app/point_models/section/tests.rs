@@ -1,5 +1,14 @@
 use super::*;
 
+/// The night the clocks go back has one o'clock twice, told apart by the zone.
+#[test]
+fn an_hour_said_twice_is_told_apart() {
+    let tz: wxdata::tz::Tz = "America/Chicago".parse().unwrap();
+    let at = |t: &str| hour(t.parse().unwrap(), Some(tz));
+    assert_eq!(at("2026-11-01T06:00:00Z"), "Sun 1:00 AM CDT");
+    assert_eq!(at("2026-11-01T07:00:00Z"), "Sun 1:00 AM CST");
+}
+
 fn t(h: i64) -> DateTime<Utc> {
     DateTime::from_timestamp(1_791_763_200 + h * 3600, 0).unwrap()
 }
@@ -134,10 +143,16 @@ fn closing_stops_the_readings_and_keeps_what_they_sent() {
 #[test]
 fn range_choices_show_cadence_and_only_uncached_samples() {
     let mut estimate = Estimate::default();
-    assert_eq!(estimate.choice(Span::H48), "48 hours · hourly\nnothing to download");
+    assert_eq!(
+        estimate.choice(Span::H48),
+        "48 hours · hourly\nnothing to download"
+    );
     estimate.leads = 1;
     estimate.bytes = 1_000_000;
-    assert_eq!(estimate.choice(Span::D5), "5 days · every 3 h\n1 sample · about 1.0 MB");
+    assert_eq!(
+        estimate.choice(Span::D5),
+        "5 days · every 3 h\n1 sample · about 1.0 MB"
+    );
     estimate.leads = 2;
     estimate.unknown.push("GFS");
     let full = estimate.choice(Span::D10);
@@ -154,8 +169,17 @@ fn low_data_costs_kilobytes_and_leaves_whole_fields_to_be_asked_for() {
     let whole = pm.estimate(POINT, Span::H6, t(6));
     pm.set_low(true);
     let low = pm.estimate(POINT, Span::H6, t(6));
-    assert!(low.bytes < 5_000 && whole.bytes > 10_000_000, "{low:?} {whole:?}");
-    assert!(low.unknown.is_empty() && low.text().ends_with(" kB"), "{}", low.text());
+    // Two of them ask which runs are out; the values themselves are a few kilobytes.
+    let listings = 2 * super::super::runs::LISTING_BYTES;
+    assert!(
+        (listings..listings + 5_000).contains(&low.bytes) && whole.bytes > 10_000_000,
+        "{low:?} {whole:?}"
+    );
+    assert!(
+        low.unknown.is_empty() && low.text().ends_with(" kB"),
+        "{}",
+        low.text()
+    );
     assert_eq!(pm.way(ECMWF), Way::Ask);
     // Wind is two fields, and is estimated as two.
     pm.product = Product::Quick(Quick::Wind10m);
@@ -163,7 +187,10 @@ fn low_data_costs_kilobytes_and_leaves_whole_fields_to_be_asked_for() {
     pm.product = Product::default();
     // One model's whole field, by name; the others stay small.
     pm.read_whole(HRRR);
-    assert_eq!((pm.way(HRRR), pm.way(GFS)), (Way::Whole, Way::Small(Cut::Gfs)));
+    assert_eq!(
+        (pm.way(HRRR), pm.way(GFS)),
+        (Way::Whole, Way::Small(Cut::Gfs))
+    );
     assert!(pm.estimate(POINT, Span::H6, t(6)).bytes > 5_000_000);
     pm.set_low(false);
     assert!(pm.whole.is_empty() && pm.wanted.is_none() && pm.changed);
@@ -172,7 +199,10 @@ fn low_data_costs_kilobytes_and_leaves_whole_fields_to_be_asked_for() {
 /// The device decides until the user does.
 #[test]
 fn a_metered_link_is_low_data_until_told_otherwise() {
-    let mut pm = PointModels { metered: true, ..Default::default() };
+    let mut pm = PointModels {
+        metered: true,
+        ..Default::default()
+    };
     assert!(pm.low());
     pm.restore_view(false, &BTreeMap::new(), Some(false));
     assert!(!pm.low());
@@ -184,5 +214,8 @@ fn small_reads_name_the_field_as_each_model_does() {
     let p = Product::Quick(Quick::Mslp);
     assert_eq!(small_names(&p, Cut::Hrrr).var, "MSLMA");
     assert_eq!(small_names(&p, Cut::Gfs).var, "PRMSL");
-    assert_eq!(small_names(&Product::Quick(Quick::Height500), Cut::Rap).level, "500 mb");
+    assert_eq!(
+        small_names(&Product::Quick(Quick::Height500), Cut::Rap).level,
+        "500 mb"
+    );
 }

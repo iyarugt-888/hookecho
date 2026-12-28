@@ -57,8 +57,9 @@ impl Cache {
     }
 
     /// An older run, asked for by its hour at `now`.
-    pub fn seen_older(&mut self, key: SetKey, now: DateTime<Utc>) {
-        let names = self.sets.get(&key).and_then(|s| s.resolved.clone());
+    pub fn seen_older(&mut self, key: SetKey, names: Option<Resolved>, now: DateTime<Utc>) {
+        let held = || self.sets.get(&key).and_then(|s| s.resolved.clone());
+        let names = names.or_else(held);
         let newest = self.sets.get(&key).is_some_and(|s| s.newest);
         self.keep(key, names, now, newest);
     }
@@ -420,7 +421,7 @@ mod tests {
         assert_eq!(c.held((1, 0)), MAX_RUNS);
         assert!(c.get(&key(29, 1)).is_some());
         // An older run read by its hour is not taken for the newest.
-        c.seen_older(key(12, 3), key(30, 1).run);
+        c.seen_older(key(12, 3), None, key(30, 1).run);
         assert!(!c.get(&key(12, 3)).unwrap().newest);
         c.remove((1, 0));
         assert_eq!(c.held((1, 0)), 0);

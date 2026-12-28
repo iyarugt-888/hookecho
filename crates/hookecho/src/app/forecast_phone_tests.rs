@@ -890,6 +890,8 @@ fn gpu_forecast_compares_models_on_request() {
             put_model(&feeds, &rap(lead), run, lead);
         }
     }
+    listed(&feeds, "hrrr", run, 0..=28);
+    listed(&feeds, "rap", run, (0..=28).filter(|l| *l != 4));
     let t0 = Utc
         .timestamp_opt(now.timestamp().div_euclid(3600) * 3600, 0)
         .unwrap();
@@ -976,13 +978,14 @@ fn gpu_forecast_compares_models_on_request() {
 
     // One model again, once its missing file is there.
     put_model(&feeds, &rap(4), run, 4);
+    listed(&feeds, "rap", run, 0..=28);
     p.activate("Retry RAP");
     p.until("the gap", |p| p.rig.app.point_models.settled());
     p.rest(5);
     let log = feeds.take();
     println!("retry: {} requests", models(&log));
     assert!(
-        models(&log) == 2 && log.iter().all(|l| !l.contains("hrrr")),
+        models(&log) == 3 && log.iter().all(|l| !l.contains("hrrr")),
         "{log:?}"
     );
     assert!(!p.hears("hour missing"), "{:#?}", p.names());
@@ -1092,6 +1095,33 @@ fn cut_out(run: DateTime<Utc>, lead: u32, kelvin: f32) -> Vec<u8> {
     panic!("no values");
 }
 
+/// A few points, or a list of what is out.
+fn cheap(l: &str) -> bool {
+    l.contains("filter_") || l.contains("list-type=2")
+}
+
+/// What the public bucket lists of a run: these hours, each file with its index.
+fn listed(feeds: &Feeds, model: &str, run: DateTime<Utc>, hours: impl Iterator<Item = u16>) {
+    let (day, z) = (run.format("%Y%m%d"), run.format("%H"));
+    let stem = match model {
+        "hrrr" => format!("hrrr.{day}/conus/hrrr.t{z}z.wrfsfcf"),
+        "rap" => format!("rap.{day}/rap.t{z}z.awp130pgrbf"),
+        _ => format!("gfs.{day}/{z}/atmos/gfs.t{z}z.pgrb2.0p25.f"),
+    };
+    let rows: String = hours
+        .map(|h| match model {
+            "gfs" => format!(
+                "<Contents><Key>{stem}{h:03}</Key></Contents>\
+                 <Contents><Key>{stem}{h:03}.idx</Key></Contents>"
+            ),
+            _ => format!("<CommonPrefixes><Prefix>{stem}{h:02}.grib2</Prefix></CommonPrefixes>"),
+        })
+        .collect();
+    let xml =
+        format!("<ListBucketResult><IsTruncated>false</IsTruncated>{rows}</ListBucketResult>");
+    feeds.on(&format!("list-type=2&prefix={stem}"), 200, xml);
+}
+
 /// Low data from end to end: a few points instead of whole fields, a gap with its reason, further
 /// without reading twice, the run before on request, and no whole field without being asked for by
 /// name, whatever fails.
@@ -1114,10 +1144,23 @@ fn gpu_forecast_low_data_and_history() {
         }
     };
     feeds.on("filter_", 500, "no such file");
+    feeds.on("list-type=2", 200, "<ListBucketResult></ListBucketResult>");
+    for m in ["hrrr", "rap"] {
+        for back in 0..2 {
+            let run = run - chrono::Duration::hours(back);
+            listed(
+                &feeds,
+                m,
+                run,
+                (0..=20).filter(|l| m != "rap" || *l != 5 + back as u16),
+            );
+        }
+    }
     for (run, warm) in [(run, 280.0), (run - chrono::Duration::hours(1), 283.0)] {
         for m in ["hrrr", "rap"] {
             for lead in 0..=20 {
-                let gap = m == "rap" && lead == 5 && warm == 280.0;
+                // The same hour, in both runs.
+                let gap = m == "rap" && lead == if warm == 280.0 { 5 } else { 6 };
                 if !gap {
                     feeds.on(&file(m, run, lead), 200, cut_out(run, lead, warm));
                 }
@@ -1150,7 +1193,7 @@ fn gpu_forecast_low_data_and_history() {
     let only_cuts = |log: &[String]| {
         let whole: Vec<_> = log
             .iter()
-            .filter(|l| models(&[l.to_string()]) > 0 && !l.contains("filter_"))
+            .filter(|l| models(&[l.to_string()]) > 0 && !cheap(l))
             .collect();
         assert!(whole.is_empty(), "{whole:#?}");
     };
@@ -1163,10 +1206,14 @@ fn gpu_forecast_low_data_and_history() {
     println!("low data, 6 h: {requests} requests, {bytes} bytes");
     only_cuts(&log);
     assert!(
-        bytes < 8_000 && requests as usize == models(&log),
+        bytes < 14_000 && requests as usize == models(&log),
         "{log:#?}"
     );
-    assert!(p.hears("1 hour missing: not published"), "{:#?}", p.texts);
+    assert!(
+        p.hears("1 hour missing: F+5h is not published"),
+        "{:#?}",
+        p.texts
+    );
     bring(&mut p, "Later hour");
     p.shot("low-2-quick");
     let more = named(&p, "24 hours \u{b7}");
@@ -1198,7 +1245,8 @@ fn gpu_forecast_low_data_and_history() {
     p.rest(5);
     let log = feeds.take();
     only_cuts(&log);
-    assert_eq!(models(&log), 7, "{log:#?}");
+    let cuts = log.iter().filter(|l| l.contains("filter_")).count();
+    assert_eq!(cuts, 7, "{log:#?}");
     assert!(p.hears("down 5"), "3 K colder is 5 °F: {:#?}", p.texts);
     bring(&mut p, "Remove this history");
     p.shot("low-3-history");
@@ -1262,5 +1310,173 @@ fn gpu_forecast_low_data_and_history() {
         "{:#?}",
         p.texts
     );
+    println!("cut: {:?}", p.cut);
+}
+
+/// The run picker and the check against a station, over the night the clocks go back: a run with its
+/// hour 12 and not the hours wanted, a run picked by hand, the same hours from the run before, a
+/// place kept without a marker, and yesterday's forecast beside what an airport reported.
+#[test]
+#[ignore = "GPU + HOOKECHO_PHONE: run in its own process"]
+fn gpu_forecast_runs_and_a_station() {
+    const HERE: (f64, f64) = (-97.44, 35.18);
+    let feeds = Feeds::start();
+    let now = clock("2026-11-01T04:40:00Z");
+    let run = |h: i64| {
+        Utc.timestamp_opt(now.timestamp() - 2400 - h * 3600, 0)
+            .unwrap()
+    };
+    let cut = |run: DateTime<Utc>, lead: u16| {
+        let (day, z) = (run.format("%Y%m%d"), run.format("%H"));
+        format!("hrrr.{day}%2Fconus&file=hrrr.t{z}z.wrfsfcf{lead:02}.grib2")
+    };
+    feeds.on("filter_", 500, "no such file");
+    feeds.on("list-type=2", 200, "<ListBucketResult></ListBucketResult>");
+    // 03Z has hour 12 already and the first two hours; 02Z and 01Z are all there.
+    let half = |l: u16| l < 2 || l == 12;
+    listed(&feeds, "hrrr", run(1), (0..=12).filter(|l| half(*l)));
+    for back in 1..4 {
+        for lead in (0..=18).filter(|l| back > 1 || half(*l)) {
+            let warm = 280.0 + back as f32;
+            let body = cut_out(run(back), lead.into(), warm);
+            feeds.on(&cut(run(back), lead), 200, body);
+        }
+        if back > 1 {
+            listed(&feeds, "hrrr", run(back), 0..=18);
+        }
+    }
+    let place = Nws {
+        at: HERE,
+        grid: "OUN",
+        zone: "America/Chicago",
+        temp: 60,
+        t0: run(0),
+    };
+    place.put(&feeds);
+    let mut p = Phone::new(390.0, 844.0);
+    p.rig.app.point_models.restore(&["hrrr".into()], "t2m");
+    p.rig.app.dock.sheet = crate::app::chrome::Sheet::Full;
+    p.draws = true;
+    let settled = |p: &Phone| p.rig.app.point_models.settled();
+    open(&mut p, HERE);
+    p.until("the forecast", whole);
+    feeds.take();
+    bring(&mut p, "Show next 6 hours");
+    let quick = named(&p, "Show next 6 hours");
+    p.activate(&quick);
+    p.until_long("the quick view", 25, settled);
+    p.rest(5);
+    let log = feeds.take();
+    assert!(
+        p.hears("Sun 02Z run"),
+        "the newest with the hours: {:#?}",
+        p.texts
+    );
+    assert!(
+        log.iter()
+            .all(|l| !l.contains("filter_") || !l.contains("t03z")),
+        "{log:#?}"
+    );
+    let (requests, bytes) = p.rig.app.point_models.spent();
+    println!("latest usable: {requests} requests, {bytes} bytes");
+
+    // What is out, run by run.
+    bring(&mut p, "Model runs: latest");
+    p.activate("Model runs: latest");
+    p.rest(5);
+    bring(&mut p, "04Z Sun 1 Nov");
+    p.until("the listings", |p| p.hears("not out yet"));
+    p.rest(30);
+    assert!(
+        p.hears("out so far to F+12h; F+2h to F+11h missing"),
+        "{:#?}",
+        p.texts
+    );
+    bring(&mut p, "02Z Sun 1 Nov");
+    p.shot("runs-1-latest");
+    feeds.take();
+    let partial = named(&p, "03Z Sun 1 Nov");
+    p.activate(&partial);
+    p.until_long("the partial run", 25, settled);
+    p.rest(5);
+    assert!(p.hears("Model runs: HRRR 03Z"), "{:#?}", p.texts);
+    assert!(p.hears("F+2h to F+7h are not published"), "{:#?}", p.texts);
+    let log = feeds.take();
+    assert!(
+        log.iter()
+            .all(|l| !l.contains("filter_") || l.contains("t03z")),
+        "{log:#?}"
+    );
+    assert!(
+        p.hears("(04Z) to ") && p.hears("CDT") && p.hears("CST"),
+        "{:#?}",
+        p.texts
+    );
+    p.shot("runs-2-picked");
+    let before = named(&p, "Same hours from 02Z");
+    p.activate(&before);
+    p.until_long("the run before", 25, settled);
+    p.rest(5);
+    assert!(p.hears("7 of 7 hours read"), "{:#?}", p.texts);
+    let latest = named(&p, "Latest with the hours shown");
+    p.activate(&latest);
+    p.until_long("the latest again", 25, settled);
+
+    // Kept, and no marker for it.
+    let markers = p.rig.app.settings.markers.len();
+    bring(&mut p, "How the forecast changed");
+    p.activate("How the forecast changed");
+    p.rest(5);
+    bring(&mut p, "Keep this place's forecasts longer");
+    p.activate("Keep this place's forecasts longer");
+    p.rest(5);
+    assert_eq!(p.rig.app.settings.markers.len(), markers);
+    assert_eq!(p.rig.app.settings.forecast_places.len(), 1);
+    assert!(p.find("Stop keeping this place").is_some());
+
+    // Five hours on, without a signal but for the stations.
+    p.activate("How the forecast changed");
+    clock("2026-11-01T09:40:00Z");
+    p.back();
+    p.rig.app.point_models.reopen_from_disk();
+    feeds.on("", 503, "");
+    place.put(&feeds);
+    let report = |id: &str, lat: f64, h: i64, temp: Option<f64>| {
+        let t = run(0).timestamp() + h * 3600 - 420;
+        serde_json::json!({"icaoId": id, "name": id, "lat": lat, "lon": -97.47,
+            "obsTime": t, "temp": temp, "wspd": 8})
+    };
+    let rows: Vec<_> = (0..=5)
+        .map(|h| report("KOUN", 35.24, h, (h != 3).then_some(6.85)))
+        .chain((0..=5).map(|h| report("KTIK", 35.41, h, Some(5.0))))
+        .collect();
+    feeds.on(
+        "api/data/metar",
+        200,
+        serde_json::Value::from(rows).to_string(),
+    );
+    open(&mut p, HERE);
+    p.until("the place again", whole);
+    p.rest(5);
+    bring(&mut p, "Forecasts against a station");
+    p.activate("Forecasts against a station");
+    p.rest(5);
+    let get = named(&p, "Get station reports");
+    bring(&mut p, "Get station reports");
+    p.activate(&get);
+    p.until("the reports", |p| p.hears("from this place"));
+    p.rest(5);
+    println!("{:#?}", p.texts);
+    assert!(
+        p.hears("KOUN") && p.hears("7 min before the hour"),
+        "{:#?}",
+        p.texts
+    );
+    assert!(p.hears("no report within 15 minutes"), "{:#?}", p.texts);
+    assert!(p.hears(" too high") && p.hears("few"), "{:#?}", p.texts);
+    bring(&mut p, "Latest hours, HRRR");
+    p.activate("Latest hours, HRRR");
+    p.rest(5);
+    p.shot("runs-3-station");
     println!("cut: {:?}", p.cut);
 }

@@ -5,6 +5,7 @@
 //!
 //! Nothing is read until it is asked for: first the next six hours, then further. What was read is
 //! kept by point, model, run, product and lead (`cache`), so going further reads only the rest.
+//! `runs` finds which runs are out and for which hours, `verify` how the forecasts held here did.
 //! `section` draws the controls, the graph, the table and each model's own state; `history` how a
 //! place's forecast changed from run to run.
 //!
@@ -12,8 +13,8 @@
 //! ([`wxdata::point_cut`]), a few hundred bytes an hour. The others only come as whole fields, and
 //! those are never read in its place without being asked for by name.
 //!
-//! Each model's line is one run, pinned when its inventory is read: the newest run with lead 12
-//! posted. A product is matched in each model's own inventory (the same quantity, level and timing
+//! Each model's line is one run: of the HRRR, RAP and GFS the newest with the hours asked for, by
+//! the buckets' listings, or the one the user picked; of the others the newest with lead 12 posted. A product is matched in each model's own inventory (the same quantity, level and timing
 //! kind), so a model without it says so instead of standing in another field. A lead a run has not
 //! posted is a gap in its line. Regional models outside their grid are not asked.
 //!
@@ -29,7 +30,9 @@ use wxdata::point_cut::{self, Cut};
 
 mod cache;
 mod history;
+mod runs;
 mod section;
+mod verify;
 use cache::{Cache, SetKey};
 
 /// Leads fetched at once for one model.
@@ -44,6 +47,8 @@ const CACHE_SECS: u64 = 900;
 pub(super) const BACK_H: i64 = 3;
 /// At most this many models are read at once.
 pub(crate) const MAX_MODELS: usize = 6;
+/// Places forecasts are kept of longer.
+const MAX_PLACES: usize = 24;
 const MS_TO_KT: f32 = 1.943_844;
 
 /// A model the point forecast can read.
@@ -588,6 +593,8 @@ pub(super) enum LineMsg {
     Points(Series),
     /// Why hours are gaps.
     Why(String),
+    /// What a listing said of a run.
+    Listed(DateTime<Utc>, runs::Inventory),
     /// The model has no such product (or does not cover the point).
     NotOffered(String),
     Failed(String),
@@ -608,6 +615,7 @@ pub(crate) struct Line {
     /// Leads asked for, once the run is known.
     pub expected: usize,
     pub points: Series,
+    listed: Vec<(DateTime<Utc>, runs::Inventory)>,
     pub status: LineStatus,
     /// Why its missing hours are missing.
     why: Option<String>,
@@ -640,6 +648,7 @@ impl Line {
             run: None,
             expected: 0,
             points: Vec::new(),
+            listed: Vec::new(),
             status,
             why: None,
             found: false,
@@ -683,6 +692,7 @@ impl Line {
                     self.points.extend(p);
                     self.points.sort_by_key(|(t, _)| *t);
                 }
+                Ok(LineMsg::Listed(run, i)) => self.listed.push((run, i)),
                 Ok(LineMsg::Why(why)) => self.why = Some(why),
                 Ok(LineMsg::NotOffered(why)) => self.status = LineStatus::NotOffered(why),
                 Ok(LineMsg::Failed(e)) => self.status = LineStatus::Failed(e),
@@ -730,6 +740,11 @@ pub(crate) struct PointModels {
     /// Models whose whole fields were asked for by name while low data is on.
     whole: BTreeSet<&'static str>,
     history: history::History,
+    runs: runs::Runs,
+    verify: verify::Verify,
+    /// The places the user keeps forecasts of, and one of them to open.
+    kept: Vec<(f64, f64)>,
+    go: Option<(f64, f64)>,
     started: Instant,
     pub product: Product,
     /// Ticked models, in [`ALL`]'s order.
@@ -763,6 +778,10 @@ impl Default for PointModels {
             low: None,
             whole: BTreeSet::new(),
             history: history::History::default(),
+            runs: runs::Runs::default(),
+            verify: verify::Verify::default(),
+            kept: Vec::new(),
+            go: None,
             started: Instant::now(),
             product: Product::default(),
             models: DEFAULT_MODELS.to_vec(),
@@ -838,6 +857,8 @@ impl PointModels {
         self.cursor = None;
         self.whole.clear();
         self.history.stop();
+        self.runs.stop();
+        self.verify.stop();
         self.tallies.clear();
     }
 
@@ -873,6 +894,7 @@ impl PointModels {
     }
 
     fn forget_gaps(&mut self, m: PointModel) {
+        self.runs.forget_unsettled(m);
         if let Some(key) = self.shown_key(m) {
             self.cache.forget_gaps(&key);
         }
@@ -927,6 +949,9 @@ impl PointModels {
             let small = ways[m];
             let had = line.run;
             line.drain();
+            for (run, i) in line.listed.drain(..) {
+                self.runs.put((*m, run), i);
+            }
             let Some(run) = line.run else { continue };
             let key = SetKey {
                 cell: *cell,
@@ -935,12 +960,11 @@ impl PointModels {
                 run,
                 small,
             };
-            if had.is_none() && line.found {
-                self.cache.seen(
-                    key.clone(),
-                    line.named.clone(),
-                    super::point_forecast::clock(),
-                );
+            let now = super::point_forecast::clock();
+            if had.is_none() && self.runs.picked(*m) == Some(run) {
+                self.cache.seen_older(key.clone(), line.named.clone(), now);
+            } else if had.is_none() && line.found {
+                self.cache.seen(key.clone(), line.named.clone(), now);
             }
             for (t, v) in std::mem::take(&mut line.points) {
                 if let Ok(lead) = u16::try_from((t - run).num_hours()) {
@@ -968,6 +992,16 @@ impl PointModels {
         let (cell, product) = self.key.as_ref()?;
         let small = self.small(m);
         let runs = self.cache.runs(*cell, m, product, small);
+        // A run picked is that run, whatever it has.
+        if let Some(run) = self.runs.picked(m) {
+            return Some(SetKey {
+                cell: *cell,
+                model: m,
+                product: product.clone(),
+                run,
+                small,
+            });
+        }
         let some = |s: &cache::Set| s.leads.values().any(Option::is_some);
         let reading = self.lines.get(&m).and_then(|l| l.run);
         let run = runs
@@ -1033,6 +1067,7 @@ impl PointModels {
                 continue;
             };
             let run = match m {
+                _ if self.runs.picked(m).is_some() => self.runs.picked(m).unwrap_or(run),
                 PointModel::Regional(r)
                     if !m.reaches(run, (now - chrono::Duration::hours(1), to)) =>
                 {
@@ -1040,16 +1075,19 @@ impl PointModels {
                 }
                 _ => run,
             };
-            let have = known.and_then(|_| {
-                let (cell, product) = self.key.clone()?;
-                self.cache.get(&SetKey {
-                    cell,
-                    model: m,
-                    product,
-                    run,
-                    small,
-                })
-            });
+            let known_run = known.as_ref().map(|k| k.0);
+            let have = known
+                .or(self.runs.picked(m).map(|r| (r, None)))
+                .and_then(|_| {
+                    let (cell, product) = self.key.clone()?;
+                    self.cache.get(&SetKey {
+                        cell,
+                        model: m,
+                        product,
+                        run,
+                        small,
+                    })
+                });
             let leads = m.leads(run, from, to, span.step());
             let n = leads
                 .iter()
@@ -1064,7 +1102,13 @@ impl PointModels {
                 .or_else(|| section::measured(m, &self.product, small));
             match size {
                 _ if n == 0 => {}
-                Some(size) => e.bytes += n as u64 * u64::from(size),
+                Some(size) => {
+                    e.bytes += n as u64 * u64::from(size);
+                    // Finding the run is most of what little a few points take.
+                    if small && known_run.is_none() {
+                        e.bytes += runs::LISTING_BYTES;
+                    }
+                }
                 None => e.unknown.push(m.label()),
             }
         }
@@ -1120,6 +1164,12 @@ pub(super) struct Ask {
     pub first: DateTime<Utc>,
     /// The newest run, where it was found lately.
     pub known: Option<(DateTime<Utc>, Option<Resolved>)>,
+    /// The page's time.
+    pub now: DateTime<Utc>,
+    /// The run the user picked: no other stands in for it.
+    pub picked: Option<DateTime<Utc>>,
+    /// What is known already of the runs that are out.
+    pub listed: HashMap<DateTime<Utc>, runs::Inventory>,
     /// Leads held already, by run.
     pub have: HashMap<DateTime<Utc>, BTreeSet<u16>>,
 }
@@ -1145,6 +1195,9 @@ pub(super) async fn fetch_line(
         step,
         first: window.0,
         known: None,
+        now: Utc::now(),
+        picked: None,
+        listed: HashMap::new(),
         have: HashMap::new(),
     };
     read_line(http, ask, tx, ctx).await;
@@ -1204,27 +1257,73 @@ async fn find_run(http: &reqwest::Client, ask: &Ask) -> anyhow::Result<Found> {
     Ok(Found::Run(run, Some(r), bytes))
 }
 
-/// The newest run whose hour [`REF_LEAD`] the point service has, by asking it for that hour: with it,
-/// the value that came. Runs that end before `to` are passed over while a longer one is as near.
+/// How `run`'s files name the product, from the inventory of one of its hours: hour 12 where it is
+/// out, by which a total since the run began is told from one of its first hours.
+async fn names_of(
+    http: &reqwest::Client,
+    ask: &Ask,
+    run: DateTime<Utc>,
+    i: &runs::Inventory,
+) -> anyhow::Result<Found> {
+    // Whether anything of it can be read at all.
+    let there = |l: &u16| matches!(i.hour(ask.model, run, *l), runs::Hour::Out);
+    let wanted = ask.model.leads(run, ask.first, ask.window.1, ask.step);
+    let gone = |l: &u16| {
+        matches!(
+            i.hour(ask.model, run, *l),
+            runs::Hour::Absent | runs::Hour::Pending
+        )
+    };
+    if wanted.iter().all(gone) {
+        return Ok(Found::Run(run, None, None));
+    }
+    let lead = Some(REF_LEAD)
+        .filter(there)
+        .or_else(|| wanted.iter().rev().copied().find(there))
+        .unwrap_or(REF_LEAD);
+    let fields = match ask.model {
+        PointModel::Regional(m) => {
+            wxdata::hrrr::fetch_inventory(http, m, Some(run), lead as u8)
+                .await?
+                .2
+        }
+        PointModel::Global(g) => {
+            wxdata::global::fetch_global_inventory(http, g, Some(run), lead)
+                .await?
+                .1
+        }
+    };
+    let Some(r) = resolve(&ask.product, &fields) else {
+        return Ok(Found::NotOffered("not in this model's file"));
+    };
+    let bytes = lead_bytes(&r, &fields);
+    Ok(Found::Run(run, Some(r), bytes))
+}
+
+/// Where the listing gives no answer: the newest run whose last hour wanted the point service has,
+/// by asking it for that hour. With it, the hour and the value that came. Runs that end before `to` are passed over while a longer one is as near.
 async fn find_small(
     http: &reqwest::Client,
     ask: &Ask,
     cut: Cut,
-) -> anyhow::Result<(DateTime<Utc>, f32)> {
+) -> anyhow::Result<(DateTime<Utc>, u16, f32)> {
     let ends = |run: &DateTime<Utc>| {
         *run + chrono::Duration::hours(i64::from(ask.model.max_lead(*run))) >= ask.window.1
     };
-    let near = |run: &DateTime<Utc>| {
-        Utc::now() - *run < chrono::Duration::hours(24 + cut.cycle_hours() * 2)
-    };
-    let mut runs: Vec<_> = cut.cycles(Utc::now()).take_while(near).collect();
+    let near =
+        |run: &DateTime<Utc>| ask.now - *run < chrono::Duration::hours(24 + cut.cycle_hours() * 2);
+    let mut runs: Vec<_> = cut.cycles(ask.now).take_while(near).collect();
     // Those that last to the end of what is wanted first, or as long as any do.
     let longest = runs.iter().map(|r| ask.model.max_lead(*r)).max();
     runs.sort_by_key(|r| !ends(r) && Some(ask.model.max_lead(*r)) != longest);
     let names = small_names(&ask.product, cut);
     for run in runs.into_iter().take(4) {
-        match read_small(http, cut, run, REF_LEAD, &names, ask.at).await {
-            Ok(v) => return Ok((run, v)),
+        let wanted = ask.model.leads(run, ask.first, ask.window.1, ask.step);
+        let Some(lead) = wanted.last().copied() else {
+            continue;
+        };
+        match read_small(http, cut, run, lead, &names, ask.at).await {
+            Ok(v) => return Ok((run, lead, v)),
             Err(e) if e.is::<point_cut::NotThere>() => {}
             Err(e) => return Err(e),
         }
@@ -1296,13 +1395,60 @@ pub(super) async fn read_line(
     let (from, to) = ask.window;
     let model = ask.model;
     let mut came = None;
-    let found = match (ask.known.take(), ask.small) {
-        (Some((run, names)), _) if model.reaches(run, (ask.first, to)) => {
+    let mut inventory = None;
+    let known = ask.known.take();
+    if model.listing().is_some() {
+        let mut find = runs::Finder {
+            http: &http,
+            model,
+            held: std::mem::take(&mut ask.listed),
+            now: ask.now,
+        };
+        let tell = |run, i| send(LineMsg::Listed(run, i));
+        let span = (ask.first, to);
+        let held = known.as_ref().map(|k| k.0);
+        inventory = find.run(ask.picked, held, span, ask.step, &tell).await;
+    }
+    let found = match (known, &inventory, ask.small) {
+        // The run is settled: the names of its fields come with it, or are read from one of its hours.
+        (known, Some((run, i)), small) => {
+            let names = known.filter(|k| k.1.is_some() || (small.is_some() && k.0 == *run));
+            let new = names.as_ref().is_none_or(|k| k.0 != *run) && ask.picked.is_none();
+            match (names, small) {
+                (Some((_, names)), _) => {
+                    if new && !send(LineMsg::Named(names.clone(), None)) {
+                        return;
+                    }
+                    Found::Run(*run, names, None)
+                }
+                (None, Some(_)) => {
+                    if !send(LineMsg::Named(None, None)) {
+                        return;
+                    }
+                    Found::Run(*run, None, None)
+                }
+                (None, None) => match names_of(&http, &ask, *run, i).await {
+                    Ok(found) => {
+                        if let Found::Run(_, names, bytes) = &found {
+                            if !send(LineMsg::Named(names.clone(), *bytes)) {
+                                return;
+                            }
+                        }
+                        found
+                    }
+                    Err(e) => {
+                        send(LineMsg::Failed(wxdata::forecast::reason(&e)));
+                        return;
+                    }
+                },
+            }
+        }
+        (Some((run, names)), None, _) if model.reaches(run, (ask.first, to)) => {
             Found::Run(run, names, None)
         }
-        (_, Some(cut)) => match find_small(&http, &ask, cut).await {
-            Ok((run, value)) => {
-                came = Some(value);
+        (_, None, Some(cut)) => match find_small(&http, &ask, cut).await {
+            Ok((run, lead, value)) => {
+                came = Some((lead, value));
                 if !send(LineMsg::Named(None, None)) {
                     return;
                 }
@@ -1345,11 +1491,27 @@ pub(super) async fn read_line(
     }
     let count = leads.len();
     // The hour that found the run is one of those wanted, as often as not.
-    if let Some(v) = came.filter(|_| leads.contains(&REF_LEAD)) {
-        if !send(LineMsg::Points(vec![(valid(REF_LEAD), Some(v))])) {
+    if let Some((lead, v)) = came.filter(|(l, _)| leads.contains(l)) {
+        if !send(LineMsg::Points(vec![(valid(lead), Some(v))])) {
             return;
         }
-        leads.retain(|l| *l != REF_LEAD);
+        leads.retain(|l| *l != lead);
+    }
+    // Hours the listing says are not there are not asked for: they are gaps, with the reason.
+    let mut told = None;
+    let mut unread = Vec::new();
+    if let Some((_, i)) = &inventory {
+        leads.sort_unstable();
+        told = runs::not_read(i, model, run, &leads);
+        let there = |l: &u16| {
+            matches!(
+                i.hour(model, run, *l),
+                runs::Hour::Out | runs::Hour::Unlisted
+            )
+        };
+        unread = leads.iter().copied().filter(|l| !there(l)).collect();
+        leads.retain(there);
+        leads.sort_by_key(|l| (valid(*l) < ask.first, *l));
     }
     let small = ask.small.map(|cut| (cut, small_names(&ask.product, cut)));
     let gdps = match &ask.product {
@@ -1381,6 +1543,7 @@ pub(super) async fn read_line(
     });
     let mut jobs = futures_util::stream::iter(jobs).buffered(at_once(model));
     // Told as gaps only once something was read: with nothing at all there is a reason instead.
+    let count = count - unread.len();
     let (mut gaps, mut why) = (Vec::new(), None);
     while let Some((t, value)) = jobs.next().await {
         match value {
@@ -1393,12 +1556,15 @@ pub(super) async fn read_line(
         }
     }
     match why {
-        Some(e) if gaps.len() == count && have.is_empty() => {
+        Some(e) if gaps.len() == count && have.is_empty() && unread.is_empty() => {
             send(LineMsg::Failed(wxdata::forecast::reason(&e)));
         }
         why => {
-            if let Some(e) = why {
-                send(LineMsg::Why(wxdata::forecast::reason(&e)));
+            let why = why.map(|e| wxdata::forecast::reason(&e));
+            let words: Vec<String> = told.into_iter().chain(why).collect();
+            if !words.is_empty() {
+                send(LineMsg::Why(words.join("; ")));
+                gaps.extend(unread.into_iter().map(|l| (valid(l), None)));
                 send(LineMsg::Points(gaps));
             }
             send(LineMsg::Done);
@@ -1510,25 +1676,33 @@ impl HookEchoApp {
             self.settings.save();
         }
         self.sync_field_picker(ctx);
-        let cells = self.settings.markers.iter();
+        let kept = &self.settings.forecast_places;
+        let own = self.settings.markers.iter().map(|m| (m.lon, m.lat));
+        let own = own.chain(kept.iter().map(|p| (p[0], p[1])));
         self.point_models
             .cache
-            .set_saved(cells.map(|m| super::point_forecast::point_key(m.lon, m.lat)));
+            .set_saved(own.map(|(x, y)| super::point_forecast::point_key(x, y)));
+        if self.point_models.kept.len() != kept.len() {
+            self.point_models.kept = kept.iter().map(|p| (p[0], p[1])).collect();
+        }
         let Some((lon, lat)) = self.forecast_at else {
             return;
         };
-        if std::mem::take(&mut self.point_models.history.keep) {
-            self.settings.markers.push(crate::settings::Marker {
-                id: crate::settings::new_marker_id(),
-                name: format!("Place {}", self.settings.markers.len() + 1),
-                lat,
-                lon,
-                icon: None,
-                alert_radius_mi: crate::settings::default_alert_radius_mi(),
-                video_url: String::new(),
-                home: false,
-            });
+        if let Some(keep) = self.point_models.history.keep.take() {
+            let here = super::point_forecast::point_key(lon, lat);
+            let places = &mut self.settings.forecast_places;
+            places.retain(|p| super::point_forecast::point_key(p[0], p[1]) != here);
+            if keep {
+                places.push([lon, lat]);
+                let over = places.len().saturating_sub(MAX_PLACES);
+                places.drain(..over);
+            }
+            self.point_models.kept.clear();
             self.settings.save();
+        }
+        if let Some((lon, lat)) = self.point_models.go.take() {
+            self.fetch_point_forecast(lon, lat);
+            return;
         }
         let pm = &mut self.point_models;
         let key = (
@@ -1539,6 +1713,9 @@ impl HookEchoApp {
             pm.lines.clear();
             pm.whole.clear();
             pm.history.stop();
+            if pm.key.as_ref().is_some_and(|k| k.0 != key.0) {
+                pm.verify.stop();
+            }
             // Another product is more to read: on a metered link that is asked for again.
             if pm.metered || pm.key.as_ref().is_some_and(|k| k.0 != key.0) {
                 pm.wanted = None;
@@ -1548,6 +1725,12 @@ impl HookEchoApp {
             pm.tallies.clear();
         }
         pm.lines.retain(|m, _| pm.models.contains(m));
+        let here = (key.0, (lon, lat), super::point_forecast::clock());
+        if let Some(tally) = pm.runs.sync(&self.http, &self.spawner, ctx, here.2) {
+            pm.tallies.push(tally);
+        }
+        pm.verify
+            .sync(&self.http, &self.spawner, ctx, here.0, here.1, here.2);
         if let Some(ask) = pm.history.ask.take() {
             let line = read(&self.http, &self.spawner, ctx, ask);
             pm.tallies.push(line.tally.clone());
@@ -1596,6 +1779,9 @@ impl HookEchoApp {
                 step: wanted.step(),
                 first: now - chrono::Duration::hours(1),
                 known: pm.known(m, now),
+                now,
+                picked: pm.runs.picked(m),
+                listed: pm.runs.of(m),
                 have: pm
                     .cache
                     .runs(key.0, m, &key.1, small.is_some())
@@ -1830,6 +2016,9 @@ mod tests {
                 step: 1,
                 first: Utc::now(),
                 known: None,
+                now: Utc::now(),
+                picked: None,
+                listed: HashMap::new(),
                 have: HashMap::new(),
             };
             let mut row = Vec::new();
@@ -1839,6 +2028,9 @@ mod tests {
                     product: Product::Quick(q),
                     have: HashMap::new(),
                     known: None,
+                    now: Utc::now(),
+                    picked: None,
+                    listed: HashMap::new(),
                     ..ask
                 };
                 let found = wxdata::net::tallied(tally.clone(), find_run(&http, &ask)).await;
@@ -1908,6 +2100,95 @@ mod tests {
         }
     }
 
+    /// The next six hours in low data from nothing: finding the run by its listing, and as it was
+    /// done before, by asking the point service for hour 12 of one run after another.
+    #[tokio::test]
+    #[ignore = "network"]
+    async fn finding_the_run_live() {
+        let at = (-97.44, 35.18);
+        let http = reqwest::Client::new();
+        let now = Utc::now();
+        println!("at {now}");
+        for (model, cut) in [ALL[0], ALL[1], ALL[12]].map(|m| (m, m.cut().unwrap())) {
+            let window = (
+                now - chrono::Duration::hours(1),
+                now + chrono::Duration::hours(6),
+            );
+            let product = Product::Quick(Quick::Temp2m);
+            let names = small_names(&product, cut);
+            let tally = Arc::new(wxdata::net::Tally::default());
+            let start = Instant::now();
+            let old = wxdata::net::tallied(tally.clone(), async {
+                for run in cut.cycles(now).take(4) {
+                    if read_small(&http, cut, run, REF_LEAD, &names, at)
+                        .await
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    let leads = model.leads(run, window.0, window.1, 1);
+                    let mut first = None;
+                    let mut n = 0;
+                    for l in &leads {
+                        n += usize::from(read_small(&http, cut, run, *l, &names, at).await.is_ok());
+                        first = first.or(Some(start.elapsed().as_secs_f32()));
+                    }
+                    return Some((run, n, leads.len(), first));
+                }
+                None
+            });
+            println!(
+                "{} before: {:?}, {} requests, {} bytes",
+                model.label(),
+                old.await,
+                tally.requests(),
+                tally.bytes()
+            );
+            let ask = Ask {
+                model,
+                product,
+                small: Some(cut),
+                at,
+                window,
+                step: 1,
+                first: window.0,
+                known: None,
+                now: Utc::now(),
+                picked: None,
+                listed: HashMap::new(),
+                have: HashMap::new(),
+            };
+            let (tx, rx) = std::sync::mpsc::channel();
+            let tally = Arc::new(wxdata::net::Tally::default());
+            let start = Instant::now();
+            let ctx = egui::Context::default();
+            let job = wxdata::net::tallied(tally.clone(), read_line(http.clone(), ask, tx, ctx));
+            let watch = std::thread::spawn(move || {
+                let (mut run, mut first, mut n, mut of) = (None, None, 0, 0);
+                for m in rx {
+                    match m {
+                        LineMsg::Run(r, k) => (run, of) = (Some(r), k),
+                        LineMsg::Points(p) => {
+                            n += p.iter().filter(|p| p.1.is_some()).count();
+                            first = first.or(Some(start.elapsed().as_secs_f32()));
+                        }
+                        LineMsg::Why(w) | LineMsg::Failed(w) => println!("  {w}"),
+                        _ => {}
+                    }
+                }
+                (run, n, of, first)
+            });
+            job.await;
+            println!(
+                "{} now: {:?}, {} requests, {} bytes",
+                model.label(),
+                watch.join().unwrap(),
+                tally.requests(),
+                tally.bytes()
+            );
+        }
+    }
+
     /// The same place, product, runs and hours by both ways of reading: bytes, and seconds to the
     /// first value and the last.
     #[tokio::test]
@@ -1931,6 +2212,9 @@ mod tests {
                     step: 1,
                     first: window.0,
                     known: Some((run, Some(small_names(&product, cut)))),
+                    now: Utc::now(),
+                    picked: None,
+                    listed: HashMap::new(),
                     have: HashMap::new(),
                 };
                 let (tx, rx) = std::sync::mpsc::channel();

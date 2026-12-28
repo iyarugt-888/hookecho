@@ -920,6 +920,10 @@ pub struct Settings {
     /// goes by the device: on for phones and metered links.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point_low_data: Option<bool>,
+    /// Places (longitude, latitude) whose model forecasts are kept longer. They are not markers and
+    /// raise no alert.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forecast_places: Vec<[f64; 2]>,
     /// Bytes for one hour of a model's product, as last read (`model/product`): what the next
     /// transfer is estimated from.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -2303,6 +2307,7 @@ impl Default for Settings {
             point_product: String::new(),
             point_table: false,
             point_low_data: None,
+            forecast_places: Vec::new(),
             point_sizes: Default::default(),
             desktop_notify: false,
             chase_log: false,
@@ -3824,6 +3829,7 @@ mod tests {
             point_product: String::new(),
             point_table: false,
             point_low_data: None,
+            forecast_places: Vec::new(),
             point_sizes: Default::default(),
             desktop_notify: false,
             chase_log: false,
