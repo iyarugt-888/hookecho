@@ -129,6 +129,24 @@ class DeliveryHealthTest {
     }
 
     @Test
+    fun aLapseInCoverageIsSaidOnce_ThePlaceAndSinceWhen() {
+        val at = { t: Long -> "T${(t - t0) / min}" }
+        val good = DeliveryHealth().after(ok(home, work), Scheduler.SERVICE, t0)
+        assertNull(DeliveryText.lost(good, t0 + min, at))
+        val once = good.after(lost(home, work), Scheduler.ALARM, t0 + 50 * min)
+        assertNull("one bad check is not a lapse", DeliveryText.lost(once, t0 + 50 * min, at))
+        val twice = once.after(lost(home, work), Scheduler.ALARM, t0 + 55 * min)
+        val (title, text) = DeliveryText.lost(twice, t0 + 55 * min, at)!!
+        assertEquals("HookEcho cannot check 2 of 2 locations", title)
+        assertEquals("Home, Work: last checked at T0, no answer from api.weather.gov. A warning there would not be shown.", text)
+        assertTrue("Out of date: Home, Work" in section(twice, now(t0 + 55 * min), "Needs attention"))
+        assertNull(DeliveryText.lost(twice.after(ok(home, work), Scheduler.ALARM, t0 + 60 * min), t0 + 60 * min, at))
+        // A place abroad has its definite answer.
+        val abroad = AlertPass.Outcome(listOf(home), emptySet(), mapOf(home.key to Failure.OUTSIDE), false, null)
+        assertTrue(DeliveryHealth().after(abroad, Scheduler.ALARM, t0).stale(t0 + 90 * min).isEmpty())
+    }
+
+    @Test
     fun aClockSetBackIsNotAnAge() {
         assertEquals("at an unknown time", DeliveryText.ago(t0 + 10 * min, t0))
     }

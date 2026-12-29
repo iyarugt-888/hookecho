@@ -14,7 +14,9 @@ import java.io.IOException
  *  - An alert is announced once per alert ID. A place it newly reaches updates that notification
  *    without sounding again.
  *  - An official update has its own ID and is announced, in the notification of the alert it
- *    replaces (`references`).
+ *    replaces (`references`). When the message in between was missed, the VTEC event number
+ *    finds that notification instead.
+ *  - A message some later one has replaced is never announced, whichever order they arrive in.
  *  - A cancellation is announced where the alert was. An alert that simply leaves the active list
  *    is relabelled, silently, after two verified passes agree it is gone.
  *  - An answer for a place that was moved, resized or deleted while the request was in flight is
@@ -22,6 +24,7 @@ import java.io.IOException
  *  - An alert that could not be shown is not marked as delivered, so it appears once the
  *    permission is granted.
  *  - A failed request never counts as "no alerts".
+ *  - A reboot clears the notifications of alerts still in effect. They are put back, silently.
  */
 class AlertPass(
     private val http: Nws.Http,
@@ -33,6 +36,8 @@ class AlertPass(
     /** Whether alerting is still switched on. */
     private val wanted: () -> Boolean,
     private val clock: () -> Long,
+    /** The phone restarted since the last clean pass, so nothing announced is on screen. */
+    private val restore: Boolean = false,
 ) {
     interface Sink {
         /**
@@ -77,6 +82,15 @@ class AlertPass(
     private var firstFailure: Failure? = null
     private var hot = false
 
+    /** Every alert ID the service listed in this pass, and those its later messages replace. */
+    private val listed = HashSet<String>()
+    private val superseded = HashSet<String>()
+
+    private fun note(alerts: Collection<Nws.Alert>) = alerts.forEach {
+        listed.add(it.id)
+        superseded.addAll(it.replaces - it.id)
+    }
+
     /** Run against [log], which is updated in place. The caller saves it. */
     fun run(log: DeliveredLog, lastVerified: (String) -> Long = { 0 }): Outcome {
         val watched = try {
@@ -106,7 +120,9 @@ class AlertPass(
         if (areas.isNotEmpty()) {
             try {
                 val hits = LinkedHashMap<Nws.Alert, MutableList<Nws.Watch>>()
-                for (pa in Nws.parsePolygons(get(Nws.areaUrl(areas)))) {
+                val polygons = Nws.parsePolygons(get(Nws.areaUrl(areas)))
+                note(polygons.map { it.alert })
+                for (pa in polygons) {
                     for (w in watched) {
                         if (pa.rings.any { Nws.covers(w, it) }) hits.getOrPut(pa.alert) { ArrayList() }.add(w)
                     }
@@ -140,6 +156,7 @@ class AlertPass(
                     if (answered == 0) failures.putIfAbsent(w.key, Failure.OUTSIDE)
                 } finally {
                     // What the answered samples found stands, whatever the next one did.
+                    note(hits.values)
                     for (a in hits.values) deliver(log, a, listOf(w), active)
                 }
             } catch (e: Exception) {
@@ -177,12 +194,23 @@ class AlertPass(
         if (covers.isEmpty()) return
         val known = log.entries[a.id]
         // A lagging endpoint cannot reclaim the notification from its replacement.
-        if (known?.moved == true) return
+        if (known?.moved == true || a.id in superseded) return
         active.getOrPut(a.id) { HashSet() }.addAll(covers.map { it.key })
         if (a.tier >= Nws.TIER_WARNING && !a.cancelled) hot = true
 
+        val before = a.replaces.mapNotNull { log.entries[it] }.ifEmpty { listOfNotNull(predecessor(log, a, covers)) }
+        // Also the ones never seen: a slower endpoint may still offer them after this one.
+        for (id in a.replaces) log.entries.getOrPut(id) {
+            DeliveredLog.Entry(id, id.hashCode(), lastSeen = clock(), moved = true)
+        }
         val added = covers.filter { known == null || (!known.everywhere && it.key !in known.places) }
         if (known != null && added.isEmpty() && !known.ended) {
+            known.track = a.track
+            if (restore && known.shown && !known.everywhere && !a.cancelled) {
+                sink.show(Post(known.slot, a.event, a.headline, a.tier, known.names,
+                    known.lat, known.lon, false, a.expiresAt), sound = false)
+                known.expiresAt = a.expiresAt
+            }
             // Also migrate a still-visible notification from a pre-expiry delivery log.
             if (a.expiresAt != null && known.expiresAt != a.expiresAt && !a.cancelled) {
                 if (known.shown && !known.everywhere) {
@@ -195,7 +223,6 @@ class AlertPass(
             known.misses = 0
             return
         }
-        val before = a.replaces.mapNotNull { log.entries[it] }
         if (known == null && a.cancelled && before.none { it.shown }) {
             // Nothing was announced, so there is nothing to call off.
             log.entries[a.id] = DeliveredLog.Entry(a.id, a.id.hashCode(), lastSeen = clock(), cancelled = true)
@@ -224,8 +251,21 @@ class AlertPass(
             (known?.places ?: emptySet()) + added.map { it.key },
             covers[0].lat, covers[0].lon, clock(),
             shown = show, cancelled = a.cancelled, everywhere = known?.everywhere ?: false,
-            expiresAt = post.expiresAt,
+            expiresAt = post.expiresAt, track = a.track,
         )
+    }
+
+    /**
+     * The announced alert [a] carries on when its `references` name only messages that were
+     * missed, as after a spell offline. Two parts of one event share a VTEC number while both are
+     * in effect, so an alert the service still lists is never taken for a predecessor.
+     */
+    private fun predecessor(log: DeliveredLog, a: Nws.Alert, covers: List<Nws.Watch>): DeliveredLog.Entry? {
+        if (a.track == null || a.id in log.entries) return null
+        return log.entries.values.filter { e ->
+            e.track == a.track && e.shown && !e.moved && !e.ended && !e.cancelled && e.id !in listed &&
+                covers.any { it.key in e.places }
+        }.maxByOrNull { it.lastSeen }
     }
 
     /** Relabel announced alerts that every place they covered now says are gone. */
@@ -321,6 +361,8 @@ class DeliveredLog(val entries: LinkedHashMap<String, Entry> = LinkedHashMap()) 
         var ended: Boolean = false,
         var misses: Int = 0,
         var expiresAt: Long? = null,
+        /** [Nws.Alert.track]. */
+        var track: String? = null,
     )
 
     /**
@@ -342,6 +384,7 @@ class DeliveredLog(val entries: LinkedHashMap<String, Entry> = LinkedHashMap()) 
             put("cancelled", e.cancelled); put("everywhere", e.everywhere); put("moved", e.moved)
             put("ended", e.ended); put("misses", e.misses)
             e.expiresAt?.let { put("expiresAt", it) }
+            e.track?.let { put("track", it) }
         })
     }.toString()
 
@@ -365,7 +408,7 @@ class DeliveredLog(val entries: LinkedHashMap<String, Entry> = LinkedHashMap()) 
                         o.optDouble("lat"), o.optDouble("lon"), o.optLong("seen"), o.optBoolean("shown"),
                         o.optBoolean("cancelled"), o.optBoolean("everywhere"), o.optBoolean("moved"),
                         o.optBoolean("ended"), o.optInt("misses"),
-                        o.optLong("expiresAt").takeIf { it > 0 },
+                        o.optLong("expiresAt").takeIf { it > 0 }, o.optString("track").ifEmpty { null },
                     )
                     out[e.id] = e
                 }
