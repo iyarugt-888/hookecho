@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Context
 import android.location.Location
 import android.location.LocationManager
+import io.hookecho.HookEcho.auto.carFix
 import io.hookecho.HookEcho.wear.NwsAlerts
 import io.hookecho.HookEcho.wear.lastPosition
 import org.junit.Assert.assertArrayEquals
@@ -36,9 +37,14 @@ class LocationPrivacyTest {
         aFixExists()
         assertNull(ForecastWorker.phonePosition(app))
         assertNull(lastPosition(app))
+        assertNull(carFix(app))
         shadowOf(app).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
         assertArrayEquals(doubleArrayOf(35.33312, -97.27764), ForecastWorker.phonePosition(app)!!, 0.0)
         assertArrayEquals(doubleArrayOf(35.33312, -97.27764), lastPosition(app)!!, 0.0)
+        // The car keeps the time of the fix, so an old one can be called old.
+        val car = carFix(app, java.time.Instant.ofEpochMilli(1000))!!
+        assertEquals(1L, car.at.toEpochMilli())
+        assertEquals(35.33312, car.lat, 0.0)
     }
 
     /** A place chosen by hand is answered whatever the permission says. */
