@@ -61,6 +61,41 @@ are no measure of how it does elsewhere. **Kept for that, and not opened:** KBMX
 from the same public archive. To run it: `HOOKECHO_EVENT_DIR=<folder> cargo test --release -p hookecho --lib
 outlines_against -- --ignored --nocapture`.
 
+### Rerun, 29 December 2026
+
+The same two events, still development data, gave the same figures. The rule was not changed: asking for more of the
+motions to agree lowers false impacts only by missing more, and both events say so.
+
+| Motions that must reach a place | Moore: false, missed | Derecho: false, missed |
+|---|---|---|
+| any | 49%, 8% | 58%, 11% |
+| **a quarter, or the plain one (the app)** | **44%, 20%** | **53%, 24%** |
+| half | 19%, 32% | 26%, 45% |
+| every one | 0%, 64% | 11%, 75% |
+
+What changed is what is said, as one phrase stood for quite different odds:
+
+| Told now | Moore: came | Derecho: came |
+|---|---|---|
+| "Every motion tried takes its core there" | 35 of 42 (83%) | 69 of 88 (78%) |
+| "Could reach it ..., or miss" | 35 of 84 (42%) | 102 of 273 (37%) |
+| "... a few of the motions tried reach it" | 10 of 459 (2%) | 42 of 864 (5%) |
+| No motion reaches it | 7 of 4301 | 9 of 10900 |
+
+The third row held most of the misses (10 of 17 and 42 of 55), and a shared summary called it "Would pass it by". The
+page now gives the false and missed shares together under **What this assumes**. A place is counted for as long as its
+storm was followed, so the third row's reach may come later than anything here could see. Storms followed under 15
+minutes (132 and 401 picks) are in no figure.
+
+Two faults in following a storm over time were found by reading and are fixed, each with a test that failed before:
+
+- Scans read later could show that a storm's track had run into another core. The path stopped there, but the kept
+  history went on with the other core's scans, and an estimate could rest on them.
+- Where the user had gone on with another storm after a split, and the scan of that choice was no longer in memory, the
+  first storm's track wrote over the chosen one's.
+
+KBMX was not opened.
+
 Cost, release build: outlines take a scan from about 4 to 5 ms to 12 to 26 ms on the derecho, off the interface thread,
 and up to 0.2 MB a scan in memory.
 
