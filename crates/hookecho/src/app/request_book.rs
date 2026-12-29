@@ -267,8 +267,12 @@ impl From<&SourceHealth> for DiagnosticsSourceHealth {
             selection_only: h.selection_only,
             recent_successes: h.recent_outcomes.map(|(s, _)| s),
             recent_failures: h.recent_outcomes.map(|(_, f)| f),
-            error: h.error.clone(),
-            details: h.details.clone(),
+            error: h.error.as_deref().map(|e| crate::devlog::without_addresses(e).into_owned()),
+            details: h
+                .details
+                .iter()
+                .map(|(k, v)| (*k, crate::devlog::without_addresses(v).into_owned()))
+                .collect(),
         }
     }
 }

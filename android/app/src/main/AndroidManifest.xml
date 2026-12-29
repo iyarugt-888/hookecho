@@ -183,12 +183,14 @@
             </intent-filter>
         </service>
 
-        <!-- Boot: enqueue the worker only. Android 15 refuses a dataSync FGS from here. -->
+        <!-- Boot: enqueue the worker only. Android 15 refuses a dataSync FGS from there. An app
+             update ends the service as well, and may restart it. -->
         <receiver
             android:name=".BootReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <!-- Alarms armed before the grant are inexact ones; arm an exact one now. -->
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>

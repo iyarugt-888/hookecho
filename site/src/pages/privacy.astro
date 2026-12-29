@@ -1,5 +1,108 @@
 ---
 import Base from "../layouts/Base.astro";
+
+// What each part of the apps sends, and to whom. Checked against the code; a new feature that
+// sends a place somewhere needs a row here. test/privacy.test.mjs keeps the recipients honest.
+const sends = [
+  {
+    what: "Warnings and forecasts for a place",
+    who: "National Weather Service (api.weather.gov)",
+    sent: "The point, to four decimals (about 10 m), because a warning's edge can run down a street. Background alerts with a radius also send points around it.",
+    when: "For the radar you have open and your saved places while the app is open. For saved places in the background if you turn on Android background alerts. For the car, while HookEcho is on its screen. For the watch, its own position or the place you set.",
+    off: "Remove the saved place, turn off background alerts, take back the location permission, or set the watch's location to Off.",
+  },
+  {
+    what: "Forecasts outside NWS coverage, and some model charts",
+    who: "Open-Meteo; NOAA's NOMADS",
+    sent: "The point to four decimals for Open-Meteo. A small box around the point for NOMADS.",
+    when: "When you open a point forecast, sounding or model comparison. The watch's background forecast asks from the phone for the place set on the watch, else the phone's last position to three decimals (about 100 m).",
+    off: "Do not open them; set the watch forecast to off.",
+  },
+  {
+    what: "The map itself",
+    who: "The map you chose: USGS, CARTO, OpenStreetMap, OpenFreeMap, Esri, Mapbox, MapTiler, NASA and others",
+    sent: "The numbers of the map squares on screen, which show roughly where you are looking. If the map follows you, that is where you are.",
+    when: "While a map is drawn and the square is not already saved on the device.",
+    off: "Turn off following. Pick another base map.",
+  },
+  {
+    what: "Stations, gauges, cameras, air quality and similar layers",
+    who: "The service behind each layer, such as aviationweather.gov, Iowa State's mesonet, NOAA and state road agencies",
+    sent: "The edges or centre of the map on screen, or the point you tapped.",
+    when: "While the layer is on, or when you tap.",
+    off: "Turn the layer off.",
+  },
+  {
+    what: "Radar",
+    who: "Public NOAA and Unidata storage, and national weather services outside the US",
+    sent: "Which radar and which product. Not your position, though the radar is near what you are looking at.",
+    when: "While radar is on.",
+    off: "Choose another radar.",
+  },
+  {
+    what: "Address and town search",
+    who: "OpenStreetMap's Nominatim",
+    sent: "The text you typed.",
+    when: "When you search for something that is not a radar site.",
+    off: "Pick the radar or the point on the map.",
+  },
+  {
+    what: "People and places in a warning",
+    who: "US Census Bureau",
+    sent: "The outline of the warning or storm path. Not your position.",
+    when: "When you open a warning's details, an impact report, a storm track or a past tornado.",
+    off: "Do not open them.",
+  },
+  {
+    what: "Routes",
+    who: "The route server you chose, which may be a public one",
+    sent: "Your start, stops and end, exactly.",
+    when: "When you ask for a route.",
+    off: "Do not ask for one, or run your own server.",
+  },
+  {
+    what: "Position sharing",
+    who: "HookEcho on the same network, and a relay you host if you enter one",
+    sent: "Your exact position, the name you chose and the time, every 10 seconds. The local broadcast is not encrypted.",
+    when: "Only after you turn it on. It is off by default and there is no default relay.",
+    off: "Turn off position sharing.",
+  },
+  {
+    what: "Phone and watch",
+    who: "Your own paired device, through Google Play services",
+    sent: "Forecast points, radar and warning details, and settings. Google carries the message.",
+    when: "While a watch with HookEcho is paired.",
+    off: "Remove the watch app.",
+  },
+  {
+    what: "Messages you set up: ntfy, Discord, Slack, Matrix, MQTT",
+    who: "The address you entered",
+    sent: "The alert, which names your saved place, and a map picture if you ask for one.",
+    when: "When a rule or warning fires.",
+    off: "Clear the address.",
+  },
+  {
+    what: "Settings sync",
+    who: "Your own Google Drive",
+    sent: "Your settings, including saved places and API keys.",
+    when: "Only after you sign in.",
+    off: "Sign out in Settings.",
+  },
+  {
+    what: "Written summaries",
+    who: "The AI service whose key you entered",
+    sent: "The forecast text and storm details to be summarized.",
+    when: "When you ask for one.",
+    off: "Remove the key.",
+  },
+  {
+    what: "Update check and optional downloads",
+    who: "GitHub; Hugging Face for a voice",
+    sent: "A request for the release list or the file. No position.",
+    when: "Once per launch for updates; when you ask for a voice.",
+    off: "The update check has no switch. GitHub sees your IP address, as any site does.",
+  },
+];
 ---
 
 <Base
@@ -16,22 +119,79 @@ import Base from "../layouts/Base.astro";
         specific version of that claim, because the vague version is worth nothing.
       </p>
 
-      <h2>The app</h2>
+      <h2>The apps</h2>
       <p>
-        HookEcho runs on your own machine and talks straight to the public weather feeds — NOAA's
-        NEXRAD archive and MRMS, the National Weather Service API, and the model buckets. Those
-        servers see the requests, exactly as they would if you loaded a weather page. Nothing is
-        routed through us, because there is no us to route it through: we run no server that the
-        app contacts.
+        The desktop, Android, watch and car apps talk straight to public weather services and to
+        whatever you connect. We run no server they contact. A service you reach sees your IP
+        address and the request, as it would if you loaded its web page, and keeps what its own
+        policy says it keeps.
       </p>
       <p>
-        Your settings, bookmarks and chase logs are files on your disk. API keys you enter — for a
-        basemap provider or a mesonet network — stay in your own settings file and are sent only to
-        the service that issued them.
+        Some requests have to say where. The weather service cannot tell you which warnings cover
+        a place unless it is told the place, so a saved location, or your position where you let
+        the app use it, is sent to the service that answers. These apps never send it to us. The table
+        below says what goes where.
+      </p>
+
+      <h2>Your location</h2>
+      <p>
+        The app works without it: search for a town or pick a radar. Your device asks before the
+        app can read your position, and until you allow it no request is made from your position.
+        Once allowed, it finds the nearest radar, follows you on the map, and lets the watch and
+        the car ask for warnings where you are. Following you moves the map, so anything that
+        loads for the map on screen then loads for where you are.
       </p>
       <p>
-        Location is used only if you turn it on, and only to pick your nearest radar. It is not
-        sent anywhere.
+        Take it back in your device's app settings. Saved places keep working, because you chose
+        those yourself.
+      </p>
+
+      <h2>The browser version</h2>
+      <p>
+        <strong>app.hookecho.io</strong> is different. Browsers may not read many weather feeds
+        directly, so most requests pass through a relay on our own site, hosted by Cloudflare,
+        including the ones that name a place. Our relay code keeps no log. Cloudflare holds copies
+        of the replies for up to an hour so the next visitor gets them faster, and handles the
+        traffic under its own policy. The page also asks our site for the rough position
+        Cloudflare derives from your IP address, to open on the nearest radar; the answer goes
+        back to you and is not stored. If you would rather not use the relay, use an installed app.
+      </p>
+
+      <h2>What is sent, to whom, and how to stop it</h2>
+      <div class="table">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Feature</th>
+              <th scope="col">Who receives it</th>
+              <th scope="col">What is sent</th>
+              <th scope="col">When</th>
+              <th scope="col">How to stop it</th>
+            </tr>
+          </thead>
+          <tbody>
+            {
+              sends.map((r) => (
+                <tr>
+                  <th scope="row">{r.what}</th>
+                  <td data-label="Who receives it">{r.who}</td>
+                  <td data-label="What is sent">{r.sent}</td>
+                  <td data-label="When">{r.when}</td>
+                  <td data-label="How to stop it">{r.off}</td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <h2>What stays on your device</h2>
+      <p>
+        Settings, saved places and chase logs are files on your device unless you turn on sync or
+        share them. An API key goes only to the service that issued it, or into your own Drive if
+        you turn on sync. The app's log and the diagnostics file you can export leave out the
+        details of web requests, which is where a position or a key would be. Nothing is sent to
+        us unless you attach it to a report yourself.
       </p>
 
       <h2>This website</h2>
@@ -114,8 +274,8 @@ import Base from "../layouts/Base.astro";
       <p>
         The site and the app are both in
         <a href="https://github.com/d4vid87/hookecho">the same public repository</a>. Every network
-        call either makes is in that source, and the desktop app's allowed-host list is compiled in
-        and checked by CI.
+        call either makes is in that source, and the browser version's relay answers only for a fixed
+        list of hosts kept there.
       </p>
     </div>
   </section>
@@ -132,4 +292,16 @@ import Base from "../layouts/Base.astro";
   .prose { max-width: 68ch; }
   .lede { font-size: 1.1rem; color: var(--text-dim); }
   li { margin: 0.5rem 0; }
+  /* Five columns need more room than the text column, so the table is centred across the page. */
+  .table { width: min(100vw - 4rem, 68rem); margin: 1rem 0 1rem 50%; transform: translateX(-50%); }
+  table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+  th, td { text-align: left; vertical-align: top; padding: 0.6rem 1rem 0.6rem 0; border-bottom: 1px solid var(--stroke); }
+  @media (max-width: 860px) {
+    .table { width: auto; margin: 1rem 0; transform: none; }
+    thead { display: none; }
+    table, tbody, tr, tbody th, td { display: block; }
+    tr { padding: 0.8rem 0; border-bottom: 1px solid var(--stroke); }
+    tbody th, td { border: 0; padding: 0.2rem 0; }
+    td::before { content: attr(data-label) ": "; font-weight: 600; }
+  }
 </style>

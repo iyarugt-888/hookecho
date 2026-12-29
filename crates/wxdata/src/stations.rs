@@ -404,7 +404,7 @@ pub async fn fetch_all(
                     }
                 }
             }
-            Err(e) => log::warn!("wu stations near {lat},{lon}: {e}"),
+            Err(e) => log::warn!("wu stations nearby: {e}"),
         }
     }
 
@@ -412,7 +412,7 @@ pub async fn fetch_all(
         // One request for the whole circle, unlike the per-station networks above.
         match crate::synoptic::fetch_near(client, synoptic, lat, lon, 60, 60).await {
             Ok(obs) => out.extend(obs),
-            Err(e) => log::warn!("synoptic stations near {lat},{lon}: {e}"),
+            Err(e) => log::warn!("synoptic stations nearby: {e}"),
         }
     }
 

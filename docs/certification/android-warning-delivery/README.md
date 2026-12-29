@@ -111,3 +111,24 @@ system server, so none of these is claimed:
 Known limits: an update announced while quiet hours are on rewords the notification without
 sounding unless it is an emergency. "Ended" means the alert left the active list; the service does
 not say whether it expired or was cancelled.
+
+## 2026-12 pass: one notification per event, lapses said aloud
+
+| Before | Now |
+| --- | --- |
+| A message an update had already replaced was announced beside it when a reply listed both, or when a slower endpoint still offered the old one. | It is dropped. IDs an update names are remembered even when the phone never saw them. |
+| After a spell offline, an update whose `references` name only messages the phone missed opened a second notification for the same event. | The VTEC event number finds the notification it carries on. Two parts of one event that are both in effect keep their own. |
+| Quiet hours silenced destructive thunderstorm warnings, flash flood emergencies, PDS text and observed tornadoes, although the setting promises the escalated ones come through. | The top tier reads the same tags and words as the desktop's. |
+| A reboot cleared warnings still in effect and they never came back. | They return on the first check, silently. One dismissed before the reboot comes back too: Android does not say which were dismissed. |
+| An update for a notification no longer on screen could sound, because `setOnlyAlertOnce` only covers one that is. | It is also grouped so that only a summary may sound, which is how androidx mutes a notification. |
+| Installing an app update ended the service until the app was next opened. | `MY_PACKAGE_REPLACED` restarts it. |
+| With the service gone, checks could fail for hours with nothing on screen, and the health page did not call old results old. | After two failed checks and 45 minutes a notice names the places and the last time each was checked, once per lapse. The health page lists them as out of date. |
+| Blocked notifications or channels were reported only on a page reached from a notification. | The app says so in a dialog when it is opened, once per change. |
+| A saved point exactly on a warning's edge could count as outside. | It counts as inside. |
+
+The battery-optimisation exemption is asked for only from its own button; `switchingOnNeverAsksForTheBatteryExemption`
+holds that. `BOOT_COMPLETED` comes after the first unlock, so a phone that restarts overnight checks
+nothing until it is unlocked.
+
+Still open, all on a phone: that the grouped form is silent on Samsung, the dialog's order against
+the permission prompt at first launch, and the restored notification after a real reboot.

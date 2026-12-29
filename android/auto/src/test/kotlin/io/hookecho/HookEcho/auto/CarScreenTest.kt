@@ -79,9 +79,8 @@ class CarScreenTest {
         t as MapWithContentTemplate
         val pane = (t.contentTemplate as PaneTemplate).pane
         val rows = pane.rows.map { it as Row }
-        assertEquals("41 dBZ within 15 km", rows[0].title.toString())
-        assertEquals("KATX Seattle · Reflectivity · 3 min old", rows[0].texts[0].toString())
-        assertEquals("12 alerts · ${alerts.first().event}", rows[1].title.toString())
+        assertEquals(listOf("41 dBZ within 15 km", "KATX Seattle · Reflectivity · 3 min old"), rows[0].texts.map { it.toString() })
+        assertEquals("12 alerts · ${alerts.first().event}", rows[1].texts[0].toString())
         assertEquals(listOf("Alerts", "Velocity"), pane.actions.map { it.title.toString() })
         // A Severe warning nearby turns the Alerts button red.
         assertNotNull(pane.actions[0].backgroundColor)
@@ -97,27 +96,51 @@ class CarScreenTest {
         val t = CarTemplates.radar(model.copy(position = null), now, icons(), actions, mapAllowed = false)
         assertTrue(t is PaneTemplate)
         t as PaneTemplate
-        val rows = t.pane.rows.map { (it as Row).title.toString() }
-        assertEquals(listOf("41 dBZ within 15 km of the radar", "Alerts need your location", "Location is off"), rows)
+        val rows = t.pane.rows.map { it as Row }
+        assertEquals(listOf("Radar", "Weather alerts", "Location is off"), rows.map { it.title.toString() })
+        assertEquals("41 dBZ within 15 km of the radar", rows[0].texts[0].toString())
+        assertEquals("Alerts need your location", rows[1].texts[0].toString())
+        assertTrue(t.actionStrip!!.actions.last().onClickDelegate!!.isParkedOnly)
         assertEquals(listOf(null, "Location"), t.actionStrip!!.actions.map { it.title?.toString() })
     }
 
     @Test
     fun loadingShowsTheHostSpinner() {
-        val t = CarTemplates.pane(model.copy(scan = null, loading = true), now, actions)
+        val t = CarTemplates.pane(model.copy(site = null, scan = null, loading = true), now, actions)
         assertTrue(t.pane.isLoading)
+    }
+
+    /** A host counts a pane as a new step when its row titles change, and stops an app after five. */
+    @Test
+    fun refreshesKeepTheSameRowTitles() {
+        val titles = listOf(
+            model,
+            model.copy(strongest = null, alerts = alerts),
+            model.copy(scan = null, strongest = null, loading = true),
+            model.copy(alertsFailed = true, problem = "No recent scans"),
+        ).map { m -> CarTemplates.pane(m, now, actions).pane.rows.map { (it as Row).title.toString() } }
+        assertEquals(1, titles.distinct().size)
+        val a = alerts.first()
+        val detail = listOf(now, now.plusSeconds(600)).map { t -> CarTemplates.alert(a, t).pane.rows.map { it.title.toString() } }
+        assertEquals(detail[0], detail[1])
     }
 
     @Test
     fun alertsListAndDetail() {
-        val list = CarTemplates.alerts(alerts, now) {}
+        val list = CarTemplates.alerts(model.copy(alerts = alerts), now) {}
         val items = list.singleList!!.items.map { it as Row }
         assertEquals(CarTemplates.MAX_LIST, items.size)
         // The five Severe warnings first, then the Moderate advisories.
         assertTrue(items.take(5).all { it.title.toString().endsWith("Warning") })
         assertEquals("Moderate", items[5].texts[0].toString().substringBefore(" ·"))
-        assertTrue(CarTemplates.alerts(null, now) {}.isLoading)
-        assertEquals("No active NWS alerts for this position", CarTemplates.alerts(emptyList(), now) {}.singleList!!.noItemsMessage.toString())
+        assertEquals("Alerts here: 6 of 12", list.title.toString())
+        assertTrue(CarTemplates.alerts(model, now) {}.isLoading)
+        fun empty(m: CarModel) = CarTemplates.alerts(m, now) {}.singleList!!.noItemsMessage.toString()
+        assertEquals("No active alerts here", empty(model.copy(alerts = emptyList())))
+        assertEquals("Could not check alerts. Trying again every 2 minutes", empty(model.copy(alertsFailed = true)))
+        assertEquals("Alerts need your location", empty(model.copy(position = null)))
+        val ended = CarTemplates.alert(alerts.first(), now, listed = false).pane.rows[1] as Row
+        assertEquals("No longer in effect here", ended.texts[0].toString())
         val detail = CarTemplates.alert(alerts.first(), now)
         assertEquals(alerts.first().event, detail.title.toString())
         assertTrue(detail.pane.rows.size in 3..4)

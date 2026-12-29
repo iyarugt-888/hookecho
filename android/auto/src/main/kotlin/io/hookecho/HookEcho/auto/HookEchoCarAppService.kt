@@ -23,6 +23,6 @@ class HookEchoCarAppService : CarAppService() {
         }
 
     override fun onCreateSession(): Session = object : Session() {
-        override fun onCreateScreen(intent: Intent): Screen = RadarScreen(carContext)
+        override fun onCreateScreen(intent: Intent): Screen = RadarScreen(carContext, lifecycle)
     }
 }

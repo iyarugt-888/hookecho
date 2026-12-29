@@ -62,6 +62,8 @@ object Nws {
         val replaces: List<String> = emptyList(),
         /** CAP message expiry, independent of the estimated end of the weather event. */
         val expiresAt: Long? = null,
+        /** The VTEC event the message belongs to (`KOUN.TO.W.0012`), the same across its updates. */
+        val track: String? = null,
     ) {
         fun expiredAt(now: Long) = !cancelled && expiresAt != null && expiresAt <= now
     }
@@ -248,6 +250,14 @@ object Nws {
     /** Every alert in an `/alerts/active` answer that is a warning, watch or emergency. */
     fun parseAlerts(body: String): List<Alert> = features(body).mapNotNull(::alertOf)
 
+    /** Whether every entry in an alert list could be read. One that could not may be a warning. */
+    fun complete(body: String): Boolean {
+        val a = JSONObject(body).getJSONArray("features")
+        return (0 until a.length()).all { i ->
+            a.optJSONObject(i)?.optJSONObject("properties")?.let { !it.isNull("event") && it.optString("event").isNotBlank() } == true
+        }
+    }
+
     /** Throws when [body] is not an alert list: a login page is not "no alerts". */
     private fun features(body: String): List<JSONObject> {
         val a = JSONObject(body).getJSONArray("features")
@@ -265,9 +275,10 @@ object Nws {
         return Alert(
             id = p.optString("id").ifEmpty { event + p.optString("sent") },
             event = event,
-            headline = p.optString("headline", event),
+            // The service sends a literal null for some alerts, which optString spells out.
+            headline = if (p.isNull("headline")) event else p.optString("headline"),
             tier = tier,
-            cancelled = p.optString("messageType") == "Cancel",
+            cancelled = p.optString("messageType") == "Cancel" || over(p),
             // Missing or malformed metadata must not suppress a real warning.
             expiresAt = p.optString("expires").takeIf { it.isNotBlank() && it != "null" }?.let {
                 runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull()
@@ -275,7 +286,27 @@ object Nws {
             replaces = (0 until (refs?.length() ?: 0)).mapNotNull {
                 refs?.optJSONObject(it)?.optString("identifier")?.takeIf { id -> id.isNotEmpty() }
             },
+            track = trackOf(p),
         )
+    }
+
+    /** The fields of the message's VTEC lines: class, action, office, phenomenon, significance, number. */
+    private fun vtec(p: JSONObject): List<List<String>> {
+        val a = p.optJSONObject("parameters")?.optJSONArray("VTEC") ?: return emptyList()
+        return (0 until a.length()).map { a.optString(it).trim('/').split('.') }.filter { it.size >= 6 }
+    }
+
+    /** VTEC actions after which an event is over. */
+    private val ENDED = setOf("CAN", "EXP", "UPG")
+
+    /** Every event the message names is over, whatever its type says. */
+    private fun over(p: JSONObject) = vtec(p).let { v -> v.isNotEmpty() && v.all { it[1] in ENDED } }
+
+    /** The event the message belongs to, the same key the watch uses (`Alert.key` in `:lite`). */
+    private fun trackOf(p: JSONObject): String? {
+        val lines = vtec(p)
+        // An upgrade also names the event it closes; the one that goes on is the message's own.
+        return (lines.firstOrNull { it[1] !in ENDED } ?: lines.firstOrNull())?.subList(2, 6)?.joinToString(".")
     }
 
     /** The outer rings of a GeoJSON Polygon or MultiPolygon, as `[lat, lon]` vertices. */
@@ -331,18 +362,23 @@ object Nws {
     fun alertsAt(lat: Double, lon: Double): List<Alert> = parseAlerts(get(pointUrl(lat, lon), 30_000))
 
     /**
-     * Escalation tier from the alert's own words. `tornadoDamageThreat` is the field that
-     * separates a routine tornado warning from a PDS/emergency one, and it is only ever set on
-     * the alerts that matter.
+     * Escalation tier from the alert's own tags and words. The top tier is what quiet hours let
+     * through, so it is the desktop's (`wxdata::alerts::escalation` of 2 and up): emergencies,
+     * PDS, destructive thunderstorms and observed tornadoes.
      */
     private fun tierOf(p: JSONObject, event: String): Int {
-        val threat = p.optJSONObject("parameters")?.optJSONArray("tornadoDamageThreat")
-            ?.optString(0).orEmpty()
+        fun tag(name: String) = p.optJSONObject("parameters")?.optJSONArray(name)
+            ?.optString(0).orEmpty().uppercase()
+        val threat = tag("tornadoDamageThreat")
         val text = (p.optString("description") + " " + p.optString("headline")).uppercase()
         return when {
             threat == "CATASTROPHIC" || text.contains("TORNADO EMERGENCY") -> TIER_EMERGENCY
-            threat == "CONSIDERABLE" || event.contains("Flash Flood Emergency") -> TIER_EMERGENCY
-            event.endsWith("Warning") -> TIER_WARNING
+            threat == "CONSIDERABLE" -> TIER_EMERGENCY
+            event.endsWith("Warning") -> if (
+                tag("thunderstormDamageThreat") == "DESTRUCTIVE" || tag("flashFloodDamageThreat") == "CATASTROPHIC" ||
+                tag("tornadoDetection") == "OBSERVED" || text.contains("FLASH FLOOD EMERGENCY") ||
+                text.contains("PARTICULARLY DANGEROUS SITUATION")
+            ) TIER_EMERGENCY else TIER_WARNING
             event.endsWith("Watch") -> TIER_WATCH
             else -> 0
         }
