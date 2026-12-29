@@ -66,7 +66,7 @@ file for your device.
 | Windows 10 or 11 | `HookEcho-setup-x86_64.exe` | Open the file and follow the installer. |
 | Ubuntu or Debian Linux | `HookEcho-amd64.deb` | Double-click the file, or use the short command below. |
 | Other 64-bit Linux computers | `HookEcho-x86_64.AppImage` | Make the file runnable, then open it. |
-| Android 10 or newer | `HookEcho-arm64-v8a.apk` | Open the file and allow installation from your browser or Files app when asked. |
+| Android 10 or newer (64-bit) | `HookEcho-arm64-v8a.apk` | Open the file and allow installation from your browser or Files app when asked. |
 | Mac | `HookEcho-macos.zip` | Unzip it and open HookEcho. The Mac version is still experimental. |
 
 For Ubuntu or Debian:
@@ -82,10 +82,42 @@ chmod +x HookEcho-x86_64.AppImage
 ./HookEcho-x86_64.AppImage
 ```
 
-Windows or Mac may warn that HookEcho is from an unknown developer. On Windows, choose **More
-info → Run anyway**. On Mac, open **System Settings → Privacy & Security → Open Anyway**.
+The Windows and Mac files are not signed by a publisher, so both systems warn before opening them.
+First make sure the file came from the release page above. GitHub lists a SHA-256 beside each file
+there; `sha256sum FILE`, or `Get-FileHash FILE` on Windows, should give the same one. Then, on
+Windows, choose **More info → Run anyway**. On Mac, open **System Settings → Privacy & Security →
+Open Anyway**. If the hash is different, delete the file.
 
-HookEcho is currently in beta. Please [report anything that does not work](https://github.com/d4vid87/hookecho/issues/new).
+HookEcho is currently in beta, and it is not in any app store yet: no Play Store, F-Droid, Flathub,
+Snap, winget or Homebrew listing is ours. Please
+[report anything that does not work](https://github.com/d4vid87/hookecho/issues/new).
+
+### WSV3 test builds
+
+The `feat/wsv3-redesign` branch of the `iyarugt-888/hookecho` fork publishes its own builds, with
+the redesigned desktop workspace and the watch app. They are separate from the builds above:
+
+| | Builds above | WSV3 test builds |
+|---|---|---|
+| Where | [`d4vid87/hookecho`, `latest`](https://github.com/d4vid87/hookecho/releases/tag/latest) | [`iyarugt-888/hookecho`, `wsv3-latest`](https://github.com/iyarugt-888/hookecho/releases/tag/wsv3-latest) |
+| Windows | `HookEcho-setup-x86_64.exe` | `HookEcho-setup-x86_64.exe` or `HookEcho-portable-x86_64.exe` |
+| Android phone | `HookEcho-arm64-v8a.apk` | `HookEcho-wsv3-arm64-v8a.apk` |
+| Wear OS watch | none | `HookEcho-wsv3-wearos.apk` |
+| Linux, Mac | yes | none: [build it](CONTRIBUTING.md#set-up) |
+| Updates | download the new file yourself | the app offers each new build |
+
+- **Which build is it?** The release title has the build number, and its `build.json` has the
+  commit and each file's SHA-256. The app shows its build number in **Preferences → Help** after
+  **Check now**. Both channels can carry the same version number, so go by the build number.
+- **They replace each other.** Both use the same app identity (`io.hookecho.HookEcho` on Android,
+  one Windows installer id), so a device holds one or the other.
+- **"App not installed" on Android** means the HookEcho already there was signed with another key.
+  Uninstall it, then install the test build. **Uninstalling erases your places and settings**, and a
+  settings backup saved on the phone goes with them, so set up
+  [settings sync](docs/sync.md) first if you want to keep them. It needs a one-time setup with a
+  Google account of your own.
+- The fork also has a release called `latest`, from September 2026. Do not use it: its Android file
+  is unsigned, which no phone installs.
 
 ## What you can do
 
@@ -138,8 +170,10 @@ shown and sounded more strongly than routine notices.
 ## Privacy
 
 HookEcho has no user accounts, ads, or app tracking. Radar, forecasts, and warnings come from
-public weather services. Your saved places and preferences stay on your device unless you choose
-to connect a syncing or alert service.
+public weather services. Your settings are kept on your device unless you connect a syncing or alert
+service. Some requests have to say where: a saved place, or your position if you allow it, is sent to
+the weather service that answers for it, and the browser version passes most requests through a relay
+on our site. [What is sent, to whom, and how to stop it](https://hookecho.io/privacy/).
 
 ## Need help?
 

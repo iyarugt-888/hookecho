@@ -30,12 +30,12 @@ const shots = [
 
 <Base
   title="How HookEcho works | HookEcho"
-  description="Where the data comes from, what happens on your machine, and why there is no server in the middle. NEXRAD Level 2, MRMS, HRRR and the NWS API, decoded locally."
+  description="Where the data comes from, what happens on your machine, and why no server draws it for you. NEXRAD Level 2, MRMS, HRRR and the NWS API, decoded locally."
 >
   <section>
     <div class="wrap prose">
       <p class="eyebrow">How it works</p>
-      <h1>There is no server in the middle</h1>
+      <h1>No server draws the radar for you</h1>
       <p class="lede">
         Most weather apps are a thin client for someone's rendering service: their server reads the
         radar, draws a picture, and sends you the picture. HookEcho downloads the radar itself and
@@ -89,8 +89,9 @@ const shots = [
       <h2>Why it is free</h2>
       <p>
         Because it costs nothing to run. There is no rendering server, no data licence, no API
-        contract and no infrastructure bill to pass on to you. The desktop app talks directly to
-        NOAA; the browser version is a static bundle. What is left is the code, which is MIT
+        contract and next to no infrastructure bill to pass on to you. The installed apps talk directly
+        to the public weather services; the browser version is a static bundle, with a small relay on
+        our site for the feeds a browser may not read directly. What is left is the code, which is MIT
         licensed and
         <a href="https://github.com/d4vid87/hookecho">on GitHub</a>.
       </p>
