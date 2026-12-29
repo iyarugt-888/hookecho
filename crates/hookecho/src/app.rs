@@ -190,6 +190,7 @@ mod terrain_cache;
 mod time_layers;
 mod touch_hover;
 mod view3d_state;
+mod view_times;
 mod volume_inspect;
 pub use chrome::QuickTray;
 pub use probe::Pin;
@@ -810,6 +811,8 @@ struct XsectionSource {
     pane: usize,
     volume: String,
     revision: u64,
+    /// When that volume began.
+    time: DateTime<Utc>,
     moment: Moment,
     tilts: usize,
     span: Option<(DateTime<Utc>, DateTime<Utc>)>,

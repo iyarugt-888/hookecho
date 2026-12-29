@@ -162,6 +162,9 @@ impl HookEchoApp {
             self.paint_storm_notes(ui, &rects);
             self.paint_scale_bar(ui, &rects);
             self.paint_linked_time_badges(ui, &rects, solo);
+            if !figure::is_figure_frame() {
+                self.paint_time_mismatches(ui, &rects, solo);
+            }
             self.paint_observe_labels(ui, &rects);
             self.paint_linked_cursor(ui, &rects, solo);
             self.paint_layer_probe(ui, &rects);
