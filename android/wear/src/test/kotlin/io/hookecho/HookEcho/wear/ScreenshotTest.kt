@@ -596,6 +596,15 @@ class ScreenshotTest {
         }
     }
 
+    @Test fun alertsCheckedAndClear() {
+        val now = Instant.parse("2026-12-10T18:00:00Z")
+        round { WatchList(alertRows(WatchAlerts(hereAt = now.minusSeconds(240), areaAt = now), now) {}, static = true) }
+    }
+    @Test fun smallAlertsOverdue() {
+        smallRound()
+        val now = Instant.parse("2026-12-10T18:00:00Z")
+        round { WatchList(alertRows(WatchAlerts(hereAt = now.minusSeconds(1800), areaAt = now.minusSeconds(1800)).active(now), now) {}, static = true) }
+    }
     @Test
     fun compareModels() {
         round { WatchList(comparisonRows("cape") {}, static = true) }

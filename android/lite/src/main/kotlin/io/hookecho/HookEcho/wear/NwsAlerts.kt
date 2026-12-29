@@ -20,11 +20,32 @@ data class Alert(
     val instruction: String,
     /** The warning's own polygon(s), `[lat, lon]` rings; empty for zone-based alerts. */
     val polygons: List<List<DoubleArray>> = emptyList(),
+    /** Its VTEC lines, "/O.CON.KOUN.TO.W.0071.…/"; empty for a product that carries none. */
+    val vtec: List<String> = emptyList(),
+    /** The NWS's own damage tag: 0 none, 1 considerable, 2 destructive or catastrophic. */
+    val threat: Int = 0,
+    /** A message that calls the warning off. */
+    val cancelled: Boolean = false,
 ) {
+    /** The VTEC events still in force, "KOUN.TO.W.0071". */
+    private val live: List<String> get() = vtec.map { it.trim('/').split('.') }
+        .filter { it.size >= 6 && it[1] !in ENDED }.map { it.subList(2, 6).joinToString(".") }
+
+    /** Called off, expired or replaced, as its own text says. */
+    val ended: Boolean get() = cancelled || vtec.isNotEmpty() && live.isEmpty()
+
+    /** One warning from issue to end: each update has a new [id] but the same VTEC event. */
+    val key: String get() = live.firstOrNull() ?: id
+
     // DoubleArray compares by identity; alerts compare by what they say.
     override fun equals(other: Any?): Boolean = other is Alert && id == other.id && event == other.event &&
         headline == other.headline && expires == other.expires && polygons.size == other.polygons.size
     override fun hashCode(): Int = listOf(id, event, headline, expires).hashCode()
+
+    private companion object {
+        /** VTEC actions after which an event is over. */
+        val ENDED = setOf("CAN", "EXP", "UPG")
+    }
 }
 
 /**
@@ -68,6 +89,10 @@ object NwsAlerts {
                 description = p.str("description"),
                 instruction = p.str("instruction"),
                 polygons = polygons(f.optJSONObject("geometry")),
+                vtec = p.parameter("VTEC"),
+                threat = listOf("tornadoDamageThreat", "thunderstormDamageThreat", "flashFloodDamageThreat").flatMap { p.parameter(it) }
+                    .maxOfOrNull { THREATS[it.uppercase(Locale.ROOT)] ?: 0 } ?: 0,
+                cancelled = p.optString("messageType") == "Cancel",
             )
         }
         if (malformed && valid.isEmpty()) null else rank(valid)
@@ -171,6 +196,12 @@ object NwsAlerts {
     fun fetch(url: String): List<Alert>? = runCatching {
         parseResponse(String(Level3.get(url, USER_AGENT, "application/geo+json"), Charsets.UTF_8))
     }.getOrNull()
+
+    private val THREATS = mapOf("CONSIDERABLE" to 1, "DESTRUCTIVE" to 2, "CATASTROPHIC" to 2)
+
+    /** An alert parameter: always a list of strings, when it is there. */
+    private fun JSONObject.parameter(k: String): List<String> =
+        optJSONObject("parameters")?.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
 
     private fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k)
 

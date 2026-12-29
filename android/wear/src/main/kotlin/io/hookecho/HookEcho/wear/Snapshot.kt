@@ -162,12 +162,6 @@ object Snapshot {
         val site = pickSite(context, settings, sites(context))
         val position = settings.home(autoPosition(context))
         val home = position ?: doubleArrayOf(site.lat, site.lon)
-        // Warning delivery must not depend on an available radar volume.
-        val url = NwsAlerts.pointUrl(home[0], home[1])
-        val atHome = position?.let { NwsAlerts.fetch(url) }?.filter { (it.expires ?: Instant.MAX) > Instant.now() }
-        if (atHome != null && position != null) {
-            WarningComplication.publish(context, url, atHome, requested)
-        }
         Radar().use { radar ->
             val selected = selection(settings)
             val product = selected.product

@@ -145,6 +145,8 @@ class MapActivity : CrownActivity() {
     private val radar by lazy { Radar() }
     /** Bumped when the forecast tile opens the app, so it shows the forecast screen. */
     private val openAlerts = mutableIntStateOf(0)
+    /** Bumped each time the app is looked at again: its timers stand still while the watch sleeps. */
+    private val resumed = mutableIntStateOf(0)
     private val openTemperature = mutableIntStateOf(0)
     private val openToday = mutableIntStateOf(0)
     private val openForecast = mutableIntStateOf(0)
@@ -227,11 +229,17 @@ class MapActivity : CrownActivity() {
                 locationAnswered = locationAnswered.intValue,
                 openForecast = openForecast.intValue,
                 openAlerts = openAlerts.intValue,
+                resumed = resumed.intValue,
                 openTemperature = openTemperature.intValue,
                 mapLaunch = mapLaunch.value,
                 openToday = openToday.intValue,
             )
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed.intValue++
     }
 
     override fun onDestroy() {
@@ -255,6 +263,7 @@ private fun WatchApp(
     locationAnswered: Int,
     openForecast: Int = 0,
     openAlerts: Int = 0,
+    resumed: Int = 0,
     openTemperature: Int = 0,
     mapLaunch: Pair<Int, String> = 0 to "",
     openToday: Int = 0,
@@ -353,7 +362,13 @@ private fun WatchApp(
     LaunchedEffect(openAlerts) {
         if (openAlerts > 0) open(Screen.Alerts)
     }
-    LaunchedEffect(site.state, pointUrl, openAlerts) {
+    var recheck by remember { mutableIntStateOf(0) }
+    LaunchedEffect(resumed) {
+        clock = Instant.now()
+        if (settings.locationMode == LocationMode.Auto && resumed > 1 && position() == null) locating++
+        if (alertsAnswered && listOfNotNull(feed.hereAt, feed.areaAt).none { it > clock.minusSeconds(300) }) recheck++
+    }
+    LaunchedEffect(site.state, pointUrl, openAlerts, recheck) {
         WarningComplication.refresh(context)
         while (true) {
             val (point, area) = withContext(Dispatchers.IO) {
@@ -367,7 +382,11 @@ private fun WatchApp(
             val checked = Instant.now()
             clock = checked
             feed = feed.refreshed(point, area, checked).let {
-                if (pointUrl == null && area != null) it.copy(notice = "State only · ${site.state}") else it
+                when {
+                    pointUrl == null -> it.copy(notice = if (area != null) "State only · ${site.state}" else it.notice, hereAt = null)
+                    settings.locationMode == LocationMode.Auto && position() == null -> it.copy(notice = it.notice ?: "Location over 15 min old")
+                    else -> it
+                }
             }
             alertsAnswered = true
             delay(if (point == null || area == null) 60_000 else 300_000)

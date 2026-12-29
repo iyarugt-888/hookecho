@@ -100,7 +100,7 @@ class TilePanelActivity : CrownActivity() {
                         if (id == "radar" && scan != null) {
                             info(formatPoint(scan.homeLat, scan.homeLon))
                             info(strongestText(scan, settings.speedUnit) + " " + strongestUnit(scan, settings.speedUnit) + " within 15 km")
-                            WarningComplication.current(this@TilePanelActivity)?.let { info("NWS · ${it.event}") }
+                            info("NWS · " + WarningComplication.view(this@TilePanelActivity).at(now).line)
                             scan.stormAt(now)?.let { info(it) }
                         } else if (plot != null && id != "radar") info("Graph unavailable")
                         for (item in plots) add {
