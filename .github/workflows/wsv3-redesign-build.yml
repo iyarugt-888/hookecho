@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - feat/wsv3-redesign
+    paths-ignore:
+      - 'roadmaps/**'
+      - 'docs/certification/**'
+      - 'README.md'
 
 permissions:
   contents: read
@@ -13,13 +17,54 @@ env:
   # to offer updates (crates/hookecho/src/self_update.rs). A local build has none and never
   # updates itself.
   HOOKECHO_BUILD: ${{ github.run_number }}
+  # Keep release optimization but parallelize code generation and linking on rolling builds.
+  # Tagged releases retain the workspace fat LTO and single codegen unit.
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "8"
 
 concurrency:
   group: wsv3-redesign-build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  # Fail before spending either native runner on an unpublishable build.
+  kotlin:
+    name: Kotlin release tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Cache pinned Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2
+          key: wsv3-gradle-v1-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle.properties') }}
+          restore-keys: wsv3-gradle-v1-${{ runner.os }}-
+      - name: Kotlin unit tests
+        working-directory: android
+        shell: bash
+        run: |
+          # Retry a dependency resolution failure once. Test and compiler failures stay red.
+          log="$RUNNER_TEMP/gradle-resolution.log"
+          if ! ./gradlew testReleaseUnitTest --no-daemon --console=plain 2>&1 | tee "$log"; then
+            if grep -Eq 'tests completed, .*failed|Compilation error|^e: ' "$log" ||
+               ! grep -Eiq 'could not resolve plugin artifact|could not (GET|HEAD|download)|HTTP (429|50[0234])' "$log"; then
+              exit 1
+            fi
+            sleep 15
+            ./gradlew testReleaseUnitTest --no-daemon --console=plain
+          fi
+
   windows:
+    needs: kotlin
     name: Windows EXE
     runs-on: windows-latest
     steps:
@@ -33,7 +78,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build HookEcho
-        run: cargo build --release -p hookecho
+        run: cargo build --locked --release -p hookecho
 
       - name: Smoke-test executable
         shell: bash
@@ -63,12 +108,15 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: HookEcho-wsv3-Windows-x86_64
+          # Release assets live separately. Retain staging artifacts for short retries.
+          retention-days: 3
           if-no-files-found: error
           path: |
             dist/HookEcho-setup-x86_64.exe
             dist/HookEcho-portable-x86_64.exe
 
   android:
+    needs: kotlin
     name: Android APK (arm64-v8a)
     runs-on: ubuntu-latest
     steps:
@@ -85,10 +133,19 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
+
+      - name: Reuse tested Gradle dependencies
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2
+          key: wsv3-gradle-v1-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle.properties') }}
+          restore-keys: wsv3-gradle-v1-${{ runner.os }}-
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
@@ -111,7 +168,7 @@ jobs:
       - name: Build Android native library
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
-        run: cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release --lib -p hookecho
+        run: cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --locked --release --lib -p hookecho
 
       # The Wear OS app and the Android Auto screen draw radar with the lite raster (android/lite).
       - name: Build lite raster native library
@@ -119,7 +176,7 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
           cargo ndk -t arm64-v8a -t armeabi-v7a -P 30 -o android/lite/src/main/jniLibs \
-            build --release --lib -p hookecho-lite
+            build --locked --release --lib -p hookecho-lite
 
       # 16 KB pages (expansion.md §6.1): every LOAD segment of the native library must be aligned
       # to at least 16 KB, or Android 15+ devices with 16 KB pages run the app in backcompat mode.
@@ -152,12 +209,6 @@ jobs:
             echo "::warning title=Unstable APK signature::ANDROID_KEYSTORE_B64/ANDROID_KEYSTORE_PASS are not set, so this APK is signed with a one-off debug key and cannot update an installed HookEcho."
           fi
 
-      # The Kotlin unit tests (warning-polygon geometry for background alerts). Nothing else
-      # compiles or runs them, and this machine has no Android SDK.
-      - name: Kotlin unit tests
-        working-directory: android
-        run: ./gradlew testReleaseUnitTest --no-daemon
-
       # The watch APK first: the phone build records its SHA-256 (BuildConfig.WEAR_APK_SHA256),
       # so a phone tells its watch exactly which watch file belongs with it (WatchUpdateSync.kt).
       - name: Assemble the Wear OS APK
@@ -174,7 +225,7 @@ jobs:
         working-directory: android
         env:
           HOOKECHO_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
-        run: ./gradlew assembleRelease --no-daemon
+        run: ./gradlew :app:assembleRelease --no-daemon
 
       - name: Collect APK
         run: |
@@ -220,6 +271,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: HookEcho-wsv3-Android-arm64-v8a
+          # Release assets live separately. Retain staging artifacts for short retries.
+          retention-days: 3
           if-no-files-found: error
           path: |
             HookEcho-wsv3-arm64-v8a.apk

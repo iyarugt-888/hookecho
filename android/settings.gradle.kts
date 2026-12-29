@@ -1,4 +1,13 @@
 pluginManagement {
+    // The marker POM is an extra point of failure on clean runners. Use its
+    // implementation artifact directly, with the same version as the root build.
+    resolutionStrategy {
+        eachPlugin {
+            if (requested.id.id == "app.cash.paparazzi" && requested.version != null) {
+                useModule("app.cash.paparazzi:paparazzi-gradle-plugin:${requested.version}")
+            }
+        }
+    }
     repositories {
         google()
         mavenCentral()
