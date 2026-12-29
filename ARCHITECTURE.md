@@ -16,7 +16,9 @@ channels and repaint.** Everything below is a detail of that loop.
 | `crates/wxdata` | Fetch and decode. One module per feed (see [docs/DATA.md](docs/DATA.md)). Draws nothing, holds no UI state. |
 | `crates/nexrad-level3` | From-scratch NEXRAD Level 3 (RPG) product decoder. |
 | `crates/hdf5lite` | Minimal read-only HDF5, enough for NOAA's netCDF-4 granules. |
-| `crates/hookecho-ffi` | C ABI over the decoders, for embedding elsewhere. |
+| `crates/hookecho-lite` | CPU radar raster with no GPU, network or UI. The lite web page calls it through wasm-bindgen, the watch and the car through JNI. |
+| `crates/hookecho-ffi` | C ABI over the Level 3 decoder, for embedding elsewhere. |
+| `crates/radar-ingest` | Self-hosted Level II ingest server. Not part of the app. |
 | `vendor/gribberish` | Vendored GRIB2 decoder with local fixes; grep `hookecho patch:`. |
 
 The `wxdata`/`hookecho` split is the load-bearing boundary. A new feed is a
@@ -26,13 +28,29 @@ violated.
 
 ## Entry points
 
-All four platforms build the same `HookEchoApp`; only the launch differs
+Desktop, phone and browser build the same `HookEchoApp`; only the launch differs
 (`crates/hookecho/src/lib.rs`):
 
 - **Desktop** — `main.rs` dispatches any `--headless-*` verifier or `--serve`, then `run_desktop()`.
 - **Android** — `android_main()` takes the `AndroidApp` handle, points `paths` at the app-private dir, stashes the handle in `platform` for insets.
 - **Web** — `start(canvas_id)` from `web/index.html`. No filesystem, no live chunk stream, only feeds that allow cross-origin.
 - **Headless** — `headless.rs` drives the real pipelines to a PNG with no window. These are the smoke tests.
+
+The watch, the car screen and the watch faces are separate Kotlin apps over `hookecho-lite`
+([android/README.md](android/README.md)). [docs/platforms.md](docs/platforms.md) says what is tested
+on which system, and what an iPhone or Apple Watch port would take.
+
+## One list, several readers
+
+Some facts are needed in two languages. Each has one owner and a check that fails when a copy drifts:
+
+| Fact | Owner | Copies | Check |
+| --- | --- | --- | --- |
+| Which models a browser cannot read, and why | `model_browser.rs`, `*_unreadable_in_browser` | none: every picker asks `unreadable_here()` | its tests |
+| Hosts the browser may reach through `/proxy/` | `serve.rs`, `ALLOWED_HOSTS` | `web/_worker.js/proxy-core.js` | `proxy-core.test.mjs` |
+| Settings names the alert service reads | `settings.rs` | `AlertService.kt` | `kotlin_alert_service_field_names_survive` |
+| Radar sites | `wxdata` | `site/src/data/nexrad-sites.json` | CI, "Site table up to date" |
+| File names offered for download | the workflows | docs, site, updaters | `scripts/release/test_download_names.py` |
 
 ## The frame loop
 
@@ -132,4 +150,4 @@ pass:
 - **The Android field-name contract.** `AlertService.kt` parses `settings.json` by hand in another language. The test `kotlin_alert_service_field_names_survive` is the only compiler that sees both sides.
 - **`cfg` fences are load-bearing.** Web has no filesystem or process spawning; Android has neither `serve` nor ffmpeg. Check `lib.rs` — the module list documents which is which.
 - **`// ponytail:` comments** are the ledger of deliberate ceilings. `grep -rn "ponytail:" crates/` is where [ROADMAP.md](ROADMAP.md) gets restocked.
-- **No telemetry, no accounts, no server of ours.** The app talks to NOAA and the NWS directly. A change that adds a hosted dependency is a change to the product, not just the code.
+- **No telemetry, no accounts, no server of ours** behind the installed apps: they talk to the public services directly. The browser build needs the `/proxy/` relay. A change that adds a hosted dependency is a change to the product, not just the code.
