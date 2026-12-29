@@ -20,6 +20,7 @@
     <style>
       html, body { margin: 0; height: 100%; background: #101014; overflow: hidden; }
       canvas { display: block; width: 100%; height: 100%; }
+      #boot a { color: #8fb3ff; }
       #boot {
         position: absolute; inset: 0; display: grid; place-content: center;
         color: #8a8a95; font: 14px system-ui, sans-serif; text-align: center;
@@ -71,6 +72,17 @@
     </script>
     <script type="module">
       const boot = document.getElementById("boot");
+      // The one page here that needs no graphics card. US radar only, like the network it reads.
+      const offerLite = (why) => {
+        const link = document.createElement("a");
+        link.href = "/lite/";
+        link.textContent = "Open HookEcho Lite";
+        boot.append(document.createElement("br"), why + " ", link);
+      };
+      // WebGPU, or else WebGL2: without either there is no drawing the map, and no point retrying.
+      const canDraw = async () =>
+        !!(await navigator.gpu?.requestAdapter().catch(() => null)) ||
+        !!document.createElement("canvas").getContext("webgl2");
 
       try {
       const { default: init, start } = await import("./dist/hookecho.js");
@@ -117,6 +129,14 @@
         const el = boot.isConnected ? boot : document.body.appendChild(boot);
         el.textContent = msg;
       };
+      // Sent by the app when a page that already reloaded once loses its device again. The canvas
+      // still shows the last frame then, and must not pass for a live map.
+      const gpuGone = () => {
+        dead("The graphics card stopped answering, so the map is no longer updating. Reload the page to try again.");
+        boot.style.background = "#101014";
+        offerLite("US radar without a graphics card:");
+      };
+      addEventListener("hookecho-gpu-lost", gpuGone);
       // Reload rather than sit on a dead canvas — but at most once, or a GPU that dies on every
       // boot turns into a reload loop.
       document.getElementById("hookecho").addEventListener("webglcontextlost", (e) => {
@@ -125,7 +145,7 @@
         // iframes, and a throttle that fails open is a reload loop. One reload per navigation.
         const url = new URL(location.href);
         if (url.searchParams.has("relaunched")) {
-          dead("Graphics context lost — reload the page.");
+          gpuGone();
           return;
         }
         url.searchParams.append("relaunched", "1");
@@ -158,19 +178,25 @@
           }, 60000);
         }
       } catch (e) {
-        // Nearly always one of two things: a browser with neither WebGPU nor WebGL2, or the
-        // wasm being served with the wrong MIME type. Say which rather than showing a blank page.
-        boot.textContent = "HookEcho couldn't start. Check your connection and retry.";
-        const retry = document.createElement("button");
-        retry.textContent = "Retry";
-        // A damaged file in the offline copy would fail the same way on every reload.
-        retry.onclick = async () => {
-          const { dropDamaged } = await import("./boot-load.js").catch(() => ({}));
-          await dropDamaged?.().catch(() => {});
-          location.reload();
-        };
-        boot.appendChild(retry);
+        // Nearly always one of two things: a browser with neither WebGPU nor WebGL2, or a file
+        // that did not arrive. Say which rather than showing a blank page.
         console.error(e);
+        if (!(await canDraw().catch(() => true))) {
+          boot.textContent = "HookEcho needs WebGPU or WebGL2, and this browser offers neither. " +
+            "Turning on hardware acceleration in its settings, or updating it, usually fixes that.";
+          offerLite("US radar without either:");
+        } else {
+          boot.textContent = "HookEcho couldn't start. Check your connection and retry.";
+          const retry = document.createElement("button");
+          retry.textContent = "Retry";
+          // A damaged file in the offline copy would fail the same way on every reload.
+          retry.onclick = async () => {
+            const { dropDamaged } = await import("./boot-load.js").catch(() => ({}));
+            await dropDamaged?.().catch(() => {});
+            location.reload();
+          };
+          boot.appendChild(retry);
+        }
       }
     </script>
   </body>

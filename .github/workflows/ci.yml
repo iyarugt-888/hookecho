@@ -143,11 +143,13 @@ jobs:
       - name: Test the proxy core
         run: node --test web/_worker.js/proxy-core.test.mjs
 
-      # Also pure logic: what the page does when the decode worker dies. A trap is not something
-      # the browser smoke test can ask for on demand, so the bridge takes its spawn as a callback
-      # and this drives it with a stub.
-      - name: Test the decode bridge
-        run: node --test web/decode-bridge.test.mjs
+      # Also pure logic: a dead decode worker, a cut or damaged download, a deploy under an offline
+      # copy, an outage in the lite viewer. None is something the browser smoke test can ask for on
+      # demand, so each takes the browser's part as stand-ins.
+      - name: Test the page scripts
+        run: |
+          node --test web/*.test.mjs
+          python3 -m unittest discover -s scripts/web -p "test_*.py"
 
       - name: Install puppeteer
         run: npm install --no-save puppeteer@23
