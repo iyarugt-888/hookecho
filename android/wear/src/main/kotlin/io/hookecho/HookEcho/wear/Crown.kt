@@ -115,7 +115,7 @@ fun CrownInput(
         val h: (Float) -> Unit = { px ->
             timer?.cancel()
             val previous = gesture.phase
-            val result = if (select == null) CrownGesture.Result(px) else gesture.feed(px, System.nanoTime() / 1_000_000)
+            val result = if (select == null || !CrownTune.now.gesture) CrownGesture.Result(px) else gesture.feed(px, System.nanoTime() / 1_000_000)
             if (gesture.phase == 2 && previous != 2) view.crownBuzz(HapticFeedbackConstants.CLOCK_TICK)
             if (result.select) {
                 CrownBus.quiet()
@@ -255,6 +255,10 @@ fun CrownScroll(
                     buzz()
                     CrownBus.quiet()
                     onExit()
+                    // Still here after that (nothing took the back): the crown is not left dead.
+                    delay(EXIT_QUIET_MS)
+                    leaving.set(false)
+                    settle()
                 }
             } else {
                 settle()

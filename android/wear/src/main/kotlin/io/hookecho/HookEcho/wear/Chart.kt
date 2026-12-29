@@ -359,10 +359,10 @@ internal fun ChartScreen(
     }
 }
 
-/** One hour along, for a finger: what a crown detent does. */
+/** One step along, for a finger: what a crown detent does. */
 @Composable
-private fun StepButton(mark: String, name: String, on: Boolean, step: () -> Unit) = Box(
-    Modifier.size(width = 38.dp, height = 36.dp).clickable(enabled = on, onClickLabel = name, onClick = step)
+internal fun StepButton(mark: String, name: String, on: Boolean = true, width: androidx.compose.ui.unit.Dp = 38.dp, step: () -> Unit) = Box(
+    Modifier.size(width = width, height = 36.dp).clickable(enabled = on, onClickLabel = name, onClick = step)
         .semantics { contentDescription = name },
     contentAlignment = Alignment.Center,
 ) { Text(mark, fontSize = 20.sp, color = if (on) Ink.text else Ink.line) }

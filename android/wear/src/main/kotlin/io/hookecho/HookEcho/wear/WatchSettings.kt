@@ -147,6 +147,7 @@ data class WatchSettings(
                     p.getInt("crownReversal", 1).coerceIn(0, 2),
                     CrownHaptics.saved(p.getString("crownHaptics", null)),
                     p.getBoolean("crownRim", false),
+                    p.getBoolean("crownGesture", CrownTuning.before(p.getInt("crownSensitivity", 1), p.getInt("crownReversal", 1))),
                 ),
                 wheel = p.getString("wheel", null),
                 previousProduct = Product.saved(p.getString("previousProduct", null), true),
@@ -213,6 +214,7 @@ data class WatchSettings(
                 .putInt("crownReversal", s.crown.reversal)
                 .putString("crownHaptics", s.crown.haptics.name)
                 .putBoolean("crownRim", s.crown.rim)
+                .putBoolean("crownGesture", s.crown.gesture)
                 .putString("wheel", s.wheel)
                 .putString("previousProduct", s.previousProduct.name)
                 .putString("product", s.product.name)

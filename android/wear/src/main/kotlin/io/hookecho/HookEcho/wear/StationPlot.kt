@@ -1,5 +1,8 @@
 package io.hookecho.HookEcho.wear
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -117,7 +120,10 @@ internal fun StationFace(
     val latest by rememberUpdatedState(tap)
     Box(Modifier.fillMaxSize()) {
         Canvas(
-            Modifier.fillMaxSize().pointerInput(offsets) {
+            Modifier.fillMaxSize().semantics {
+                contentDescription = "Station plot, ${r.station} selected"
+                onClick("Open ${r.station}") { latest(selected); true }
+            }.pointerInput(offsets) {
                 detectTapGestures { p ->
                     val centre = Offset(size.width / 2f, size.height / 2f)
                     val scale = min(size.width, size.height) * .244f
