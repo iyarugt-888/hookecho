@@ -525,6 +525,11 @@ class ScreenshotTest {
         val groups = settingsGroups(WatchSettings(accent = Accent.Periwinkle), katx, {}, {}, LocationActions(), {})
         round(500, Look(Accent.Periwinkle)) { WatchList(groups.first { it.title == "App" }.rows.drop(3), static = true) }
     }
+    @Test fun alertSettings() {
+        val groups = settingsGroups(WatchSettings(), katx, {}, {}, LocationActions(), {}, alertCount = 13)
+        round { WatchList(groups.first { it.title == "Alerts" }.rows.drop(2), static = true) }
+    }
+    @Test fun smallAlertSettings() { smallRound(); alertSettings() }
     @Test fun leavingByTheCrown() = round(500) { Box(Modifier.fillMaxSize()) { WatchList(alertRows(WatchAlerts(area = alerts), Instant.parse("2026-12-10T18:00:00Z")) {}, static = true); ExitArc(.6f) } }
     // Six frames of the one real KATX scan: the loop's place on the bezel, not six scans.
     private fun scanStep() {

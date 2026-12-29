@@ -181,7 +181,7 @@ object Snapshot {
                 ?.takeIf { settings.relay && it.fresh(java.time.Instant.now()) }
             val relayLine = relay?.marks?.filter { RelayAlarm.rank(it) > 0 && MapMath.km(home[0], home[1], it.lat, it.lon) <= TVS_KM }
                 ?.maxByOrNull { RelayAlarm.rank(it) }
-                ?.let { "Experimental · " + relayLine(it, home[0], home[1]) }
+                ?.let { relayTile(relay, it, home[0], home[1]) }
             var arrival = 0L
             var stormId = ""
             var stormUntil = relay?.volumeTime?.plusSeconds(600)?.epochSecond ?: 0L

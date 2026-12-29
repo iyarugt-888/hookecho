@@ -117,7 +117,7 @@ class RadarTileService : TileService() {
                             )
                             .apply {
                                 alert?.let { addContent(text("⚠ $it", 13f, NwsAlerts.color(it))) }
-                                meta.stormAt(now)?.let { addContent(text(it, 13f, 0xFFFF4FD8.toInt())) }
+                                meta.stormAt(now)?.let { addContent(text(it, 13f, 0xFFFF4FD8.toInt(), 3)) }
                             }
                             .addContent(
                                 text(
@@ -163,9 +163,9 @@ class RadarTileService : TileService() {
         return done(res.build())
     }
 
-    private fun text(s: String, size: Float, color: Int) = LayoutElementBuilders.Text.Builder()
+    private fun text(s: String, size: Float, color: Int, lines: Int = 2) = LayoutElementBuilders.Text.Builder()
         .setText(s)
-        .setMaxLines(2)
+        .setMaxLines(lines)
         .setFontStyle(
             LayoutElementBuilders.FontStyle.Builder().setSize(sp(size)).setColor(argb(color)).build(),
         )

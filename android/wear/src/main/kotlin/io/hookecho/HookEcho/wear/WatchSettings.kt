@@ -60,8 +60,8 @@ data class WatchSettings(
     val notifyWarnings: Boolean = true,
     /** Show the detections HookEcho on the phone relays (tornado ID, debris, couplets). */
     val relay: Boolean = true,
-    /** Buzz for a relayed tornado or debris signature near "me". */
-    val notifyRelay: Boolean = true,
+    /** Buzz for a relayed tornado or debris signature near "me": experimental, so only when asked for. */
+    val notifyRelay: Boolean = false,
     /** Keep the watch map centred where the phone's map is (as the phone relays it). */
     val followPhone: Boolean = false,
     /** Archive mode: the map shows the scans up to this time (epoch s, UTC); 0 is live. */
@@ -123,6 +123,11 @@ data class WatchSettings(
         val REFRESH_CHOICES = listOf(15, 30, 60)
 
         private const val PREFS = "watch_settings"
+        /**
+         * The buzz as chosen on a version where it starts off. "notifyRelay" used to start on and was
+         * written with every other setting, so true there does not say that anyone asked for it.
+         */
+        private const val RELAY_CHOSEN = "notifyRelayChosen"
 
         fun load(context: Context): WatchSettings {
             val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -173,7 +178,8 @@ data class WatchSettings(
                 legend = p.getBoolean("legend", d.legend),
                 notifyWarnings = p.getBoolean("notifyWarnings", d.notifyWarnings),
                 relay = p.getBoolean("relay", d.relay),
-                notifyRelay = p.getBoolean("notifyRelay", d.notifyRelay),
+                // Both, so that switching it off on an older version is still off here.
+                notifyRelay = p.getBoolean(RELAY_CHOSEN, false) && p.getBoolean("notifyRelay", false),
                 followPhone = p.getBoolean("followPhone", d.followPhone),
                 archiveAt = p.getLong("archiveAt", d.archiveAt),
                 tileMetric = TileMetric.entries.firstOrNull { it.name == p.getString("tileMetric", null) } ?: d.tileMetric,
@@ -228,7 +234,7 @@ data class WatchSettings(
                 .putBoolean("legend", s.legend)
                 .putBoolean("notifyWarnings", s.notifyWarnings)
                 .putBoolean("relay", s.relay)
-                .putBoolean("notifyRelay", s.notifyRelay)
+                .putBoolean("notifyRelay", s.notifyRelay).putBoolean(RELAY_CHOSEN, s.notifyRelay)
                 .putBoolean("followPhone", s.followPhone)
                 .putLong("archiveAt", s.archiveAt)
                 .putString("tileMetric", s.tileMetric.name)

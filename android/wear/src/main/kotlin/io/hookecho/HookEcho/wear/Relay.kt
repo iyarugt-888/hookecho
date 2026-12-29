@@ -225,6 +225,14 @@ fun phoneShowsText(r: Relayed): String {
     return (what + listOfNotNull(time)).joinToString(" · ")
 }
 
+/**
+ * The radar tile's two lines about a mark: "Experimental · KTLX 5:08 pm" over the mark. The scan's
+ * own time, not an age: the words are kept in the snapshot and read later.
+ */
+fun relayTile(r: Relayed, m: RelayMark, lat: Double, lon: Double): String? = r.volumeTime?.let {
+    "Experimental · ${r.site} ${WatchTime.time(it)}\n" + relayLine(m, lat, lon)
+}
+
 /** "Likely tornado signature 12 km SW": the tile's and a notification's one line about a mark. */
 fun relayLine(m: RelayMark, lat: Double, lon: Double): String =
     "%s %.0f km %s".format(m.title.substringBefore(" · "), MapMath.km(lat, lon, m.lat, m.lon), compass(lat, lon, m.lat, m.lon))

@@ -198,12 +198,13 @@ internal fun MarkedChip(label: String, value: String, mark: Color?, onClick: () 
 }
 
 @Composable
-internal fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun Toggle(label: String, checked: Boolean, note: String? = null, onChange: (Boolean) -> Unit) {
     CrownAction { onChange(!checked) }
     ToggleChip(
         checked = checked,
         onCheckedChange = onChange,
         label = { Text(label) },
+        secondaryLabel = note?.let { { Text(it) } },
         toggleControl = { Switch(checked = checked) },
         colors = ToggleChipDefaults.toggleChipColors(
             checkedStartBackgroundColor = Ink.surface, checkedEndBackgroundColor = Ink.surface,
@@ -520,7 +521,7 @@ fun settingsGroups(
             }
         },
         {
-            Toggle("Tornado alerts from phone", settings.notifyRelay) {
+            Toggle("Experimental tornado buzz", settings.notifyRelay, "The phone's radar guess, not an NWS warning") {
                 onChange(settings.copy(notifyRelay = it))
             }
         },
