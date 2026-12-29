@@ -120,7 +120,8 @@ class AlertPass(
         if (areas.isNotEmpty()) {
             try {
                 val hits = LinkedHashMap<Nws.Alert, MutableList<Nws.Watch>>()
-                val polygons = Nws.parsePolygons(get(Nws.areaUrl(areas)))
+                val body = get(Nws.areaUrl(areas))
+                val polygons = Nws.parsePolygons(body)
                 note(polygons.map { it.alert })
                 for (pa in polygons) {
                     for (w in watched) {
@@ -128,6 +129,8 @@ class AlertPass(
                     }
                 }
                 for ((a, ws) in hits) deliver(log, a, ws, active)
+                // What could be read is delivered; the rest is not an all-clear.
+                if (!Nws.complete(body)) throw org.json.JSONException("unreadable entry")
             } catch (e: Exception) {
                 val why = reason(e)
                 for (w in watched) if (state[w.key]?.isNotEmpty() == true) fail(w, why)
@@ -141,6 +144,7 @@ class AlertPass(
                 val hits = LinkedHashMap<String, Nws.Alert>()
                 try {
                     var answered = 0
+                    var complete = true
                     for (p in w.samples) {
                         val body = try {
                             get(Nws.pointUrl(p[0], p[1]))
@@ -152,8 +156,10 @@ class AlertPass(
                         }
                         answered += 1
                         for (a in Nws.parseAlerts(body)) hits[a.id] = a
+                        complete = complete && Nws.complete(body)
                     }
                     if (answered == 0) failures.putIfAbsent(w.key, Failure.OUTSIDE)
+                    if (!complete) fail(w, Failure.BAD_REPLY)
                 } finally {
                     // What the answered samples found stands, whatever the next one did.
                     note(hits.values)

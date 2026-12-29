@@ -228,6 +228,30 @@ class AlertPassTest {
     }
 
     @Test
+    fun aMessageWhoseEventIsOverIsNotAnnouncedAndCallsOffTheOneThatWas() {
+        save(home)
+        active = listOf(alert("x", type = "Update", vtec = vtec("EXP")))
+        pass()
+        assertTrue(shown.isEmpty())
+        active = listOf(alert("a", vtec = vtec("NEW", "0013")))
+        pass()
+        active = listOf(alert("b", type = "Update", replaces = listOf("a"), vtec = vtec("CAN", "0013")))
+        pass()
+        assertEquals(1, shown.map { it.first.slot }.toSet().size)
+        assertTrue(shown.last().first.cancelled)
+    }
+
+    @Test
+    fun anUnreadableEntryLeavesThePlaceUncheckedButDeliversTheRest() {
+        save(home)
+        active = listOf(JSONObject().put("properties", JSONObject.NULL), alert("a"))
+        val out = pass()
+        assertEquals(1, shown.size)
+        assertTrue(out.verified.isEmpty())
+        assertEquals(Failure.BAD_REPLY, out.failure)
+    }
+
+    @Test
     fun quietHoursLetThroughEverythingTheSettingPromises() {
         save(home)
         val loud = listOf(
