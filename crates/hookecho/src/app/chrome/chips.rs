@@ -51,10 +51,12 @@ fn record_failure(recent: &mut Vec<Toast>, failure: Toast) {
 
 // The map rectangle already excludes insets, the open sheet and playback.
 // Never let egui push an oversized toast back up across the radar selector.
-fn service_slot(map: egui::Rect, tools: f32) -> Option<egui::Rect> {
+// Nor over what says that the map is a forecast (`strip`, how far down that reaches).
+fn service_slot(map: egui::Rect, tools: f32, strip: Option<f32>) -> Option<egui::Rect> {
     let width = (map.width() - tools - 20.0).min(270.0);
     // The pane's scan freshness label starts immediately below the pill.
     let top = map.top() + super::PHONE_PILL_CLEAR + 36.0;
+    let top = top.max(strip.map_or(top, |y| y + 6.0));
     (width >= 176.0 && top + 48.0 + 24.0 <= map.bottom()).then(|| {
         egui::Rect::from_min_size(
             egui::pos2(map.right() - width - 10.0, top),
@@ -165,7 +167,9 @@ impl HookEchoApp {
             && self.toasts.is_empty()
             && !super::phone_tools_open(ctx)
         {
-            if let Some(slot) = service_slot(self.chrome_rect, super::phone_tools_width(ctx)) {
+            let strip = crate::app::pane_legends::forecast_strip_bottom(ctx);
+            let tools = super::phone_tools_width(ctx);
+            if let Some(slot) = service_slot(self.chrome_rect, tools, strip) {
                 egui::Area::new(id)
                     .fixed_pos(slot.min)
                     .constrain(false)
@@ -745,7 +749,7 @@ mod phone_notice_tests {
         for (w, h) in [(320.0, 568.0), (390.0, 844.0), (844.0, 390.0)] {
             for height in [58.0, 96.0, 145.0, h - 48.0] {
                 let map = egui::Rect::from_min_size(egui::pos2(24.0, 46.0), egui::vec2(w, height));
-                let slot = service_slot(map, 64.0);
+                let slot = service_slot(map, 64.0, None);
                 assert_eq!(
                     slot.is_some(),
                     height >= super::super::PHONE_PILL_CLEAR + 108.0
@@ -756,7 +760,12 @@ mod phone_notice_tests {
                     assert!(r.bottom() <= map.bottom() - 24.0);
                     assert_eq!(r.height(), 48.0);
                 }
-                assert!(service_slot(map, w - 100.0).is_none());
+                assert!(service_slot(map, w - 100.0, None).is_none());
+                // Under the words that say the map is a forecast, or not at all.
+                let strip = map.top() + 150.0;
+                if let Some(r) = service_slot(map, 64.0, Some(strip)) {
+                    assert!(r.top() > strip && r.bottom() <= map.bottom() - 24.0);
+                }
             }
         }
     }

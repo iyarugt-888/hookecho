@@ -4,6 +4,14 @@
 
 use super::*;
 
+const FORECAST_STRIP: &str = "forecast_strip";
+
+/// Where the strip naming a forecast ends, if one is on the active pane.
+pub(crate) fn forecast_strip_bottom(ctx: &egui::Context) -> Option<f32> {
+    let (pass, bottom): (u64, f32) = ctx.data(|d| d.get_temp(egui::Id::new(FORECAST_STRIP)))?;
+    (pass + 1 >= ctx.cumulative_pass_nr()).then_some(bottom)
+}
+
 impl HookEchoApp {
     /// The legend on a phone: a strip along the pane's bottom edge.
     pub(crate) fn paint_phone_legend(
@@ -220,16 +228,38 @@ impl HookEchoApp {
         let (gutter_l, gutter_r) = self.phone_gutters();
         let left = prect.left() + crate::ui::m3::SP_3 + gutter_l;
         let right = prect.right() - crate::ui::m3::SP_3 - gutter_r;
-        (
-            (right - left - 20.0).max(120.0),
-            (left + right) / 2.0,
+        let top = if self.phone_station() && !self.mobile_chrome_hidden {
+            // Under the line that says how old the newest scan is.
+            self.phone_notice_top(ui.ctx()).max(prect.top() + 10.0) + 28.0
+        } else {
             prect.top()
                 + chrome::phone_top(ui.ctx())
                 + 56.0
                 + chrome::MODE_BAR_H
                 + 8.0
-                + (self.library.strip_h - chrome::MODE_BAR_H).max(0.0),
-        )
+                + (self.library.strip_h - chrome::MODE_BAR_H).max(0.0)
+        };
+        ((right - left - 20.0).max(120.0), (left + right) / 2.0, top)
+    }
+
+    /// Where what Station's map says of itself begins: under the pill, a replay's or a snapshot's
+    /// bar, and a new warning. Nothing that says "old" or "not observed" is under any of them.
+    pub(crate) fn phone_notice_top(&self, ctx: &egui::Context) -> f32 {
+        let bars = self.archive.bar_h + self.library.strip_h;
+        let banner = ctx
+            .memory(|m| m.area_rect(egui::Id::new("warning_banners")))
+            .filter(|_| !self.warning_banners.is_empty())
+            .map_or(0.0, |r| r.bottom() + 6.0);
+        (self.chrome_rect.top() + chrome::PHONE_PILL_CLEAR + bars).max(banner)
+    }
+
+    /// How far down the strip naming a forecast reaches on the active pane, for notices to stay
+    /// clear of it.
+    pub(super) fn note_forecast_strip(&self, ctx: &egui::Context, idx: usize, bottom: f32) {
+        if idx == self.active {
+            let pass = ctx.cumulative_pass_nr();
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new(FORECAST_STRIP), (pass, bottom)));
+        }
     }
 
     /// The key for an HRRR field shown on the active pane.
@@ -286,6 +316,7 @@ impl HookEchoApp {
             );
             painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(255, 170, 60));
             painter.galley(rect.min + pad, galley, egui::Color32::BLACK);
+            self.note_forecast_strip(ui.ctx(), idx, rect.bottom());
         }
     }
 }

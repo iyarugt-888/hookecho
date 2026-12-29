@@ -10,7 +10,7 @@ use crate::model_browser::BModel;
 use crate::render::FieldLayer as FL;
 use chrono::{TimeZone, Timelike};
 
-const MODELS: &str = "Forecast models and products";
+pub(super) const MODELS: &str = "Forecast models and products";
 
 fn hour_file(run: DateTime<Utc>, lead: u16) -> String {
     format!(
@@ -21,7 +21,7 @@ fn hour_file(run: DateTime<Utc>, lead: u16) -> String {
 }
 
 /// The provider's listing of `run` with these hours. Before the files: the last rule wins.
-fn list(f: &Feeds, run: DateTime<Utc>, leads: &[u16]) {
+pub(super) fn list(f: &Feeds, run: DateTime<Utc>, leads: &[u16]) {
     let rows: String = leads
         .iter()
         .map(|l| format!("<Contents><Key>{}.idx</Key></Contents>", hour_file(run, *l)))
@@ -41,7 +41,7 @@ fn storm(lon: f64) -> impl Fn(f64, f64) -> f64 {
     move |x, y| (55.0 - 90.0 * (x - lon).hypot(y - 35.4)).max(-10.0)
 }
 
-fn put(f: &Feeds, run: DateTime<Utc>, lead: u16) {
+pub(super) fn put(f: &Feeds, run: DateTime<Utc>, lead: u16) {
     let name = hour_file(run, lead);
     let line = format!(
         "1:0:d={}:REFC:entire atmosphere:{lead} hour fcst:\n",
@@ -52,7 +52,7 @@ fn put(f: &Feeds, run: DateTime<Utc>, lead: u16) {
     f.on(&format!("{name}.idx"), 200, line);
 }
 
-fn ready(p: &Phone) -> bool {
+pub(super) fn ready(p: &Phone) -> bool {
     let i = p.rig.app.active;
     p.rig.app.model_timeline_active() && p.rig.app.model_field_ready_for(i, FL::Hrrr)
 }
@@ -82,7 +82,7 @@ fn said(p: &Phone) -> String {
 }
 
 /// Radar scans of today every five minutes up to `mins` ago, the newest on the map.
-fn live(p: &mut Phone, mins: i64) -> DateTime<Utc> {
+pub(super) fn live(p: &mut Phone, mins: i64) -> DateTime<Utc> {
     let end = Utc::now() - chrono::Duration::minutes(mins);
     let day = end.date_naive();
     let frames: Vec<_> = (0..12)
