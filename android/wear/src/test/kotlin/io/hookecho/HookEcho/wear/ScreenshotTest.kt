@@ -436,7 +436,7 @@ class ScreenshotTest {
     @Test
     fun forecastTile() {
         val f = PhoneData.parseForecast(java.io.File("src/test/resources/phone_forecast_bg_okc.json").readText(), Instant.parse("2026-12-14T16:00:00Z"))
-        val bmp = ForecastTile.render(f, ForecastTile.DEFAULT, Instant.parse("2026-12-14T18:00:00Z"), java.time.ZoneId.of("America/Chicago"), 456)
+        val bmp = ForecastTile.render(f, ForecastTile.DEFAULT, Instant.parse("2026-12-14T17:00:00Z"), java.time.ZoneId.of("America/Chicago"), 456)
         round { androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize()) }
     }
 

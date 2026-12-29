@@ -23,8 +23,10 @@ import java.time.Instant
  * No snapshot yet (first install, or never online) says so and asks for one.
  */
 class RadarTileService : TileService() {
-    override fun onTileRequest(requestParams: RequestBuilders.TileRequest): ListenableFuture<TileBuilders.Tile> {
-        val now = Instant.now()
+    override fun onTileRequest(requestParams: RequestBuilders.TileRequest): ListenableFuture<TileBuilders.Tile> = done(tile(Instant.now()))
+
+    /** The tile and every change it makes by itself after [now]. */
+    internal fun tile(now: Instant): TileBuilders.Tile {
         val settings = WatchSettings.load(this)
         val meta = Snapshot.meta(this)?.takeIf {
             radarAge(it.scan, now) != RadarAge.Expired && Snapshot.png(this, it.generation) != null
@@ -60,7 +62,8 @@ class RadarTileService : TileService() {
             }
             val alert = warnings.at(at).takeIf { watched }
             val layout = LayoutElementBuilders.Layout.Builder()
-                .setRoot(content(frame, at, settings, alert, fix, zones)).build()
+                .setRoot(content(frame, at, settings, alert, fix,
+                    settings.locationMode == LocationMode.Auto && warnings.at(at).state == WarningState.NoPlace, zones)).build()
             val item = TimelineBuilders.TimelineEntry.Builder().setLayout(layout)
             if (until != null) item.setValidity(TimelineBuilders.TimeInterval.Builder()
                 .setStartMillis(at.toEpochMilli()).setEndMillis(until.toEpochMilli()).build())
@@ -69,14 +72,14 @@ class RadarTileService : TileService() {
         changes.filter { it >= now && it <= end }.distinctBy { it.toEpochMilli() }
             .zipWithNext { a, b -> entry(a, b) }
         entry(end, null)
-        return done(TileBuilders.Tile.Builder()
+        return TileBuilders.Tile.Builder()
             .setResourcesVersion(version)
             .setFreshnessIntervalMillis(settings.refreshMin * 60_000L)
-            .setTileTimeline(timeline.build()).build())
+            .setTileTimeline(timeline.build()).build()
     }
 
     private fun content(meta: Snapshot.Meta?, now: Instant, settings: WatchSettings,
-                        alert: WarningCoverage?, fix: WatchFix?, zones: List<TileZone>): LayoutElementBuilders.Box {
+                        alert: WarningCoverage?, fix: WatchFix?, lost: Boolean, zones: List<TileZone>): LayoutElementBuilders.Box {
         val root = LayoutElementBuilders.Box.Builder()
             .setWidth(expand())
             .setHeight(expand())
@@ -124,12 +127,13 @@ class RadarTileService : TileService() {
                             }
                             .addContent(
                                 text(
-                                    "${strongestText(meta, settings.speedUnit)} ${strongestUnit(meta, settings.speedUnit)} $location",
+                                    (if (meta.strongest == null) "No echo sample"
+                                    else "${strongestText(meta, settings.speedUnit)} ${strongestUnit(meta, settings.speedUnit)}") + " $location",
                                     15f,
                                     Ink.TEXT.toInt(),
                                 ),
                             )
-                            .addContent(text(tileCaption(meta, now), 12f,
+                            .addContent(text(tileCaption(meta, now, settings.product), 12f,
                                 if (radarAge(meta.scan, now) == RadarAge.Stale) 0xFFFFBE46.toInt() else Ink.QUIET.toInt()))
                             .build(),
                     )
@@ -139,7 +143,7 @@ class RadarTileService : TileService() {
             root.setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
             root.addContent(LayoutElementBuilders.Column.Builder()
                 .apply { alert?.let { addContent(warning(it)) } }
-                .addContent(text("No current radar\nTap to check", 14f, Ink.TEXT.toInt())).build())
+                .addContent(text(if (lost) "No recent location\nOpen HookEcho" else "No current radar\nTap to check", 14f, Ink.TEXT.toInt())).build())
         }
         return root.addContent(tileTargets(packageName, zones)).build()
     }
@@ -191,8 +195,8 @@ class RadarTileService : TileService() {
     }
 }
 
-/** "KTLX · REF · 4 min ago" under the tile's number. */
-fun tileCaption(meta: Snapshot.Meta, now: Instant): String {
+/** "KTLX · REF · 4 min ago" under the tile's number; "REF, not CC" when the product [chosen] has no strength to show. */
+fun tileCaption(meta: Snapshot.Meta, now: Instant, chosen: Product = meta.product): String {
     val age = Duration.between(meta.scan, now).toMinutes().coerceAtLeast(0)
     val prefix = when (radarAge(meta.scan, now)) {
         RadarAge.Current -> ""
@@ -200,5 +204,5 @@ fun tileCaption(meta: Snapshot.Meta, now: Instant): String {
         RadarAge.Stale -> "STALE · "
         RadarAge.Expired -> return "${meta.site} · Expired"
     }
-    return "$prefix${meta.site} · ${meta.product.short} · $age min ago"
+    return "$prefix${meta.site} · ${meta.shown}${if (chosen == meta.product) "" else ", not ${chosen.short}"} · $age min ago"
 }

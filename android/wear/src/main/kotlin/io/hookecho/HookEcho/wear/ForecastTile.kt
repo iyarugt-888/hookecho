@@ -73,6 +73,16 @@ object ForecastTile {
         return listOfNotNull("HRRR" + (run?.let { " $it" } ?: ""), ago, f.everyH.takeIf { it > 0 }?.let { "every $it h" }).joinToString(" · ")
     }
 
+    /** The header of a picture that is looked at later: when its values are for, not how long ago that was. */
+    internal fun drawnHeader(f: PhoneForecast, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String =
+        header(f, now, zone).takeIf { "stale" in it || "partial" in it }
+            ?: ("HRRR " + f.run?.let { WatchTime.time(it, zone) }.orEmpty()).trim() + " · at " + WatchTime.time(now, zone)
+
+    /** When the picture drawn at [now] stops being true: the first of its runs to go out of date. Null when it says so already. */
+    internal fun holdsUntil(f: PhoneForecast?, now: Instant): Instant? =
+        f?.lines.orEmpty().filter { it.times.isNotEmpty() }.mapNotNull { it.run?.plusSeconds(6 * 3600L) }
+            .minOrNull()?.takeIf { it > now }
+
     /** The tile image: a graph a product, in [products]' order, from [f]. */
     fun render(f: PhoneForecast?, products: List<String>, now: Instant, zone: ZoneId = ZoneId.systemDefault(), size: Int = SIZE): Bitmap {
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -95,7 +105,7 @@ object ForecastTile {
         c.drawText(formatPoint(f.lat, f.lon), size / 2f, 43 * s, text)
         text.textSize = 20 * s
         text.color = Ink.TEXT.toInt()
-        c.drawText(splitCaption(header(f, now, zone)).first, size / 2f, 69 * s, text)
+        c.drawText(drawnHeader(f, now, zone), size / 2f, 69 * s, text)
         val rows = products.take(MAX).mapNotNull { p -> f.lines.firstOrNull { it.product == p } }
         if (rows.isEmpty()) {
             text.textSize = 24 * s
@@ -173,6 +183,9 @@ object ForecastTile {
     fun rows(context: Context) = clockPrefs(context).getString("rows", "").orEmpty()
         .split(",").filter { it in SLUGS }.take(MAX)
 
+    internal fun until(context: Context): Instant? =
+        clockPrefs(context).getLong("until", 0).takeIf { it > 0 }?.let(Instant::ofEpochSecond)
+
     fun png(context: Context): File? = File(context.filesDir, PNG).takeIf {
         it.exists() && clockPrefs(context).getString("zone12", null) == ZoneId.systemDefault().id
     }
@@ -184,12 +197,14 @@ object ForecastTile {
         val settings = WatchSettings.load(context)
         val zone = ZoneId.systemDefault()
         val forecast = PhoneData.background.value
-        val bmp = render(forecast, settings.tileProducts, Instant.now(), zone)
+        val now = Instant.now()
+        val bmp = render(forecast, settings.tileProducts, now, zone)
         val tmp = File(context.filesDir, "$PNG.tmp")
         tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         if (!tmp.renameTo(File(context.filesDir, PNG))) return
         val rows = settings.tileProducts.filter { id -> forecast?.lines?.any { it.product == id } == true }
-        clockPrefs(context).edit().putString("zone12", zone.id).putString("rows", rows.joinToString(",")).apply()
+        clockPrefs(context).edit().putString("zone12", zone.id).putString("rows", rows.joinToString(","))
+            .putLong("until", holdsUntil(forecast, now)?.epochSecond ?: 0).apply()
         if (notify) {
             RuleStore.refresh(context, RuleSource.Model)
             TileService.getUpdater(context).requestUpdate(ForecastTileService::class.java)
@@ -209,25 +224,47 @@ open class ForecastTileService : TileService() {
         return CallbackToFutureAdapter.getFuture { completion ->
             executor.execute {
                 runCatching {
-                    if (today) TodayTile.write(this)
+                    val until = if (today) TodayTile.write(this)
                     else {
                         val age = System.currentTimeMillis() - (ForecastTile.png(this)?.lastModified() ?: 0L)
                         if (age !in 0L until 15 * 60_000L || ForecastTile.rows(this).isEmpty()) ForecastTile.refresh(this, notify = false)
+                        ForecastTile.until(this)
                     }
-                    buildTile()
+                    buildTile(Instant.now(), until)
                 }.onSuccess { completion.set(it) }.onFailure { completion.setException(it) }
             }
             if (today) "today-tile" else "forecast-tile"
         }
     }
 
-    private fun buildTile(): TileBuilders.Tile {
+    /** The picture until [until], when what it shows runs out, and then words saying so: the host may not ask again by then. */
+    internal fun buildTile(now: Instant, until: Instant?): TileBuilders.Tile {
+        val timeline = TimelineBuilders.Timeline.Builder()
+        val end = until?.takeIf { image() != null }
+        if (end == null || end > now) timeline.addTimelineEntry(TimelineBuilders.TimelineEntry.Builder().setLayout(layout(true)).apply {
+            if (end != null) setValidity(TimelineBuilders.TimeInterval.Builder().setStartMillis(now.toEpochMilli()).setEndMillis(end.toEpochMilli()).build())
+        }.build())
+        if (end != null) timeline.addTimelineEntry(TimelineBuilders.TimelineEntry.Builder().setLayout(layout(false)).build())
+        return TileBuilders.Tile.Builder()
+            .setResourcesVersion(image()?.lastModified()?.toString() ?: "none")
+            // The hour in the picture moves on: redrawn every half hour regardless.
+            .setFreshnessIntervalMillis(30 * 60_000L)
+            .setTileTimeline(timeline.build())
+            .build()
+    }
+
+    private fun layout(current: Boolean): LayoutElementBuilders.Layout {
         val png = image()
         val root = LayoutElementBuilders.Box.Builder()
             .setWidth(expand())
             .setHeight(expand())
 
-        if (png != null) {
+        if (!current) {
+            root.addContent(LayoutElementBuilders.Text.Builder()
+                .setText((if (today) "Today" else "HRRR forecast") + " is out of date\nTap to open").setMaxLines(3)
+                .setFontStyle(LayoutElementBuilders.FontStyle.Builder().setSize(androidx.wear.protolayout.DimensionBuilders.sp(14f))
+                    .setColor(androidx.wear.protolayout.ColorBuilders.argb(Ink.CAUTION.toInt())).build()).build())
+        } else if (png != null) {
             root.addContent(
                 LayoutElementBuilders.Image.Builder()
                     .setResourceId(IMAGE)
@@ -245,13 +282,7 @@ open class ForecastTileService : TileService() {
             else -> forecastZones(ForecastTile.rows(this))
         }
         root.addContent(tileTargets(packageName, zones))
-        val tile = TileBuilders.Tile.Builder()
-            .setResourcesVersion(png?.lastModified()?.toString() ?: "none")
-            // Ages in the header move on: redrawn every half hour regardless.
-            .setFreshnessIntervalMillis(30 * 60_000L)
-            .setTileTimeline(TimelineBuilders.Timeline.fromLayoutElement(root.build()))
-            .build()
-        return tile
+        return LayoutElementBuilders.Layout.Builder().setRoot(root.build()).build()
     }
 
     override fun onTileResourcesRequest(requestParams: RequestBuilders.ResourcesRequest): ListenableFuture<ResourceBuilders.Resources> {

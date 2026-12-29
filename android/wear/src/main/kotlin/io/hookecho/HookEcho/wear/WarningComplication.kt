@@ -116,7 +116,7 @@ internal data class WarningView(val check: PointCheck?, val home: DoubleArray?, 
 class WarningComplication : StatefulComplication() {
     override val code = 93
     override val screen = MapActivity.SCREEN_ALERTS
-    override val icon = R.drawable.ic_radar
+    override val icon: Int? = null
     override val example = FaceReading(ReadingState.Reading, "Warning", "NWS", "Flood Warning", "NWS · 4:05 pm", "NWS Flood Warning")
 
     override fun slots(now: Instant): List<FaceSlot> {
@@ -138,7 +138,8 @@ class WarningComplication : StatefulComplication() {
             val app = context.applicationContext
             val settings = WatchSettings.load(app)
             val fix = if (settings.locationMode == LocationMode.Auto) currentFix(app) else null
-            return WarningView(last(app), settings.home(fix?.let { doubleArrayOf(it.lat, it.lon) }), fix?.let { Instant.ofEpochMilli(it.measured + 900_000) })
+            return WarningView(last(app), settings.home(fix?.let { doubleArrayOf(it.lat, it.lon) }),
+                fix?.let { Instant.ofEpochMilli(it.measured + 900_000) })
         }
 
         /** The warning known to be in force at "me" now. Null is not an all-clear: see [view]. */

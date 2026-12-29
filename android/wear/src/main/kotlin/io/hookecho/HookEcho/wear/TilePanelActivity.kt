@@ -72,7 +72,7 @@ class TilePanelActivity : CrownActivity() {
                 val active = plots.firstOrNull { it.id == plot }
                 val source = when {
                     daily && d != null -> (if (d.fresh(now.epochSecond)) "Issued " else "Stale ") + stamp(d.hourlyIssued)
-                    id == "radar" && scan != null -> tileCaption(scan, now)
+                    id == "radar" && scan != null -> tileCaption(scan, now, settings.product)
                     !daily && id != "radar" && f != null -> ForecastTile.header(f, now)
                     else -> "No cached data"
                 }
@@ -99,7 +99,7 @@ class TilePanelActivity : CrownActivity() {
                         if (!daily && id != "radar" && f != null) info(formatPoint(f.lat, f.lon))
                         if (id == "radar" && scan != null) {
                             info(formatPoint(scan.homeLat, scan.homeLon))
-                            info(strongestText(scan, settings.speedUnit) + " " + strongestUnit(scan, settings.speedUnit) + " within 15 km")
+                            info((if (scan.strongest == null) "No echo sample" else strongestText(scan, settings.speedUnit) + " " + strongestUnit(scan, settings.speedUnit)) + " within 15 km")
                             info("NWS · " + WarningComplication.view(this@TilePanelActivity).at(now).line)
                             scan.stormAt(now)?.let { info(it) }
                         } else if (plot != null && id != "radar") info("Graph unavailable")
