@@ -24,7 +24,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material.*
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.time.Instant
 
@@ -91,9 +90,10 @@ private fun Rules(c: RuleEditor) {
     val rule = remember(draft) { WeatherRule.parse(draft) ?: WeatherRule() }
     val settings = remember { WatchSettings.load(c) }
     var clock by remember { mutableLongStateOf(Instant.now().epochSecond) }
-    LaunchedEffect(Unit) {
+    val screen = screenLifecycle()
+    LaunchedEffect(screen) {
         while (true) {
-            delay(60000 - System.currentTimeMillis() % 60000)
+            screen.shownDelay(60000 - System.currentTimeMillis() % 60000)
             clock = Instant.now().epochSecond
         }
     }
