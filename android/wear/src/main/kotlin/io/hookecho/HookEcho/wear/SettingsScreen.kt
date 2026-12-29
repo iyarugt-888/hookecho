@@ -605,8 +605,9 @@ fun settingsGroups(
 
         {
             Text(
-                "Radar: NOAA NEXRAD Level 3 (Unidata bucket). Alerts: NWS. Map: USGS. No account; " +
-                    "nothing leaves the watch but the data requests.",
+                "Radar: NOAA NEXRAD Level 3 (Unidata bucket). Alerts: NWS. Map: USGS. No account. " +
+                    "To ask which alerts cover you, your location goes to the NWS (api.weather.gov) to about 10 m. " +
+                    "Set My location to Off to stop that.",
                 fontSize = 10.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),

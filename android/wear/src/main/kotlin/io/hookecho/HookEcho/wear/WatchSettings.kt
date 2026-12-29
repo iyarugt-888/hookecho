@@ -24,7 +24,7 @@ enum class SpeedUnit(val label: String) { Knots("kt"), MetresPerSecond("m/s"), M
 
 /**
  * The watch's radar settings, kept in plain SharedPreferences: there is no account and nothing
- * leaves the watch but the data requests themselves.
+ * leaves the watch but the data requests themselves. One of those carries the place: the NWS alerts query.
  */
 data class WatchSettings(
     /** A NEXRAD id, or "" to follow the nearest site to the watch's own position. */
