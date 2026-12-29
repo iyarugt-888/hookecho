@@ -136,6 +136,20 @@ pub struct RadialCoverage {
     pub source_scope: Option<Arc<crate::continuation::SourceScopeReceipt>>,
 }
 
+impl RadialCoverage {
+    /// Whether a radial's acquisition clock can be believed. Zero and negative clocks are padding;
+    /// one far outside the volume the feed says it belongs to is a clock error (a day count of 1
+    /// reads as 1970). An unbelievable clock is unknown: it never dates data or measures a delay.
+    pub fn believes(&self, unix_ms: i64) -> bool {
+        unix_ms > 0
+            && chrono::DateTime::from_timestamp_millis(unix_ms).is_some()
+            && self
+                .progress
+                .volume_start_ms
+                .is_none_or(|start| volume_span(start).contains(&unix_ms))
+    }
+}
+
 /// One shared source-clock rule for observed and accepted deliveries. The merged
 /// scan and client receipt cannot lend freshness to unknown arriving raw clocks.
 pub fn update_source_clock(
@@ -148,7 +162,7 @@ pub fn update_source_clock(
                 .radials
                 .iter()
                 .filter_map(|&(number, time)| {
-                    if !(1..=720).contains(&number) || time <= 0 {
+                    if !(1..=720).contains(&number) || !coverage.believes(time) {
                         return None;
                     }
                     chrono::DateTime::from_timestamp_millis(time)
@@ -161,6 +175,11 @@ pub fn update_source_clock(
 /// The oldest a joined live volume may be and still be the one being scanned: a volume lasts four
 /// to ten minutes, so twenty allows a slow upload and a clear-air VCP.
 const MAX_LIVE_VOLUME_AGE_MIN: i64 = 20;
+
+/// When a volume that started at `start` (Unix ms) can have been scanned.
+fn volume_span(start: i64) -> std::ops::RangeInclusive<i64> {
+    start.saturating_sub(60_000)..=start.saturating_add(60_000 * MAX_LIVE_VOLUME_AGE_MIN)
+}
 
 /// `Some(age)` when a volume that started at `started` is too old to be the live one.
 pub fn stale_feed(
@@ -192,8 +211,7 @@ pub fn newest_radial_clock(
     scan: &Scan,
     volume_start: chrono::DateTime<chrono::Utc>,
 ) -> Option<chrono::DateTime<chrono::Utc>> {
-    let start = volume_start.timestamp_millis();
-    let span = start - 60_000..=start + 60_000 * MAX_LIVE_VOLUME_AGE_MIN;
+    let span = volume_span(volume_start.timestamp_millis());
     scan.sweeps()
         .iter()
         .flat_map(|sweep| sweep.radials())
@@ -867,6 +885,39 @@ pub fn merge_scan(base: &Scan, partial: Scan) -> (Scan, Vec<f32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clock_error_neither_dates_an_update_nor_outruns_the_next_one() {
+        const START: i64 = 1_494_275_645_000;
+        let coverage = |volume_start_ms, times: &[i64]| RadialCoverage {
+            progress: ScanProgress {
+                volume_start_ms,
+                vcp_number: None,
+                cut_kind: CutKind::Standard,
+                elevation_number: 1,
+                total_elevations: 1,
+                elevation_angle_deg: 0.5,
+                azimuth_rate_dps: 20.0,
+                azimuth_start_deg: 0.0,
+                azimuth_end_deg: 60.0,
+                chunk_index: 1,
+                chunks_in_sweep: 1,
+            },
+            radials: (1..).zip(times.iter().copied()).collect(),
+            source_passes: None,
+            source_sequences: None,
+            source_attribution: None,
+            source_scope: None,
+        };
+        let fallback = chrono::DateTime::from_timestamp_millis(START).unwrap();
+        let clock = |c: &RadialCoverage| update_source_clock(fallback, Some(c)).timestamp_millis();
+        // A day count of 1 (January 1970) and one of 65535 (the year 2149).
+        let wild = [START + 9_000, 5_000, 5_662_224_000_000, 0];
+        assert_eq!(clock(&coverage(Some(START), &wild)), START + 9_000);
+        assert_eq!(clock(&coverage(Some(START), &wild[1..])), START);
+        // Nothing to judge by when the feed does not state its volume.
+        assert_eq!(clock(&coverage(None, &wild)), wild[2]);
+    }
 
     #[test]
     fn direct_admission_distinguishes_clock_rollover_from_repeated_start_and_number_wrap() {

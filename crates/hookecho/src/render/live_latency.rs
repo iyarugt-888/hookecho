@@ -49,11 +49,7 @@ fn ms(us: Option<u64>) -> Option<f64> {
 
 const STAGES: [(&str, &str, Read); 9] = [
     ("last_radial_to_first_byte", CROSS_CLOCK, |r| {
-        let last = r
-            .identity
-            .raw_acquisition
-            .as_ref()?
-            .known_interval_unix_ms?[1];
+        let last = r.identity.raw_acquisition.as_ref()?.last_radial_unix_ms()?;
         Some((r.first_byte_unix_ms? - last) as f64)
     }),
     ("published_to_first_byte", CROSS_CLOCK, |r| {
@@ -73,11 +69,7 @@ const STAGES: [(&str, &str, Read); 9] = [
         ms(r.receipt_to_present_returned_us)
     }),
     ("last_radial_to_accept", CROSS_CLOCK, |r| {
-        let last = r
-            .identity
-            .raw_acquisition
-            .as_ref()?
-            .known_interval_unix_ms?[1];
+        let last = r.identity.raw_acquisition.as_ref()?.last_radial_unix_ms()?;
         Some((r.accepted_unix_ms - last) as f64)
     }),
     ("receipt_to_visible_presentation", MONOTONIC, |r| {
@@ -169,6 +161,29 @@ mod tests {
         let visible = row("test adapter", "receipt_to_visible_presentation");
         assert_eq!((visible.samples, visible.not_measured), (0, 15));
         assert!(visible.p50_ms.is_none() && visible.unavailable_reason.is_some());
+    }
+
+    #[test]
+    fn an_unknown_radial_clock_never_becomes_a_delay() {
+        let traces = RevisionTraces::default();
+        for (revision, unknown) in [(1, 0), (2, 0), (3, 1)] {
+            let mut id = identity(revision);
+            id.raw_acquisition = Some(super::super::live_trace::RawAcquisition {
+                elevation_number: 1,
+                observed_radials: 120,
+                unknown_clock_radials: unknown,
+                known_interval_unix_ms: Some([1_000, 2_000]),
+            });
+            traces.accept(id, None, None, None);
+        }
+        let summary = summarise(&traces.snapshot());
+        for (stage, samples) in [
+            ("last_radial_to_accept", 2),
+            ("last_radial_to_first_byte", 0),
+        ] {
+            let row = summary.iter().find(|s| s.stage == stage).unwrap();
+            assert_eq!((row.samples, row.not_measured), (samples, 3 - samples));
+        }
     }
 
     #[test]

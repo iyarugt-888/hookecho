@@ -16,7 +16,7 @@ pub(super) struct LiveStats {
     site: String,
     streaming: bool,
     scan: crate::live_scan::LiveScan,
-    /// Seconds behind the radar at the last arrival.
+    /// Seconds from the last radial scanned to its arrival here; None when its clock is unknown.
     lag_s: Option<f32>,
     decode_ms: Option<f32>,
     /// Client transport receipt to completed GPU queue writes, p50/p95 and sample count.
@@ -31,8 +31,9 @@ pub(super) struct LiveStats {
     /// The same for warnings pushed from the NWWS-OI relay, when one is configured.
     wire: wxdata::alert_latency::Summary,
     frame_age_s: Option<i64>,
+    tally: crate::render::live_trace::DeliveryTally,
     /// `(ingest lag s, decode ms)` of recent arrivals, oldest first.
-    history: Vec<(f32, Option<f32>)>,
+    history: Vec<(Option<f32>, Option<f32>)>,
     couplets: Option<usize>,
     debris: Option<usize>,
     frames: Option<crate::app::telemetry::FrameSummary>,
@@ -51,7 +52,7 @@ impl HookEchoApp {
             site: v.site.clone().unwrap_or_default(),
             streaming,
             scan: v.live_scan.clone(),
-            lag_s: v.live_history.back().map(|h| h.1),
+            lag_s: v.live_history.back().and_then(|h| h.1),
             decode_ms: v.last_decode_time.map(|d| d.as_secs_f32() * 1000.0),
             queue_ms: queue_percentiles(&v.live_queue_timings.samples_micros()),
             gpu_done_ms: queue_percentiles(&v.live_queue_timings.gpu_done_samples_micros()),
@@ -62,6 +63,7 @@ impl HookEchoApp {
             frame_age_s: v
                 .displayed_radar_time()
                 .map(|d| (chrono::Utc::now() - d).num_seconds()),
+            tally: v.live_tally.clone(),
             history: v.live_history.iter().map(|h| (h.1, h.2)).collect(),
             couplets: self
                 .couplet_cache
@@ -205,13 +207,19 @@ fn live_stats(ui: &mut egui::Ui, t: &ws::Tokens, s: &LiveStats) {
             ui,
             t,
             "Ingest lag",
-            &format!("{l:.0} s"),
-            (l > 120.0).then_some(t.warn),
+            &if l < 0.0 {
+                "unknown: radar clock ahead".to_string()
+            } else {
+                format!("{l:.0} s")
+            },
+            (!(0.0..=120.0).contains(&l)).then_some(t.warn),
         );
+    } else if !s.history.is_empty() {
+        ws::kv(ui, t, "Ingest lag", "Radar clock unknown", None);
     }
     if let Some(d) = s.decode_ms {
         ws::kv(ui, t, "Decode", &format!("{d:.0} ms"), None);
-    } else if s.lag_s.is_some() {
+    } else if !s.history.is_empty() {
         ws::kv(ui, t, "Decode", "Not measured", None);
     }
     if let Some((p50, p95, count)) = s.queue_ms {
@@ -249,6 +257,16 @@ fn live_stats(ui: &mut egui::Ui, t: &ws::Tokens, s: &LiveStats) {
             10.0,
             t.text_dim,
         ));
+    }
+    let refused = s.tally.rejected_older + s.tally.rejected_retired + s.tally.rejected_not_live;
+    if refused + s.tally.repeated > 0 {
+        ws::kv(
+            ui,
+            t,
+            "Not timed",
+            &format!("{refused} refused · {} repeated", s.tally.repeated),
+            None,
+        );
     }
     if s.retries > 0 {
         ws::kv(ui, t, "Retries", &s.retries.to_string(), Some(t.warn));
@@ -409,7 +427,7 @@ fn scan_progression(ui: &mut egui::Ui, t: &ws::Tokens, scan: &crate::live_scan::
 
 /// Ingest lag of recent arrivals as a line (accent), decode time as bars (dim), on their own
 /// scales, newest on the right.
-fn lag_graph(ui: &mut egui::Ui, t: &ws::Tokens, h: &[(f32, Option<f32>)]) {
+fn lag_graph(ui: &mut egui::Ui, t: &ws::Tokens, h: &[(Option<f32>, Option<f32>)]) {
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 56.0), egui::Sense::hover());
     let p = ui.painter_at(rect);
@@ -439,22 +457,27 @@ fn lag_graph(ui: &mut egui::Ui, t: &ws::Tokens, h: &[(f32, Option<f32>)]) {
             egui::Stroke::new(2.0, t.text_faint),
         );
     }
-    let max_l = robust_max(h.iter().map(|v| v.0));
+    let max_l = robust_max(h.iter().filter_map(|v| v.0));
     let pts: Vec<egui::Pos2> = h
         .iter()
         .enumerate()
-        .map(|(i, (l, _))| {
-            egui::pos2(
+        .filter_map(|(i, (l, _))| {
+            let l = (*l)?;
+            Some(egui::pos2(
                 x(i),
                 inner.bottom() - inner.height() * (l / max_l).clamp(0.0, 1.0),
-            )
+            ))
         })
         .collect();
     p.add(egui::Shape::line(pts, egui::Stroke::new(1.5, t.accent)));
     p.text(
         rect.left_top() + egui::vec2(4.0, 1.0),
         egui::Align2::LEFT_TOP,
-        format!("lag, to {max_l:.0} s"),
+        if h.iter().any(|v| v.0.is_some()) {
+            format!("lag, to {max_l:.0} s")
+        } else {
+            "lag not known".into()
+        },
         egui::FontId::proportional(9.5),
         t.accent,
     );

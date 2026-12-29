@@ -286,7 +286,19 @@ pub(crate) struct DiagnosticsBundle {
     pub(crate) source_health: Vec<DiagnosticsSourceHealth>,
     pub(crate) live_revision_traces: Vec<crate::render::live_trace::RevisionTrace>,
     pub(crate) live_latency_summary: Vec<crate::render::live_latency::StageSummary>,
+    pub(crate) live_deliveries: Vec<LiveDeliveries>,
     pub(crate) recent_warnings: Vec<crate::devlog::LogEntry>,
+}
+
+/// One pane's live deliveries by outcome. Counts are for the pane since it opened, whatever its
+/// radar and source were; `site` and `provider` are what it follows now.
+#[derive(serde::Serialize)]
+pub(crate) struct LiveDeliveries {
+    pub(crate) pane: usize,
+    pub(crate) site: Option<String>,
+    pub(crate) provider: Option<String>,
+    #[serde(flatten)]
+    pub(crate) tally: crate::render::live_trace::DeliveryTally,
 }
 
 pub(crate) struct RequestStatus {
