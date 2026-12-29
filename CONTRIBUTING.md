@@ -8,10 +8,14 @@ clear before it lands.
 
 | Crate | What it is |
 | --- | --- |
-| `crates/hookecho` | The app: egui UI, wgpu render pipelines, settings, the desktop binary and the Android `cdylib`. |
+| `crates/hookecho` | The app: egui UI, wgpu render pipelines, settings, the desktop binary, the Android `cdylib` and the browser build. |
+| `crates/hookecho-lite` | The small CPU radar raster: the lite web page, the Wear OS map and the Android Auto map. |
 | `crates/wxdata` | Data plumbing: every feed the app decodes, and nothing that draws. See [docs/DATA.md](docs/DATA.md). |
 | `crates/nexrad-level3` | From-scratch NEXRAD Level 3 (RPG) product decoder. |
 | `crates/hdf5lite` | Minimal read-only HDF5 reader, enough for NOAA's netCDF-4 granules. |
+| `crates/hookecho-ffi` | C interface to the decoders. |
+| `crates/radar-ingest` | The self-hosted Level II ingest server. |
+| `android/` | The Kotlin apps: phone, Wear OS, Android Auto and the watch faces. See [android/README.md](android/README.md). |
 | `vendor/gribberish` | Vendored GRIB2 decoder with local fixes; grep `hookecho patch:`. |
 | `vendor/vello_cpu` | Vendored glyph rasterizer, trimmed to text in the browser build; grep `hookecho patch:`. |
 
@@ -21,6 +25,41 @@ holds UI state, it belongs in `hookecho`.
 [ARCHITECTURE.md](ARCHITECTURE.md) goes a level deeper: the frame loop, where
 state lives, the render layers, and the sharp edges worth knowing before you
 change one.
+
+## Set up
+
+Stable Rust from [rustup](https://rustup.rs/) (1.92 or newer) is all Windows and macOS need, plus
+the C++ build tools rustup asks for there. On Debian or Ubuntu:
+
+```sh
+sudo apt install build-essential pkg-config libasound2-dev
+```
+
+Without `libasound2-dev`, `cargo test --workspace` stops at `alsa-sys` with a pkg-config error before
+any test runs. CI installs more (`.github/workflows/ci.yml`): those are what the window opens at run
+time, which a desktop already has.
+
+Start with the parts you touch; the whole workspace is a long first build:
+
+```sh
+cargo test -p nexrad-level3 -p hookecho-lite      # decoders, no system packages
+cargo test -p wxdata                              # feeds, offline; needs a C compiler
+cargo test -p hookecho --lib settings             # one module of the app
+cargo run --release                               # the app
+```
+
+| To work on | You also need | Check it with |
+| --- | --- | --- |
+| Kotlin apps | JDK 17, an Android SDK with `platforms;android-35`, and `ANDROID_HOME`. No NDK, Rust or device | `cd android && ./gradlew testReleaseUnitTest` |
+| An installable APK | the above, NDK r26d in `ANDROID_NDK_HOME`, `cargo install cargo-ndk`, and `rustup target add aarch64-linux-android armv7-linux-androideabi` | `android/build.sh`, `android/build-wear.sh` |
+| The browser build | `rustup target add wasm32-unknown-unknown`, `wasm-bindgen-cli` at the version in `Cargo.lock`, Binaryen 130 and `jq` | `scripts/web/build.sh`, then `node --test web/*.test.mjs` |
+| The website | Node 20 | `cd site && npm ci && npm run build` |
+| Release files | Python 3.11 | `python3 -m unittest discover -s scripts/release` |
+
+The first Gradle run downloads about 1 GB, Robolectric's Android jars included. After that the tests
+run with no network.
+
+[docs/platforms.md](docs/platforms.md) lists what is tested where.
 
 ## Issues
 

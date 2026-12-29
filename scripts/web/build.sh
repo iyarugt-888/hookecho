@@ -263,6 +263,7 @@ cp web/lite/app.js "web/dist/lite-app-$lite_app_hash.js"
 # Generated like web/index.html: the committed source keeps plain names, the deployed copy names
 # the hashed glue and the hashed page script.
 sed -e "s#/dist/lite\.js#/dist/lite-$lite_glue_hash.js#g" \
+  -e "s#/dist/lite_bg\.wasm#/dist/lite_bg-$lite_wasm_hash.wasm#g" \
   -e "s#\./app\.js#/dist/lite-app-$lite_app_hash.js#g" \
   web/lite/index.src.html > web/lite/index.html
 
