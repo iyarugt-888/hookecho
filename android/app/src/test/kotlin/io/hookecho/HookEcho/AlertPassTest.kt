@@ -230,7 +230,7 @@ class AlertPassTest {
     @Test
     fun aMessageWhoseEventIsOverIsNotAnnouncedAndCallsOffTheOneThatWas() {
         save(home)
-        active = listOf(alert("x", type = "Update", vtec = vtec("EXP")))
+        active = listOf(alert("x", type = "Update", vtec = vtec("UPG")))
         pass()
         assertTrue(shown.isEmpty())
         active = listOf(alert("a", vtec = vtec("NEW", "0013")))
@@ -239,6 +239,31 @@ class AlertPassTest {
         pass()
         assertEquals(1, shown.map { it.first.slot }.toSet().size)
         assertTrue(shown.last().first.cancelled)
+    }
+
+    @Test
+    fun aWarningAboutToExpireStandsUntilItsOwnEndNotTheMessages() {
+        val end = java.time.Instant.parse("2024-04-27T01:45:00Z").toEpochMilli()
+        fun expiring(id: String) = alert(id, type = "Update", replaces = listOf("a"), vtec = vtec("EXP")).apply {
+            // Listed for an hour after the warning ends, as the service does.
+            getJSONObject("properties").put("expires", "2024-04-27T02:45:00Z")
+        }
+        now = end - 600_000
+        save(home)
+        active = listOf(alert("a", vtec = vtec("NEW")))
+        pass()
+        active = listOf(expiring("b"))
+        assertTrue(pass().hot)
+        assertFalse(shown.last().first.cancelled)
+        assertEquals(end, shown.last().first.expiresAt)
+        now = end
+        pass(); pass()
+        assertFalse(shown.any { it.first.cancelled })
+        assertTrue("ended", revised.last().second)
+        // Nor is it news once it is over.
+        log = DeliveredLog(); shown.clear()
+        pass()
+        assertTrue(shown.isEmpty())
     }
 
     @Test

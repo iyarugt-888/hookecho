@@ -280,9 +280,12 @@ object Nws {
             tier = tier,
             cancelled = p.optString("messageType") == "Cancel" || over(p),
             // Missing or malformed metadata must not suppress a real warning.
-            expiresAt = p.optString("expires").takeIf { it.isNotBlank() && it != "null" }?.let {
-                runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull()
-            },
+            expiresAt = listOfNotNull(
+                p.optString("expires").takeIf { it.isNotBlank() && it != "null" }?.let {
+                    runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull()
+                },
+                runsOut(p),
+            ).minOrNull(),
             replaces = (0 until (refs?.length() ?: 0)).mapNotNull {
                 refs?.optJSONObject(it)?.optString("identifier")?.takeIf { id -> id.isNotEmpty() }
             },
@@ -296,8 +299,24 @@ object Nws {
         return (0 until a.length()).map { a.optString(it).trim('/').split('.') }.filter { it.size >= 6 }
     }
 
-    /** VTEC actions after which an event is over. */
-    private val ENDED = setOf("CAN", "EXP", "UPG")
+    /** VTEC actions after which an event is over. Not EXP, which offices send while it still has minutes to run. */
+    private val ENDED = setOf("CAN", "UPG")
+    private val VTEC_TIME = java.time.format.DateTimeFormatter.ofPattern("yyMMdd'T'HHmm'Z'", java.util.Locale.ROOT)
+
+    /**
+     * When the last event of an expiring message ends, by its VTEC line. The message itself can
+     * stay listed for hours after that. Null when another event goes on or an end is not given.
+     */
+    private fun runsOut(p: JSONObject): Long? {
+        val lines = vtec(p).filter { it[1] !in ENDED }
+        if (lines.isEmpty() || lines.any { it[1] != "EXP" }) return null
+        val ends = lines.map { l ->
+            runCatching {
+                java.time.LocalDateTime.parse(l[6].substringAfter('-'), VTEC_TIME).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+            }.getOrNull() ?: return null
+        }
+        return ends.max()
+    }
 
     /** Every event the message names is over, whatever its type says. */
     private fun over(p: JSONObject) = vtec(p).let { v -> v.isNotEmpty() && v.all { it[1] in ENDED } }

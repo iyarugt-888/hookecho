@@ -31,7 +31,7 @@ data class Alert(
     private val live: List<String> get() = vtec.map { it.trim('/').split('.') }
         .filter { it.size >= 6 && it[1] !in ENDED }.map { it.subList(2, 6).joinToString(".") }
 
-    /** Called off, expired or replaced, as its own text says. */
+    /** Called off or replaced, as its own text says. One that has run out says so by [expires]. */
     val ended: Boolean get() = cancelled || vtec.isNotEmpty() && live.isEmpty()
 
     /** One warning from issue to end: each update has a new [id] but the same VTEC event. */
@@ -43,8 +43,11 @@ data class Alert(
     override fun hashCode(): Int = listOf(id, event, headline, expires).hashCode()
 
     private companion object {
-        /** VTEC actions after which an event is over. */
-        val ENDED = setOf("CAN", "EXP", "UPG")
+        /**
+         * VTEC actions after which an event is over. Not EXP: offices send "will expire at 6:45"
+         * while the warning still has minutes to run, and it is in force until [expires].
+         */
+        val ENDED = setOf("CAN", "UPG")
     }
 }
 
@@ -98,7 +101,7 @@ object NwsAlerts {
                 cancelled = p.optString("messageType") == "Cancel",
             )
         }
-        if (malformed && valid.none { it.event.endsWith("Warning") && !it.ended }) null else rank(valid)
+        if (malformed && valid.none { it.event.endsWith("Warning") && !it.ended && (it.expires ?: Instant.MAX) > Instant.now() }) null else rank(valid)
     }.getOrNull()
 
     /** GeoJSON Polygon / MultiPolygon outer rings as `[lat, lon]` points. */

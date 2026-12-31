@@ -260,8 +260,8 @@ pub fn parse_product(text: &str, received: DateTime<Utc>) -> Vec<GeoFeature> {
 }
 
 /// The polled alerts with the wire's events added: a wire event the feed already carries (same
-/// VTEC event) is left to the feed's message, an ended one is dropped, as is one expired at
-/// `now`, and of several wire messages for one event the newest is kept.
+/// VTEC event) is left to the feed's message, a cancelled one is dropped, as is one expired at
+/// `now` ("will expire at 6:45" is sent while the warning still stands), and of several wire messages for one event the newest is kept.
 pub fn merge(polled: Vec<GeoFeature>, wire: &[GeoFeature], now: DateTime<Utc>) -> Vec<GeoFeature> {
     let key = |f: &GeoFeature| f.alert.as_ref().map(AlertInfo::event_key);
     let known: std::collections::HashSet<String> = polled.iter().filter_map(key).collect();
@@ -286,12 +286,11 @@ pub fn merge(polled: Vec<GeoFeature>, wire: &[GeoFeature], now: DateTime<Utc>) -
         .into_values()
         .filter(|f| {
             let a = f.alert.as_ref().expect("keyed above");
-            let ended = a
-                .vtec
-                .as_deref()
-                .and_then(Vtec::parse)
-                .is_some_and(|v| v.action == Action::Ended);
-            !ended && a.expires.is_none_or(|e| e > now)
+            let line = a.vtec.as_deref().unwrap_or("");
+            let ended = Vtec::parse(line).is_some_and(|v| v.action == Action::Ended);
+            // An expiring one with no end given says no more than that it is over.
+            let expiring = line.contains(".EXP.") && a.expires.is_some();
+            (!ended || expiring) && a.expires.is_none_or(|e| e > now)
         })
         .collect();
     added.sort_by(|a, b| {
@@ -405,6 +404,11 @@ mod tests {
         // An ended event is not drawn.
         let ended = SVR.replace("/O.NEW.", "/O.CAN.");
         assert_eq!(merge(Vec::new(), &parse_product(&ended, now), now).len(), 0);
+        // One about to expire is, until it does.
+        let expiring = parse_product(&SVR.replace("/O.NEW.", "/O.EXP."), now);
+        assert_eq!(merge(Vec::new(), &expiring, now).len(), 1);
+        let end = at("2026-10-09T05:45:00Z");
+        assert_eq!(merge(Vec::new(), &expiring, end).len(), 0);
         // Two wire messages for one event: the newest.
         let mut older = wire_svr[0].clone();
         older.alert.as_mut().unwrap().issued = Some(at("2026-10-09T05:00:00Z"));

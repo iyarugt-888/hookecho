@@ -59,7 +59,13 @@ class WarningCoverageTest {
     @Test fun messagesThatEndAWarningAreNotWarnings() {
         val a = warning("Tornado Warning", min(10))
         fun vtec(vararg action: String) = a.copy(vtec = action.map { "/O.$it.KOUN.TO.W.0071.261229T1800Z-261229T1845Z/" })
-        for (gone in listOf(a.copy(cancelled = true), vtec("CAN"), vtec("EXP"), vtec("UPG"))) assertTrue(view(gone).check!!.warnings.isEmpty())
+        for (gone in listOf(a.copy(cancelled = true), vtec("CAN"), vtec("UPG"))) assertTrue(view(gone).check!!.warnings.isEmpty())
+        // "Will expire at 6:45" is sent while the warning still has minutes to run.
+        val expiring = view(vtec("EXP"))
+        assertEquals(listOf(WarningState.Warned, WarningState.Overdue), expiring.states(9, 15))
+        assertNull(expiring.at(min(10)).warning)
+        assertEquals("KOUN.TO.W.0071", vtec("EXP").key)
+        assertTrue(PointCheck.of(listOf(vtec("EXP")), min(10), home, min(10)).warnings.isEmpty())
         // Called off for some counties and continued for the rest.
         assertEquals(1, view(vtec("CAN", "CON")).check!!.warnings.size)
         assertEquals("KOUN.TO.W.0071", vtec("CAN", "CON").key)
