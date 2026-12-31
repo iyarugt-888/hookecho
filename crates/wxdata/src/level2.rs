@@ -4291,7 +4291,7 @@ mod tests {
         let cut = &WHOLE[..WHOLE.len() * 2 / 3];
         assert!(!scan_complete(&decode_volume(cut.to_vec()).unwrap()));
         keep(cut);
-        let why = read().await.err().expect("damaged").to_string();
+        let why = read().await.expect_err("damaged").to_string();
         assert!(why.contains("damaged"), "{why}");
         assert!(!path.exists() && !receipt.exists());
 

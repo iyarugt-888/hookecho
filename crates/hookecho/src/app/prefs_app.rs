@@ -221,11 +221,16 @@ impl HookEchoApp {
                 } else {
                     // getLastKnownLocation is null until the first fix lands (cold start,
                     // indoors, or permission still pending) — say so rather than look dead.
-                    if self.chase_pos.is_some() {
-                        ui.weak("📡 GPS connected");
-                    } else {
-                        ui.weak("📡 waiting for GPS fix…");
+                    let age = self.here_age_s().map(crate::gps::age_words);
+                    let mut said = match (age, self.here_now()) {
+                        (Some(age), Some(_)) => format!("📡 GPS connected, fix {age} old"),
+                        (Some(age), None) => format!("📡 No new GPS fix. The last is {age} old"),
+                        (None, _) => "📡 waiting for GPS fix…".into(),
+                    };
+                    if let Some(why) = self.gps_health.why() {
+                        said += &format!(": {why}");
                     }
+                    ui.weak(said);
                     if ui.button("Disconnect GPS").clicked() {
                         self.gps_rx = None;
                         // A deliberate disconnect is also a "not at launch, either".

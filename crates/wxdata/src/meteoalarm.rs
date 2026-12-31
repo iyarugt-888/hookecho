@@ -59,29 +59,55 @@ const MAX_VERTICES: usize = 20_000;
 /// Which country feeds a view needs. Public so the caller can skip the whole overlay when the
 /// view is not in Europe at all.
 pub fn countries_in_view(bounds: (f64, f64, f64, f64)) -> Vec<&'static str> {
-    let (x0, y0, x1, y1) = bounds;
     COUNTRIES
         .iter()
-        .filter(|(_, a0, b0, a1, b1)| *a0 <= x1 && *a1 >= x0 && *b0 <= y1 && *b1 >= y0)
+        .filter(|(_, a0, b0, a1, b1)| crate::regions::overlap(bounds, (*a0, *b0, *a1, *b1)))
         .map(|(slug, ..)| *slug)
         .collect()
+}
+
+/// `"united-kingdom"` -> `"United Kingdom"`.
+fn country_name(slug: &str) -> String {
+    slug.split('-')
+        .map(|w| w[..1].to_uppercase() + &w[1..])
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The countries read without a key, in words.
+pub fn open_countries() -> String {
+    let names: Vec<String> = COUNTRIES.iter().map(|c| country_name(c.0)).collect();
+    let (last, rest) = names.split_last().expect("the table is not empty");
+    format!("{} and {last}", rest.join(", "))
+}
+
+/// Whether this build has a key to every member's warnings.
+pub fn has_key() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    return api_key().is_some();
+    #[cfg(target_arch = "wasm32")]
+    false
 }
 
 /// Every MeteoAlarm warning with a polygon, for the countries the view touches.
 ///
 /// One failing country does not fail the overlay: a met service can take its feed down without
-/// taking the rest of Europe's warnings off the map.
+/// taking the rest of Europe's warnings off the map. The ones that failed are named beside the
+/// warnings, so the list can say it is short.
 pub async fn fetch_in_view(
     client: &reqwest::Client,
     bounds: (f64, f64, f64, f64),
-) -> anyhow::Result<Vec<GeoFeature>> {
+) -> (Vec<GeoFeature>, Vec<String>) {
     // With a key, every European country is reachable and carries real geometry; without one,
     // only the eleven feeds that publish inline polygons are. See the EDR section at the bottom
     // of this file, and the module header for why the keyless path is as narrow as it is.
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(key) = api_key().filter(|_| edr_ready()) {
         match fetch_edr(client, bounds, &key).await {
-            Ok(f) => return Ok(f),
+            Ok((f, short)) => {
+                let missing = short.then(|| "some countries".to_string());
+                return (f, missing.into_iter().collect());
+            }
             // A key that has expired or a service having a bad day must not take European
             // warnings off the map entirely when the open feeds would still have answered.
             Err(e) => log::warn!("meteoalarm EDR failed, falling back to the open feeds: {e}"),
@@ -92,28 +118,28 @@ pub async fn fetch_in_view(
     let bodies =
         futures_util::future::join_all(countries_in_view(bounds).into_iter().map(|slug| {
             let url = crate::net::fetch_url(&format!("{FEED}{slug}"));
-            async move {
-                match client.get(&url).send().await {
-                    Ok(resp) => match resp.text().await {
-                        Ok(body) => Some(body),
-                        Err(e) => {
-                            log::warn!("meteoalarm {slug}: body read failed ({e})");
-                            None
-                        }
-                    },
-                    Err(e) => {
-                        log::warn!("meteoalarm {slug}: fetch failed ({e})");
-                        None
-                    }
-                }
-            }
+            let get = async move {
+                let resp = client
+                    .get(&url)
+                    .timeout(crate::net::FEED_TIMEOUT)
+                    .send()
+                    .await?;
+                read(&resp.error_for_status()?.text().await?)
+            };
+            async move { (slug, get.await) }
         }))
         .await;
-    let mut out = Vec::new();
-    for body in bodies.into_iter().flatten() {
-        out.extend(parse(&body));
+    let (mut out, mut failed) = (Vec::new(), Vec::new());
+    for (slug, answer) in bodies {
+        match answer {
+            Ok(f) => out.extend(f),
+            Err(e) => {
+                log::warn!("meteoalarm {slug}: {e}");
+                failed.push(country_name(slug));
+            }
+        }
     }
-    Ok(out)
+    (out, failed)
 }
 
 /// The awareness level (1..=4) of an info block, from its `awareness_level` parameter.
@@ -195,12 +221,17 @@ fn ring(poly: &str) -> Vec<[f64; 2]> {
 /// is a document from eleven different national services and it is not this app's job to be
 /// right about all of them.
 pub fn parse(body: &str) -> Vec<GeoFeature> {
-    let Ok(doc) = serde_json::from_str::<serde_json::Value>(body) else {
-        return Vec::new();
-    };
-    let Some(warnings) = doc.get("warnings").and_then(|w| w.as_array()) else {
-        return Vec::new();
-    };
+    read(body).unwrap_or_default()
+}
+
+/// [`parse`], but a reply with no list of warnings in it (an error page) is an error: read as
+/// empty it would say nothing is in force.
+fn read(body: &str) -> anyhow::Result<Vec<GeoFeature>> {
+    let doc = serde_json::from_str::<serde_json::Value>(body)?;
+    let warnings = doc
+        .get("warnings")
+        .and_then(|w| w.as_array())
+        .ok_or_else(|| anyhow::anyhow!("the reply has no list of warnings"))?;
     let mut out = Vec::new();
     for w in warnings.iter().take(MAX_WARNINGS) {
         let Some(alert) = w.get("alert") else {
@@ -303,7 +334,7 @@ pub fn parse(body: &str) -> Vec<GeoFeature> {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -361,7 +392,11 @@ const EDR_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5 *
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::type_complexity)]
 static LAST_EDR: std::sync::Mutex<
-    Option<((f64, f64, f64, f64), crate::clock::Instant, Vec<GeoFeature>)>,
+    Option<(
+        (f64, f64, f64, f64),
+        crate::clock::Instant,
+        (Vec<GeoFeature>, bool),
+    )>,
 > = std::sync::Mutex::new(None);
 
 /// Whether `bounds` is inside what the cached answer covers.
@@ -628,7 +663,7 @@ async fn fetch_edr(
     client: &reqwest::Client,
     bounds: (f64, f64, f64, f64),
     key: &str,
-) -> anyhow::Result<Vec<GeoFeature>> {
+) -> anyhow::Result<(Vec<GeoFeature>, bool)> {
     // Served from the last answer while it is fresh and still covers the screen. See
     // `EDR_MIN_INTERVAL`: the quota is daily, and the overlay cadence alone would exhaust it.
     if let Some(hit) = LAST_EDR.lock().ok().and_then(|c| {
@@ -640,8 +675,11 @@ async fn fetch_edr(
     }
     let mut countries = countries_from_metadata(client, key, bounds).await?;
     if countries.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
+    // Set when any part of the answer did not come, so the list can say it is short.
+    let short = std::sync::atomic::AtomicBool::new(false);
+    let missed = || short.store(true, std::sync::atomic::Ordering::Relaxed);
     countries.truncate(MAX_COUNTRIES);
     // "What is in force right now", not "what was issued today". A warning in force started
     // before now, so the window has to reach backwards; a day-wide window instead returns
@@ -673,6 +711,7 @@ async fn fetch_edr(
                 Ok(r) => r,
                 Err(e) => {
                     log::warn!("meteoalarm EDR {url}: {e}");
+                    missed();
                     return None;
                 }
             };
@@ -682,15 +721,17 @@ async fn fetch_edr(
             }
             if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
                 back_off(header_str(&resp, "x-ratelimit-reset"));
+                missed();
                 return None;
             }
             if !resp.status().is_success() {
                 // Said out loud on purpose: a 401 is an expired key and a 429 is asking for too
                 // much, and both used to look exactly like a quiet continent.
                 log::warn!("meteoalarm EDR {}: HTTP {}", url, resp.status());
+                missed();
                 return None;
             }
-            resp.text().await.ok()
+            resp.text().await.map_err(|_| missed()).ok()
         }
     };
 
@@ -748,13 +789,17 @@ async fn fetch_edr(
     .await;
 
     let mut out = Vec::new();
-    for cap in caps.into_iter().flatten() {
-        out.extend(parse(&cap_envelope(&cap)));
+    for cap in caps {
+        match cap {
+            Some(cap) => out.extend(parse(&cap_envelope(&cap))),
+            None => missed(),
+        }
     }
+    let answer = (out, short.into_inner());
     if let Ok(mut c) = LAST_EDR.lock() {
-        *c = Some((bounds, crate::clock::Instant::now(), out.clone()));
+        *c = Some((bounds, crate::clock::Instant::now(), answer.clone()));
     }
-    Ok(out)
+    Ok(answer)
 }
 
 #[cfg(test)]
@@ -872,6 +917,11 @@ mod tests {
         ] {
             assert!(parse(bad).is_empty(), "{bad}");
         }
+        // Not a feed at all is a failure; an empty or half-broken feed is an answer.
+        for bad in ["", "<html>503</html>", "{}", r#"{"warnings":"nope"}"#] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+        assert!(read(r#"{"warnings":[]}"#).is_ok());
     }
 }
 
@@ -994,13 +1044,13 @@ mod edr_tests {
                 panic!("EDR request failed: {e}");
             }
         };
-        eprintln!("EDR returned {} features", f.len());
+        eprintln!("EDR returned {} features", f.0.len());
         assert!(
-            !f.is_empty(),
+            !f.0.is_empty(),
             "central Europe with nothing in force at all is possible but unusual — check the \
              warning before believing it"
         );
-        for x in f.iter().take(5) {
+        for x in f.0.iter().take(5) {
             eprintln!("  {} — {} rings", x.title, x.rings.len());
         }
     }

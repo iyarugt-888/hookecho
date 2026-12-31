@@ -110,7 +110,8 @@ impl SavedVolumeView {
         m.last_camera = Some(camera);
         m.vertical_exaggeration = within(self.vertical, 1.0, 8.0, 1.0);
         let mut clip = self.clip;
-        for (pair, whole) in clip.chunks_exact_mut(2).zip(WHOLE.chunks_exact(2)) {
+        let whole = WHOLE.as_chunks::<2>().0;
+        for (pair, whole) in clip.as_chunks_mut::<2>().0.iter_mut().zip(whole) {
             let (lo, hi) = (
                 within(pair[0], 0.0, 1.0, whole[0]),
                 within(pair[1], 0.0, 1.0, whole[1]),

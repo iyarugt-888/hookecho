@@ -947,6 +947,7 @@ impl HookEchoApp {
             ui::source_health_window::show(
                 ctx,
                 &entries,
+                self.view_bounds(),
                 &mut self.show_data_health,
                 &mut self.drawer,
             );

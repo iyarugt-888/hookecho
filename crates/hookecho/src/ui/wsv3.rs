@@ -29,7 +29,7 @@ pub const STATUS_FG: Color32 = Color32::from_rgb(0x86, 0x8c, 0x9a);
 /// Ribbon control-row height (the gradient band).
 pub const RIBBON_H: f32 = 130.0;
 /// Docked colour scale height, drawn immediately below the ribbon.
-pub const COLORBAR_H: f32 = 26.0;
+pub const COLORBAR_H: f32 = 32.0;
 /// Bottom status bar height.
 pub const STATUS_H: f32 = 22.0;
 /// Right-edge keep-out for the window min/max/close buttons in this layout (they anchor 70 px in
@@ -50,6 +50,30 @@ pub fn ribbon_gradient(painter: &egui::Painter, rect: Rect) {
         rect.bottom() - 0.5,
         Stroke::new(1.0, Color32::from_black_alpha(170)),
     );
+}
+
+/// Text to put on `fill`: near-black or white, whichever reads better against it.
+fn ink_on(fill: Color32) -> Color32 {
+    let c = egui::Rgba::from(fill);
+    let l = 0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b();
+    // Where the WCAG contrast of black and of white on `fill` are equal.
+    if l > 0.179 {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// The ring around the control the keyboard is on.
+fn focus_ring(ui: &Ui, rect: Rect, resp: &Response) {
+    if resp.has_focus() {
+        ui.painter().rect_stroke(
+            rect.expand(1.0),
+            0.0,
+            Stroke::new(2.0, Color32::WHITE),
+            StrokeKind::Outside,
+        );
+    }
 }
 
 /// A glossy stadium pill. `selected` fills it with the accent; otherwise it is a dark chip with a
@@ -85,14 +109,18 @@ pub fn pill_sized(
     } else {
         ui.visuals().widgets.inactive.bg_fill
     };
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), selected, label)
+    });
     let p = ui.painter();
     p.rect_filled(rect, 0.0, base);
     let text_col = if selected {
-        Color32::WHITE
+        ink_on(accent)
     } else {
         ui.visuals().text_color()
     };
     p.text(rect.center(), Align2::CENTER_CENTER, label, font, text_col);
+    focus_ring(ui, rect, &resp);
     resp
 }
 
@@ -100,7 +128,7 @@ pub fn pill_sized(
 pub fn group_label(ui: &mut Ui, text: &str) {
     ui.label(
         RichText::new(text.to_uppercase())
-            .size(9.0)
+            .size(10.0)
             .color(HEADER)
             .strong(),
     );
@@ -139,6 +167,9 @@ pub fn check(ui: &mut Ui, label: &str, on: &mut bool) -> bool {
     if resp.clicked() {
         *on = !*on;
     }
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, label)
+    });
     let p = ui.painter();
     let box_r = Rect::from_center_size(pos2(rect.left() + 7.0, rect.center().y), vec2(12.0, 12.0));
     let accent = ui.visuals().hyperlink_color;
@@ -153,7 +184,7 @@ pub fn check(ui: &mut Ui, label: &str, on: &mut bool) -> bool {
         p.text(
             box_r.center(),
             Align2::CENTER_CENTER,
-            "\u{2713}",
+            egui_phosphor::regular::CHECK,
             FontId::proportional(11.0),
             accent,
         );
@@ -165,6 +196,7 @@ pub fn check(ui: &mut Ui, label: &str, on: &mut bool) -> bool {
         font,
         ui.visuals().text_color(),
     );
+    focus_ring(ui, rect, &resp);
     resp.clicked()
 }
 
@@ -312,5 +344,30 @@ pub fn colorbar(
             FontId::proportional(9.0),
             Color32::from_white_alpha(150),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_on_a_selected_pill_reads_on_every_accent() {
+        let lum = |c: Color32| {
+            let c = egui::Rgba::from(c);
+            0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b()
+        };
+        for (r, g, b) in [
+            (0x42, 0x96, 0xFA), // the default
+            (0xFF, 0xE0, 0x40),
+            (0x20, 0x20, 0x90),
+            (0xD0, 0x20, 0x20),
+            (0x77, 0x77, 0x77),
+        ] {
+            let fill = Color32::from_rgb(r, g, b);
+            let (a, b) = (lum(fill), lum(ink_on(fill)));
+            let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+            assert!(ratio >= 4.5, "{fill:?}: {ratio:.1}");
+        }
     }
 }

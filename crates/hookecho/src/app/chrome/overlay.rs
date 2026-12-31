@@ -14,6 +14,8 @@ const PANEL_W: f32 = 372.0;
 /// The control column sits inboard of the pane's color scale (`ui::legend`: a 16 px bar, its
 /// inset, and the value labels to its left), so the two never share pixels.
 const CONTROLS: egui::Vec2 = egui::vec2(-70.0, 44.0);
+/// How far in from the side the search pill, the widest of the top corners, reaches.
+pub(super) const CORNER: f32 = 420.0;
 const RIGHT_PANEL: egui::Vec2 = egui::vec2(-248.0, 44.0);
 /// What the scrubber pill needs along the bottom edge, plus a margin.
 const SCRUBBER_CLEARANCE: f32 = 144.0;
@@ -169,6 +171,7 @@ impl HookEchoApp {
         let selected_day = self.views[self.active].timeline.date;
         let (alert_count, _) = self.alert_badge();
         let bounds = self.view_bounds();
+        let alert_note = self.alert_note();
         let feats = self.active_alert_features().to_vec();
         let alerts_at = self.alerts_at();
         let mut muted = self.settings.mute_alerts;
@@ -267,7 +270,9 @@ impl HookEchoApp {
                 });
                 ui.add_space(6.0);
                 if alerts_tab {
-                    alert_hit = ui::alert_panel::body(ui, &feats, bounds, &mut muted, alerts_at);
+                    let note = alert_note.as_deref();
+                    alert_hit =
+                        ui::alert_panel::body(ui, &feats, bounds, &mut muted, alerts_at, note);
                     return;
                 }
                 // A drag rewrites the order in place, so persist it when it moves.
@@ -514,6 +519,17 @@ impl HookEchoApp {
         });
     }
 
+    /// How far the desktop's top corners move down to leave a replay's banner readable: it takes
+    /// the middle of the top edge. `corner` is how far in from the side they reach.
+    pub(crate) fn top_lane_drop(&self, corner: f32) -> f32 {
+        const HALF_BANNER: f32 = 310.0;
+        if phone() || self.chrome_rect.width() / 2.0 >= HALF_BANNER + corner {
+            0.0
+        } else {
+            self.archive.bar_h
+        }
+    }
+
     /// The way into the panel: one pill in the corner the map can spare.
     ///
     /// ponytail: the pill is a button, not a second search field. One query lives in the panel;
@@ -562,7 +578,7 @@ impl HookEchoApp {
         let (x, y) = if narrow_search {
             (crate::ui::m3::SP_3, phone_top(ctx))
         } else {
-            (PANEL_X, 10.0)
+            (PANEL_X, 10.0 + self.top_lane_drop(CORNER))
         };
         egui::Area::new(egui::Id::new("search_pill"))
             .constrain_to(self.chrome_rect)
@@ -684,7 +700,7 @@ impl HookEchoApp {
         let at = if phone() {
             egui::vec2(-crate::ui::m3::SP_3, phone_top(ctx) + 56.0)
         } else {
-            CONTROLS
+            CONTROLS + egui::vec2(0.0, self.top_lane_drop(CORNER))
         };
         egui::Area::new(egui::Id::new("control_column"))
             .constrain_to(self.chrome_rect)

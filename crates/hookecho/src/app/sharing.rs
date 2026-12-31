@@ -14,6 +14,7 @@ impl HookEchoApp {
             }
             return;
         }
+        let age = self.here_age_s();
         let share = self.share.get_or_insert_with(crate::share::Share::start);
         if share.drain(&mut self.peers) {
             ctx.request_repaint();
@@ -25,12 +26,15 @@ impl HookEchoApp {
             return;
         };
         self.share_sent = Some(wxdata::clock::Instant::now());
+        let age = age.unwrap_or(0);
         let name = if self.settings.share_name.is_empty() {
             "me"
         } else {
             &self.settings.share_name
         };
-        let me = share.me(name, lon, lat, &self.settings.share_video_url);
+        let mut me = share.me(name, lon, lat, &self.settings.share_video_url);
+        // When it was measured, not when it is sent: others fade it by this.
+        me.ts -= age;
         share.broadcast(&me);
         let relay = self.settings.share_relay.clone();
         if relay.is_empty() {

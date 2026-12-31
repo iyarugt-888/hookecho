@@ -44,6 +44,9 @@ pub(crate) struct MapContents<'a> {
     pub contours: &'a [GisFeature],
 }
 
+/// Whose roads both routing engines run on; the licence asks for it wherever the route goes.
+const ROADS: &str = "\u{a9} OpenStreetMap contributors (ODbL)";
+
 fn props(pairs: impl IntoIterator<Item = (&'static str, Value)>) -> Map<String, Value> {
     pairs
         .into_iter()
@@ -170,6 +173,7 @@ pub(crate) fn to_features(map: &MapContents<'_>) -> Vec<GisFeature> {
                 ("summary", text(r.summary.clone())),
                 ("distance_m", number64(r.distance_m)),
                 ("duration_s", number64(r.duration_s)),
+                ("attribution", text(ROADS)),
             ]),
         });
     }
@@ -178,6 +182,11 @@ pub(crate) fn to_features(map: &MapContents<'_>) -> Vec<GisFeature> {
         if feature.rings.is_empty() {
             continue;
         }
+        // A warning is only one between these times, and a file is opened long after them.
+        let alert = feature.alert.as_ref();
+        let time = |t: Option<chrono::DateTime<chrono::Utc>>| {
+            t.map_or(Value::Null, |t| text(t.to_rfc3339()))
+        };
         out.push(GisFeature {
             id: None,
             geometry: Geometry::Polygon(feature.rings.iter().map(|r| closed(r)).collect()),
@@ -188,6 +197,13 @@ pub(crate) fn to_features(map: &MapContents<'_>) -> Vec<GisFeature> {
                 ),
                 ("title", text(feature.title.clone())),
                 ("detail", text(feature.detail.clone())),
+                (
+                    "alert_id",
+                    alert.map_or(Value::Null, |a| text(a.id.clone())),
+                ),
+                ("issued_utc", time(alert.and_then(|a| a.issued))),
+                ("effective_utc", time(alert.and_then(|a| a.effective))),
+                ("expires_utc", time(alert.and_then(|a| a.expires))),
             ]),
         });
     }
@@ -358,6 +374,34 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_warning_leaves_with_the_times_it_holds_between() {
+        let at = |s: &str| Some(s.parse::<chrono::DateTime<chrono::Utc>>().unwrap());
+        let overlays = vec![GeoFeature {
+            rings: vec![vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]],
+            fill: [0; 4],
+            stroke: [0; 4],
+            kind: FeatureKind::Warning,
+            title: "Tornado Warning".into(),
+            detail: String::new(),
+            alert: Some(wxdata::overlay::AlertInfo {
+                id: "urn:1".into(),
+                issued: at("2013-05-20T19:40:00Z"),
+                expires: at("2013-05-20T20:15:00Z"),
+                ..Default::default()
+            }),
+        }];
+        let json = to_geojson(&MapContents {
+            overlays: &overlays,
+            ..empty()
+        });
+        let p = &wxdata::gis::parse_geojson(&json).unwrap()[0].properties;
+        assert_eq!(p["alert_id"], "urn:1");
+        assert_eq!(p["issued_utc"], "2013-05-20T19:40:00+00:00");
+        assert_eq!(p["expires_utc"], "2013-05-20T20:15:00+00:00");
+        assert!(!p.contains_key("effective_utc"), "not given, not made up");
+    }
+
     /// The point of writing GeoJSON is that something else can read it — including this app's own
     /// importer, which is the one reader available to test against here.
     #[test]
@@ -456,5 +500,6 @@ mod tests {
         assert_eq!(p["engine"], "OSRM");
         assert_eq!(p["distance_m"], 21_500.0);
         assert_eq!(p["summary"], "I-40 E");
+        assert!(p["attribution"].as_str().unwrap().contains("OpenStreetMap"));
     }
 }

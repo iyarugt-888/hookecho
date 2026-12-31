@@ -116,7 +116,7 @@ impl HookEchoApp {
             return;
         };
         let idx = self.active;
-        if !self.views[idx].timeline.following {
+        if !self.views[idx].timeline.following || !self.scan_speaks_for_now(idx) {
             return;
         }
         // Once per volume, like compute_tds/compute_couplets: called per frame, the detector's
@@ -137,7 +137,7 @@ impl HookEchoApp {
         if let Some((lon, lat)) = self.chase_pos {
             points.push((
                 GPS_POINT_ID.to_string(),
-                "your location".to_string(),
+                self.here_name("your location"),
                 [lon, lat],
             ));
         }

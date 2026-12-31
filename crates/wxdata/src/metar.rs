@@ -94,6 +94,21 @@ pub async fn fetch_bbox(
     lat1: f64,
     lon1: f64,
 ) -> anyhow::Result<Vec<SurfaceOb>> {
+    let mut obs = Vec::new();
+    for (w, e) in crate::regions::lon_spans(lon0, lon1) {
+        obs.extend(fetch_span(client, lat0, w, lat1, e).await?);
+    }
+    Ok(obs)
+}
+
+/// [`fetch_bbox`] on one side of the antimeridian.
+async fn fetch_span(
+    client: &reqwest::Client,
+    lat0: f64,
+    lon0: f64,
+    lat1: f64,
+    lon1: f64,
+) -> anyhow::Result<Vec<SurfaceOb>> {
     let bbox = format!("{lat0},{lon0},{lat1},{lon1}");
     let resp = client
         .get(crate::net::fetch_url(METAR_URL))
@@ -300,7 +315,17 @@ pub async fn fetch_tafs(
     lat1: f64,
     lon1: f64,
 ) -> anyhow::Result<std::collections::HashMap<String, String>> {
-    let bbox = format!("{lat0},{lon0},{lat1},{lon1}");
+    let mut out = std::collections::HashMap::new();
+    for (w, e) in crate::regions::lon_spans(lon0, lon1) {
+        out.extend(fetch_tafs_span(client, format!("{lat0},{w},{lat1},{e}")).await?);
+    }
+    Ok(out)
+}
+
+async fn fetch_tafs_span(
+    client: &reqwest::Client,
+    bbox: String,
+) -> anyhow::Result<std::collections::HashMap<String, String>> {
     let body = client
         .get(crate::net::fetch_url(TAF_URL))
         .timeout(crate::net::FEED_TIMEOUT)

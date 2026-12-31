@@ -126,10 +126,13 @@ pub async fn fetch_bbox(
         }
     };
     let (lat_lo, lat_hi) = (lat0.min(lat1), lat0.max(lat1));
-    let (lon_lo, lon_hi) = (lon0.min(lon1), lon0.max(lon1));
+    let spans = crate::regions::lon_spans(lon0, lon1);
     Ok(all
         .into_iter()
-        .filter(|o| (lat_lo..=lat_hi).contains(&o.lat) && (lon_lo..=lon_hi).contains(&o.lon))
+        .filter(|o| {
+            (lat_lo..=lat_hi).contains(&o.lat)
+                && spans.iter().any(|(w, e)| (*w..=*e).contains(&o.lon))
+        })
         .collect())
 }
 

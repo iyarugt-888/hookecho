@@ -164,7 +164,7 @@ impl RouteWindow {
                         readout.have_position,
                         egui::Button::new("Start from my position"),
                     )
-                    .on_disabled_hover_text("Set your position with the Chase tool or GPS first")
+                    .on_disabled_hover_text("Needs a position from the last two minutes, or one set with the Chase tool")
                     .clicked()
                 {
                     action = RouteAction::StartHere;

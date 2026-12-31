@@ -190,6 +190,9 @@ impl HookEchoApp {
                     );
                 }
                 // Row 1: transport, state, time, speed | archive, jump.
+                // Short of this the row's two ends run into each other: the captions go, and the
+                // jump field moves in with the calendar.
+                let roomy = ui.available_width() >= 880.0;
                 if !phone { ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     let b = |ui: &mut egui::Ui, glyph: &str, name: &str| {
@@ -237,7 +240,9 @@ impl HookEchoApp {
                     };
                     ui.label(ws::mono(label, 14.0, egui::Color32::WHITE).strong());
                     ui.add_space(12.0);
-                    ws::caption(ui, &t, "Speed");
+                    if roomy {
+                        ws::caption(ui, &t, "Speed");
+                    }
                     egui::ComboBox::from_id_salt("dock_speed")
                         .width(64.0)
                         .selected_text(format!("{:.0} fps", tl.speed))
@@ -249,23 +254,10 @@ impl HookEchoApp {
                         });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        let jump = ui.add(
-                            egui::TextEdit::singleline(&mut self.dock.jump)
-                                .hint_text("HH:MM UTC")
-                                .desired_width(110.0),
-                        )
-                        .on_hover_text(
-                            "A UTC time on the shown day (20:12), or a date and time (2013-05-20 20:12); Enter seeks there",
-                        );
-                        if jump.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            if let Some(at) =
-                                crate::ui::layers_panel::parse_utc_time(self.dock.jump.trim(), tl.date)
-                            {
-                                seek = Some(at.timestamp());
-                                self.dock.jump.clear();
-                            }
+                        if roomy {
+                            seek = jump_field(ui, &mut self.dock.jump, tl.date);
+                            ws::caption(ui, &t, "Jump to");
                         }
-                        ws::caption(ui, &t, "Jump to");
                         // The archive lives behind the date: same day-seek path as the desktop
                         // scrubber's menu.
                         let cal = ws::icon_button(
@@ -305,6 +297,12 @@ impl HookEchoApp {
                                 });
                                 if let Some(d) = archive_day_calendar(ui, tl.date) {
                                     crate::app::chrome::scrubber::seek_to_day(tl, &site, d);
+                                }
+                                if !roomy {
+                                    ui.horizontal(|ui| {
+                                        ws::caption(ui, &t, "Jump to");
+                                        seek = jump_field(ui, &mut self.dock.jump, tl.date);
+                                    });
                                 }
                                 if ui.button("Browse archive events\u{2026}").clicked() {
                                     crate::app::browse_archive(ui.ctx());
@@ -682,6 +680,25 @@ pub(super) fn scan_age(secs: i64) -> Option<String> {
         3600..86400 => Some(format!("{} h {:02} min ago", secs / 3600, secs % 3600 / 60)),
         _ => None,
     }
+}
+
+/// The field that takes a time to go to; `Some` once Enter gives it one it can read.
+fn jump_field(ui: &mut egui::Ui, text: &mut String, day: chrono::NaiveDate) -> Option<i64> {
+    let jump = ui
+        .add(
+            egui::TextEdit::singleline(text)
+                .hint_text("HH:MM UTC")
+                .desired_width(110.0),
+        )
+        .on_hover_text(
+            "A UTC time on the shown day (20:12), or a date and time (2013-05-20 20:12); Enter seeks there",
+        );
+    if !(jump.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+        return None;
+    }
+    let at = crate::ui::layers_panel::parse_utc_time(text.trim(), day)?;
+    text.clear();
+    Some(at.timestamp())
 }
 
 /// The phone's first two timeline rows: what the map shows and when it is from, with Live and the

@@ -5,6 +5,16 @@
 use super::*;
 
 impl HookEchoApp {
+    /// What the alert list cannot speak for over this view (`wxdata::regions::warning_note`).
+    pub(crate) fn alert_note(&self) -> Option<String> {
+        wxdata::regions::warning_note(
+            self.view_bounds(),
+            &self.alert_gaps,
+            wxdata::meteoalarm::has_key(),
+            self.alerts_at().is_some(),
+        )
+    }
+
     /// A live alert reply was accepted now.
     pub(crate) fn note_alert_receipt(&mut self, feats: &[GeoFeature]) {
         self.alert_latency.observe(

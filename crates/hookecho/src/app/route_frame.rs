@@ -108,7 +108,7 @@ impl HookEchoApp {
         // Progress from the chase position, when it is on (or within 2 km of) the route.
         let along = route
             .as_ref()
-            .zip(self.chase_pos)
+            .zip(self.here_now())
             .and_then(|(r, (lon, lat))| {
                 let (m, off) = wxdata::route::progress(&r.coords, [lon, lat])?;
                 (off < 2_000.0).then_some(m)
@@ -337,10 +337,12 @@ impl HookEchoApp {
                     }
                     // The chase HUD's escape bearing, said against the road (L4): whether
                     // driving on, or turning back, takes you off the storm's path.
-                    let you = self
-                        .chase_pos
-                        .map(|(lon, lat)| [lon, lat])
-                        .or_else(|| r.coords.first().copied());
+                    // From an old position it could send you the wrong way, so then it is not said.
+                    let you = match (self.here_now(), self.chase_pos) {
+                        (Some((lon, lat)), _) => Some([lon, lat]),
+                        (None, Some(_)) => None,
+                        (None, None) => r.coords.first().copied(),
+                    };
                     if let Some(you) = you {
                         let escape = crate::geo::escape_bearing([c.lon, c.lat], deg as f64, you);
                         let way = match wxdata::route::route_escape(&r.coords, from, escape) {
@@ -466,7 +468,7 @@ impl HookEchoApp {
         };
         let readout = ui::route_window::RouteReadout {
             metric: self.metric(),
-            have_position: self.chase_pos.is_some(),
+            have_position: self.here_now().is_some(),
             remaining,
             exposure: &self.route_exposure.1,
             intercepts: &self.route_exposure.2,
@@ -494,7 +496,7 @@ impl HookEchoApp {
         );
         match action {
             ui::route_window::RouteAction::StartHere => {
-                if let Some((lon, lat)) = self.chase_pos {
+                if let Some((lon, lat)) = self.here_now() {
                     self.route_window.waypoints.insert(0, [lon, lat]);
                     self.fetch_route();
                 }
