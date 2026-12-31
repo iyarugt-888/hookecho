@@ -36,12 +36,13 @@ const CANADA: (f64, f64, f64, f64) = (-141.5, 41.0, -52.0, 84.0);
 /// (42 features, the largest polygon 850 vertices) — this only bounds the work.
 const MAX_ALERTS: usize = 2000;
 
+/// The name every Canadian alert carries as its source.
+pub const NAME: &str = "Environment and Climate Change Canada";
+
 /// Whether the view touches Canada at all. Public so the caller skips the request entirely when
 /// it does not.
 pub fn in_view(bounds: (f64, f64, f64, f64)) -> bool {
-    let (x0, y0, x1, y1) = bounds;
-    let (a0, b0, a1, b1) = CANADA;
-    a0 <= x1 && a1 >= x0 && b0 <= y1 && b1 >= y0
+    crate::regions::overlap(bounds, CANADA)
 }
 
 /// Every Canadian alert in force, or nothing at all when the view is elsewhere.
@@ -60,7 +61,7 @@ pub async fn fetch_in_view(
         .error_for_status()?
         .text()
         .await?;
-    Ok(parse(&body))
+    read(&body)
 }
 
 /// Colour, feature kind and escalation tag for one alert.
@@ -102,11 +103,16 @@ fn title_case(name: &str) -> String {
         .join(" ")
 }
 
-/// Parse the `Current-Alerts` GeoJSON into features. Anything malformed is skipped, never
-/// panicked on.
+/// Parse the `Current-Alerts` GeoJSON into features, or nothing when it is not that at all.
 pub fn parse(body: &str) -> Vec<GeoFeature> {
+    read(body).unwrap_or_default()
+}
+
+/// [`parse`], but a reply that is not GeoJSON (an error page, a WFS exception) is an error: read
+/// as empty it would say nothing is in force. A malformed alert in a good reply is skipped.
+fn read(body: &str) -> anyhow::Result<Vec<GeoFeature>> {
     let mut out = Vec::new();
-    let _ = for_each_feature(body, |geom, props| {
+    for_each_feature(body, |geom, props| {
         if out.len() >= MAX_ALERTS {
             return;
         }
@@ -160,7 +166,7 @@ pub fn parse(body: &str) -> Vec<GeoFeature> {
                     max_wind: None,
                     tornado_detection: None,
                     damage_threat: threat.map(str::to_string),
-                    source: Some("Environment and Climate Change Canada".into()),
+                    source: Some(NAME.into()),
                     motion: None,
                     // Canada issues no VTEC, so `dedupe_key` falls back to this id. ECCC keeps it
                     // stable across an alert's updates, so a continued alert does not re-announce.
@@ -170,8 +176,8 @@ pub fn parse(body: &str) -> Vec<GeoFeature> {
                 }),
             });
         }
-    });
-    out
+    })?;
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -245,12 +251,25 @@ mod tests {
         );
         assert!(!in_view((-97.5, 35.0, -97.0, 35.5)), "Oklahoma City");
         assert!(!in_view((7.0, 46.0, 8.0, 47.0)), "Switzerland");
+        assert!(
+            in_view((236.0, 49.0, 238.0, 50.0)),
+            "Vancouver, the long way"
+        );
     }
 
     #[test]
     fn malformed_feeds_are_skipped_not_fatal() {
         assert!(parse("").is_empty());
         assert!(parse("{").is_empty());
+        // An error page is a failure, not a quiet country.
+        for bad in [
+            "",
+            "<html>502 Bad Gateway</html>",
+            "<ServiceExceptionReport/>",
+        ] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+        assert!(read(r#"{"type":"FeatureCollection","features":[]}"#).is_ok());
         assert!(parse(r#"{"type":"FeatureCollection","features":[]}"#).is_empty());
         // A feature with no event name has nothing to label a row with.
         assert!(parse(

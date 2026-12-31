@@ -169,6 +169,7 @@ impl HookEchoApp {
         let selected_day = self.views[self.active].timeline.date;
         let (alert_count, _) = self.alert_badge();
         let bounds = self.view_bounds();
+        let alert_note = self.alert_note();
         let feats = self.active_alert_features().to_vec();
         let alerts_at = self.alerts_at();
         let mut muted = self.settings.mute_alerts;
@@ -267,7 +268,9 @@ impl HookEchoApp {
                 });
                 ui.add_space(6.0);
                 if alerts_tab {
-                    alert_hit = ui::alert_panel::body(ui, &feats, bounds, &mut muted, alerts_at);
+                    let note = alert_note.as_deref();
+                    alert_hit =
+                        ui::alert_panel::body(ui, &feats, bounds, &mut muted, alerts_at, note);
                     return;
                 }
                 // A drag rewrites the order in place, so persist it when it moves.

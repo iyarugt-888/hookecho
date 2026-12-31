@@ -1345,6 +1345,8 @@ pub struct HookEchoApp {
     acquisition: OverlayAcquisition,
     filters: OverlayFilters,
     alert_features: Vec<GeoFeature>,
+    /// The warning feeds that did not answer the last refresh.
+    alert_gaps: Vec<wxdata::regions::WarningGap>,
     /// New alerts' sent → accepted → first frame built (`app/alert_latency.rs`).
     alert_latency: wxdata::alert_latency::LatencyLog,
     /// Warnings from the user's NWWS-OI relay, and their delivery (`app/wire_alerts.rs`).

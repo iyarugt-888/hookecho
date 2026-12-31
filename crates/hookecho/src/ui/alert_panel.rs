@@ -115,16 +115,15 @@ pub struct Row<'a> {
 /// Collect alert features whose bbox overlaps the view bounds `(min_lon, min_lat, max_lon, max_lat)`,
 /// deduped by alert id, sorted by severity then soonest expiry.
 pub fn rows_in_view(feats: &[GeoFeature], bounds: (f64, f64, f64, f64)) -> Vec<Row<'_>> {
-    let (vx0, vy0, vx1, vy1) = bounds;
     // Borrowed ids: this runs every frame, and cloning each id was an allocation per alert.
     let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut rows: Vec<Row> = Vec::new();
     for f in feats {
         let Some(a) = &f.alert else { continue };
-        let Some((x0, y0, x1, y1)) = f.bbox() else {
+        let Some(b @ (x0, y0, x1, y1)) = wxdata::regions::feature_bounds(f) else {
             continue;
         };
-        if x1 < vx0 || x0 > vx1 || y1 < vy0 || y0 > vy1 {
+        if !wxdata::regions::overlap(b, bounds) {
             continue; // bbox disjoint from the view
         }
         if !seen.insert(a.id.as_str()) {
@@ -160,6 +159,7 @@ pub fn body(
     bounds: (f64, f64, f64, f64),
     muted: &mut bool,
     at: Option<chrono::DateTime<chrono::Utc>>,
+    note: Option<&str>,
 ) -> Option<(String, f64, f64)> {
     let rows = rows_in_view(feats, bounds);
     let mut clicked = None;
@@ -188,6 +188,9 @@ pub fn body(
                     }
                 });
             });
+            if let Some(note) = note {
+                ui.label(egui::RichText::new(note).small());
+            }
             ui.separator();
             if rows.is_empty() {
                 ui.weak("No alerts in view.");

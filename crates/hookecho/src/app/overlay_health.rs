@@ -17,7 +17,16 @@ impl OverlayMsg {
     /// still count as request failures and must not establish cache residency merely because the
     /// transport-level `Result` is `Ok`.
     pub(super) fn health_error(&self) -> Option<&str> {
+        use wxdata::regions::WarningGap;
         match self {
+            // The rest of the answer is still used; the source is short, and says so.
+            Self::Alerts(_, gaps) if !gaps.is_empty() => Some(
+                match (gaps.contains(&WarningGap::Canada), gaps.len()) {
+                    (true, 1) => "Canada's alerts did not load",
+                    (false, _) => "some of Europe's warnings did not load",
+                    _ => "Canada's and some of Europe's warnings did not load",
+                },
+            ),
             Self::PlacefileError(_, error) => Some(error),
             Self::PlacefileOffline(_, _, _, error) => Some(error),
             Self::DerivedFields(delivery) => delivery.fields.as_ref().err().map(String::as_str),
@@ -30,6 +39,7 @@ impl OverlayMsg {
     pub(super) fn health_valid_time(&self) -> Option<DateTime<Utc>> {
         match self {
             Self::Fronts(analysis) => analysis.valid,
+            Self::Aqi(obs) => latest(obs.iter().filter_map(|o| o.hour)),
             Self::Mping(reports) => latest(reports.iter().map(|r| r.time)),
             Self::Pireps(reports) => latest(reports.iter().map(|r| r.time)),
             Self::Recon(observations) => latest(observations.iter().map(|o| o.time)),
@@ -87,7 +97,7 @@ impl OverlayMsg {
             // These payloads either have no representative timestamp, carry only display text,
             // or expose an expiry/forecast-window end that must not be mislabeled as observation
             // valid time. Preserve `None` until their decoders carry explicit provenance.
-            Self::Alerts(_)
+            Self::Alerts(..)
             | Self::WarningPolygons(_)
             | Self::AlertSeed(_)
             | Self::Outlook(_, _)
@@ -104,7 +114,6 @@ impl OverlayMsg {
             | Self::Vwp(_, _)
             | Self::Webcams(_)
             | Self::Fires(_, _)
-            | Self::Aqi(_)
             | Self::DotCams(_)
             | Self::Mill(_)
             | Self::PlacefileError(_, _)

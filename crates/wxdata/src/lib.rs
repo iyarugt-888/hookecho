@@ -121,6 +121,7 @@ pub mod rainbow;
 pub mod rainrate;
 pub mod raob;
 pub mod recon;
+pub mod regions;
 pub mod regionstats;
 pub mod relay_wire;
 pub mod rhi;

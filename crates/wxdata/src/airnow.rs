@@ -20,6 +20,8 @@ pub struct AqiOb {
     /// Pollutant, as reported ("OZONE", "PM2.5", …).
     pub param: String,
     pub site: String,
+    /// The start of the hour it covers, when the feed gives one.
+    pub hour: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 impl AqiOb {
@@ -62,6 +64,8 @@ struct Row {
     parameter: Option<String>,
     #[serde(rename = "SiteName")]
     site_name: Option<String>,
+    #[serde(rename = "UTC")]
+    utc: Option<String>,
 }
 
 /// AQI category for a value, when the feed omits `Category` (it does on some rows).
@@ -77,10 +81,11 @@ fn category_of(aqi: i32) -> u8 {
 }
 
 /// Parse an AirNow `aq/data` JSON array. Rows with a negative AQI are monitors reporting no
-/// valid value this hour; they're dropped rather than drawn as a green dot.
+/// valid value this hour; they're dropped rather than drawn as a green dot. The hour just gone
+/// and the one under way both come back, so each monitor keeps only its newest.
 pub fn parse(json: &str) -> anyhow::Result<Vec<AqiOb>> {
     let rows: Vec<Row> = serde_json::from_str(json)?;
-    Ok(rows
+    let mut obs: Vec<AqiOb> = rows
         .into_iter()
         .filter(|r| r.aqi >= 0.0)
         .map(|r| {
@@ -96,9 +101,18 @@ pub fn parse(json: &str) -> anyhow::Result<Vec<AqiOb>> {
                     .unwrap_or_else(|| category_of(aqi)),
                 param: r.parameter.unwrap_or_default(),
                 site: r.site_name.unwrap_or_default(),
+                hour: r.utc.and_then(|t| {
+                    chrono::NaiveDateTime::parse_from_str(&t, "%Y-%m-%dT%H:%M")
+                        .ok()
+                        .map(|t| t.and_utc())
+                }),
             }
         })
-        .collect())
+        .collect();
+    obs.sort_by_key(|o| std::cmp::Reverse(o.hour));
+    let mut seen = std::collections::HashSet::new();
+    obs.retain(|o| seen.insert((o.lat.to_bits(), o.lon.to_bits(), o.param.clone())));
+    Ok(obs)
 }
 
 /// Fetch current AQI observations inside `bbox` (`[west, south, east, north]`).
@@ -107,7 +121,18 @@ pub async fn fetch_bbox(
     key: &str,
     bbox: [f64; 4],
 ) -> anyhow::Result<Vec<AqiOb>> {
-    let [w, s, e, n] = bbox;
+    let mut all = Vec::new();
+    for (w, e) in crate::regions::lon_spans(bbox[0], bbox[2]) {
+        all.extend(fetch_span(client, key, [w, bbox[1], e, bbox[3]]).await?);
+    }
+    Ok(all)
+}
+
+async fn fetch_span(
+    client: &reqwest::Client,
+    key: &str,
+    [w, s, e, n]: [f64; 4],
+) -> anyhow::Result<Vec<AqiOb>> {
     // The endpoint wants an explicit hour window; "the last hour, in UTC" is what a live map means.
     let now = chrono::Utc::now();
     let start = now - chrono::Duration::hours(1);
@@ -150,5 +175,28 @@ mod tests {
         // Category missing → derived from the value.
         assert_eq!(obs[1].category, 1);
         assert_eq!(obs[1].site, "");
+        assert_eq!(
+            obs[0].hour.unwrap().to_rfc3339(),
+            "2026-08-01T18:00:00+00:00"
+        );
+        assert_eq!(obs[1].hour, None, "a missing time is not made up");
+    }
+
+    #[test]
+    fn a_monitor_shows_its_newest_hour_only() {
+        let row = |utc: &str, param: &str, aqi: i32| {
+            format!(
+                r#"{{"Latitude":43.6,"Longitude":-79.4,"UTC":"{utc}","Parameter":"{param}","AQI":{aqi},"SiteName":"Toronto"}}"#
+            )
+        };
+        let json = format!(
+            "[{},{},{}]",
+            row("2026-12-31T23:00", "PM2.5", 40),
+            row("2027-01-01T00:00", "PM2.5", 120),
+            row("2026-12-31T23:00", "OZONE", 20),
+        );
+        let obs = parse(&json).unwrap();
+        let got: Vec<_> = obs.iter().map(|o| (o.param.as_str(), o.aqi)).collect();
+        assert_eq!(got, [("PM2.5", 120), ("OZONE", 20)]);
     }
 }
