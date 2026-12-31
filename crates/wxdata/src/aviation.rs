@@ -275,7 +275,14 @@ pub async fn fetch_pireps(
     lat1: f64,
     lon1: f64,
 ) -> anyhow::Result<Vec<Pirep>> {
-    let bbox = format!("{lat0},{lon0},{lat1},{lon1}");
+    let mut all = Vec::new();
+    for (w, e) in crate::regions::lon_spans(lon0, lon1) {
+        all.extend(fetch_pireps_span(client, format!("{lat0},{w},{lat1},{e}")).await?);
+    }
+    Ok(all)
+}
+
+async fn fetch_pireps_span(client: &reqwest::Client, bbox: String) -> anyhow::Result<Vec<Pirep>> {
     let body = client
         .get(crate::net::fetch_url(PIREP_URL))
         .timeout(crate::net::FEED_TIMEOUT)

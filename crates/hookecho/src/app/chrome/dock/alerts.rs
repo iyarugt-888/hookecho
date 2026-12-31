@@ -136,6 +136,7 @@ impl HookEchoApp {
         let map_rect = self.chrome_rect;
         let (count, _) = self.alert_badge();
         let bounds = self.view_bounds();
+        let note = self.alert_note();
         let feats = self.active_alert_features().to_vec();
         let tz = self.active_tz();
         // The time the list is read against: the scrubbed frame while archived warnings show.
@@ -238,6 +239,9 @@ impl HookEchoApp {
                                 },
                             );
                         });
+                        if let Some(note) = &note {
+                            ui.add(egui::Label::new(ws::text(note, 11.0, t.text_dim)).wrap());
+                        }
                         if archive {
                             ui.label(ws::text(
                                 format!(

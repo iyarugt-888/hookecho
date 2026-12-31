@@ -74,7 +74,7 @@ pub struct FirstRun {
     filter: String,
     /// Live position source, once asked for. Dropped when the card closes: this is a one-shot
     /// lookup, not chase mode, and chase mode starts its own.
-    rx: Option<std::sync::mpsc::Receiver<(f64, f64)>>,
+    rx: Option<crate::gps::Reports>,
     /// A source was asked for and said no (no gpsd, no permission). Stops the button from looking
     /// like it does nothing.
     refused: bool,
@@ -105,17 +105,18 @@ impl FirstRun {
 
     /// The nearest site to the first fix that arrives, if one has.
     fn fix_site(&mut self) -> Option<String> {
-        let (lon, lat) = match self.rx.as_ref()?.try_recv() {
-            Ok(fix) => fix,
-            Err(std::sync::mpsc::TryRecvError::Empty) => return None,
-            // The browser was told no, or gpsd went away: nothing will come.
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+        use crate::gps::Report;
+        use std::sync::mpsc::TryRecvError;
+        match self.rx.as_ref()?.try_recv() {
+            Ok(Report::Fix(f)) => crate::geo::nearest_site_id(f.lon, f.lat),
+            Err(TryRecvError::Empty) => None,
+            // The answer was no, or the source went away: nothing will come.
+            Ok(Report::Denied | Report::Lost) | Err(TryRecvError::Disconnected) => {
                 self.rx = None;
                 self.refused = true;
-                return None;
+                None
             }
-        };
-        crate::geo::nearest_site_id(lon, lat)
+        }
     }
 }
 
@@ -170,8 +171,7 @@ pub fn show(ctx: &egui::Context, fr: &mut FirstRun, settings: &mut Settings) -> 
             ui.horizontal(|ui| {
                 if fr.rx.is_some() {
                     // getLastKnownLocation is null until the first fix lands, and gpsd can take a
-                    // few seconds to see a satellite. Say so rather than look stuck. Android has
-                    // no way to tell that permission was denied, so a long wait says it may be.
+                    // few seconds to see a satellite. Say so rather than look stuck.
                     ui.spinner();
                     if ctx.input(|i| i.time) - fr.asked < PATIENCE_S {
                         ui.weak("Finding the nearest radar\u{2026}");
@@ -314,7 +314,12 @@ mod tests {
     #[test]
     fn a_fix_picks_the_nearest_site_and_closes() {
         let (tx, rx) = std::sync::mpsc::channel();
-        tx.send((-97.5, 35.47)).unwrap(); // Oklahoma City, right by KTLX
+        tx.send(crate::gps::Report::Fix(crate::gps::Fix {
+            lon: -97.5, // Oklahoma City, right by KTLX
+            lat: 35.47,
+            at: 0,
+        }))
+        .unwrap();
         let mut fr = FirstRun {
             open: true,
             rx: Some(rx),
@@ -332,19 +337,26 @@ mod tests {
 
     #[test]
     fn a_refused_position_stops_looking_and_leaves_the_list() {
-        let (tx, rx) = std::sync::mpsc::channel();
-        drop(tx); // what a denied permission does
-        let mut fr = FirstRun {
-            open: true,
-            rx: Some(rx),
-            ..Default::default()
-        };
-        let mut settings = Settings::default();
-        let ctx = egui::Context::default();
-        ctx.begin_pass(Default::default());
-        assert!(show(&ctx, &mut fr, &mut settings).is_none());
-        let _ = ctx.end_pass();
-        assert!(fr.open && fr.refused && fr.rx.is_none());
+        use crate::gps::Report;
+        // The last is a source that went away without a word.
+        for said in [Some(Report::Denied), Some(Report::Lost), None] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            if let Some(r) = said {
+                tx.send(r).unwrap();
+            }
+            drop(tx);
+            let mut fr = FirstRun {
+                open: true,
+                rx: Some(rx),
+                ..Default::default()
+            };
+            let mut settings = Settings::default();
+            let ctx = egui::Context::default();
+            ctx.begin_pass(Default::default());
+            assert!(show(&ctx, &mut fr, &mut settings).is_none());
+            let _ = ctx.end_pass();
+            assert!(fr.open && fr.refused && fr.rx.is_none(), "{said:?}");
+        }
     }
 
     #[test]

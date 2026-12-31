@@ -76,7 +76,7 @@ impl HookEchoApp {
 
     /// The spot Y'all mode reads: your GPS fix, else the active pane's centre.
     fn yall_spot(&self) -> ([f64; 2], bool) {
-        if let Some((lon, lat)) = self.chase_pos {
+        if let Some((lon, lat)) = self.here_now() {
             return ([lon, lat], true);
         }
         let cam = &self.views[self.active].camera;

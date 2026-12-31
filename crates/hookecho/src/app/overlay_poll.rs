@@ -167,7 +167,14 @@ impl HookEchoApp {
                         self.alert_features = f;
                     }
                 }
-                OverlayMsg::Alerts(f) => {
+                OverlayMsg::Alerts(f, gaps) => {
+                    let f = wxdata::regions::keep_unanswered(
+                        f,
+                        &self.alert_features,
+                        &gaps,
+                        Utc::now(),
+                    );
+                    self.alert_gaps = gaps;
                     self.note_alert_receipt(&f);
                     self.detect_new_warnings(&f);
                     crate::alert_snapshot::save(&f);

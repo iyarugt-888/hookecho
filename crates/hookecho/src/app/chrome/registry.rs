@@ -1909,7 +1909,7 @@ impl HookEchoApp {
             (
                 W::DataHealth,
                 "Data source health…",
-                "Every active source's status in one place — provider, freshness, backoff, last error",
+                "Every active source's status in one place, and which layers cover which part of the world",
                 false,
             ),
         ] {
