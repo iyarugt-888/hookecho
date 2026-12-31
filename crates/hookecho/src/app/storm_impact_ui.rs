@@ -296,20 +296,32 @@ pub(super) fn outlook_words(
     match e.outlook {
         Outlook::Over => format!("Its core is over this place at {}.", clock(b.at)),
         Outlook::Reaches { from, to, all } => {
-            let mut s = format!("Could reach it between {} and {}", at(from), at(to));
-            if !all {
-                s += &format!(", or miss by up to {}", km(e.most_km));
+            let when = format!("between {} and {}", at(from), at(to));
+            if all {
+                format!("Every motion tried takes its core there, {when}.")
+            } else {
+                format!("Could reach it {when}, or miss by up to {}.", km(e.most_km))
             }
-            s + "."
         }
-        Outlook::Passes { nearest_min } if nearest_min < 1.0 => format!(
-            "Going past or away; the edge of its core comes no nearer than {}.",
-            km(e.least_km)
-        ),
+        Outlook::Passes { nearest_min } if nearest_min < 1.0 => {
+            if e.may_touch() {
+                "Going past or away, though a few of the motions tried reach it.".into()
+            } else {
+                format!(
+                    "Going past or away; the edge of its core comes no nearer than {}.",
+                    km(e.least_km)
+                )
+            }
+        }
         Outlook::Passes { nearest_min } => format!(
-            "The edge of its core would come within {} about {}.",
+            "The edge of its core would come within {} about {}{}.",
             range(e.nearest_km, e.least_km, e.most_km),
-            at(nearest_min)
+            at(nearest_min),
+            if e.may_touch() {
+                "; a few of the motions tried reach it"
+            } else {
+                ""
+            }
         ),
         Outlook::Beyond => "More than 2 hours away.".into(),
         Outlook::Leaves => "Moving away from it.".into(),
@@ -1358,6 +1370,7 @@ impl Page<'_> {
             "The range is what different motions give: two standard errors from how far its middles \
              were off a straight line over at most 6 scans, and its motion over each shorter run \
              of them; for one set by hand, 20%. It is not a chance of anything.",
+            impact::HOW_SURE,
             "Estimates are not warnings. No estimate, or a storm moving away, is not an all-clear.",
         ] {
             self.note(ui, format!("\u{2022} {words}"), self.t.text_dim);
@@ -1423,11 +1436,21 @@ pub(super) fn summary(
                     let said = match e.outlook {
                         Outlook::Reaches { .. } | Outlook::Passes { .. } if !detail => {
                             match e.outlook {
-                                Outlook::Reaches { from, to, .. } => format!(
-                                    "Could reach it between {} and {}.",
-                                    clock(b.at + (from * 60.0) as i64),
-                                    clock(b.at + (to * 60.0) as i64)
-                                ),
+                                Outlook::Reaches { from, to, all } => {
+                                    let when = format!(
+                                        "between {} and {}",
+                                        clock(b.at + (from * 60.0) as i64),
+                                        clock(b.at + (to * 60.0) as i64)
+                                    );
+                                    if all {
+                                        format!("Every motion tried takes its core there, {when}.")
+                                    } else {
+                                        format!("Could reach it {when}, or miss it.")
+                                    }
+                                }
+                                _ if e.may_touch() => {
+                                    "As it goes it would pass it by, but it could reach it.".into()
+                                }
                                 _ => "Would pass it by.".into(),
                             }
                         }
@@ -1466,6 +1489,50 @@ pub(super) fn summary(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_words_tell_a_sure_arrival_from_a_maybe_and_a_near_miss() {
+        let at = 1_369_080_749;
+        let ll = [-97.7, 35.4];
+        let b = Basis {
+            at,
+            ll,
+            outline: Arc::new(Footprint::circle([-97.28, 35.33], ll, 3.0)),
+            ways: Vec::new(),
+            toward_deg: 90.0,
+            kmh: 50.0,
+            spread_kmh: 12.0,
+            scans: 5,
+            from: at - 1200,
+            by_hand: false,
+        };
+        let clock = |t: i64| format!("+{}", (t - at) / 60);
+        let words = |east: f64, north: f64| {
+            let p = crate::geo::destination_point(
+                ll,
+                east.atan2(north).to_degrees(),
+                east.hypot(north),
+            );
+            outlook_words(&b, &b.estimate(p), &clock, true)
+        };
+        assert!(words(8.0, 0.0).starts_with("Every motion tried"), "{}", words(8.0, 0.0));
+        let maybe = words(40.0, 4.0);
+        assert!(maybe.starts_with("Could reach it") && maybe.contains("or miss by"), "{maybe}");
+        // None of the wide motions may be left unsaid where the plain one passes it by.
+        let (mut near, mut clear) = (0, 0);
+        for north in 4..30 {
+            let p = words(40.0, f64::from(north));
+            if p.starts_with("The edge of its core would come") {
+                if p.contains("; a few of the motions tried reach it") {
+                    assert!(p.contains("(0 km to"), "{p}");
+                    near += 1;
+                } else {
+                    clear += 1;
+                }
+            }
+        }
+        assert!(near > 0 && clear > 0, "{near} {clear}");
+    }
 
     #[test]
     fn a_shared_summary_says_where_only_when_asked_and_keeps_warnings_apart() {

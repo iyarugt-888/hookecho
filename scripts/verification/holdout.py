@@ -7,8 +7,9 @@ chosen on, with the detector and this protocol frozen before anything was scored
     python3 scripts/verification/holdout.py retry EXPORTS   # windows a dropped connection lost
     python3 scripts/verification/holdout.py score EXPORTS   # results.json and results.md
 
-Everything is under docs/verification/marker-holdout. `draw` and `run` and `score` all read
-SETTINGS from here; protocol.json records them with a digest of every detector source file, and
+Everything is under docs/verification/marker-holdout. `--design DIR` before the verb takes another
+set: its settings are DIR/design.json and it is drawn, run and scored in DIR (the next one is
+docs/verification/marker-holdout-2027). `draw` and `run` and `score` all read SETTINGS from here; protocol.json records them with a digest of every detector source file, and
 `run` and `score` stop when either has changed. Nothing here reads or sets a threshold.
 
 Designs, never pooled, since each has its own base rate:
@@ -220,11 +221,11 @@ def draw_windows(events, tornadoes, sites, excluded, settings):
         rng = random.Random(f"{settings['seed']}:{design}")
         rng.shuffle(pool)
         sizes[design] = {"pool": len(pool), "days": len({k[1] for k in pool})}
-        picks = []
+        picks, per_day = [], collections.Counter()
         for k in pool:
             if len(picks) == n:
                 break
-            if k[:2] in used:
+            if k[:2] in used or per_day[k[1]] >= settings.get("windows_a_day", n):
                 continue
             if design == "quiet":
                 noon = dt.datetime.strptime(k[1], "%Y-%m-%d") + dt.timedelta(hours=12)
@@ -239,6 +240,7 @@ def draw_windows(events, tornadoes, sites, excluded, settings):
             if touched & used or day_of(start) in excluded:
                 continue
             used |= touched
+            per_day[k[1]] += 1
             at = dt.datetime(1970, 1, 1) + dt.timedelta(minutes=start)
             picks.append({"window": f"{k[0]} {at:%Y-%m-%d %H:%M}", "about": about,
                           "event": event and event["id"], "type": event["type"] if event else "none",
@@ -272,7 +274,8 @@ def detector_digests():
     return {"files": out, "rules": rules, "switches": stratify.SHIPPED}
 
 
-def manifest_digest(directory=OUT):
+def manifest_digest(directory=None):
+    directory = directory or OUT
     h = hashlib.sha256()
     for path in sorted(glob.glob(os.path.join(directory, "backtest-*.txt")) + [os.path.join(directory, "labels.csv")]):
         with open(path, "rb") as f:
@@ -414,16 +417,23 @@ def score_window(w, tornadoes, site, settings, keep):
     near = [t for t in tornadoes if t["t0"] - 60 <= last and t["t1"] + 60 >= first]
     out = collections.Counter(windows=1)
     hours = stratify.scanned_hours(scans)
-    tracks = collections.defaultdict(lambda: False)
+    tracks = collections.defaultdict(set)
     for k in marks:
         verified = any(on_tornado(k["m"], k["p"], t) for t in near)
         out["detections"] += 1
         out["false"] += not verified and not k["reported"]
         out["only_reported"] += not verified and k["reported"]
         if k["track"]:
-            tracks[k["track"]] |= verified or k["reported"]
+            tracks[k["track"]].add("true" if verified else "reported" if k["reported"] else "false")
+        else:
+            out["trackless"] += 1
+    # A marker or track that only an unrecorded report supports is neither true nor false: it is
+    # in no ratio's numerator or denominator.
+    out["judged"] = out["detections"] - out["only_reported"]
     out["episodes"] = len(tracks)
-    out["false_episodes"] = sum(not hit for hit in tracks.values())
+    out["only_reported_episodes"] = sum("reported" in v and "true" not in v for v in tracks.values())
+    out["judged_episodes"] = out["episodes"] - out["only_reported_episodes"]
+    out["false_episodes"] = sum(v == {"false"} for v in tracks.values())
     outcomes = []
     for t in near:
         km = ground_km(site, t["b"])
@@ -461,9 +471,11 @@ def score_window(w, tornadoes, site, settings, keep):
 
 def with_interval(days, value, supported, key, settings):
     """{value, ci95, method}: a bootstrap over convective days, or an exact interval when every day
-    agrees and a bootstrap could only repeat it."""
+    agrees and a bootstrap could only repeat it. Days that hold none of what is measured say
+    nothing of how much it varies, so they do not count toward the fewest an interval needs."""
     v = value(days)
     n = len(days)
+    holding = sum(supported([d])[1] > 0 for d in days)
     if v is None:
         return {"value": None, "ci95": None, "method": "undefined"}
     k, of, rate = supported(days)
@@ -471,7 +483,7 @@ def with_interval(days, value, supported, key, settings):
         return {"value": 0.0, "ci95": [0.0, 3.689 / of], "method": "poisson"}
     if not rate and k in (0, of):
         return {"value": v, "ci95": stratify.wilson(k, of), "method": "wilson"}
-    if n < stratify.MIN_DAYS:
+    if holding < stratify.MIN_DAYS:
         return {"value": v, "ci95": None, "method": "too_few_days"}
     draws = stratify.resamples(n, f"marker-holdout:{key}:{n}", settings["bootstrap_replicates"])
     ci = stratify.interval([value([d for d, c in zip(days, w) for _ in range(c)]) for w in draws])
@@ -510,15 +522,19 @@ def summarise(windows, key, settings):
                              f"{key}:{name}", settings)
 
     found = [o for o in outcomes if o["found"]]
+    # Two radars' windows may watch one tornado: `tornadoes` counts it once for each.
+    distinct = {tuple(o["ids"]) for o in outcomes}
     fresh = [o for o in found if o["room"] > 0]
     out = {
         "windows": c["windows"], "days": len(days), "radar_hours": round(sum(d["h"] for d in days), 2),
         "tornadoes": len(outcomes), "found": len(found), "tornadoes_not_scanned": c["not_scanned"],
+        "distinct_tornadoes": len(distinct), "distinct_found": len({tuple(o["ids"]) for o in found}),
         "detections": c["detections"], "false": c["false"], "only_reported": c["only_reported"],
         "episodes": c["episodes"], "false_episodes": c["false_episodes"],
+        "only_reported_episodes": c["only_reported_episodes"], "trackless": c["trackless"],
         "pod": share(lambda o: o["found"], lambda o: True, "pod"),
-        "far_per_scan": fraction("false", "detections", "far"),
-        "far_per_episode": fraction("false_episodes", "episodes", "far-episode"),
+        "far_per_scan": fraction("false", "judged", "far"),
+        "far_per_episode": fraction("false_episodes", "judged_episodes", "far-episode"),
         "false_per_hour": per_hour("false", "false-hour"),
         "false_episodes_per_hour": per_hour("false_episodes", "episode-hour"),
         "lead": {
@@ -543,6 +559,13 @@ def summarise(windows, key, settings):
     return out
 
 
+def pod_bounds(found, tornadoes, unscored):
+    """[lowest, highest] POD had the windows with no data been run, each of which was opened for
+    one tornado: all of those missed, then all of them found."""
+    n = tornadoes + unscored
+    return [found / n, (found + unscored) / n] if n else None
+
+
 def score(args):
     protocol = check_frozen()
     sites = radars()
@@ -551,7 +574,10 @@ def score(args):
         sys.exit(f"scored against {edition}, drawn from {protocol['storm_events_file']}")
     tornadoes = join_counties(events)
     with open(os.path.join(OUT, "labels.csv"), encoding="utf-8") as f:
-        labels = {(r["design"], r["window"]): r["storm_type"] for r in csv.DictReader(f)}
+        rows = list(csv.DictReader(f))
+    labels = {(r["design"], r["window"]): r["storm_type"] for r in rows}
+    first_ids = {i for t in tornadoes for i in t["ids"]}
+    targets = {(r["design"], r["window"]) for r in rows if r["storm_events_id"] in first_ids}
     tiers = {"any tier": lambda r: True, "Likely and up": lambda r: r["tier"] != stratify.POSSIBLE}
     results, coverage, per_window = [], {}, []
     for design, _, _, volumes in SETTINGS["designs"]:
@@ -573,6 +599,9 @@ def score(args):
             "no_dual_pol": sum(not w["dual_pol_volumes"] for w in windows),
             "hrrr_hours": [sum((w["hrrr_hours"] or [0, 0])[i] for w in windows) for i in (0, 1)],
             "survey_query_failed": sum(bool(w["survey_error"]) for w in windows),
+            # Tornadoes a window was opened for that nothing here says were found or missed.
+            "tornadoes_unscored": sum((design, w) in targets
+                                      for w in set(manifest) - {w["requested"] for w in windows}),
         }
         for tier, keep in tiers.items():
             scored = []
@@ -594,8 +623,10 @@ def score(args):
                 strata[("tornado range", band)] = [
                     (d, c, h, [o for o in os_ if lo <= o["range_km"] < hi]) for _, (d, c, h, os_) in scored]
             for (by, value), rows in strata.items():
-                results.append({"design": design, "tier": tier, "by": by, "stratum": value,
-                                **summarise(rows, f"{design}:{tier}:{by}:{value}", SETTINGS)})
+                r = summarise(rows, f"{design}:{tier}:{by}:{value}", SETTINGS)
+                if by == "all":
+                    r["pod_bounds"] = pod_bounds(r["found"], r["tornadoes"], coverage[design]["tornadoes_unscored"])
+                results.append({"design": design, "tier": tier, "by": by, "stratum": value, **r})
     with open(os.path.join(args.exports, "binary.json"), encoding="utf-8") as f:
         binary = json.load(f)["sha256"]
     report = {"schema": 1, "protocol_sha256": manifest_digest(), "binary_sha256": binary, "coverage": coverage,
@@ -615,6 +646,10 @@ def cell(m):
     return f"{m['value']:.2f}{ci}{MARK.get(m['method'], '')}"
 
 
+def bounds(b):
+    return "—" if b is None else f"{b[0]:.2f} to {b[1]:.2f}"
+
+
 def lead_cell(median, found):
     return "—" if not found else ("longer than seen" if median is None else str(median))
 
@@ -623,22 +658,30 @@ def to_markdown(report):
     out = ["<!-- Generated by scripts/verification/holdout.py; do not edit. -->", "",
            "# The shipped tornado marker on unseen events: tables", "",
            "95% intervals: bootstrap over convective days. † Wilson or Poisson where every day agrees, which "
-           "ignores that a day's storms are alike. — undefined. Designs are never pooled.", "", "## Coverage", "",
+           "ignores that a day's storms are alike. (no CI): under five days hold any of what is measured. — undefined. "
+           "Designs are never pooled.", "", "## Coverage", "",
            "| Design | Windows | Scored | Left out | Not run | Overlapping | Short of volumes | No dual-pol | HRRR hours "
-           "| Survey query failed |", "|" + "---|" * 10]
+           "| Survey query failed | Tornadoes with no data |", "|" + "---|" * 11]
     for d, c in report["coverage"].items():
         out.append(f"| {d} | {c['windows']} | {c['scored']} | {len(c['left_out'])} | {len(c['not_run'])} | "
                    f"{len(c['overlapping'])} | {c['short_of_volumes']} | {c['no_dual_pol']} | "
-                   f"{c['hrrr_hours'][0]}/{c['hrrr_hours'][1]} | {c['survey_query_failed']} |")
+                   f"{c['hrrr_hours'][0]}/{c['hrrr_hours'][1]} | {c['survey_query_failed']} | "
+                   f"{c['tornadoes_unscored']} |")
     whole = [r for r in report["results"] if r["by"] == "all"]
     for tier in ("any tier", "Likely and up"):
         out += ["", f"## Marker, {tier}", "",
-                "| Design | Windows / days | Radar-hours | Tornadoes found | POD | Markers false / drawn | FAR, per marker "
-                "| Tracks false / drawn | FAR, per track | False markers /h | False tracks /h |", "|" + "---|" * 11]
+                "A tornado watched from two radars counts once for each; the distinct ones are beside. POD if no "
+                "data: with every tornado whose window had no data missed, then found. FAR leaves out markers and "
+                "tracks only an unrecorded report supports.", "",
+                "| Design | Windows / days | Radar-hours | Tornadoes found | Distinct | POD | POD if no data "
+                "| Markers false / judged | FAR, per marker | Tracks false / judged | FAR, per track "
+                "| False markers /h | False tracks /h |", "|" + "---|" * 13]
         for r in (r for r in whole if r["tier"] == tier):
             out.append(f"| {r['design']} | {r['windows']} / {r['days']} | {r['radar_hours']:.1f} | "
-                       f"{r['found']} / {r['tornadoes']} | {cell(r['pod'])} | {r['false']} / {r['detections']} | "
-                       f"{cell(r['far_per_scan'])} | {r['false_episodes']} / {r['episodes']} | "
+                       f"{r['found']} / {r['tornadoes']} | {r['distinct_found']} / {r['distinct_tornadoes']} | "
+                       f"{cell(r['pod'])} | {bounds(r['pod_bounds'])} | "
+                       f"{r['false']} / {r['detections'] - r['only_reported']} | {cell(r['far_per_scan'])} | "
+                       f"{r['false_episodes']} / {r['episodes'] - r['only_reported_episodes']} | "
                        f"{cell(r['far_per_episode'])} | {cell(r['false_per_hour'])} | "
                        f"{cell(r['false_episodes_per_hour'])} |")
     out += ["", "## Lead, any tier", "",
@@ -675,7 +718,9 @@ def to_markdown(report):
 
 
 def main():
+    global SETTINGS, OUT
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("--design", help="a directory with the design.json of another set")
     sub = p.add_subparsers(dest="what", required=True)
     sub.add_parser("draw").set_defaults(go=draw)
     r = sub.add_parser("run")
@@ -689,6 +734,10 @@ def main():
     s.add_argument("exports")
     s.set_defaults(go=score)
     args = p.parse_args()
+    if args.design:
+        OUT = os.path.abspath(args.design)
+        with open(os.path.join(OUT, "design.json"), encoding="utf-8") as f:
+            SETTINGS = json.load(f)
     args.go(args)
 
 

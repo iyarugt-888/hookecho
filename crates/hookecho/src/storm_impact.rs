@@ -358,6 +358,20 @@ pub struct Estimate {
     pub most_km: f64,
 }
 
+impl Estimate {
+    /// A motion within the spread takes its core to the place.
+    pub fn may_touch(&self) -> bool {
+        self.least_km <= 0.0
+    }
+}
+
+/// How the estimates did on the two recorded events they were tried on while being made, false
+/// arrivals and missed ones together (`docs/certification/storm-footprints`).
+pub const HOW_SURE: &str = "On the two recorded events this was made with, about half of the \
+     places it said a storm could reach were not reached (44% and 53%), and a fifth to a quarter \
+     of the places reached had not been told so (20% and 24%). Where every motion took it there, \
+     7 of 42 and 19 of 88 were not reached. Other storms may do worse.";
+
 impl Basis {
     /// The motion and those around it, two and one standard errors off, and as it lately was; km/h
     /// on the radar's map.
@@ -600,6 +614,7 @@ mod tests {
             beside: Vec::new(),
             end: End::Merged { last: 1200 },
             choices: Vec::new(),
+            read: Vec::new(),
         };
         assert_eq!(
             why(&gone, Some(&path), 1500, None),

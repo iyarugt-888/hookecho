@@ -2,7 +2,7 @@
 
 # Stratified detector verification: tables
 
-95% intervals: bootstrap over convective days. † Wilson or exact Poisson, where every day agrees (too narrow: it ignores clustering). — undefined: no truths, detections, leads or tracks. (no CI): under five days hold any of what is measured. CSI is 0 wherever there are false alarms and no truths.
+95% intervals: bootstrap over convective days. † Wilson or exact Poisson, where every day agrees (too narrow: it ignores clustering). — undefined: no truths, detections, leads or tracks. (no CI): under five days hold any of what is measured. CSI is 0 wherever there are false alarms and no truths. Leads are medians over the truths that were found: a missed one has none, so read them with POD.
 
 Run settings: `{"debris_cut": false, "early_lift": false, "hrrr": true, "llsd_azimuthal_km": 2.5, "sails": true}`
 
