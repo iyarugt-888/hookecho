@@ -37,6 +37,38 @@ The rolling `latest` release tracks `main` and is not listed here.
 - **Cleaner velocity** — Velocity is unfolded at the radar's own Nyquist value, sector by sector
   where the radar scans at two speeds, so rotation stands out from the noise.
 
+### Changed: what sets off alerts
+
+- A radar that has sent nothing for more than 25 minutes no longer sets off your own rules, nor
+  the app's rotation and rain alerts. Official warnings are not affected.
+- A replay from the archive no longer sends alerts to a webhook, ntfy or MQTT. Plugins and the
+  local API are told whether what they get is live.
+- On the watch, buzzing for the experimental tornado marker is off until you turn it on,
+  also on a watch where it was on before.
+
+### Fixed: an empty alert list says what it could not check
+
+When Canada's or a European country's warnings do not load, the list names the feed and keeps
+its last warnings until they expire. Where no warning feed reaches, it says that an empty list
+is not an all clear. Data source health has a page of what each layer covers, by region.
+
+### Fixed: an old position is not taken for where you are
+
+Without a new GPS fix for two minutes, the chase readout holds back the closest approach and the
+way out, and says why. A refused or lost position is said, on every platform.
+
+### Improved: the phone app with large text, TalkBack and switches
+
+Android's text size is followed. Drawing, watch zones and storm motion can be done with buttons
+instead of a drag, controls take a full finger, and a menu's cover is no longer read out. The
+app opens where you left it, and goes back to a held scan for an hour.
+
+### Improved: four places on the watch
+
+Now, Radar, Alerts and Tools are across the top of every main screen, and a warning at your
+location comes first. The map no longer asks for radar behind a dark screen, and keeps the
+picture through a long zoom, a change of radar and a bad connection.
+
 ### Fixed: the completed radar fallback waits for a finished scan
 
 A progressive feed's health now follows the arriving radials' acquisition clocks.

@@ -2053,6 +2053,10 @@ fn alert_health(ui: &mut egui::Ui) {
             None => "not scheduled".to_string(),
         });
     });
+    if ui.button("Alert delivery details").clicked() {
+        crate::platform::open_alert_delivery();
+    }
+    ui.weak("Each place's last check, and any kind of alert that is switched off on this phone.");
     if !h.exact {
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(

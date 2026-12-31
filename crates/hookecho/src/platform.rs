@@ -267,6 +267,13 @@ pub fn request_battery_exemption() {
     android_alerts::call_void("requestExemption");
 }
 
+/// Open Android's own page of alert delivery: each place's last check, and which alert channels
+/// are switched off. No-op elsewhere.
+pub fn open_alert_delivery() {
+    #[cfg(target_os = "android")]
+    android_alerts::call_void("openHealth");
+}
+
 /// Open `url` in the system browser. Used by the Google sign-in, which has to hand the user off
 /// to a real browser and get them back. Desktop shells out to the platform opener; Android goes
 /// through an `ACTION_VIEW` intent.
@@ -976,7 +983,7 @@ mod android_alerts {
                     .into(),
             ),
             Ok(2) => Err(
-                "This build is signed with a different key than the installed HookEcho, so Android would refuse it (\"App not installed\"). Uninstall HookEcho and install the APK from the wsv3-latest release once; updates after that install in place."
+                "This build is signed with a different key than the installed HookEcho, so Android would refuse it (\"App not installed\"). To switch, uninstall HookEcho and install the APK from the wsv3-latest release once; updates after that install in place. Uninstalling erases your places and settings, and a settings backup saved on this phone goes with them."
                     .into(),
             ),
             Ok(3) => Err(

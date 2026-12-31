@@ -136,6 +136,14 @@ class AlertAlarm : BroadcastReceiver() {
             }
         }
 
+        /** Open [AlertHealthActivity]: each place's last check, and the alert channels that are off. */
+        @JvmStatic
+        fun openHealth(context: Context) {
+            context.startActivity(
+                Intent(context, AlertHealthActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+
         /**
          * Ask to be exempt from battery optimisation. This is the dialog that actually decides
          * whether alerts arrive overnight on a Samsung.
