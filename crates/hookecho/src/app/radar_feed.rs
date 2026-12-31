@@ -354,9 +354,8 @@ impl HookEchoApp {
                 let provider = start.provider;
                 if start.context_changed {
                     // Includes a same-label relay endpoint change and a change after End.
-                    self.views[idx].live_render_started = None;
-                    self.views[idx].live_queue_timings =
-                        Arc::new(crate::render::LiveQueueTimings::default());
+                    self.views[idx].restart_live_timings();
+                    self.views[idx].live_tally.source_changes += u64::from(start.endpoint_changed);
                     self.views[idx]
                         .live_scan
                         .set_switch_reason("live subscription context changed");
@@ -415,9 +414,8 @@ impl HookEchoApp {
                             self.views[idx].live_scan.set_switch_reason(reason);
                             // Keep latency distributions tied to one source. In-flight uploads
                             // retain their old Arc and cannot enter the replacement's samples.
-                            self.views[idx].live_render_started = None;
-                            self.views[idx].live_queue_timings =
-                                Arc::new(crate::render::LiveQueueTimings::default());
+                            self.views[idx].restart_live_timings();
+                            self.views[idx].live_tally.source_changes += 1;
                         }
                     }
                 }

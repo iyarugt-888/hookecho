@@ -30,14 +30,30 @@ pub struct RawAcquisition {
 
 impl RawAcquisition {
     pub fn from_coverage(coverage: &wxdata::live::RadialCoverage) -> Self {
-        Self::from_radials(coverage.progress.elevation_number, &coverage.radials)
+        Self::from_radials(
+            coverage.progress.elevation_number,
+            &coverage.radials,
+            |time| coverage.believes(time),
+        )
     }
 
-    fn from_radials(elevation_number: usize, radials: &[(u16, i64)]) -> Self {
+    /// When the last radial of this update was scanned. Only when every radial's clock is known:
+    /// an unknown one may be the last, and a delay measured from an earlier radial would be wrong.
+    pub fn last_radial_unix_ms(&self) -> Option<i64> {
+        self.known_interval_unix_ms
+            .filter(|_| self.unknown_clock_radials == 0)
+            .map(|[_, last]| last)
+    }
+
+    fn from_radials(
+        elevation_number: usize,
+        radials: &[(u16, i64)],
+        believes: impl Fn(i64) -> bool,
+    ) -> Self {
         let mut known_interval_unix_ms: Option<[i64; 2]> = None;
         let mut unknown_clock_radials = 0;
         for &(_, time) in radials {
-            if time <= 0 || chrono::DateTime::from_timestamp_millis(time).is_none() {
+            if !believes(time) {
                 unknown_clock_radials += 1;
             } else {
                 known_interval_unix_ms = Some(match known_interval_unix_ms {
@@ -96,6 +112,29 @@ pub struct RevisionTrace {
     pub receipt_to_present_returned_us: Option<u64>,
     pub receipt_to_visible_presentation_us: Option<u64>,
     pub presentation_unavailable_reason: &'static str,
+}
+
+/// What became of every live delivery to one pane, so the latency samples can be read against what
+/// they leave out. Kept across source changes, unlike the samples, and never holds a payload.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct DeliveryTally {
+    /// New revisions shown. Each has, or had, one row in the traces.
+    pub accepted: u64,
+    /// The update already on screen, delivered again (a reconnect). Shown, but not timed: its age
+    /// is how long the app was away, not how long the data took.
+    pub repeated: u64,
+    /// Refused: older than what the pane had.
+    pub rejected_older: u64,
+    /// Refused: from a subscription since replaced, or for a radar since left.
+    pub rejected_retired: u64,
+    /// Refused: the pane had gone to the archive or was playing a loop.
+    pub rejected_not_live: u64,
+    /// Completed volumes from the poll refused for being older than what the pane had.
+    pub rejected_polls: u64,
+    /// Accepted revisions with at least one radial whose clock was missing or unbelievable.
+    pub unknown_clock_revisions: u64,
+    /// Times the provider or its endpoint changed under the pane.
+    pub source_changes: u64,
 }
 
 #[derive(Default)]
@@ -225,14 +264,15 @@ pub(super) mod tests {
 
     #[test]
     fn source_bounds_exclude_unknown_clocks_without_replacing_them_with_volume_start() {
+        let sane = |t| (1..i64::MAX).contains(&t);
         let source =
-            RawAcquisition::from_radials(3, &[(1, 0), (2, 2000), (3, 1000), (4, i64::MAX)]);
+            RawAcquisition::from_radials(3, &[(1, 0), (2, 2000), (3, 1000), (4, i64::MAX)], sane);
         assert_eq!(source.elevation_number, 3);
         assert_eq!(source.observed_radials, 4);
         assert_eq!(source.unknown_clock_radials, 2);
         assert_eq!(source.known_interval_unix_ms, Some([1000, 2000]));
         assert_eq!(
-            RawAcquisition::from_radials(3, &[(1, 0)]).known_interval_unix_ms,
+            RawAcquisition::from_radials(3, &[(1, 0)], sane).known_interval_unix_ms,
             None
         );
     }
