@@ -145,7 +145,27 @@ impl HookEchoApp {
         } else if let Some((lon, lat)) = self.chase_pos {
             let cam = &mut self.views[self.active].camera;
             *cam = crate::render::mercator::Camera::at_lonlat(lon, lat, cam.zoom.max(8.0));
-            self.toast(ToastKind::Success, "Map centered on your location");
+            // Said to be where you are only while it can be; an old position goes by its age, and
+            // one that will not get any newer says why.
+            let why = self.gps_health.why();
+            let what = match self.here_age_s() {
+                None => "the place you set".to_owned(),
+                Some(s) if why.is_some() && self.here_now().is_some() => {
+                    format!("your location, {} ago", crate::gps::age_words(s))
+                }
+                Some(_) => self.here_name("your location"),
+            };
+            let kind = match (why, self.here_now()) {
+                (None, Some(_)) => ToastKind::Success,
+                _ => ToastKind::Info,
+            };
+            let why = why.map_or_else(String::new, |w| format!(": {w}"));
+            self.toast(kind, format!("Map centered on {what}{why}"));
+        } else if let Some(why) = self.gps_health.why() {
+            self.toast(
+                ToastKind::Error,
+                format!("Your location is not known: {why}"),
+            );
         } else {
             self.toast(ToastKind::Info, "Still finding your location\u{2026}");
         }

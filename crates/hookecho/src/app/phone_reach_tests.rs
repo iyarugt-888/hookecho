@@ -286,3 +286,56 @@ fn gpu_reach_the_phones_text_size_and_stillness_are_followed() {
     p.rest(2);
     assert_eq!(time(&p), 0.0);
 }
+
+/// "My location" says what the map was centred on: here, where you were and when, or the place set
+/// by hand, and why there is nothing newer.
+#[test]
+#[ignore = "GPU + HOOKECHO_PHONE: run in its own process"]
+fn gpu_reach_my_location_owns_up_to_an_old_position() {
+    use crate::gps::{Fix, Report};
+    let _f = Feeds::start();
+    let mut p = Phone::new(390.0, 844.0);
+    let (tx, rx) = std::sync::mpsc::channel();
+    p.rig.app.gps_rx = Some(rx);
+    let asked = |p: &mut Phone| {
+        p.rest(2);
+        p.rig.app.toasts.clear();
+        p.activate("Center on my location");
+        p.texts
+            .iter()
+            .find(|t| t.contains("location") && (t.contains("enter") || t.contains("not known")))
+            .cloned()
+            .unwrap_or_else(|| panic!("{:#?}", p.texts))
+    };
+    let fix = |ago: i64| {
+        let at = crate::share::now() - ago;
+        let (lon, lat) = (-97.0 - ago as f64 / 1e5, 35.0);
+        tx.send(Report::Fix(Fix { lon, lat, at })).unwrap();
+        crate::render::mercator::lonlat_to_world(lon, lat)
+    };
+    let middle = |p: &Phone| p.rig.app.views[0].camera.center;
+
+    let there = fix(600);
+    assert_eq!(asked(&mut p), "Map centered on your location, 10 min ago");
+    let off = middle(&p);
+    assert!((off.0 - there.0).abs() + (off.1 - there.1).abs() < 1e-9);
+    p.shot("my-location-old");
+    fix(0);
+    assert_eq!(asked(&mut p), "Map centered on your location");
+    tx.send(Report::Denied).unwrap();
+    let said = asked(&mut p);
+    assert!(
+        said.starts_with("Map centered on your location, ")
+            && said.ends_with(" s ago: location is not allowed"),
+        "{said}"
+    );
+    p.rig.app.chase_pos = Some((-90.0, 40.0));
+    let said = asked(&mut p);
+    assert_eq!(
+        said,
+        "Map centered on the place you set: location is not allowed"
+    );
+    p.rig.app.chase_pos = None;
+    let said = asked(&mut p);
+    assert_eq!(said, "Your location is not known: location is not allowed");
+}
