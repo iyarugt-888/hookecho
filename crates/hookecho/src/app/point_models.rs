@@ -419,6 +419,15 @@ impl Product {
         }
     }
 
+    /// Whether a value is of its hour alone, not of the hours since the run began or before it.
+    pub(crate) fn instant(&self) -> bool {
+        let kind = match self {
+            Product::Quick(q) => q.spec().kind,
+            Product::Field { kind, .. } => *kind,
+        };
+        kind == TimingKind::Instant
+    }
+
     /// The display unit of the values as fetched.
     pub(crate) fn unit(&self) -> &'static str {
         let (var, vector) = match self {
