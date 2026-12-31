@@ -225,7 +225,7 @@ class PinJourneyTest {
             assertFalse(PinCard(radar.id) in WatchSettings.load(c).cards)
             tap("Home · Temp"); tap("On the tile and face")
         }
-        open("pin/99").use { until("NWS alerts") }
+        open("pin/99").use { until("Tools") }
         // A pin's tile reopens it.
         open("pin/${model.id}").use { until("HRRR · Temperature"); until("f03") }
     }
