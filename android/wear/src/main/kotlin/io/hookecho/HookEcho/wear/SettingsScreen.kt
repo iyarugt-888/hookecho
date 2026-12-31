@@ -1,5 +1,7 @@
 package io.hookecho.HookEcho.wear
 
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,6 +61,8 @@ typealias Row = @Composable () -> Unit
 fun WatchList(rows: List<Row>, static: Boolean = false, centre: Int = 1, clock: String? = null,
     /** How far above the middle the first row opens, to show more of what follows it. */
     lift: androidx.compose.ui.unit.Dp = 0.dp,
+    /** End with a Back row: the way out that needs no swipe, crown or hardware button. */
+    back: Boolean = true,
 ) {
     if (static) {
         Column(
@@ -84,13 +88,14 @@ fun WatchList(rows: List<Row>, static: Boolean = false, centre: Int = 1, clock: 
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     val confirmation = remember { PinchConfirmation() }
+    val goBack = rememberBack()
     var leaving by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     CrownScroll(list, onEdge = { leaving = it }, onPinch = { action ->
         if (!list.isScrollInProgress && rows.isNotEmpty()) {
             when (action) {
                 PinchAction.Next, PinchAction.Previous -> {
                     confirmation.clear()
-                    val next = (list.centerItemIndex + if (action == PinchAction.Next) 1 else -1).coerceIn(rows.indices)
+                    val next = (list.centerItemIndex + if (action == PinchAction.Next) 1 else -1).coerceIn(0, rows.size - if (back) 0 else 1)
                     scope.launch { list.animateScrollToItem(next) }
                 }
                 PinchAction.Select -> target.action?.let { selected ->
@@ -110,7 +115,7 @@ fun WatchList(rows: List<Row>, static: Boolean = false, centre: Int = 1, clock: 
     ) {
         ScalingLazyColumn(
             state = list,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().semantics { dismiss { goBack(); true } },
             verticalArrangement = Arrangement.spacedBy(gap, Alignment.Top),
         ) {
             rows.forEachIndexed { index, row ->
@@ -119,6 +124,11 @@ fun WatchList(rows: List<Row>, static: Boolean = false, centre: Int = 1, clock: 
                     CompositionLocalProvider(LocalTarget provides if (focused) target else null) {
                         FocusRow(focused, row)
                     }
+                }
+            }
+            if (back) item {
+                CompositionLocalProvider(LocalTarget provides if (list.centerItemIndex == rows.size) target else null) {
+                    FocusRow(list.centerItemIndex == rows.size) { ValueChip("Back", "Previous screen", goBack) }
                 }
             }
         }
@@ -263,7 +273,7 @@ fun SettingsScreen(
     val group = groups.firstOrNull { it.title == opened }
     if (group != null) {
         androidx.activity.compose.BackHandler { opened = null }
-        WeatherMenu("settings-${group.title}", group.rows, { opened = null })
+        WeatherMenu("settings-${group.title}", group.rows, { opened = null }, back = true)
         return
     }
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
@@ -595,8 +605,9 @@ fun settingsGroups(
 
         {
             Text(
-                "Radar: NOAA NEXRAD Level 3 (Unidata bucket). Alerts: NWS. Map: USGS. No account; " +
-                    "nothing leaves the watch but the data requests.",
+                "Radar: NOAA NEXRAD Level 3 (Unidata bucket). Alerts: NWS. Map: USGS. No account. " +
+                    "To ask which alerts cover you, your location goes to the NWS (api.weather.gov) to about 10 m. " +
+                    "Set My location to Off to stop that.",
                 fontSize = 10.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),

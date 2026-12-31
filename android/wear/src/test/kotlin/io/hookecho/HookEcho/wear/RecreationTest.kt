@@ -174,6 +174,111 @@ class RecreationTest {
         return MotionEvent.obtain(t, t, MotionEvent.ACTION_SCROLL, 1, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_ROTARY_ENCODER, 0)
     }
 
+    /** What a hand does to a screen with something to select: each turn, and whether it selected. */
+    private fun turned(tuning: CrownTuning, vararg turns: Pair<Long, Float>): Pair<List<Float>, Int> {
+        val got = mutableListOf<Float>()
+        var selected = 0
+        CrownTune.now = tuning
+        settings { it.copy(crown = tuning) }
+        open(null).use { scenario ->
+            scenario.onActivity { it.setContent { CrownInput(onSelect = { selected++ }) { px -> got += px } } }
+            settle()
+            for ((wait, px) in turns) { Thread.sleep(wait); CrownBus.dispatch(px) }
+        }
+        return got to selected
+    }
+
+    @Test fun anOrdinaryTurnMovesAtOnceWhateverItLooksLike() {
+        for (wait in listOf(20L, 120L, 420L)) {
+            val rock = arrayOf(600L to 40f, wait to -40f, wait to 30f)
+            assertEquals("$wait ms", listOf(40f, -40f, 30f) to 0, turned(CrownTuning(), *rock))
+        }
+        val jitter = arrayOf(600L to 4f, 5L to -1f, 5L to 6f, 600L to 3f)
+        assertEquals(listOf(4f, -1f, 6f, 3f) to 0, turned(CrownTuning(), *jitter))
+        val (moved, selected) = turned(CrownTuning(gesture = true), 600L to 40f, 60L to -40f, 60L to 30f)
+        assertEquals("asked for, it still selects", 1, selected)
+        assertTrue(moved.isEmpty())
+    }
+
+    @Test fun aCrownFittedToAHandKeepsItsGestureAndNobodyElseGetsIt() {
+        val c = ApplicationProvider.getApplicationContext<android.content.Context>()
+        fun load(write: android.content.SharedPreferences.Editor.() -> Unit) = c.getSharedPreferences("watch_settings", 0).run {
+            edit().clear().apply { write() }.commit()
+            WatchSettings.load(c).crown
+        }
+        assertFalse(load { }.gesture)
+        assertFalse("written by an older version that never asked", load { putInt("crownSensitivity", 1).putInt("crownReversal", 1).putBoolean("crownRim", true) }.gesture)
+        assertEquals(CrownTuning(reversal = 2, gesture = true), load { putInt("crownReversal", 2) })
+        assertEquals(CrownTuning(sensitivity = 0, gesture = true), load { putInt("crownSensitivity", 0) })
+        assertEquals("turned off here stays off", CrownTuning(reversal = 2), load { putInt("crownReversal", 2).putBoolean("crownGesture", false) })
+    }
+
+    @Test fun everythingTheCrownSelectsATouchReaches() {
+        settings { it.copy(site = "KTLX", basemap = Basemap.None) }
+        open(null).use { scenario ->
+            settle()
+            // (No basemap: this harness runs a failed download's state write off the main thread.)
+            val map = compose.onNodeWithContentDescription("Radar map", substring = true)
+            map.performSemanticsAction(SemanticsActions.OnLongClick)
+            settle()
+            assertTrue("a touch says so", see("tap to select"))
+            tap("Products")
+            assertTrue(see("Velocity"))
+            assertFalse("no menu under it", see("tap to select"))
+            // The way out that needs no swipe, crown or button.
+            tap("Previous screen")
+            assertFalse(see("Velocity"))
+            repeat(3) {
+                compose.onNodeWithContentDescription("Settings and layers").performSemanticsAction(SemanticsActions.OnClick)
+                settle()
+                assertTrue(see("Go to"))
+                scenario.back()
+                assertFalse("exit $it", see("Go to"))
+            }
+        }
+    }
+
+    @Test fun aRebuiltMapStaysWhereItWasPanned() {
+        settings { it.copy(site = "", basemap = Basemap.None) }
+        open(null).use { scenario ->
+            settle()
+            fun where(): String {
+                compose.onNodeWithContentDescription("Radar map", substring = true).performSemanticsAction(SemanticsActions.OnLongClick)
+                settle()
+                val text = compose.onAllNodes(hasText("-", substring = true)).fetchSemanticsNodes()
+                    .flatMap { it.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() } }
+                    .first { Regex("-?[0-9.]+, -?[0-9.]+").matches(it.text) }.text
+                scenario.back()
+                return text
+            }
+            val start = where()
+            compose.onNodeWithContentDescription("Radar map", substring = true).performTouchInput {
+                down(center); moveBy(androidx.compose.ui.geometry.Offset(60f, 40f)); moveBy(androidx.compose.ui.geometry.Offset(60f, 40f)); up()
+            }
+            settle()
+            val panned = where()
+            assertNotEquals(start, panned)
+            scenario.rebuild()
+            assertEquals(panned, where())
+        }
+    }
+
+    @Test fun theArchiveIsSetByTouchAlone() {
+        settings { it }
+        var loaded: java.time.Instant? = null
+        val now = java.time.Instant.parse("2026-12-24T20:00:00Z")
+        open(null).use { scenario ->
+            scenario.onActivity { it.setContent { ArchiveScreen(null, { t -> loaded = t }, {}, {}, java.time.ZoneOffset.UTC, now) } }
+            settle()
+            fun press(name: String) { compose.onNodeWithContentDescription(name).performSemanticsAction(SemanticsActions.OnClick); settle() }
+            press("Earlier day")
+            press("hour 7")
+            press("Earlier hour")
+            tap("Load")
+            assertEquals(java.time.Instant.parse("2026-12-23T18:00:00Z"), loaded)
+        }
+    }
+
     @Test fun calibrationIsTriedFirstAndLeavingPutsItBack() {
         settings { it }
         open(null).use { scenario ->
@@ -181,6 +286,7 @@ class RecreationTest {
             var shown by mutableStateOf(true)
             scenario.onActivity { it.setContent { if (shown) CrownLab(kept, { s -> kept = s }) {} } }
             settle()
+            tap("Rock to select")
             tap("Reversal time")
             assertEquals("tried at once", 2, CrownTune.now.reversal)
             assertEquals("and not kept", CrownTuning(), kept.crown)

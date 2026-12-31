@@ -27,6 +27,7 @@ internal fun crownText(t: CrownTuning): String = listOfNotNull(
     CrownTuning.WINDOW_NAMES[t.reversal].takeIf { t.reversal != 1 }?.let { "$it reversal" },
     t.haptics.label.takeIf { t.haptics != CrownHaptics.Normal }?.let { "Vibration ${it.lowercase()}" },
     "Touch rim".takeIf { t.rim },
+    "Rock to select".takeIf { t.gesture },
 ).joinToString(" · ").ifEmpty { "Normal" }
 
 /**
@@ -43,30 +44,33 @@ internal fun crownRows(
     practise: () -> Unit,
 ) = buildList<Row> {
     add { ListHeader { Text("Crown") } }
-    pick("Practise", practice, practise)
     if (suggested != null && suggested != draft) pick("Use what fits", crownText(suggested)) { change(suggested) }
     pick("Sensitivity", CrownTuning.GAIN_NAMES[draft.sensitivity]) {
         change(draft.copy(sensitivity = (draft.sensitivity + 1) % CrownTuning.GAINS.size))
     }
-    pick("Reversal time", CrownTuning.WINDOW_NAMES[draft.reversal]) {
-        change(draft.copy(reversal = (draft.reversal + 1) % CrownTuning.WINDOWS.size))
-    }
-    info("Slow gives you longer to turn back. A turn after a rest also starts later.")
     pick("Vibration", draft.haptics.label) {
         change(draft.copy(haptics = CrownHaptics.entries[(draft.haptics.ordinal + 1) % CrownHaptics.entries.size]))
     }
     pick("Turn by touch", if (draft.rim) "On · draw along the rim" else "Off") { change(draft.copy(rim = !draft.rim)) }
+    pick("Rock to select", if (draft.gesture) "On · turns after a rest start later" else "Off · tap to select") {
+        change(draft.copy(gesture = !draft.gesture))
+    }
+    if (draft.gesture) pick("Reversal time", CrownTuning.WINDOW_NAMES[draft.reversal]) {
+        change(draft.copy(reversal = (draft.reversal + 1) % CrownTuning.WINDOWS.size))
+    }
+    pick("Practise rocking", practice, practise)
     if (draft != saved) {
         pick("Keep", crownText(draft), keep)
         pick("Undo", "Back to ${crownText(saved)}") { change(saved) }
     } else info("Changes are tried here first. Nothing is kept until you say so.")
     if (draft != CrownTuning()) pick("Defaults", "How it came") { change(CrownTuning()) }
-    info("The gesture: rest, then turn clockwise, back, clockwise. By touch, long-press the map or tap a row.")
+    info("Rocking: rest, then turn clockwise, back, clockwise. It selects the outlined row or opens the map's menu. " +
+        "Tapping a row and holding the map always do the same.")
 }
 
 private val tuningSaver = listSaver<CrownTuning, Any>(
-    { listOf(it.sensitivity, it.reversal, it.haptics.name, it.rim) },
-    { CrownTuning(it[0] as Int, it[1] as Int, CrownHaptics.saved(it[2] as String), it[3] as Boolean) },
+    { listOf(it.sensitivity, it.reversal, it.haptics.name, it.rim, it.gesture) },
+    { CrownTuning(it[0] as Int, it[1] as Int, CrownHaptics.saved(it[2] as String), it[3] as Boolean, it[4] as Boolean) },
 )
 
 @Composable
@@ -82,7 +86,8 @@ internal fun CrownLab(settings: WatchSettings, update: (WatchSettings) -> Unit, 
     if (practising) {
         CrownPracticeScreen(practice, worked, { worked++ }) {
             practice.finish()
-            suggested = practice.suggestion(draft)
+            // Fitting the gesture to a hand is asking for it.
+            suggested = practice.suggestion(draft)?.copy(gesture = true)
             practising = false
         }
         return
@@ -92,7 +97,7 @@ internal fun CrownLab(settings: WatchSettings, update: (WatchSettings) -> Unit, 
         draft, saved,
         if (done == 0) "Try the gesture safely" else "$worked of $done recognised",
         suggested, { draft = it }, { update(settings.copy(crown = draft)) }, { practising = true },
-    ), back)
+    ), back, back = true)
 }
 
 /** Takes the whole crown, so a practice turn moves nothing and closes nothing. */

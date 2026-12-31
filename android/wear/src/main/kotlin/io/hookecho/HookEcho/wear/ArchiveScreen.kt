@@ -1,5 +1,8 @@
 package io.hookecho.HookEcho.wear
 
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,11 +12,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,7 +88,8 @@ object ArchiveTime {
 
 /**
  * Archive mode: pick any date and time and the map loads the radar's scans up to it (the loop's
- * frames are the two hours before). Tap a part of the date or time, turn the crown to change it.
+ * frames are the two hours before). Tap a part of the date or time, then turn the crown or tap the
+ * steppers either side to change it.
  */
 @Composable
 fun ArchiveScreen(
@@ -93,14 +100,15 @@ fun ArchiveScreen(
     zone: ZoneId = ZoneId.systemDefault(),
     now: Instant = Instant.now(),
 ) {
-    var t by remember { mutableStateOf(ArchiveTime.start(current, now)) }
-    var field by remember { mutableStateOf(TimeField.Day) }
+    var t by rememberSaveable(stateSaver = Saver<Instant, Long>({ it.epochSecond }, Instant::ofEpochSecond)) { mutableStateOf(ArchiveTime.start(current, now)) }
+    var field by rememberSaveable { mutableStateOf(TimeField.Day) }
     val tick = rememberTick()
     val steps = remember { CrownSteps(LIST_TICK_PX) }
     val fields = listOf(TimeField.Day, TimeField.Month, TimeField.Year, TimeField.Hour, TimeField.Minute, TimeField.Period)
     val choices = fields.map { it.label } + "Load" + (if (current != null) listOf("Live") else emptyList()) + "Cancel"
-    var index by remember { mutableStateOf(0) }
-    var adjusting by remember { mutableStateOf(false) }
+    var index by remember { mutableStateOf(fields.indexOf(field)) }
+    // Without the select gesture the crown always changes the marked part: there is nothing to start.
+    var adjusting by remember { mutableStateOf(!CrownTune.now.gesture) }
     fun edit(part: TimeField) {
         index = fields.indexOf(part)
         field = part
@@ -135,19 +143,26 @@ fun ArchiveScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("Archive", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Text("↻ ↺ ↻ " + if (adjusting) "Finish ${field.label}" else choices[index], fontSize = 10.sp, color = Ink.quiet)
+            Text(when {
+                !CrownTune.now.gesture -> "Setting the ${field.label}"
+                adjusting -> "↻ ↺ ↻ Finish ${field.label}"
+                else -> "↻ ↺ ↻ " + choices[index]
+            }, fontSize = 10.sp, color = Ink.quiet)
             Spacer(Modifier.height(3.dp))
             Text(z.format(DateTimeFormatter.ofPattern("EEEE", Locale.getDefault())), fontSize = 11.sp, color = Ink.quiet)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Part(z.dayOfMonth.toString(), index < fields.size && field == TimeField.Day) { edit(TimeField.Day) }
-                Part(z.format(DateTimeFormatter.ofPattern("MMM", Locale.getDefault())), index < fields.size && field == TimeField.Month) { edit(TimeField.Month) }
-                Part(z.year.toString(), index < fields.size && field == TimeField.Year) { edit(TimeField.Year) }
+                Part(z.dayOfMonth.toString(), index < fields.size && field == TimeField.Day, TimeField.Day.label) { edit(TimeField.Day) }
+                Part(z.format(DateTimeFormatter.ofPattern("MMM", Locale.getDefault())), index < fields.size && field == TimeField.Month, TimeField.Month.label) { edit(TimeField.Month) }
+                Part(z.year.toString(), index < fields.size && field == TimeField.Year, TimeField.Year.label) { edit(TimeField.Year) }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Part(((z.hour + 11) % 12 + 1).toString(), index < fields.size && field == TimeField.Hour, big = true) { edit(TimeField.Hour) }
+            fun nudge(n: Int) { tick(); edit(field); t = ArchiveTime.step(t, field, n, now, zone) }
+            Row(Modifier.wrapContentWidth(unbounded = true), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                StepButton("‹", "Earlier ${field.label}", width = 31.dp) { nudge(-1) }
+                Part(((z.hour + 11) % 12 + 1).toString(), index < fields.size && field == TimeField.Hour, TimeField.Hour.label, big = true) { edit(TimeField.Hour) }
                 Text(":", fontSize = 24.sp)
-                Part("%02d".format(z.minute), index < fields.size && field == TimeField.Minute, big = true) { edit(TimeField.Minute) }
-                Part(if (z.hour < 12) "am" else "pm", index < fields.size && field == TimeField.Period) { edit(TimeField.Period) }
+                Part("%02d".format(z.minute), index < fields.size && field == TimeField.Minute, TimeField.Minute.label, big = true) { edit(TimeField.Minute) }
+                Part(if (z.hour < 12) "am" else "pm", index < fields.size && field == TimeField.Period, TimeField.Period.label) { edit(TimeField.Period) }
+                StepButton("›", "Later ${field.label}", width = 31.dp) { nudge(1) }
             }
             Spacer(Modifier.height(2.dp))
             Row {
@@ -165,7 +180,7 @@ fun ArchiveScreen(
 }
 
 @Composable
-private fun Part(text: String, selected: Boolean, big: Boolean = false, onClick: () -> Unit) {
+private fun Part(text: String, selected: Boolean, name: String, big: Boolean = false, onClick: () -> Unit) {
     Text(
         text,
         fontSize = if (big) 26.sp else 16.sp,
@@ -174,6 +189,7 @@ private fun Part(text: String, selected: Boolean, big: Boolean = false, onClick:
         modifier = Modifier
             .background(if (selected) Ink.select else Color(0x33FFFFFF), RoundedCornerShape(3.dp))
             .clickable(onClick = onClick)
+            .semantics { contentDescription = "$name $text"; this.selected = selected }
             .padding(horizontal = 6.dp, vertical = 1.dp),
     )
 }

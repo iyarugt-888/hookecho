@@ -4,7 +4,9 @@ See [Paired radar and weather](PAIRED_RADAR.md) for quick controls, handoff, the
 
 ## Operating the watch
 
-Turn to move. To select, pause for a little over half a second, then make three short turns **clockwise, counterclockwise, clockwise** (↻ ↺ ↻). The middle stroke ticks. Finish each reversal within 360 ms. Stop after the first or second stroke to cancel. Pending movement resumes as ordinary rotation. Nothing activates on dwell. A long turn scrolls normally. Short clockwise turns after rest can feel delayed by up to 360 ms.
+Turn to move, and it moves at once. Tap to select: a row in a list, or a command in the map's menu, which opens when you press and hold the map. Every list ends with **Back**, and a list, chart or archive picker can also be left by swiping, by the watch's back button or by turning past the start.
+
+Selecting with the crown alone is a choice, off unless you ask for it: **Settings › App › Crown › Rock to select**. After a rest of a little over half a second, make three short turns **clockwise, counterclockwise, clockwise** (↻ ↺ ↻). The middle stroke ticks. Finish each reversal within 360 ms, or within the time you set. Stop after the first or second stroke to cancel. Pending movement resumes as ordinary rotation. Nothing activates on dwell. A long turn scrolls normally. While it is on, short clockwise turns after a rest can feel delayed by up to that time. A crown you had already fitted to your hand (any sensitivity or reversal time but Normal) keeps the gesture on after the update. Where the table below says select, a tap does it.
 
 Android documents [rotary input](https://developer.android.com/training/wearables/user-input/rotary-input) and [multifunction buttons](https://developer.android.com/training/wearables/user-input/physical-buttons). The latter exclude the primary power button. HookEcho uses generic rotary motion and makes no assumption that a Pixel Watch exposes the crown press to apps. The gesture was evaluated with synthetic motion sequences. The 12–112 px first and second strokes and timing need calibration on actual devices.
 

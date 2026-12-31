@@ -123,15 +123,15 @@ internal fun Dashboard(
     var queue by rememberSaveable { mutableStateOf(false) }
     if (queue && board.pins.isNotEmpty()) {
         BackHandler { queue = false }
-        WeatherMenu("pin-queue", queueRows(board, now.epochSecond), { queue = false }, 0)
+        WeatherMenu("pin-queue", queueRows(board, now.epochSecond), { queue = false }, 0, back = true)
         return
     }
     if (editing) {
         val card = chosen?.let { DashCard.parse(it).firstOrNull() }?.takeIf { board.label(it) != null }
         val back = { if (card != null) chosen = null else editing = false }
         BackHandler { back() }
-        if (card != null) WeatherMenu("dashboard-card-" + card.name, cardRows(card, settings, update, board, now.epochSecond) { chosen = null }, back)
-        else WeatherMenu("dashboard-cards", cardListRows(settings, update, board) { chosen = it.name }, back)
+        if (card != null) WeatherMenu("dashboard-card-" + card.name, cardRows(card, settings, update, board, now.epochSecond) { chosen = null }, back, back = true)
+        else WeatherMenu("dashboard-cards", cardListRows(settings, update, board) { chosen = it.name }, back, back = true)
         return
     }
     SwipeToDismissBox(onDismissed = dismiss) { behind ->
