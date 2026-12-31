@@ -9,17 +9,35 @@ impl HookEchoApp {
     pub(crate) fn apply_chase(&mut self) {
         // Drain any live gpsd fixes into the tracked position (newest wins).
         if let Some(rx) = &self.gps_rx {
+            let was = self.gps_health;
             let mut latest = None;
-            while let Ok(pos) = rx.try_recv() {
-                latest = Some(pos);
+            while let Ok(report) = rx.try_recv() {
+                let fix = self.gps_health.take(report, crate::share::now());
+                latest = fix.or(latest);
             }
-            if let Some((lon, lat)) = latest {
-                self.chase_pos = Some((lon, lat));
+            if let Some(f) = latest {
+                self.chase_pos = Some((f.lon, f.lat));
                 // The chase log records every fix the app receives, whether or not follow-me is
                 // driving the camera: the track is what you did, not what the map did.
                 if self.settings.chase_log {
-                    self.chase_track.push(lon, lat, crate::share::now());
+                    self.chase_track.push(f.lon, f.lat, f.at);
                 }
+            }
+            let now = self.gps_health;
+            if now.lost {
+                self.gps_rx = None; // so that it can be connected again
+            }
+            if now.denied && !was.denied {
+                self.toast(
+                    ToastKind::Error,
+                    "Location is not allowed, so your position is not updated. Allow it in the \
+                     system settings, or set a place with the Chase tool.",
+                );
+            } else if now.lost && !was.lost {
+                self.toast(
+                    ToastKind::Error,
+                    "GPS connection lost. Your position is no longer updated.",
+                );
             }
         }
         if !self.chase_mode {
@@ -40,6 +58,25 @@ impl HookEchoApp {
         self.warm_next_site();
     }
 
+    /// How old the tracked position is, seconds; `None` when there is none or it was set by hand.
+    pub(crate) fn here_age_s(&self) -> Option<i64> {
+        self.gps_health.age_s(self.chase_pos?, crate::share::now())
+    }
+
+    /// The tracked position while it can stand for where you are now.
+    pub(crate) fn here_now(&self) -> Option<(f64, f64)> {
+        let old = self.here_age_s().is_some_and(|s| s > crate::gps::OLD_S);
+        self.chase_pos.filter(|_| !old)
+    }
+
+    /// `name`, with the position's age once it is old: "You, 4 min ago".
+    pub(crate) fn here_name(&self, name: &str) -> String {
+        match self.here_age_s().filter(|s| *s > crate::gps::OLD_S) {
+            Some(s) => format!("{name}, {} ago", crate::gps::age_words(s)),
+            None => name.to_string(),
+        }
+    }
+
     /// Chase HUD: the storm-relative numbers a chaser in motion actually needs — where the storm
     /// is, how close it will come and when, and which way to drive to get off its path. Display
     /// only; the arrival cones and NWS warnings already own the alarms.
@@ -52,6 +89,8 @@ impl HookEchoApp {
             return;
         };
         let me = [lon, lat];
+        // From where you were some minutes ago, nothing here is about you.
+        let old = self.here_age_s().filter(|s| *s > crate::gps::OLD_S);
         // Prefer the cell the camera is following, else the nearest tracked cell within 300 km.
         let cell = match &self.follow_cell {
             Some((_, c, _)) => Some(c.clone()),
@@ -67,7 +106,7 @@ impl HookEchoApp {
         // Spoken position updates: only while chasing, only when the picture has actually
         // changed, and never more than once a minute — a voice that repeats itself is a voice the
         // user turns off. Reported in whole miles, so a storm parked in place says nothing.
-        if self.settings.speak_position && !self.settings.mute_alerts {
+        if old.is_none() && self.settings.speak_position && !self.settings.mute_alerts {
             let whole = if metric {
                 km.round() as i32
             } else {
@@ -94,7 +133,7 @@ impl HookEchoApp {
         }
         // Urgent when the storm will be on top of you soon. The threshold stays in kilometres
         // whatever the card reads in: five miles of warning is five miles of warning in Bavaria.
-        let urgent = close_km < 8.05 && close_min < 20.0;
+        let urgent = old.is_none() && close_km < 8.05 && close_min < 20.0;
         let accent = crate::theme::accent(self.settings.theme);
         let red = egui::Color32::from_rgb(230, 70, 70);
         let inset_bottom = (ctx.viewport_rect().bottom() - ctx.content_rect().bottom()).max(0.0);
@@ -152,9 +191,17 @@ impl HookEchoApp {
                             );
                         });
                     };
+                    if let Some(s) = old {
+                        let why = self.gps_health.why().unwrap_or("no newer GPS fix");
+                        let said = format!(
+                            "Your position is {} old: {why}. How close it comes is not worked out.",
+                            crate::gps::age_words(s)
+                        );
+                        ui.label(egui::RichText::new(said).size(12.0).color(red));
+                    }
                     row(
                         ui,
-                        "Now",
+                        if old.is_some() { "From there" } else { "Now" },
                         format!(
                             "{} {} ({:.0}°)",
                             crate::geo::fmt_distance(km, metric, 1),
@@ -162,7 +209,9 @@ impl HookEchoApp {
                             bearing
                         ),
                     );
-                    if kt > 1.0 {
+                    if old.is_some() {
+                        // Neither how close nor which way out.
+                    } else if kt > 1.0 {
                         row(
                             ui,
                             "Closest",
@@ -187,6 +236,9 @@ impl HookEchoApp {
             });
         if urgent {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        } else if self.here_age_s().is_some() {
+            // With no fix nothing else may draw again, and the age has to go on.
+            ctx.request_repaint_after(std::time::Duration::from_secs(10));
         }
     }
 

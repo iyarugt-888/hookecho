@@ -86,12 +86,26 @@ cargo test -p hookecho --lib -- gis settings:: scenes:: bundle
 python3 scripts/verification/gis_roundtrip.py check crates/wxdata/tests/data/gis/roundtrip /tmp/out
 ```
 
+The other projections people hand over (UTM 60N against the antimeridian, UTM 33S, State Plane in
+survey feet, CONUS Albers, Canada's Lambert, Web Mercator, and ETRS 89 / UTM 32N, which used to be
+refused as an old datum), each written by GDAL and compared
+with PROJ:
+
+```sh
+python3 scripts/verification/gis_roundtrip.py make-crs /tmp/in
+HOOKECHO_GIS_IN=/tmp/in HOOKECHO_GIS_OUT=/tmp/crs cargo test -p wxdata --test gis_roundtrip write_
+python3 scripts/verification/gis_roundtrip.py check-crs /tmp/crs
+```
+
+2026-12-31, GDAL 3.12.4 and PROJ 9.8.1: every corner within 0.5 mm (UTM 60N the worst, the others
+under 0.2 mm), text and numbers kept. NAD 27 and Europe's Lambert Azimuthal (EPSG:3035) are refused
+by name. The second is a gap: the EU's own statistical boundaries come in it, so export them in
+longitude and latitude (EPSG:4326) first.
+
 "Before" is the same test file and fixture copied onto the base commit.
 
 ## Not verified
 
-- Only UTM 14N was round-tripped here. The older `gis_projected` tests cover State Plane, Albers
-  and Web Mercator shapefiles.
 - HookEcho writes GeoJSON only, so nothing was checked as a written shapefile or KML.
 - Altitudes, KML icon images, `gx:` tracks and random colour modes are still dropped.
 - Nothing was opened in QGIS, ArcGIS or Google Earth, and no browser reload was driven by hand:

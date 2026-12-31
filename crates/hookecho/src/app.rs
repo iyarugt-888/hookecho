@@ -1748,7 +1748,9 @@ pub struct HookEchoApp {
         Option<std::sync::mpsc::Receiver<Result<wxdata::archive_warnings::PointSummary, String>>>,
     chase_applied: Option<(f64, f64)>,
     /// Live position stream from gpsd, when the user has connected it.
-    gps_rx: Option<std::sync::mpsc::Receiver<(f64, f64)>>,
+    gps_rx: Option<crate::gps::Reports>,
+    /// When its last fix was measured, and why no newer one comes.
+    gps_health: crate::gps::Health,
     /// Google Drive settings sync: the saved tokens, the last-agreed state, an in-flight
     /// sign-in's code pair, the line shown in the Sync tab, worker replies, and the poll clock.
     sync_tokens: Option<crate::cloud::Tokens>,
@@ -2760,10 +2762,12 @@ impl HookEchoApp {
             })
             .collect();
         if self.settings.alert_follow_gps {
+            // An old position is still watched: a warning for where you were is worth more than
+            // none. Its name says that it is old.
             if let Some((lon, lat)) = self.chase_pos {
                 out.push(WatchedPoint {
                     id: GPS_POINT_ID.to_string(),
-                    name: "my location".to_string(),
+                    name: self.here_name("my location"),
                     lon,
                     lat,
                     radius_mi: crate::settings::default_alert_radius_mi(),
@@ -6210,10 +6214,10 @@ impl HookEchoApp {
         // moving dot is never hidden under a static one.
         let me = self.chase_pos.map(|(lon, lat)| crate::share::Peer {
             id: String::new(),
-            name: "You".to_string(),
+            name: self.here_name("You"),
             lon,
             lat,
-            ts: crate::share::now(),
+            ts: crate::share::now() - self.here_age_s().unwrap_or(0),
             video_url: self.settings.share_video_url.clone(),
         });
         for (p, is_me) in me
@@ -6229,8 +6233,10 @@ impl HookEchoApp {
             }
             // You are blue (the convention every map app trained people on); peers are amber, and
             // fade as their fix ages so a frozen dot looks frozen.
-            let col = if is_me {
+            let col = if is_me && self.here_now().is_some() {
                 egui::Color32::from_rgb(60, 140, 255)
+            } else if is_me {
+                egui::Color32::from_gray(150)
             } else {
                 let age = (crate::share::now() - p.ts).clamp(0, crate::share::STALE_SECS) as f32;
                 let a = 255.0 - 155.0 * (age / crate::share::STALE_SECS as f32);
@@ -6912,7 +6918,7 @@ impl HookEchoApp {
         let Some(path) = crate::paths::widget_caption() else {
             return;
         };
-        let here = self.chase_pos.or_else(|| {
+        let here = self.here_now().or_else(|| {
             self.settings
                 .markers
                 .iter()

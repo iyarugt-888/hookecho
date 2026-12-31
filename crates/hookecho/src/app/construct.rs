@@ -557,6 +557,7 @@ impl HookEchoApp {
             climo_warn_rx: None,
             chase_applied: None,
             gps_rx: None,
+            gps_health: Default::default(),
             sync_tokens: crate::cloud::Tokens::load(),
             sync_state: crate::cloud::SyncState::load(),
             sync_login: None,

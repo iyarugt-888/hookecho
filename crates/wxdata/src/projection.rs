@@ -335,7 +335,8 @@ fn wkt_items(wkt: &str, key: &str) -> Vec<(String, Vec<f64>)> {
     out
 }
 
-/// Is this datum (by the WKT around it) NAD 83 or WGS 84 — the one datum, at map scale?
+/// Is this datum (by the WKT around it) NAD 83, WGS 84 or Europe's ETRS 89 — the one datum, to
+/// within a metre or two?
 pub fn datum_is_modern(wkt: &str) -> bool {
     let upper = wkt.to_ascii_uppercase();
     [
@@ -347,6 +348,10 @@ pub fn datum_is_modern(wkt: &str) -> bool {
         "NAD83",
         "NAD_1983",
         "NAD 83",
+        "ETRS_1989",
+        "ETRS89",
+        "EUROPEAN_TERRESTRIAL_REFERENCE_SYSTEM_1989",
+        "EUROPEAN TERRESTRIAL REFERENCE SYSTEM 1989",
     ]
     .iter()
     .any(|k| upper.contains(k))
@@ -357,8 +362,8 @@ pub fn from_wkt(wkt: &str) -> Result<Projection> {
     let name = wkt.split('"').nth(1).unwrap_or("unnamed").to_string();
     if !datum_is_modern(wkt) {
         bail!(
-            "\"{name}\" is not on NAD 83 or WGS 84; an older datum can sit tens of metres off, so \
-             re-export it on NAD 83 or WGS 84"
+            "\"{name}\" is not on WGS 84, NAD 83 or ETRS 89; an older datum can sit tens of metres off, so \
+             re-export it on WGS 84"
         );
     }
     let projection = wkt_items(wkt, "PROJECTION")

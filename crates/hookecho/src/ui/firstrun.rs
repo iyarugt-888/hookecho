@@ -27,7 +27,7 @@ pub struct FirstRun {
     filter: String,
     /// Live position source, once asked for. Dropped when the card closes: this is a one-shot
     /// lookup, not chase mode, and chase mode starts its own.
-    rx: Option<std::sync::mpsc::Receiver<(f64, f64)>>,
+    rx: Option<crate::gps::Reports>,
     /// A source was asked for and said no (no gpsd, no permission). Stops the button from looking
     /// like it does nothing.
     refused: bool,
@@ -56,8 +56,14 @@ impl FirstRun {
     /// The nearest site to the first fix that arrives, if one has.
     fn fix_site(&mut self) -> Option<String> {
         let rx = self.rx.as_ref()?;
-        let (lon, lat) = rx.try_recv().ok()?;
-        crate::geo::nearest_site_id(lon, lat)
+        match rx.try_recv().ok()? {
+            crate::gps::Report::Fix(f) => crate::geo::nearest_site_id(f.lon, f.lat),
+            crate::gps::Report::Denied | crate::gps::Report::Lost => {
+                self.rx = None;
+                self.refused = true;
+                None
+            }
+        }
     }
 }
 
@@ -184,7 +190,12 @@ mod tests {
     #[test]
     fn a_fix_picks_the_nearest_site_and_closes() {
         let (tx, rx) = std::sync::mpsc::channel();
-        tx.send((-97.5, 35.47)).unwrap(); // Oklahoma City, right by KTLX
+        tx.send(crate::gps::Report::Fix(crate::gps::Fix {
+            lon: -97.5, // Oklahoma City, right by KTLX
+            lat: 35.47,
+            at: 0,
+        }))
+        .unwrap();
         let mut fr = FirstRun {
             open: true,
             rx: Some(rx),
@@ -198,6 +209,19 @@ mod tests {
         assert!(out.located && !out.take_tour);
         assert!(!fr.open);
         assert_eq!(settings.default_site, "KTLX");
+    }
+
+    #[test]
+    fn a_refusal_leaves_the_card_up_and_says_so() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(crate::gps::Report::Denied).unwrap();
+        let mut fr = FirstRun {
+            open: true,
+            rx: Some(rx),
+            ..Default::default()
+        };
+        assert_eq!(fr.fix_site(), None);
+        assert!(fr.open && fr.refused && fr.rx.is_none());
     }
 
     #[test]

@@ -3,6 +3,8 @@
     gis_roundtrip.py make  <dir>              write the source files
     gis_roundtrip.py check <dir> <written>    read HookEcho's GeoJSON back and compare
     gis_roundtrip.py hashes <dir>             SHA-256 of every file
+    gis_roundtrip.py make-crs  <dir>          one zipped shapefile in each of several projections
+    gis_roundtrip.py check-crs <written>      the same checks for those (HOOKECHO_GIS_IN)
 
 GDAL (through pyogrio) and PROJ (through pyproj) are the independent implementation: they write
 the shapefile, KML and KMZ from the reference, and they read HookEcho's output. Needs
@@ -247,11 +249,70 @@ def check(where, written):
     return ok
 
 
+# Projections people hand over, with a place inside each. An old datum has to be refused (read as a
+# modern one it lands tens of metres off), and so does a projection the app has no formulas for.
+CRS = {
+    "utm60n_dateline": ("EPSG:32660", 179.9, 51.9), "utm33s": ("EPSG:32733", 15.0, -22.5),
+    "state_plane_ok_ft": ("EPSG:2268", -97.4, 35.3), "conus_albers": ("EPSG:5070", -97.4, 35.3),
+    "canada_lambert": ("EPSG:3978", -106.6, 52.1), "etrs89_utm32": ("EPSG:25832", 9.0, 48.8), "europe_laea": ("EPSG:3035", 10.0, 51.0),
+    "web_mercator": ("EPSG:3857", 151.2, -33.9), "nad27_utm14": ("EPSG:26714", -97.4, 35.3),
+}
+REFUSED = {"nad27_utm14", "europe_laea"}
+
+
+def crs_shape(code, lon, lat):
+    """A 20 km square and a number, in `code`'s own units, and the same in longitude, latitude."""
+    out = pyproj.Transformer.from_crs("OGC:CRS84", code, always_xy=True)
+    back = pyproj.Transformer.from_crs(code, "OGC:CRS84", always_xy=True)
+    x, y = out.transform(lon, lat)
+    d = 10_000 / pyproj.CRS(code).axis_info[0].unit_conversion_factor
+    ring = [(x - d, y - d), (x + d, y - d), (x + d, y + d), (x - d, y + d), (x - d, y - d)]
+    return Polygon(ring), [back.transform(*p) for p in ring]
+
+
+def make_crs(where):
+    os.makedirs(where, exist_ok=True)
+    for name, (code, lon, lat) in CRS.items():
+        shape, _ = crs_shape(code, lon, lat)
+        path = os.path.join(where, f"{name}.shp")
+        pyogrio.raw.write(path, shapely.to_wkb(np.array([shape], dtype=object)), [np.array([7.25]), np.array(["\u6771"], dtype=object)],
+                          ["DEPTH", "NAME"], geometry_type="Polygon", crs=code, driver="ESRI Shapefile", ENCODING="UTF-8")
+        sides = [f"{name}.{e}" for e in ("shp", "shx", "dbf", "prj", "cpg")]
+        zip_into(os.path.join(where, f"{name}.zip"), [(s, open(os.path.join(where, s), "rb").read()) for s in sides])
+        for s in sides:
+            os.remove(os.path.join(where, s))
+
+
+def check_crs(written):
+    ok, geod = True, pyproj.Geod(ellps="GRS80")
+    for name, (code, lon, lat) in CRS.items():
+        path = os.path.join(written, name)
+        if os.path.exists(path + ".error"):
+            said, good = "refused: " + open(path + ".error", encoding="utf-8").read(), name in REFUSED
+        elif not os.path.exists(path + ".geojson"):
+            said, good = "not written", False
+        else:
+            meta, _, wkb, columns = pyogrio.raw.read(path + ".geojson")
+            table = {k: v[0] for k, v in zip(meta["fields"], columns)}
+            got, (_, want) = shapely.from_wkb(wkb[0]), crs_shape(code, lon, lat)
+            points = list(got.exterior.coords) if got.geom_type == "Polygon" else [c for g in got.geoms for c in g.exterior.coords]
+            worst = max(min(geod.inv(*w, *p[:2])[2] for p in points) for w in want)
+            good = worst < 0.001 and table == {"DEPTH": 7.25, "NAME": "\u6771"} and name not in REFUSED
+            said = f"worst corner {worst * 1000:.4f} mm, attributes {table}"
+        print(f"{name:18} {code:11} {'ok' if good else 'PROBLEM'}: {said}")
+        ok &= good
+    return ok
+
+
 def main(argv):
     if len(argv) >= 2 and argv[0] == "make":
         make(argv[1])
     elif len(argv) == 3 and argv[0] == "check":
         return 0 if check(argv[1], argv[2]) else 1
+    elif len(argv) == 2 and argv[0] == "make-crs":
+        make_crs(argv[1])
+    elif len(argv) == 2 and argv[0] == "check-crs":
+        return 0 if check_crs(argv[1]) else 1
     elif len(argv) == 2 and argv[0] == "hashes":
         for f in sorted(os.listdir(argv[1])):
             data = open(os.path.join(argv[1], f), "rb").read()

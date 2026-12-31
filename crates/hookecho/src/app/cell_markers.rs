@@ -199,7 +199,7 @@ impl HookEchoApp {
                 }
                 // With a GPS fix, the number a chaser actually wants: how close this cell comes
                 // to where they are standing, and in how many minutes.
-                if let Some((lon, lat)) = self.chase_pos {
+                if let Some((lon, lat)) = self.here_now() {
                     let last = tr.points[tr.points.len() - 1];
                     let (km, min) = crate::geo::closest_approach(
                         [last.0, last.1],

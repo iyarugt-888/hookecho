@@ -50,6 +50,33 @@ fn write_for_an_independent_reader() {
     }
 }
 
+/// The same for whatever zipped shapefiles are in `HOOKECHO_GIS_IN`, each its own `.geojson`:
+/// `gis_roundtrip.py make-crs` and `check-crs`. One that is refused leaves an `.error` instead.
+#[test]
+fn write_a_folder_for_an_independent_reader() {
+    let (Ok(from), Ok(dir)) = (
+        std::env::var("HOOKECHO_GIS_IN"),
+        std::env::var("HOOKECHO_GIS_OUT"),
+    ) else {
+        return;
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "zip") {
+            continue;
+        }
+        let name = path.file_stem().unwrap().to_string_lossy();
+        match wxdata::shapefile::parse_zip(&std::fs::read(&path).unwrap()) {
+            Ok(sets) => {
+                let all: Vec<GisFeature> = sets.into_iter().flat_map(|s| s.features).collect();
+                std::fs::write(format!("{dir}/{name}.geojson"), to_geojson(&all)).unwrap();
+            }
+            Err(e) => std::fs::write(format!("{dir}/{name}.error"), format!("{e:#}")).unwrap(),
+        }
+    }
+}
+
 /// Every vertex, its rings' start and direction aside.
 fn vertices(g: &Geometry) -> Vec<[f64; 2]> {
     let mut out: Vec<[f64; 2]> = match g {
