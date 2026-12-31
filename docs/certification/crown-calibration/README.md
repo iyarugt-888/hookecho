@@ -6,6 +6,10 @@ Base: `19c9f48f70a0bd40e0ac4aa4e16d5a172206f17b`, plus `454edd1` (warning delive
 **Everything here is synthetic**: JVM tests with made-up turns, and the real activity under
 Robolectric. No watch was used. See [Physical watch](#physical-watch-not-done).
 
+> Later change: the three-stroke gesture is now **Rock to select**, off by default so that a turn
+> moves at once. A crown already calibrated away from Normal keeps it on. The rest of this page
+> describes the gesture as it was measured, always on.
+
 ## What changed
 
 **Settings › App › Crown** opens a calibration list.

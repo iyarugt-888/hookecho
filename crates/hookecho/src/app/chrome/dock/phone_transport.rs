@@ -37,6 +37,23 @@ fn spoken_status(time: &str) -> String {
     format!("{words}, timeline controls")
 }
 
+/// `time` without its zone where the button is too narrow for both: the zone is on the open
+/// timeline, on the map's own label and in what a reader hears, and an ellipsis for it took the
+/// end of the time with it.
+fn short_stamp(ui: &egui::Ui, time: &str, width: f32) -> String {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let wide = ui
+        .painter()
+        .layout_no_wrap(time.to_string(), font, egui::Color32::WHITE);
+    if wide.size().x + 2.0 * ui.spacing().button_padding.x <= width {
+        return time.to_string();
+    }
+    match time.rsplit_once(' ') {
+        Some((rest, _)) if rest.ends_with("AM") || rest.ends_with("PM") => rest.to_string(),
+        _ => time.to_string(),
+    }
+}
+
 fn stamp_width(width: f32) -> f32 {
     (width - 3.0 * ROW - models_width(width)).max(ROW)
 }
@@ -173,7 +190,8 @@ impl HookEchoApp {
                         }
                     }
                     let time_width = stamp_width(width);
-                    let stamp = control(ui, time_width, &time, "").named_toggle(&said, expanded);
+                    let short = short_stamp(ui, &time, time_width);
+                    let stamp = control(ui, time_width, &short, "").named_toggle(&said, expanded);
                     if stamp.clicked() {
                         self.dock.phone_transport_until = (!expanded).then_some(now + HOLD);
                         self.dock.phone_transport_full = false;

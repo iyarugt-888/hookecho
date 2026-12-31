@@ -305,11 +305,11 @@ pub fn by_start_hour(tornadoes: &[Tornado]) -> [[usize; 4]; 24] {
 pub fn csv(entries: &[&Entry]) -> String {
     let mut out = String::from(
         "time_utc,site,volume,tier,score,lon,lat,vrot_ms,min_cc,logged_at_utc,\
-         width_est_low_m,width_est_high_m,width_est_basis\n",
+         width_est_low_m,width_est_high_m,width_est_basis,note\n",
     );
     for e in entries {
         out.push_str(&format!(
-            "{},{},{},{},{:.3},{:.4},{:.4},{},{},{},{},{},{}\n",
+            "{},{},{},{},{:.3},{:.4},{:.4},{},{},{},{},{},{},{}\n",
             e.time.to_rfc3339(),
             e.site,
             e.volume,
@@ -324,6 +324,7 @@ pub fn csv(entries: &[&Entry]) -> String {
             e.width
                 .map_or(String::new(), |w| format!("{:.0}", w.high_m)),
             e.width.map_or("", |w| w.basis.label()),
+            crate::marker_words::NOT_CSV,
         ));
     }
     out
@@ -460,7 +461,13 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(e.iter().filter(|x| f.keeps(x)).count(), 3);
-        assert_eq!(csv(&refs).lines().count(), 7);
+        let table = csv(&refs);
+        assert_eq!(table.lines().count(), 7);
+        let columns = table.lines().next().unwrap().split(',').count();
+        for line in table.lines().skip(1) {
+            assert_eq!(line.split(',').count(), columns, "{line}");
+            assert!(line.ends_with(crate::marker_words::NOT_CSV), "{line}");
+        }
         // KTLX is on Central time: 1_368_000_000 is 08:00Z, 3 AM CDT.
         let hours = by_start_hour(&t);
         assert_eq!(hours[3].iter().sum::<usize>(), 3, "{hours:?}");

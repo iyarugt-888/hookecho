@@ -113,7 +113,7 @@ const server = createServer(async (req, res) => {
     up.on("error", () => res.writableEnded || res.destroy());
     return req.pipe(up);
   }
-  let name = url.pathname === "/" ? "/index.html" : url.pathname;
+  let name = url.pathname.endsWith("/") ? `${url.pathname}index.html` : url.pathname;
   if (recorded && name.endsWith(recorded)) name = `/dist/${wasmOf(site.web)}`;
   const file = path.join(site.web, path.normalize(name));
   if (!file.startsWith(site.web) || !existsSync(file) || !statSync(file).isFile()) return res.writeHead(404).end();
@@ -162,13 +162,15 @@ const SOFT_GL = ["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=s
 const SOFT_GPU = ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", ...SOFT_GL];
 const upstream = process.env.HTTPS_PROXY ?? process.env.https_proxy;
 
+const NO_GPU = ["--disable-gpu", "--disable-software-rasterizer", "--disable-3d-apis"];
+
 /// A browser with its own empty profile, kept across `restart()`.
-async function visitor({ webgpu = false } = {}) {
+async function visitor({ webgpu = false, noGpu = false } = {}) {
   const profile = mkdtempSync(path.join(tmpdir(), "shell-check-"));
   const v = { log: [] };
   const open = async () => {
     v.context = await chromium.launchPersistentContext(profile, {
-      args: webgpu ? SOFT_GPU : SOFT_GL,
+      args: noGpu ? NO_GPU : webgpu ? SOFT_GPU : SOFT_GL,
       viewport: { width: 1100, height: 700 },
       ...(upstream && { proxy: { server: upstream, bypass: "127.0.0.1,localhost" } }),
     });
@@ -648,6 +650,56 @@ const checks = {
     need(!panicked(v.log).length, panicked(v.log).join("; "));
     await v.close();
     return { bootMs, gpu };
+  },
+
+  async "a second gpu crash is not a frozen map"() {
+    const v = await visitor();
+    const page = await v.context.newPage();
+    const running = () => page.waitForFunction(() => document.body && !document.getElementById("boot") && document.querySelector("canvas"), null, { timeout: 90000 });
+    const crash = async () => (await v.context.newCDPSession(page)).send("Browser.crashGpuProcess").catch(() => null);
+    await page.goto(ORIGIN + "#goto=35.3,-97.5,8", { waitUntil: "commit" });
+    await running();
+    crash();
+    await page.waitForURL(/relaunched/, { timeout: 30000, waitUntil: "commit" });
+    await running();
+    crash();
+    await page.waitForFunction(() => /no longer updating/.test(document.getElementById("boot")?.textContent), null, { timeout: 30000 });
+    const lite = await page.getAttribute("#boot a", "href");
+    await shot(page, "gpu-crash-twice");
+    need(lite === "/lite/", `the way out is ${lite}`);
+    await v.close();
+    return { says: "the map is no longer updating", lite };
+  },
+
+  async "a browser that cannot draw is told so"() {
+    const v = await visitor({ noGpu: true });
+    const page = await v.context.newPage();
+    await page.goto(ORIGIN, { waitUntil: "commit" });
+    await page.waitForFunction(() => /WebGPU or WebGL2/.test(document.getElementById("boot")?.textContent), null, { timeout: 45000 });
+    await shot(page, "no-gpu");
+    await page.click("#boot a");
+    // The lite viewer is the promise made there, so it has to start in this same browser.
+    await page.waitForFunction(() => location.pathname === "/lite/" && document.querySelectorAll("#site option").length > 100, null, { timeout: 30000 });
+    await sleep(3000);
+    await shot(page, "no-gpu-lite");
+    await v.close();
+    return { opened: "/lite/" };
+  },
+
+  async "the lite viewer retries a cut download"() {
+    const v = await visitor({ noGpu: true });
+    let cuts = 0;
+    site.fault = (n) => (/lite_bg.*\.wasm$/.test(n) && cuts++ < 1 ? "cut" : null);
+    const page = await v.context.newPage();
+    site.log = [];
+    await page.goto(ORIGIN + "lite/?site=KTLX", { waitUntil: "commit" });
+    await page.waitForFunction(() => !/Loading/.test(document.getElementById("time")?.textContent ?? "Loading"), null, { timeout: 60000 });
+    const said = await page.textContent("#time");
+    need(cuts > 1 && !/could not start/.test(said), said);
+    const bytes = sum(site.log);
+    await shot(page, "lite");
+    await v.close();
+    return { said, bytes };
   },
 
   async "a gpu crash on webgpu comes back on webgl2"() {

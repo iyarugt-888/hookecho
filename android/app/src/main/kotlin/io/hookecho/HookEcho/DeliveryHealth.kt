@@ -91,6 +91,11 @@ data class DeliveryHealth(
             at > 0 && now - at in 0..withinMs
         }
 
+    /** Places the service covers that nothing has verified for [STALE_MS], or ever. */
+    fun stale(now: Long): List<Place> = places.values.filter {
+        it.failure != Failure.OUTSIDE && now - it.verifiedAt !in -1_000..STALE_MS
+    }
+
     fun json(): String = JSONObject().apply {
         put("last_run_at", lastRunAt)
         put("last_run_by", lastRunBy?.name ?: "")
@@ -112,6 +117,9 @@ data class DeliveryHealth(
     }.toString()
 
     companion object {
+        /** Three checks missed on the slowest schedule. */
+        const val STALE_MS = 45 * 60_000L
+
         /** An unreadable or missing record is an empty one: nothing verified yet. */
         fun parse(text: String?): DeliveryHealth = runCatching {
             val o = JSONObject(text!!)
@@ -226,6 +234,19 @@ object DeliveryText {
         }
     }
 
+    /**
+     * What to say when checks keep failing and a place has gone unverified, as title and text;
+     * null while coverage holds. Quiet about alerts, so it must not read as "all clear".
+     */
+    fun lost(h: DeliveryHealth, now: Long, clock: (Long) -> String): Pair<String, String>? {
+        val stale = h.stale(now)
+        if (h.failuresInARow < 2 || stale.isEmpty()) return null
+        val oldest = stale.minOf { it.verifiedAt }
+        return "HookEcho cannot check ${stale.size} of ${h.places.size} locations" to
+            stale.joinToString { it.name } + (if (oldest == 0L) ": not checked yet" else ": last checked at ${clock(oldest)}") +
+            (h.failure?.let { ", ${it.label}" } ?: "") + ". A warning there would not be shown."
+    }
+
     /** The whole record, as heading/body pairs. */
     fun sections(h: DeliveryHealth, n: Now): List<Pair<String, String>> = buildList {
         val next = nextAt(h, n)
@@ -246,7 +267,10 @@ object DeliveryText {
                 append(ago(h.lastRunAt, n.now)).append(", by the ").append(h.lastRunBy?.label ?: "app")
             }
         })
-        val missing = if (n.enabled) n.access.missing() else emptyList()
+        val stale = h.stale(n.now)
+        val missing = if (!n.enabled) emptyList() else n.access.missing() +
+            if (stale.isEmpty()) emptyList() else
+                listOf("Out of date: ${stale.joinToString { it.name }}. A warning there may not have been shown.")
         if (missing.isNotEmpty()) add("Needs attention" to missing.joinToString("\n"))
         add("Locations" to if (h.places.isEmpty()) "Nothing checked yet." else h.places.values.joinToString("\n") { p ->
             p.name + ": " + (if (p.verifiedAt == 0L) "not verified yet" else "verified " + ago(p.verifiedAt, n.now)) +

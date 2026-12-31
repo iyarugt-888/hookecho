@@ -45,8 +45,12 @@ const TILE_TRIM = 300;
 // Keyed hosts (Mapbox, MapTiler) carry the user's key in the query, which becomes part of the
 // cache key. That is the same place the browser's own HTTP cache already keeps it — origin-private
 // storage on the user's machine — and nothing is ever sent anywhere new.
+//
+// A GIBS URL whose time slot says `default` is whatever satellite picture is newest: the same
+// address, new content every ten minutes. Kept, it would come back days later as the live view.
 function isTile(url) {
   const p = url.pathname;
+  if (p.includes("/default/default/")) return false;
   return (
     /\/\d+\/\d+\/\d+(@\dx)?(\.[a-z0-9]+)?$/.test(p) ||
     /\.(pbf|mvt)$/.test(p) ||

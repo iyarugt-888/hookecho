@@ -1,5 +1,8 @@
 package io.hookecho.HookEcho.wear
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -66,6 +69,10 @@ internal fun GeoCanvas(
     val tap by rememberUpdatedState(menu)
     Canvas(
         Modifier.fillMaxSize()
+            .semantics {
+                contentDescription = "Map, centre " + formatPoint(current.lat, current.lon)
+                onClick("Open map controls") { tap(); true }
+            }
             .pointerInput(Unit) { detectTapGestures { tap() } }
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, scale, _ ->
@@ -105,9 +112,8 @@ internal fun AreaMap(start: View, base: Basemap, feature: JSONObject, back: () -
                 }
                 pick("Back", "$agency detail", back)
             },
-        ) {
-            controls = false
-        }
+            { controls = false },
+        )
         return
     }
     CrownInput({ controls = true }, pinchStep = mapPinchStep(mode)) { view = view.adjust(mode, it) }

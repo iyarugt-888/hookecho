@@ -1,5 +1,6 @@
 //! The local diagnostics bundle: what Settings › Export diagnostics writes.
 
+use super::request_book::LiveDeliveries;
 use super::*;
 
 impl HookEchoApp {
@@ -22,7 +23,7 @@ impl HookEchoApp {
         let live_revision_traces: Vec<_> = self
             .views
             .iter()
-            .flat_map(|v| v.live_queue_timings.revision_traces())
+            .flat_map(|v| v.live_revision_traces())
             .collect();
         let bundle = DiagnosticsBundle {
             generated_at: chrono::Utc::now().to_rfc3339(),
@@ -34,6 +35,17 @@ impl HookEchoApp {
             source_health,
             live_latency_summary: crate::render::live_latency::summarise(&live_revision_traces),
             live_revision_traces,
+            live_deliveries: self
+                .views
+                .iter()
+                .enumerate()
+                .map(|(pane, v)| LiveDeliveries {
+                    pane,
+                    site: v.site.clone(),
+                    provider: v.live_scan.provider.clone(),
+                    tally: v.live_tally.clone(),
+                })
+                .collect(),
             recent_warnings: crate::devlog::recent_warnings(200),
         };
         let json = match serde_json::to_string_pretty(&bundle) {

@@ -29,3 +29,14 @@ because no host is available here to draw it.
 - A run in a real car.
 - Play's weather-category review. Weather apps with map templates have been in beta. The
   manifest and templates follow the library, but Play has not reviewed this app.
+
+## 2026-12: freshness and failure states
+
+`CarLogicTest` and `CarScreenTest` now also hold these, still without a car or a head unit: a
+failed alert check is not "checking" or "no alerts"; an ended alert leaves the list on time; an old
+position is named as old; old storm tracks are dropped; every refresh of the radar pane and of an
+alert keeps its row titles, which is what the library documents as a refresh rather than one of the
+five steps a host allows; the location request is a parked-only action.
+
+Not checked: that a real host counts the refreshes that way, how long the first fix takes in a
+car, and whether the phone lets the car screen read a fresh position while it is locked.

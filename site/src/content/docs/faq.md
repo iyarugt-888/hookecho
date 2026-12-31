@@ -9,7 +9,8 @@ order: 8
 **Is it free? Is there an account?**
 Yes, and no. HookEcho is open source under the MIT licence. There's no account,
 no subscription and no telemetry — the app talks to the public NOAA and National
-Weather Service feeds directly from your machine.
+Weather Service feeds directly from your machine, or through a relay on our site
+in the browser version. [What is sent, and to whom](/privacy/).
 
 **What's a hook echo?**
 The signature the app is named after. A supercell's rotating updraft wraps
@@ -35,7 +36,8 @@ as they're drawn.
 **Do I need an API key?**
 Not for the weather. A couple of optional basemaps use commercial tile services
 and want their own key; a layer that needs one stays empty and says so rather
-than nagging. Keys go in Settings and stay on your machine.
+than nagging. Keys go in Settings and are sent only to
+the service that issued them, or to your own Drive if you turn on sync.
 
 ## Things that look broken
 

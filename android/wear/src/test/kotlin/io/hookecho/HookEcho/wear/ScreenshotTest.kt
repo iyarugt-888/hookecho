@@ -42,12 +42,16 @@ class ScreenshotTest {
     @Test fun smallUpdateFaceGallery() { smallRound(); updateFaceGallery() }
     @Test fun smallFaceGallery() { smallRound(); faceGallery() }
     @Test fun crownCalibration() {
-        val rows = crownRows(CrownTuning(reversal = 2), CrownTuning(), "2 of 3 recognised", null, {}, {}, {})
+        val rows = crownRows(CrownTuning(), CrownTuning(), "2 of 3 recognised", null, {}, {}, {})
         round { WatchList(rows.take(4), static = true) }
     }
+    @Test fun crownRocking() {
+        val rows = crownRows(CrownTuning(gesture = true), CrownTuning(gesture = true), "2 of 3 recognised", null, {}, {}, {})
+        round { WatchList(rows.drop(4).take(4), static = true) }
+    }
     @Test fun crownCalibrationKeep() {
-        val rows = crownRows(CrownTuning(reversal = 2), CrownTuning(), "2 of 3 recognised", null, {}, {}, {})
-        round { WatchList(rows.drop(6).take(3), static = true) }
+        val rows = crownRows(CrownTuning(reversal = 2, gesture = true), CrownTuning(), "2 of 3 recognised", null, {}, {}, {})
+        round { WatchList(rows.drop(7).take(3), static = true) }
     }
     @Test fun smallCrownCalibration() { smallRound(); crownCalibration() }
     @Test fun rainMaps() {

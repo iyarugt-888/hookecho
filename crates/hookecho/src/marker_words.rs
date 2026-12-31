@@ -19,6 +19,9 @@ const PAST_MIN: i64 = 25;
 pub const NOT: &str =
     "Experimental radar marker from HookEcho. Not a warning, and not a confirmed tornado.";
 
+/// The same in one CSV field, for rows that are pasted somewhere without the app around them.
+pub const NOT_CSV: &str = "experimental radar marker; not a warning or a confirmed tornado";
+
 /// How often it was wrong (`docs/verification/marker-holdout/results.md`, any tier: found 0.18 to
 /// 0.52 of the tornadoes, 0.29 to 0.71 of the markers false, in the five sets with tornadoes).
 pub const HOW_SURE: &str =
@@ -125,6 +128,7 @@ mod tests {
             assert_ne!(glyph(t), "C");
         }
         assert!(NOT.contains("Not a warning"));
+        assert!(NOT_CSV.contains("not a warning") && !NOT_CSV.contains(','));
         assert!(HOW_SURE.contains("not an all-clear"));
     }
 

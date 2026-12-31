@@ -24,7 +24,7 @@ enum class SpeedUnit(val label: String) { Knots("kt"), MetresPerSecond("m/s"), M
 
 /**
  * The watch's radar settings, kept in plain SharedPreferences: there is no account and nothing
- * leaves the watch but the data requests themselves.
+ * leaves the watch but the data requests themselves. One of those carries the place: the NWS alerts query.
  */
 data class WatchSettings(
     /** A NEXRAD id, or "" to follow the nearest site to the watch's own position. */
@@ -147,6 +147,7 @@ data class WatchSettings(
                     p.getInt("crownReversal", 1).coerceIn(0, 2),
                     CrownHaptics.saved(p.getString("crownHaptics", null)),
                     p.getBoolean("crownRim", false),
+                    p.getBoolean("crownGesture", CrownTuning.before(p.getInt("crownSensitivity", 1), p.getInt("crownReversal", 1))),
                 ),
                 wheel = p.getString("wheel", null),
                 previousProduct = Product.saved(p.getString("previousProduct", null), true),
@@ -213,6 +214,7 @@ data class WatchSettings(
                 .putInt("crownReversal", s.crown.reversal)
                 .putString("crownHaptics", s.crown.haptics.name)
                 .putBoolean("crownRim", s.crown.rim)
+                .putBoolean("crownGesture", s.crown.gesture)
                 .putString("wheel", s.wheel)
                 .putString("previousProduct", s.previousProduct.name)
                 .putString("product", s.product.name)

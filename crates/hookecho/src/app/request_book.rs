@@ -267,8 +267,12 @@ impl From<&SourceHealth> for DiagnosticsSourceHealth {
             selection_only: h.selection_only,
             recent_successes: h.recent_outcomes.map(|(s, _)| s),
             recent_failures: h.recent_outcomes.map(|(_, f)| f),
-            error: h.error.clone(),
-            details: h.details.clone(),
+            error: h.error.as_deref().map(|e| crate::devlog::without_addresses(e).into_owned()),
+            details: h
+                .details
+                .iter()
+                .map(|(k, v)| (*k, crate::devlog::without_addresses(v).into_owned()))
+                .collect(),
         }
     }
 }
@@ -286,7 +290,19 @@ pub(crate) struct DiagnosticsBundle {
     pub(crate) source_health: Vec<DiagnosticsSourceHealth>,
     pub(crate) live_revision_traces: Vec<crate::render::live_trace::RevisionTrace>,
     pub(crate) live_latency_summary: Vec<crate::render::live_latency::StageSummary>,
+    pub(crate) live_deliveries: Vec<LiveDeliveries>,
     pub(crate) recent_warnings: Vec<crate::devlog::LogEntry>,
+}
+
+/// One pane's live deliveries by outcome. Counts are for the pane since it opened, whatever its
+/// radar and source were; `site` and `provider` are what it follows now.
+#[derive(serde::Serialize)]
+pub(crate) struct LiveDeliveries {
+    pub(crate) pane: usize,
+    pub(crate) site: Option<String>,
+    pub(crate) provider: Option<String>,
+    #[serde(flatten)]
+    pub(crate) tally: crate::render::live_trace::DeliveryTally,
 }
 
 pub(crate) struct RequestStatus {

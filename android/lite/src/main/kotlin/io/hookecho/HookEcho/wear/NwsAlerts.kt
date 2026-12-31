@@ -65,7 +65,10 @@ object NwsAlerts {
     /** Parse a GeoJSON alert collection; junk gives an empty list, never a crash on a wrist or a dash. */
     fun parse(json: String): List<Alert> = parseResponse(json).orEmpty()
 
-    /** Keep a successful empty collection distinct from a broken or refused feed. */
+    /**
+     * Keep a successful empty collection distinct from a broken or refused feed: null when an
+     * entry could not be read and no warning in force was, since the unread one may be a warning.
+     */
     fun parseResponse(json: String): List<Alert>? = runCatching {
         val features = JSONObject(json).getJSONArray("features")
         var malformed = false
@@ -95,7 +98,7 @@ object NwsAlerts {
                 cancelled = p.optString("messageType") == "Cancel",
             )
         }
-        if (malformed && valid.isEmpty()) null else rank(valid)
+        if (malformed && valid.none { it.event.endsWith("Warning") && !it.ended }) null else rank(valid)
     }.getOrNull()
 
     /** GeoJSON Polygon / MultiPolygon outer rings as `[lat, lon]` points. */

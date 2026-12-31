@@ -22,7 +22,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -99,7 +102,13 @@ private const val WHEEL = 2
 @Composable
 fun MapMenu(menu: MapMenuState, onPick: (MapAction) -> Unit, onClose: () -> Unit, onMove: (Int) -> Unit = {}) {
     val move by rememberUpdatedState(onMove)
-    Box(Modifier.fillMaxSize().clickable(onClick = onClose).pointerInput(Unit) {
+    Box(Modifier.fillMaxSize().clickable(onClickLabel = "Close the menu", onClick = onClose).semantics {
+        // The wheel shows five at a time: without a crown or a drag, these reach the rest.
+        customActions = listOf(
+            CustomAccessibilityAction("Next commands") { move(WHEEL * 2 + 1); true },
+            CustomAccessibilityAction("Previous commands") { move(-(WHEEL * 2 + 1)); true },
+        )
+    }.pointerInput(Unit) {
         val drag = CrownSteps(20.dp.toPx())
         detectVerticalDragGestures(onDragStart = { drag.reset() }) { change, amount ->
             change.consume()
@@ -142,7 +151,7 @@ fun MapMenu(menu: MapMenuState, onPick: (MapAction) -> Unit, onClose: () -> Unit
                     )
                 }
             }
-            Text("${menu.index + 1} of ${menu.options.size} · ↻ ↺ ↻ select", fontSize = 11.sp, color = Ink.quiet, modifier = Modifier.padding(top = 3.dp))
+            Text("${menu.index + 1} of ${menu.options.size} · " + if (CrownTune.now.gesture) "↻ ↺ ↻ select" else "tap to select", fontSize = 11.sp, color = Ink.quiet, modifier = Modifier.padding(top = 3.dp))
         }
     }
 }

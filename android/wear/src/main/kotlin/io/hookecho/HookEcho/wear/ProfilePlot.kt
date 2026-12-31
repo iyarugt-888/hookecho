@@ -1,5 +1,7 @@
 package io.hookecho.HookEcho.wear
 
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -66,6 +68,7 @@ internal fun ProfilePlot(
     Box(
         Modifier.fillMaxSize()
             .background(Color(0xff071420))
+            .semantics { onClick("Back") { back(); true } }
             .pointerInput(Unit) { detectTapGestures { back() } }
             .pointerInput(Unit) {
                 detectDragGestures { _, delta ->

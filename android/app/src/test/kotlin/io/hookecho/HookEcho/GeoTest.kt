@@ -31,6 +31,10 @@ class GeoTest {
     fun aPointInsideIsCoveredWithoutARadius() {
         assertTrue(Geo.circleTouches(35.30, -97.496, 0.0, sliver))
         assertFalse(Geo.circleTouches(35.30, -97.40, 0.0, sliver))
+        // On the boundary, on every side and corner.
+        for (p in listOf(35.30 to -97.505, 35.30 to -97.487, 35.10 to -97.496, 35.46 to -97.496, 35.46 to -97.487)) {
+            assertTrue("$p", Geo.circleTouches(p.first, p.second, 0.0, sliver))
+        }
     }
 
     @Test
