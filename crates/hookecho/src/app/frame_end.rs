@@ -71,6 +71,7 @@ impl HookEchoApp {
             self.settings.save();
             self.saved = self.settings.clone();
         }
+        self.keep_place(ctx);
 
         // Embedded in another page: hand the active pane's state to the parent frame so it can
         // persist it. Our own localStorage is partitioned (or wiped) inside a third-party iframe,

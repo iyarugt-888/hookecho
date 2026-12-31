@@ -109,6 +109,7 @@ mod frame_intake;
 mod gis_import;
 mod goto;
 pub(crate) mod guidance;
+mod last_place;
 mod model_groups;
 mod model_retry;
 mod models;

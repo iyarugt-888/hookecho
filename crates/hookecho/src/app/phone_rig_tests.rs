@@ -26,6 +26,8 @@ mod buffer;
 mod exact;
 #[path = "forecast_phone_tests.rs"]
 mod forecast;
+#[path = "phone_cost_tests.rs"]
+mod cost;
 #[path = "phone_layout_tests.rs"]
 mod layout;
 #[path = "phone_reach_tests.rs"]
@@ -327,6 +329,12 @@ impl Phone {
                 Ok("http://127.0.0.1:9"),
                 "nothing may reach the network"
             );
+        }
+        // Not where the phone before this one in the same process was left; in the rig's own
+        // folder, as `Rig::bare` has it, never the computer's.
+        crate::paths::set_base(out_dir().join(format!("storage-{}", std::process::id())));
+        if let Some(dir) = crate::paths::data_dir() {
+            let _ = std::fs::remove_file(dir.join("last_place.json"));
         }
         let rig = Rig::bare(false);
         rig.ctx.enable_accesskit();
