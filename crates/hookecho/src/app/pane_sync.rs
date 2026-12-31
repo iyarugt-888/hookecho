@@ -24,8 +24,7 @@ impl HookEchoApp {
             v.live_progress = None;
             v.live_progress_at = None;
             v.live_scan.reset(v.site.clone());
-            v.live_render_started = None;
-            v.live_queue_timings = Arc::new(crate::render::LiveQueueTimings::default());
+            v.restart_live_timings();
             v.error = None;
             // Clear a stuck in-flight flag: if the previous site's fetch is still running when the
             // site changes, its result is dropped on arrival (site mismatch) without clearing

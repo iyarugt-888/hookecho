@@ -42,12 +42,16 @@ class ScreenshotTest {
     @Test fun smallUpdateFaceGallery() { smallRound(); updateFaceGallery() }
     @Test fun smallFaceGallery() { smallRound(); faceGallery() }
     @Test fun crownCalibration() {
-        val rows = crownRows(CrownTuning(reversal = 2), CrownTuning(), "2 of 3 recognised", null, {}, {}, {})
+        val rows = crownRows(CrownTuning(), CrownTuning(), "2 of 3 recognised", null, {}, {}, {})
         round { WatchList(rows.take(4), static = true) }
     }
+    @Test fun crownRocking() {
+        val rows = crownRows(CrownTuning(gesture = true), CrownTuning(gesture = true), "2 of 3 recognised", null, {}, {}, {})
+        round { WatchList(rows.drop(4).take(4), static = true) }
+    }
     @Test fun crownCalibrationKeep() {
-        val rows = crownRows(CrownTuning(reversal = 2), CrownTuning(), "2 of 3 recognised", null, {}, {}, {})
-        round { WatchList(rows.drop(6).take(3), static = true) }
+        val rows = crownRows(CrownTuning(reversal = 2, gesture = true), CrownTuning(), "2 of 3 recognised", null, {}, {}, {})
+        round { WatchList(rows.drop(7).take(3), static = true) }
     }
     @Test fun smallCrownCalibration() { smallRound(); crownCalibration() }
     @Test fun rainMaps() {
@@ -436,7 +440,7 @@ class ScreenshotTest {
     @Test
     fun forecastTile() {
         val f = PhoneData.parseForecast(java.io.File("src/test/resources/phone_forecast_bg_okc.json").readText(), Instant.parse("2026-12-14T16:00:00Z"))
-        val bmp = ForecastTile.render(f, ForecastTile.DEFAULT, Instant.parse("2026-12-14T18:00:00Z"), java.time.ZoneId.of("America/Chicago"), 456)
+        val bmp = ForecastTile.render(f, ForecastTile.DEFAULT, Instant.parse("2026-12-14T17:00:00Z"), java.time.ZoneId.of("America/Chicago"), 456)
         round { androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize()) }
     }
 
@@ -525,6 +529,11 @@ class ScreenshotTest {
         val groups = settingsGroups(WatchSettings(accent = Accent.Periwinkle), katx, {}, {}, LocationActions(), {})
         round(500, Look(Accent.Periwinkle)) { WatchList(groups.first { it.title == "App" }.rows.drop(3), static = true) }
     }
+    @Test fun alertSettings() {
+        val groups = settingsGroups(WatchSettings(), katx, {}, {}, LocationActions(), {}, alertCount = 13)
+        round { WatchList(groups.first { it.title == "Alerts" }.rows.drop(2), static = true) }
+    }
+    @Test fun smallAlertSettings() { smallRound(); alertSettings() }
     @Test fun leavingByTheCrown() = round(500) { Box(Modifier.fillMaxSize()) { WatchList(alertRows(WatchAlerts(area = alerts), Instant.parse("2026-12-10T18:00:00Z")) {}, static = true); ExitArc(.6f) } }
     // Six frames of the one real KATX scan: the loop's place on the bezel, not six scans.
     private fun scanStep() {
@@ -591,6 +600,15 @@ class ScreenshotTest {
         }
     }
 
+    @Test fun alertsCheckedAndClear() {
+        val now = Instant.parse("2026-12-10T18:00:00Z")
+        round { WatchList(alertRows(WatchAlerts(hereAt = now.minusSeconds(240), areaAt = now), now) {}, static = true) }
+    }
+    @Test fun smallAlertsOverdue() {
+        smallRound()
+        val now = Instant.parse("2026-12-10T18:00:00Z")
+        round { WatchList(alertRows(WatchAlerts(hereAt = now.minusSeconds(1800), areaAt = now.minusSeconds(1800)).active(now), now) {}, static = true) }
+    }
     @Test
     fun compareModels() {
         round { WatchList(comparisonRows("cape") {}, static = true) }

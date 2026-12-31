@@ -1,6 +1,9 @@
+import json
+import pathlib
+import tempfile
 import unittest
 
-from live_latency import percentile, pool
+from live_latency import load, percentile, pool
 
 
 def row(volume, **changes):
@@ -34,6 +37,27 @@ class LiveLatencyTest(unittest.TestCase):
         self.assertEqual(stage(report, "published_to_first_byte")["not_measured"], 1)
         self.assertEqual(stage(report, "receipt_to_visible_presentation")["samples"], 0)
         self.assertIsNone(stage(report, "receipt_to_visible_presentation")["p50_ms"])
+
+    def test_an_unknown_radial_clock_is_not_a_delay(self):
+        raw = {"known_interval_unix_ms": [1000, 2000], "unknown_clock_radials": 1}
+        report = pool([({"site": "KTLX"}, [row("a", identity={
+            "site": "KTLX", "provider": "feed", "volume": "a", "raw_acquisition": raw})])])
+        for name in ("last_radial_to_published", "last_radial_to_first_byte", "last_radial_to_accept"):
+            self.assertEqual(stage(report, name)["samples"], 0)
+
+    def test_deliveries_are_summed_and_present_is_not_visible(self):
+        runs = []
+        for count in (1, 2):
+            with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as f:
+                lines = [{"run": {"site": "KTLX"}}, row(f"v{count}", receipt_to_present_returned_us=9000),
+                         {"deliveries": {"rejected_older": count, "source_changes": 1}}]
+                f.write("\n".join(map(json.dumps, lines)))
+            runs.append(load(pathlib.Path(f.name)))
+            pathlib.Path(f.name).unlink()
+        report = pool(runs)
+        self.assertEqual(report["deliveries"], {"rejected_older": 3, "source_changes": 2})
+        self.assertEqual(stage(report, "receipt_to_present_returned")["samples"], 2)
+        self.assertEqual(stage(report, "receipt_to_visible_presentation")["samples"], 0)
 
     def test_repeats_do_not_inflate_the_count(self):
         runs = [({"site": "KTLX"}, [row("a"), row("b")]), ({"site": "KTLX"}, [row("b")])]

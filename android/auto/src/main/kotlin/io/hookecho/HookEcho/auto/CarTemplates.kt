@@ -8,6 +8,7 @@ import androidx.car.app.model.ItemList
 import androidx.car.app.model.ListTemplate
 import androidx.car.app.model.Pane
 import androidx.car.app.model.PaneTemplate
+import androidx.car.app.model.ParkedOnlyOnClickListener
 import androidx.car.app.model.Row
 import androidx.car.app.model.Template
 import androidx.car.app.navigation.model.MapController
@@ -38,29 +39,25 @@ interface CarActions {
 
 /**
  * The car's templates, built from a [CarModel] alone so a test can check them without a car.
- * Pane rows are capped by the host (four while driving); the radar pane uses at most three (a
- * storm row needs a position, so it never comes with the location-off row).
+ * Pane rows are capped by the host (four while driving); the radar pane always has three. Their
+ * titles stay the same from one refresh to the next and what changes is in their text: a host
+ * counts a pane whose row titles or number of rows changed as a new step, and allows five steps.
  */
 object CarTemplates {
     /** The readings pane: strongest echo nearby, site and age, and alerts. */
     fun pane(model: CarModel, now: Instant, actions: CarActions): PaneTemplate {
         val pane = Pane.Builder()
-        if (model.loading && model.scan == null) {
+        if (model.loading && model.site == null) {
             pane.setLoading(true)
         } else {
-            pane.addRow(Row.Builder().setTitle(model.nearText()).addText(model.statusText(now)).build())
-            pane.addRow(
-                Row.Builder().setTitle(model.alertsText())
-                    .apply { model.alerts?.firstOrNull()?.let { addText(it.area.take(120)) } }
-                    .build(),
-            )
-            model.stormText()?.let { pane.addRow(Row.Builder().setTitle(it).build()) }
-            if (model.position == null) {
-                pane.addRow(Row.Builder().setTitle("Location is off").addText("Showing the radar site, not the car").build())
-            }
+            pane.addRow(row("Radar", model.nearText(), model.statusText(now)))
+            val area = model.current(now)?.firstOrNull()?.area?.take(120)
+            pane.addRow(row("Weather alerts", model.alertsText(now), model.alertsNote(now) ?: area))
+            val (title, text) = model.lastRow(now)
+            pane.addRow(row(title, text))
             pane.addAction(
                 Action.Builder().setTitle("Alerts")
-                    .apply { if (model.alerts.orEmpty().any { CarAlerts.severityRank(it.severity) <= 1 }) setBackgroundColor(CarColor.RED) }
+                    .apply { if (model.current(now).orEmpty().any { CarAlerts.severityRank(it.severity) <= 1 }) setBackgroundColor(CarColor.RED) }
                     .setOnClickListener { actions.openAlerts() }.build(),
             )
             pane.addAction(
@@ -94,7 +91,11 @@ object CarTemplates {
         }
         if (model.position == null) {
             b.addAction(Action.Builder().setIcon(icons.sites).setOnClickListener { actions.openSites() }.build())
-            b.addAction(Action.Builder().setTitle("Location").setOnClickListener { actions.askLocation() }.build())
+            // The request opens on the phone, so the library wants it only while parked.
+            b.addAction(
+                Action.Builder().setTitle("Location")
+                    .setOnClickListener(ParkedOnlyOnClickListener.create { actions.askLocation() }).build(),
+            )
         } else {
             b.addAction(Action.Builder().setTitle(model.site?.id ?: "Site").setOnClickListener { actions.openSites() }.build())
         }
@@ -118,16 +119,20 @@ object CarTemplates {
             .build()
     }
 
-    /** Alerts for the car's position, most severe first. */
-    fun alerts(alerts: List<CarAlert>?, now: Instant, open: (CarAlert) -> Unit): ListTemplate {
+    /** Alerts for the car's position, most severe first; when there are none to show, why. */
+    fun alerts(model: CarModel, now: Instant, open: (CarAlert) -> Unit): ListTemplate {
         val b = ListTemplate.Builder().setTitle("Alerts here").setHeaderAction(Action.BACK)
-        if (alerts == null) return b.setLoading(true).build()
-        val list = ItemList.Builder().setNoItemsMessage("No active NWS alerts for this position")
-        for (a in alerts.take(MAX_LIST)) {
+        val alerts = model.current(now)
+        if (alerts == null && model.position != null && !model.alertsFailed) return b.setLoading(true).build()
+        val note = model.alertsNote(now)
+        val list = ItemList.Builder().setNoItemsMessage(listOfNotNull(model.alertsText(now), note).joinToString(". "))
+        val shown = alerts.orEmpty().take(MAX_LIST)
+        if (shown.size < alerts.orEmpty().size) b.setTitle("Alerts here: ${shown.size} of ${alerts!!.size}")
+        for (a in shown) {
             list.addItem(
                 Row.Builder().setTitle(a.event)
                     .addText("${a.severity} · ${CarAlerts.remaining(a.expires, now)}")
-                    .addText(a.area.take(120))
+                    .addText(note ?: a.area.take(120))
                     .setOnClickListener { open(a) }
                     .build(),
             )
@@ -135,19 +140,22 @@ object CarTemplates {
         return b.setSingleList(list.build()).build()
     }
 
-    /** One alert: what, where, how long, and what to do (the host trims long text while driving). */
-    fun alert(a: CarAlert, now: Instant): PaneTemplate {
+    /**
+     * One alert: what, where, how long, and what to do (the host trims long text while driving).
+     * [listed] is false once a later check no longer has it.
+     */
+    fun alert(a: CarAlert, now: Instant, listed: Boolean = true): PaneTemplate {
+        val left = if (listed) CarAlerts.remaining(a.expires, now) else "No longer in effect here"
         val pane = Pane.Builder()
-            .addRow(Row.Builder().setTitle(a.headline.ifBlank { a.event }).addText("${a.severity} · ${a.urgency}").build())
-            .addRow(Row.Builder().setTitle(CarAlerts.remaining(a.expires, now)).addText(a.area.take(200)).build())
-        if (a.instruction.isNotBlank()) {
-            pane.addRow(Row.Builder().setTitle("What to do").addText(oneLine(a.instruction).take(300)).build())
-        }
-        if (a.description.isNotBlank()) {
-            pane.addRow(Row.Builder().setTitle("Details").addText(oneLine(a.description).take(300)).build())
-        }
+            .addRow(row(a.headline.ifBlank { a.event }, "${a.severity} · ${a.urgency}"))
+            .addRow(row("Time left", left, a.area.take(200)))
+        if (a.instruction.isNotBlank()) pane.addRow(row("What to do", oneLine(a.instruction).take(300)))
+        if (a.description.isNotBlank()) pane.addRow(row("Details", oneLine(a.description).take(300)))
         return PaneTemplate.Builder(pane.build()).setTitle(a.event).setHeaderAction(Action.BACK).build()
     }
+
+    private fun row(title: String, vararg text: String?): Row =
+        Row.Builder().setTitle(title).apply { text.filterNotNull().filter { it.isNotBlank() }.forEach { addText(it) } }.build()
 
     /** "Nearest" plus the closest sites; the chosen one is marked. */
     fun sites(nearest: List<Site>, chosen: String?, pick: (String?) -> Unit): ListTemplate {

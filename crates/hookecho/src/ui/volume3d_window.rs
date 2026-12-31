@@ -62,12 +62,12 @@ pub struct Volume3dState {
     /// Depth cue presentation effect: the far side of the storm drawn darker (colour only).
     pub depth_cue: bool,
     /// Strict linked playback (`app/strict_playback.rs`): the linked panes, the section and the
-    /// 3D views change scan together, once all of them have it. Off is fluid playback.
+    /// 3D views change scan together, once all of them have it. The default;
+    /// off is fluid playback, where each view moves on its own and the map says what differs.
     pub strict: bool,
     /// What strict playback is waiting for, or that every view is in step.
     pub strict_status: Option<String>,
-    /// The scan and revision the last pass really painted, `None` when the view was blank.
-    #[cfg(test)]
+    /// The scan and revision this pass really painted, `None` when the view was blank.
     pub painted: Option<(String, u64)>,
 }
 
@@ -102,9 +102,8 @@ impl Default for Volume3dState {
             view_rect: None,
             turntable: false,
             depth_cue: false,
-            strict: false,
+            strict: true,
             strict_status: None,
-            #[cfg(test)]
             painted: None,
         }
     }
@@ -941,13 +940,10 @@ pub fn body(
         };
         ui.painter()
             .add(egui_wgpu::Callback::new_paint_callback(rect, cb));
-        #[cfg(test)]
-        {
-            st.painted = st
-                .frame
-                .as_ref()
-                .map(|(label, _)| (label.volume.clone(), label.revision));
-        }
+        st.painted = st
+            .frame
+            .as_ref()
+            .map(|(label, _)| (label.volume.clone(), label.revision));
     }
 }
 
@@ -957,8 +953,15 @@ pub(crate) fn strict_row(ui: &mut egui::Ui, strict: &mut bool, status: Option<&s
     ui.checkbox(strict, "Strict linked playback").on_hover_text(
         "Move the linked radar panes, the section and the 3D views to the next scan together, \
          once every one of them has it. Playback is only as fast as the slowest view. Off, each \
-         view moves as soon as it can, under its own time",
+         view moves as soon as it can, under its own time, and the map says which are on another \
+         scan",
     );
+    if !*strict {
+        ui.add(
+            egui::Label::new(egui::RichText::new("Fluid: views can be on different scans").weak())
+                .wrap(),
+        );
+    }
     if let Some(status) = status.filter(|_| *strict) {
         ui.add(egui::Label::new(egui::RichText::new(status).weak()).wrap());
     }

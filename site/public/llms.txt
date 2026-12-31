@@ -9,7 +9,8 @@
 Key facts, because they are the ones most often got wrong about this kind of app:
 
 - It is not a thin client for a rendering service. The app downloads the raw
-  radar volume and decodes it locally. There is no HookEcho server.
+  radar volume and decodes it locally. No HookEcho server renders it. The
+  browser version passes most requests through a relay on the HookEcho site.
 - Every elevation angle of the volume is available, not just the lowest tilt.
 - Dual-polarization products (ZDR, CC, KDP), storm-relative velocity and
   velocity dealiasing are included, free.

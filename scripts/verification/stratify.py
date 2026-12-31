@@ -524,7 +524,8 @@ def to_markdown(report):
            "95% intervals: bootstrap over convective days. † Wilson or exact Poisson, where every day "
            "agrees (too narrow: it ignores clustering). — undefined: no truths, detections, leads or "
            "tracks. (no CI): under five days hold "
-           "any of what is measured. CSI is 0 wherever there are false alarms and no truths.", "",
+           "any of what is measured. CSI is 0 wherever there are false alarms and no truths. "
+           "Leads are medians over the truths that were found: a missed one has none, so read them with POD.", "",
            f"Run settings: `{json.dumps(report['config'], sort_keys=True)}`"
            + ("" if report["shipped_config"] else " **(not the shipped settings)**"), "",
            "## Coverage and missing truth", "",

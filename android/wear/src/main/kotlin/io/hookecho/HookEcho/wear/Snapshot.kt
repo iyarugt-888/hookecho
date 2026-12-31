@@ -69,6 +69,10 @@ object Snapshot {
         internal fun matches(siteId: String, selected: Selection) =
             site == siteId && product == selected.product && level3Code == selected.code
 
+        /** "REF", "REF T2": the product and tilt drawn, which can differ from the ones chosen for the map. */
+        internal val shown: String get() = product.short +
+            ((1 until product.tilts).firstOrNull { product.codeAt(it) == level3Code }?.let { " T${it + 1}" } ?: "")
+
         fun stormAt(now: Instant): String? {
             if (now.epochSecond >= stormUntil || radarAge(scan, now) == RadarAge.Expired) return null
             return if (arrival > 0) stormEstimate(stormId, Instant.ofEpochSecond(arrival), now) else storm
@@ -162,12 +166,6 @@ object Snapshot {
         val site = pickSite(context, settings, sites(context))
         val position = settings.home(autoPosition(context))
         val home = position ?: doubleArrayOf(site.lat, site.lon)
-        // Warning delivery must not depend on an available radar volume.
-        val url = NwsAlerts.pointUrl(home[0], home[1])
-        val atHome = position?.let { NwsAlerts.fetch(url) }?.filter { (it.expires ?: Instant.MAX) > Instant.now() }
-        if (atHome != null && position != null) {
-            WarningComplication.publish(context, url, atHome, requested)
-        }
         Radar().use { radar ->
             val selected = selection(settings)
             val product = selected.product
@@ -181,7 +179,7 @@ object Snapshot {
                 ?.takeIf { settings.relay && it.fresh(java.time.Instant.now()) }
             val relayLine = relay?.marks?.filter { RelayAlarm.rank(it) > 0 && MapMath.km(home[0], home[1], it.lat, it.lon) <= TVS_KM }
                 ?.maxByOrNull { RelayAlarm.rank(it) }
-                ?.let { "Experimental · " + relayLine(it, home[0], home[1]) }
+                ?.let { relayTile(relay, it, home[0], home[1]) }
             var arrival = 0L
             var stormId = ""
             var stormUntil = relay?.volumeTime?.plusSeconds(600)?.epochSecond ?: 0L

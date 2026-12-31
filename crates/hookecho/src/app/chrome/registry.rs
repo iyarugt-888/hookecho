@@ -50,16 +50,25 @@ fn field_layer_is_health_tracked(layer: crate::render::FieldLayer) -> bool {
 }
 
 /// The ingest-lag reading `radar_health`'s detail lines show: how far behind wall clock the
-/// data already was the moment this client actually received it (the radar's own timestamp
+/// data already was the moment this client actually received it (the newest radial's own clock
 /// against this client's receipt) — not the local network/decode time on top of that. `None`
-/// until the first live arrival lands. A free function, like `field_layer_is_health_tracked`
+/// until a live arrival with a known radial clock lands. Data from the future means the two
+/// clocks disagree, which is said rather than shown as no lag. A free function, like `field_layer_is_health_tracked`
 /// above, so it is testable without an `HookEchoApp`.
 fn ingest_lag_detail(
     last_live_arrival: Option<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)>,
 ) -> Option<(&'static str, String)> {
     last_live_arrival.map(|(received_at, valid_time)| {
-        let lag = (received_at - valid_time).num_seconds().max(0);
-        ("Provider lag", humanize(lag))
+        let lag = (received_at - valid_time).num_seconds();
+        let value = if lag < 0 {
+            format!(
+                "unknown: radar clock {} ahead of this device",
+                humanize(-lag)
+            )
+        } else {
+            humanize(lag)
+        };
+        ("Provider lag", value)
     })
 }
 
@@ -2336,6 +2345,14 @@ mod tests {
         assert!(!standby.1.contains("no relay configured"));
     }
 
+    #[test]
+    fn a_radar_clock_ahead_of_this_device_is_not_shown_as_no_lag() {
+        let received = chrono::DateTime::from_timestamp(1_000, 0).unwrap();
+        let valid = received + chrono::Duration::seconds(3);
+        let (_, value) = ingest_lag_detail(Some((received, valid))).unwrap();
+        assert_eq!(value, "unknown: radar clock 3s ahead of this device");
+    }
+
     /// Received 41 seconds after the volume's own valid time — a plausible provider/network
     /// delay, not a clock skew edge case.
     #[test]
@@ -2345,16 +2362,6 @@ mod tests {
         let (label, value) = ingest_lag_detail(Some((received, valid))).unwrap();
         assert_eq!(label, "Provider lag");
         assert_eq!(value, "41s");
-    }
-
-    /// A clock skewed slightly ahead of the radar's own must not show a negative lag — that
-    /// reads as nonsense ("-3s") rather than the honest "about zero" it actually is.
-    #[test]
-    fn a_negative_lag_from_clock_skew_clamps_to_zero() {
-        let valid = chrono::DateTime::from_timestamp(1_000, 0).unwrap();
-        let received = valid - chrono::Duration::seconds(3);
-        let (_, value) = ingest_lag_detail(Some((received, valid))).unwrap();
-        assert_eq!(value, "0s");
     }
 
     #[test]

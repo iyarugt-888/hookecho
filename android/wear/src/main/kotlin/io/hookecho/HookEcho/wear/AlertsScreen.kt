@@ -38,13 +38,26 @@ data class WatchAlerts(
 
     fun active(now: Instant): WatchAlerts {
         fun valid(items: List<Alert>, at: Instant?): List<Alert> {
-            if (at != null && now > at.plusSeconds(900)) return emptyList()
-            return items.filter { (it.expires ?: Instant.MAX) > now }
+            if (at != null && now >= at.plusSeconds(WARNING_LIFETIME)) return emptyList()
+            return items.filter { !it.ended && (it.expires ?: Instant.MAX) > now }
         }
-        val stale = listOfNotNull(hereAt, areaAt).any { now > it.plusSeconds(600) }
+        val stale = listOfNotNull(hereAt, areaAt).any { now >= it.plusSeconds(600) }
         return copy(here = valid(here, hereAt), area = valid(area, areaAt),
             notice = notice ?: if (stale) "Update overdue" else null)
     }
+
+    /** Whether the point was asked about lately: without this an empty [here] says nothing. */
+    fun hereKnown(now: Instant): Boolean = hereAt != null && now < hereAt.plusSeconds(WARNING_LIFETIME)
+
+    /** When the last answers came: "Your location checked 3 min ago", or that it was not. */
+    fun checkedText(now: Instant): String? {
+        fun ago(at: Instant) = java.time.Duration.between(at, now).toMinutes().let { if (it < 1) "just now" else if (it < 60) "$it min ago" else WatchTime.day(at) }
+        return if (hereAt != null) "Your location checked ${ago(hereAt)}"
+            else areaAt?.let { "State checked ${ago(it)} · your location not checked" }
+    }
+
+    /** What to say when nothing is listed. "None" only for a place that was asked about lately, with the time. */
+    fun none(now: Instant): String = notice ?: if (hereKnown(now)) "None in force · ${WatchTime.time(hereAt!!)}" else "Your location not checked"
 
     /** Everything once, "here" first. */
     val all: List<Alert> get() = NwsAlerts.rank(here) + NwsAlerts.rank(area.filter { a -> here.none { it.id == a.id } })
@@ -56,19 +69,21 @@ data class WatchAlerts(
 /** The alerts list's rows: a header, then one chip per alert ("here" ones marked), or "none". */
 fun alertRows(alerts: WatchAlerts, now: Instant, onOpen: (Alert) -> Unit): List<Row> {
     val header: Row = {
-        if (alerts.notice == null || alerts.all.isEmpty()) ListHeader { Text("NWS alerts") }
-        else androidx.compose.foundation.layout.Column(
+        androidx.compose.foundation.layout.Column(
             Modifier.padding(top = 9.dp, bottom = 3.dp),
             horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
         ) {
             Text("NWS alerts", fontSize = 13.sp)
-            Text(alerts.notice, color = Ink.caution, fontSize = 10.sp, textAlign = TextAlign.Center)
+            alerts.notice?.takeIf { alerts.all.isNotEmpty() }?.let { Text(it, color = Ink.caution, fontSize = 10.sp, textAlign = TextAlign.Center) }
+            alerts.checkedText(now)?.let {
+                Text(it, color = if (alerts.hereKnown(now)) Ink.quiet else Ink.caution, fontSize = 10.sp, textAlign = TextAlign.Center)
+            }
         }
     }
     val all = alerts.all
     if (all.isEmpty()) {
         val none: Row = {
-            Text(alerts.notice ?: "No alerts in force.", textAlign = TextAlign.Center, modifier = Modifier.padding(12.dp))
+            Text(alerts.none(now), textAlign = TextAlign.Center, modifier = Modifier.padding(12.dp))
         }
         return listOf(header, none)
     }
@@ -118,7 +133,9 @@ fun alertDetailRows(a: Alert, now: Instant): List<Row> {
 fun AlertsScreen(alerts: WatchAlerts, onOpen: (Alert) -> Unit, onDismiss: () -> Unit) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
-        WatchList(alertRows(alerts, Instant.now(), onOpen))
+        // The caller's clock may be from before the watch slept.
+        val now = Instant.now()
+        WatchList(alertRows(alerts.active(now), now, onOpen))
     }
 }
 

@@ -20,4 +20,12 @@ Features:
 * Chase mode: follow your own position, share views by link
 * Optional background alerting for saved locations, and a home-screen alert widget
 
-No account, no telemetry, no ads. All data comes from public NOAA/NWS feeds.
+No account, no telemetry, no ads.
+
+Location is optional: search for a town or pick a radar instead. To answer for a place, the app
+sends that place to the service that knows: the National Weather Service for warnings and
+forecasts, Open-Meteo for forecasts elsewhere, your map provider for the map on screen, and
+OpenStreetMap for a town you search. Position sharing is off until you turn it on. Nothing is
+sent to HookEcho. Every recipient is listed at https://hookecho.io/privacy/
+
+Weather data comes from public services, mostly NOAA and the National Weather Service.

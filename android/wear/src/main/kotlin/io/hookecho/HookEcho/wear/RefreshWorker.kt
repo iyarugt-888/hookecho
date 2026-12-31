@@ -17,17 +17,30 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Refreshes the [Snapshot] on the schedule set in the radar settings (15 minutes at the most
- * often, which is WorkManager's floor and about what a watch battery should spend on a glance),
- * then asks the tile and the complication to redraw from it.
+ * often, which is WorkManager's floor and about what a watch battery should spend on a glance)
+ * and checks for NWS warnings at "me", then asks the tile and the complications to redraw.
  */
 class RefreshWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
-        val ok = runCatching { Snapshot.make(applicationContext) }.getOrDefault(false)
+        // Warnings first and by themselves: neither feed waits for the other or hides its failure.
+        val warned = runCatching { WarningComplication.check(applicationContext) }.getOrDefault(false)
+        val drawn = runCatching { Snapshot.make(applicationContext) }.getOrDefault(false)
+        val retry = retries(warned && drawn, runAttemptCount)
+        // The tiles redraw next and may ask again; not straight after giving up.
+        if (!retry) attempts(applicationContext).edit().putLong("last", System.currentTimeMillis()).apply()
         notifySurfaces(applicationContext)
-        return if (ok) Result.success() else Result.retry()
+        return if (retry) Result.retry() else Result.success()
     }
 
     companion object {
+        /**
+         * After these the work waits for its next turn. WorkManager's backoff doubles up to five
+         * hours and holds back the schedule too, so a radar that is down all evening must not keep
+         * retrying: the warnings are checked by the same work.
+         */
+        private const val RETRIES = 2
+        internal fun retries(done: Boolean, attempt: Int) = !done && attempt < RETRIES
+        private fun attempts(context: Context) = context.getSharedPreferences("radar_retry", Context.MODE_PRIVATE)
         private const val PERIODIC = "wear-radar-refresh"
         private const val NOW = "wear-radar-refresh-now"
 
@@ -47,7 +60,7 @@ class RefreshWorker(context: Context, params: WorkerParameters) : Worker(context
 
         @Synchronized
         fun requestStale(context: Context) {
-            val p = context.getSharedPreferences("radar_retry", Context.MODE_PRIVATE)
+            val p = attempts(context)
             val now = System.currentTimeMillis()
             if (now - p.getLong("last", 0) in 0L..299999L) return
             p.edit().putLong("last", now).apply()

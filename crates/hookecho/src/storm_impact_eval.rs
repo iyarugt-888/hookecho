@@ -90,6 +90,17 @@ fn covered(rows: &[Row], p: [f64; 2]) -> Option<f64> {
     None
 }
 
+/// The share of the motions that must reach a place for "could reach it", from any to every one.
+/// The app's is a quarter, or the plain motion alone.
+const RULES: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
+
+const SAID: [&str; 4] = [
+    "every motion takes it there",
+    "could reach it, or miss",
+    "would pass it by, a few reach it",
+    "no motion reaches it",
+];
+
 #[derive(Default)]
 struct Score {
     storms: usize,
@@ -100,6 +111,11 @@ struct Score {
     /// Said, and the storm did not come; not said, and it did.
     wrong: [usize; 2],
     missed: [usize; 2],
+    /// What a rule on how many of the motions reach the place would have said, not come and
+    /// missed: [`RULES`], the same places each.
+    rules: [[usize; 3]; RULES.len()],
+    /// What the app says of a place, how often, and how often the storm came: [`SAID`].
+    grades: [[usize; 2]; SAID.len()],
     /// Minutes: how wide the range was, how far outside it the storm came, and how far from the
     /// time the plain motion gives.
     wide: Vec<f64>,
@@ -124,7 +140,19 @@ impl Score {
                 self.places += 1;
                 let came = covered(rows, p).filter(|m| *m <= until);
                 self.came += usize::from(came.is_some());
-                let range = match b.estimate(f.lonlat([p[0] as f32, p[1] as f32])).outlook {
+                let told = b.estimate(f.lonlat([p[0] as f32, p[1] as f32]));
+                let grade = match told.outlook {
+                    // As the range below: nothing past the end of what was seen is counted.
+                    Outlook::Reaches { from, .. } if from > until => None,
+                    Outlook::Reaches { all, .. } => Some(usize::from(!all)),
+                    Outlook::Over => Some(0),
+                    _ => Some(2 + usize::from(!told.may_touch())),
+                };
+                if let Some(g) = grade {
+                    self.grades[g][0] += 1;
+                    self.grades[g][1] += usize::from(came.is_some());
+                }
+                let range = match told.outlook {
                     Outlook::Reaches { from, to, .. } if from <= until => Some((from, to)),
                     Outlook::Over => Some((0.0, 0.0)),
                     _ => None,
@@ -134,6 +162,17 @@ impl Score {
                     self.said[k] += usize::from(said);
                     self.wrong[k] += usize::from(said && came.is_none());
                     self.missed[k] += usize::from(!said && came.is_some());
+                }
+                let all: Vec<_> = b
+                    .motions()
+                    .map(|v| f.sweep(p, v, until / 60.0).0.is_some())
+                    .collect();
+                let hit = all.iter().filter(|h| **h).count() as f64 / all.len() as f64;
+                for (least, got) in RULES.iter().zip(&mut self.rules) {
+                    let said = hit > 0.0 && hit >= *least;
+                    got[0] += usize::from(said);
+                    got[1] += usize::from(said && came.is_none());
+                    got[2] += usize::from(!said && came.is_some());
                 }
                 if let (Some((from, to)), Some(m)) = (range, came) {
                     self.wide.push(to - from);
@@ -166,6 +205,21 @@ impl Score {
                 share(self.wrong[k], self.said[k]),
                 self.missed[k],
                 share(self.missed[k], self.came),
+            );
+        }
+        for (what, [said, came]) in SAID.iter().zip(&self.grades) {
+            println!(
+                "   told {what}: {said}, came {came} ({:.0}%)",
+                share(*came, *said)
+            );
+        }
+        for (least, [said, wrong, missed]) in RULES.iter().zip(&self.rules) {
+            println!(
+                "   if {:>3.0}% of the motions reach it: said {said}, false {wrong} ({:.0}%), missed \
+                 {missed} ({:.0}%)",
+                100.0 * least,
+                share(*wrong, *said),
+                share(*missed, self.came),
             );
         }
         let inside = self.outside.iter().filter(|o| **o == 0.0).count();

@@ -27,7 +27,8 @@ const platforms = [
     note: "AppImage runs anywhere; the .deb adds a menu entry on Debian and Ubuntu.",
     links: [
       { label: "AppImage", href: asset("HookEcho-x86_64.AppImage"), primary: true },
-      // The .deb filename carries the version, so it can't be a /latest/download/ link.
+      // Not a /latest/download/ link: a version's release has the version in the .deb's name,
+      // the rolling build does not, and either can be the latest.
       { label: "Debian package (.deb)", href: releases },
     ],
   },
@@ -83,9 +84,10 @@ const stores = ["Flathub", "Snap Store", "AUR", "Homebrew", "winget"];
 
       <p class="dim">
         Every build comes from the same
-        <a href={releases}>Releases page</a>. Versioned <code>v*</code> releases are the stable
-        channel; a rolling <code>latest</code> prerelease carries the newest work. Trouble
-        installing? <a href="/docs/install/">The install guide</a> walks through each platform.
+        <a href={releases}>Releases page</a>, and the buttons above give its newest one: normally the
+        rolling <code>latest</code> build, remade on every change. It is beta software. The files are
+        not signed by a publisher; GitHub lists a SHA-256 beside each one to check yours against.
+        Trouble installing? <a href="/docs/install/">The install guide</a> walks through each platform.
       </p>
 
       <h2 class="stores-head">In the app stores</h2>

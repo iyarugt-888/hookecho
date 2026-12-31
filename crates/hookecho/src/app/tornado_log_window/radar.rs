@@ -265,7 +265,7 @@ pub(super) fn section(
             egui::RichText::new(format!(
                 "{} \u{b7} {}",
                 crate::timefmt::fmt_clock(e.time, tz, false),
-                e.tier.label()
+                crate::marker_words::title(e.tier)
             ))
             .strong()
             .color(super::tier_ink(e.tier)),

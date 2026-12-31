@@ -422,13 +422,16 @@ impl HookEchoApp {
             ui.add(egui::Label::new(ws::text(why, 12.0, t.warn)).wrap());
         }
         self.section_reading(ui, t, &line, &say);
-        if let Some(time) = self.views[pane].volume.as_ref().map(|v| v.time) {
+        if let Some(time) = self.xsection_source.as_ref().map(|s| s.time) {
             let site = self.views[pane].site.clone().unwrap_or_default();
             let mut words = format!("{site} {}", crate::archive_events::stamp(time, say.tz));
             if let Some(w) = self.section_storm() {
                 words.push_str(&format!(" \u{b7} goes with {}", w.name));
             }
             ws::note(ui, t, words);
+        }
+        if let Some(why) = self.section_mismatch() {
+            ui.add(egui::Label::new(ws::text(why, 12.0, t.warn)).wrap());
         }
         if let Some(ends) = ruler {
             if let Some(xs) = &self.xsection {

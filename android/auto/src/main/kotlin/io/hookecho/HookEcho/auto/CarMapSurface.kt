@@ -57,9 +57,12 @@ class CarMapSurface(
     fun requestDraw(radarChanged: Boolean) {
         if (radarChanged) radarDirty = true
         if (!queued.compareAndSet(false, true)) return
-        worker.execute {
-            queued.set(false)
-            runCatching { draw() }
+        // A tile or a gesture can still arrive after the screen closed.
+        runCatching {
+            worker.execute {
+                queued.set(false)
+                runCatching { draw() }
+            }
         }
     }
 
@@ -80,7 +83,7 @@ class CarMapSurface(
                 canvas, c.width, c.height, visible, m.view, frame, m.site, m.position, m.scan, m.product,
                 { z, x, y -> tiles.get(Basemap.Topo, z, x, y) },
                 density = c.dpi / 160f,
-                storms = m.storms,
+                storms = m.stormsNow(java.time.Instant.now()),
             )
         } finally {
             surface.unlockCanvasAndPost(canvas)

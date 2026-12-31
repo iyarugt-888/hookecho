@@ -46,7 +46,7 @@ open class AlertService : Service() {
         if (running) return START_STICKY
         createChannels(this)
         try {
-            startForegroundNow(statusNotification())
+            startForegroundNow(statusNotification(this))
         } catch (e: Exception) {
             // After Android 15's six-hour `dataSync` cap is spent, starting the foreground
             // service again is refused until the user opens the app. That refusal must not
@@ -109,7 +109,6 @@ open class AlertService : Service() {
                 hot, batterySaver(this), AlertPoll.health(this).failuresInARow,
             )
             AlertPoll.update(this) { it.copy(serviceNextAt = System.currentTimeMillis() + waitMs) }
-            if (running) manager(this).notify(FOREGROUND_ID, statusNotification())
             var slept = 0L
             while (running && slept < waitMs) {
                 Thread.sleep(5_000L.coerceAtMost(waitMs - slept))
@@ -118,16 +117,10 @@ open class AlertService : Service() {
         }
     }
 
-    private fun statusNotification(): Notification = status(
-        this, "HookEcho is watching your locations",
-        AlertPoll.health(this).takeIf { it.lastRunAt > 0 }
-            ?.let { h -> DeliveryText.summary(h) { AlertPoll.clock(this, it) } }
-            ?: "Alerts arrive even with the app closed",
-    ).setOngoing(true).build()
-
     companion object {
         private const val FOREGROUND_ID = 1
         private const val PAUSED_ID = 2
+        private const val COVERAGE_ID = 3
 
         /** The running instance, if any. Dies with the process, as the service does. */
         @Volatile private var alive: AlertService? = null
@@ -147,6 +140,8 @@ open class AlertService : Service() {
         private const val KEY_ENABLED = "enabled"
         private const val KEY_SAVER = "battery_saver"
         private const val KEY_STOPPED_BY_OS = "stopped_by_os"
+        private const val KEY_COVERAGE_TOLD = "coverage_told"
+        private const val KEY_BLOCKED_TOLD = "blocked_told"
 
         private fun prefs(context: Context) =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -222,6 +217,57 @@ open class AlertService : Service() {
             )
         }
 
+        private fun lost(context: Context) =
+            DeliveryText.lost(AlertPoll.health(context), System.currentTimeMillis()) { AlertPoll.clock(context, it) }
+
+        private fun statusNotification(context: Context): Notification {
+            val lost = lost(context)
+            return status(
+                context, lost?.first ?: "HookEcho is watching your locations",
+                lost?.second ?: AlertPoll.health(context).takeIf { it.lastRunAt > 0 }
+                    ?.let { h -> DeliveryText.summary(h) { AlertPoll.clock(context, it) } }
+                    ?: "Alerts arrive even with the app closed",
+            ).setOngoing(true).build()
+        }
+
+        /**
+         * Bring the notification about the watch itself up to date after a check. The service's own
+         * carries it while there is one. Without it, places that keep going unchecked get a notice:
+         * once per lapse, so dismissing it is respected, and gone when the checks work again.
+         */
+        fun showCoverage(context: Context) {
+            val m = manager(context)
+            if (isAlive()) {
+                m.notify(FOREGROUND_ID, statusNotification(context))
+                // Stopped in between: an ongoing notification with nothing behind it cannot be dismissed.
+                if (!isAlive()) m.cancel(FOREGROUND_ID)
+            }
+            val lost = lost(context).takeIf { isEnabled(context) }
+            if (lost == null || isAlive()) {
+                m.cancel(COVERAGE_ID)
+                if (lost == null) prefs(context).edit().remove(KEY_COVERAGE_TOLD).apply()
+            } else if (!prefs(context).getBoolean(KEY_COVERAGE_TOLD, false) ||
+                m.activeNotifications.any { it.id == COVERAGE_ID }
+            ) {
+                m.notify(COVERAGE_ID, status(context, lost.first, lost.second).build())
+                prefs(context).edit().putBoolean(KEY_COVERAGE_TOLD, true).apply()
+            }
+        }
+
+        /**
+         * Words for a dialog when alerting is on but Android will not show the alerts, which no
+         * notification can say. Null once said, until what is blocked changes.
+         */
+        fun blockedNotice(context: Context): String? {
+            createChannels(context)
+            val a = DeliveryAccess(manager(context).areNotificationsEnabled(), blockedChannels(context))
+            val why = if (isEnabled(context)) a.missing().joinToString("\n") else ""
+            val p = prefs(context)
+            if (why == p.getString(KEY_BLOCKED_TOLD, "")) return null
+            p.edit().putString(KEY_BLOCKED_TOLD, why).apply()
+            return why.ifEmpty { null }
+        }
+
         /** Alert channels the user has switched off, by name. */
         fun blockedChannels(context: Context): List<String> =
             listOf(CH_EMERGENCY, CH_WARNING, CH_WATCH).mapNotNull { id ->
@@ -292,6 +338,9 @@ open class AlertService : Service() {
                     }
                 }
                 .setOnlyAlertOnce(silent)
+                // That alone still sounds when the notification was dismissed or lost to a reboot.
+                // A group that only its summary may sound for does not (as in androidx setSilent).
+                .apply { if (silent) setGroup("silent").setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY) }
                 .build()
         }
 
@@ -363,6 +412,8 @@ open class AlertService : Service() {
                 AlertWorker.cancel(context)
                 AlertAlarm.cancel(context)
                 manager(context).cancel(PAUSED_ID)
+                manager(context).cancel(COVERAGE_ID)
+                prefs(context).edit().remove(KEY_COVERAGE_TOLD).apply()
             }
         }
     }

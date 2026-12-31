@@ -78,8 +78,8 @@ internal object StormCache {
         runCatching { StormTable.parse(File(context.filesDir, FILE).readText()) }.getOrNull()
 }
 
-/** As the storm list: older cell positions are outdated. */
-private const val STORM_LIFETIME = 900L
+/** As the storm list: older cell positions are outdated. Every face reading from a radar scan lasts this long. */
+internal const val STORM_LIFETIME = 900L
 /** Radar cell detection past this range is too patchy to answer for a place. */
 internal const val STORM_COVER_KM = 230.0
 
@@ -154,6 +154,7 @@ class NearestStormComplication : StatefulComplication() {
         PhoneData.load(this)
         val phone = PhoneData.cells.value?.let { StormTable.of(it, loadSites(this)) }
         return nearestStorm(WatchSettings.load(this).home(autoPosition(this)), listOfNotNull(StormCache.load(this), phone), now)
+            .whilePlaced(placeUntil(this))
     }
 
     companion object {

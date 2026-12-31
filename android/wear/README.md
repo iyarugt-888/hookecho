@@ -5,7 +5,8 @@ Watch (Pixel Watch 4 ships in 41 mm and 45 mm; the layouts are drawn and checked
 the large size). It needs no phone app, no Play Services and no account. It fetches NEXRAD Level 3
 super-res reflectivity (N0B), velocity (N0G) or correlation coefficient (N0C) and the NST storm-tracking product from the public
 Unidata bucket, the same source as
-the [lite page](../../web/lite/), and USGS basemap tiles. Nothing else leaves the watch.
+the [lite page](../../web/lite/), and USGS basemap tiles. To ask which
+warnings cover you it sends your place to the National Weather Service: see [Your location](#your-location).
 
 The radar pixels come from the same Rust code as the lite page:
 [`crates/hookecho-lite`](../../crates/hookecho-lite) (`raster.rs`). It is loaded as
@@ -25,12 +26,21 @@ same `.pal` tables as the desktop and phone app. The screens are Compose for Wea
 | **Complication** "Next rain time · 24 h" | The next hour whose precipitation chance reaches your rain threshold, at the Today point. Short text: `3 pm` or `Now`. Long text: `3 pm · 60%` and the point | Tap to open Precip |
 | **Complication** "Nearest storm distance · km" | The nearest tracked storm cell to your location. Short text: `12km NW`. Long text: `12 km NW · 4:05 pm` (the scan time) and the radar | Tap to open the radar map, which draws the cells |
 
-**Your location.** *Automatic* uses the watch's own position: the last one the OS has at once,
+### Your location
+
+*Automatic* uses the watch's own position: the last one the OS has at once,
 then a fresh fix (fused, network or GPS, at most 20 s), saved so the tile has it too.
 *Set by hand* uses a point you choose: long-press the map, or "Set location here" for the map's
 centre (switching to it with no point yet starts from the map's centre). *Off* never uses a
-position: "nearest" falls back to KTLX and the tile centres on the site. Location never leaves the
-watch except as the point of the NWS alerts query.
+position: "nearest" falls back to KTLX and the tile centres on the site. Your
+place, whether the watch's own or the one you set, is sent to two others:
+
+- The **National Weather Service** (`api.weather.gov`) gets it to four decimals, about 10 m, to
+  answer which alerts cover it. That happens while the app is open and at each background refresh.
+- **Your own phone** gets the point of a forecast you ask it for, and asks the forecast service.
+
+The map squares and radar site the watch downloads also show roughly where you are looking. *Off*
+stops the first. HookEcho runs no server that any of this reaches.
 
 The tile and complication read a snapshot that a WorkManager job writes every 15, 30 or 60
 minutes (your choice), and only when online. A glance at the wrist costs no network and no
