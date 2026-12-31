@@ -233,6 +233,8 @@ object UpdatePolicy {
         if (same && state.phase.active && now - state.updatedAt < STALE_MS) {
             return Decision.Skip(state.phase, "Already updating to #$n")
         }
+        // One prompt is enough: another run would take it away and ask again.
+        if (same && !manual && state.phase == Phase.WaitingConfirm) return Decision.Skip(state.phase, state.message)
         if (!manual) {
             if (!cfg.auto) return Decision.Skip(Phase.Available, "Build #$n is available; automatic sync is off")
             if (state.rejectedBuild == n) {
