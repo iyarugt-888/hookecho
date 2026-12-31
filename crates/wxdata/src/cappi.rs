@@ -6,7 +6,7 @@
 //! - **no echo**: a beam at that height saw nothing above threshold;
 //! - **no coverage**: no beam passes through that height there. This is the cone of silence above
 //!   the top tilt near the radar, the space under the lowest beam far out, and the gaps between
-//!   widely spaced tilts at long range.
+//!   widely spaced tilts at long range. A direction a tilt recorded no radial in is not covered by it.
 //!
 //! The old window-only slice (`volume3d::cappi`) dropped below-threshold gates before
 //! interpolating. A tilt that saw nothing between two that saw rain was skipped, and the slice
@@ -15,7 +15,7 @@
 //! invented gradient.
 
 use crate::level2::BinnedSweep;
-use crate::xsection::{beam_height_km, gate_over_ground};
+use crate::xsection::{beam_height_km, gate_over_ground, scanned};
 
 /// What a CAPPI cell holds.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,8 +73,8 @@ pub fn cell(sweeps: &[BinnedSweep], ground_km: f64, az_deg: f64, alt_arl_km: f64
             continue;
         };
         let code = s.data[idx];
-        if code == 1 {
-            continue; // range folded: this beam does not say what is there
+        if code == 1 || !scanned(s, idx) {
+            continue; // range folded, or no radial here: this beam does not say what is there
         }
         let e = s.elevation_deg as f64;
         let h = beam_height_km(slant, e);
@@ -265,6 +265,32 @@ mod tests {
             cell(&[sweep(0.5, 1)], 50.0, 90.0, h(50.0, 0.5)),
             Cell::NoCoverage
         );
+    }
+
+    /// A direction with no radial holds the same code as clear air. It is a gap: "nothing there"
+    /// may only be said where a beam looked.
+    #[test]
+    fn a_missing_radial_is_a_gap_and_not_clear_air() {
+        let mut s = [sweep(0.5, 0), sweep(1.5, 0)];
+        let at = h(50.0, 1.5);
+        assert_eq!(cell(&s, 50.0, 90.0, at), Cell::NoEcho);
+        for s in &mut s {
+            s.bin_time_ms = vec![1; s.az_bins];
+            s.bin_time_ms[170..190].fill(0); // 85 to 95 degrees
+        }
+        assert_eq!(cell(&s, 50.0, 90.0, at), Cell::NoCoverage);
+        assert_eq!(cell(&s, 50.0, 200.0, at), Cell::NoEcho);
+    }
+
+    /// Edges of the coverage at 100 km from the beam's centre and 0.95 degree width worked out by
+    /// hand: 1.461 km and 0.829 km either way for the 0.5 degree tilt.
+    #[test]
+    fn coverage_ends_where_the_beam_does() {
+        let s = [sweep(0.5, 200)];
+        for (km, covered) in [(0.62, false), (0.65, true), (2.27, true), (2.31, false)] {
+            let c = cell(&s, 99.9813, 270.0, km);
+            assert_eq!(c != Cell::NoCoverage, covered, "{km} km: {c:?}");
+        }
     }
 
     #[test]

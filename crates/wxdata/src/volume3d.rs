@@ -3,7 +3,7 @@
 //! per-column vertical interpolation as the cross-section reconstruction.
 
 use crate::level2::BinnedSweep;
-use crate::xsection::{beam_height_km, sample_profile};
+use crate::xsection::{beam_height_km, measured_samples, sample_profile};
 
 /// A regular Cartesian reflectivity grid centered on the radar. `data` is the normalized
 /// reflectivity index (`0` = empty, `2..=255` = dBZ over the REF range), laid out
@@ -219,7 +219,7 @@ pub fn build_shells(
                 }
                 // Re-normalise to this grid's range (every sweep of one moment shares it).
                 let v = s.value_min + (idx as f32 - 2.0) / 253.0 * (s.value_max - s.value_min);
-                let out = 2 + (((v - value_min) / span).clamp(0.0, 1.0) * 253.0) as u8;
+                let out = 2 + (((v - value_min) / span).clamp(0.0, 1.0) * 253.0).round() as u8;
                 let h = beam_height_km(slant, e);
                 let thick = (slant * half_beam.tan()).max(dz * 0.6);
                 let k0 = ((h - thick) / dz).ceil().max(0.0) as usize;
@@ -321,34 +321,21 @@ pub fn build_at_while(
             }
 
             // Vertical profile of (beam_height, dBZ) from every tilt at this ground range/azimuth.
-            let mut samples: Vec<(f64, f32)> = Vec::with_capacity(sweeps.len());
-            for s in sweeps {
-                // The gate under this ground point by the one 4/3-earth nearest-gate rule every
-                // vertical profile in this crate uses (`xsection::gate_over_ground`), so a voxel,
-                // the cross-section and the derived grids read the same gate for the same point.
-                let e = s.elevation_deg as f64;
-                let Some((cell, slant)) = crate::xsection::gate_over_ground(s, ground, az) else {
-                    continue;
-                };
-                let idx = s.data[cell];
-                if idx < 2 {
-                    continue;
-                }
-                let h = beam_height_km(slant, e);
-                // Each sweep decodes with its own range: velocity's Nyquist differs by tilt.
-                let v = s.value_min + (idx as f32 - 2.0) / 253.0 * (s.value_max - s.value_min);
-                samples.push((h, v));
-            }
-            if samples.is_empty() {
+            // The gate under this ground point by the one 4/3-earth nearest-gate rule every
+            // vertical profile in this crate uses (`xsection::gate_over_ground`), so a voxel,
+            // the cross-section and the derived grids read the same gate for the same point.
+            let mut samples = Vec::with_capacity(sweeps.len());
+            measured_samples(sweeps, ground, az, &mut samples);
+            if samples.iter().all(|s| s.1.is_none()) {
                 continue;
             }
-            samples.sort_by(|p, q| p.0.partial_cmp(&q.0).unwrap_or(std::cmp::Ordering::Equal));
 
             for k in 0..nz {
                 let z = top_km as f64 * k as f64 / (nz - 1) as f64;
                 if let (Some(v), _) = sample_profile(&samples, z) {
                     let t = ((v - value_min) / span).clamp(0.0, 1.0);
-                    out[k * n + i] = 2 + (t * 253.0) as u8;
+                    // Rounded: cut short, a gate's own value came back as the code under it.
+                    out[k * n + i] = 2 + (t * 253.0).round() as u8;
                 }
             }
         }
@@ -666,11 +653,13 @@ mod tests {
                     continue;
                 }
                 let az = x.atan2(y).to_degrees().rem_euclid(360.0);
-                crate::xsection::column_samples(&sweeps, ground, az, &mut samples);
+                measured_samples(&sweeps, ground, az, &mut samples);
                 for k in 0..nz {
                     let z = top_km as f64 * k as f64 / (nz - 1) as f64;
                     let want = match sample_profile(&samples, z).0 {
-                        Some(v) => 2 + (((v - v3.value_min) / span).clamp(0.0, 1.0) * 253.0) as u8,
+                        Some(v) => {
+                            2 + (((v - v3.value_min) / span).clamp(0.0, 1.0) * 253.0).round() as u8
+                        }
                         None => 0,
                     };
                     assert_eq!(
@@ -683,6 +672,46 @@ mod tests {
             }
         }
         assert!(checked > 5_000, "{checked}");
+    }
+
+    /// Filled in, a gate's value still comes back as that gate's own code, and air a beam found
+    /// clear stays clear with rain above and below it.
+    #[test]
+    fn a_filled_volume_keeps_codes_and_clear_air() {
+        let mut lost = Vec::new();
+        for (lo, hi) in Moment::ALL.map(|m| m.value_range()) {
+            for code in 2..=255u8 {
+                let mut s = sweep(3.0);
+                (s.value_min, s.value_max) = (lo, hi);
+                s.data.fill(code);
+                let v = build(&[s], 2, 9, 40.0, 8.0).unwrap();
+                let got = v.data.iter().copied().find(|c| *c != 0).unwrap();
+                if got != code {
+                    lost.push((lo, hi, code, got));
+                }
+            }
+        }
+        let (count, first) = (lost.len(), lost.first());
+        assert_eq!(count, 0, "codes moved, the first {first:?}");
+
+        let mut tilts = [0.5f32, 1.5, 2.4].map(sweep);
+        tilts[0].data.fill(200);
+        tilts[1].data.fill(0);
+        tilts[2].data.fill(200);
+        let (n, nz, half_km, top_km) = (41, 81, 60.0f32, 8.0f32);
+        let v = build(&tilts, n, nz, half_km, top_km).unwrap();
+        // 48 km east: every voxel inside the 1.5 degree beam.
+        let (i, j) = (36, 20);
+        let clear = crate::columns::beam_of(&tilts[1], 48.0, 90.0).unwrap().0;
+        let mut seen = 0;
+        for k in 0..nz {
+            let z = top_km * k as f32 / (nz - 1) as f32;
+            if (z - clear.height_km).abs() <= clear.half_km {
+                assert_eq!(v.data[i + n * j + n * n * k], 0, "{z} km");
+                seen += 1;
+            }
+        }
+        assert!(seen > 4, "{seen}");
     }
 
     /// Unfilled, a voxel is one gate's own code or empty: never a value from between beams.
