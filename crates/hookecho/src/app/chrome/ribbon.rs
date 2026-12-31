@@ -180,7 +180,12 @@ impl HookEchoApp {
         let streaming = self.live_session.streaming_for(self.active);
         let live_progress = self.views[self.active].live_progress;
         let health = self.radar_health();
-        let (health_txt, health_col) = ui::layers_panel::health_look(health.state());
+        // On a scan from the archive the feed's freshness says nothing about what is shown.
+        let (health_txt, health_col) = if self.views[self.active].timeline.following {
+            ui::layers_panel::health_look(health.state())
+        } else {
+            ("Archive", Color32::from_rgb(255, 196, 84))
+        };
         let panes = self.views.len();
         let pane_layout = self.pane_layout;
         let cur_tool = self.tool;
@@ -246,12 +251,19 @@ impl HookEchoApp {
                     egui::pos2(full.right(), full.top() + wsv3::RIBBON_H),
                 );
                 wsv3::ribbon_gradient(ui.painter(), ribbon_rect);
+                // The window's own buttons float over the right end: nothing goes under them.
+                let keepout = if crate::os_decorated() {
+                    0.0
+                } else {
+                    wsv3::WINDOW_BTN_KEEPOUT
+                };
 
                 ui.spacing_mut().item_spacing = vec2(6.0, 3.0);
                 egui::ScrollArea::horizontal()
                     .id_salt("wsv3_ribbon_groups")
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
                     .max_height(wsv3::RIBBON_H)
+                    .max_width((full.width() - keepout).max(200.0))
                     .show(ui, |ui| {
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.add_space(6.0);
@@ -267,7 +279,7 @@ impl HookEchoApp {
                             {
                                 open_command_search = true;
                             }
-                            ui.label(RichText::new("product · station · time").size(10.0).color(wsv3::STATUS_FG));
+                            ui.label(RichText::new("Ctrl+K, or ? for keys").size(10.0).color(wsv3::STATUS_FG));
                         });
                     }
 
@@ -420,7 +432,7 @@ impl HookEchoApp {
                                         pick_tilt = Some(i);
                                     }
                                 }
-                                if wsv3::pill(ui, "All \u{2317}", false, accent)
+                                if wsv3::pill(ui, "All tilts", false, accent)
                                     .on_hover_text(
                                         "Four panes, one product, four tilts, cameras linked",
                                     )
@@ -824,7 +836,7 @@ impl HookEchoApp {
                     crate::ui::style::glass(ui, 238).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new("⠿")
+                                RichText::new(egui_phosphor::regular::DOTS_SIX_VERTICAL)
                                     .size(15.0)
                                     .color(ui.visuals().weak_text_color()),
                             )
@@ -989,17 +1001,15 @@ impl HookEchoApp {
 
     /// The blue timestamp pill in the active pane's top-left corner.
     pub(crate) fn wsv3_timestamp(&mut self, ctx: &egui::Context) {
-        let Some(d) = self.views[self.active]
-            .timeline
-            .current()
-            .and_then(|id| id.date_time())
-        else {
+        // What is drawn, not the frame picked: that one may still be on its way.
+        let Some(d) = self.views[self.active].displayed_radar_time() else {
             return;
         };
+        let drop = self.top_lane_drop(175.0);
         let text = crate::timefmt::fmt_date_clock(d, self.active_tz());
         egui::Area::new(egui::Id::new("wsv3_timestamp"))
             .constrain_to(self.chrome_rect)
-            .anchor(egui::Align2::LEFT_TOP, vec2(10.0, 10.0))
+            .anchor(egui::Align2::LEFT_TOP, vec2(10.0, 10.0 + drop))
             .interactable(false)
             .show(ctx, |ui| {
                 // Give the label room so it lays out on one line instead of wrapping to the

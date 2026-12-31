@@ -8278,6 +8278,13 @@ impl HookEchoApp {
             let v = &mut self.views[self.active];
             v.site = Some(fin.site.clone());
             ui::site_dialog::center_on_site(&mut v.camera, &fin.site);
+            let starters = crate::workspace::starters();
+            if let Some(ws) = starters
+                .into_iter()
+                .find(|w| Some(w.name.as_str()) == fin.arrange)
+            {
+                self.apply_workspace(&ws, ctx);
+            }
             if fin.located {
                 // Nobody chose this site, so say which one it is and that it can be changed.
                 self.toast(

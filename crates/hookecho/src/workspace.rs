@@ -1272,6 +1272,27 @@ pub fn starters() -> Vec<Workspace> {
             gis: None,
             extra: Default::default(),
         },
+        // The first run's way of looking around, and the way back to it from any split: one map on
+        // the radar in use.
+        Workspace {
+            name: "Explore".into(),
+            pane_layout: PaneLayout::Balanced,
+            panes: vec![pane(Moment::Reflectivity, 0, false)],
+            active: 0,
+            link_cameras: false,
+            link_times: false,
+            lock_source_time: false,
+            link_site: false,
+            link_cursor: false,
+            link_storm: false,
+            overlays_on: vec!["Alerts".into(), "RadarSites".into(), "Tropical".into()],
+            adopt_site: true,
+            fields_on: Vec::new(),
+            chrome: None,
+            sound_center: false,
+            gis: None,
+            extra: Default::default(),
+        },
     ]
 }
 
