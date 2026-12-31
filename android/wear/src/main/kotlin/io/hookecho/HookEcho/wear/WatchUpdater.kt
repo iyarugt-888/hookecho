@@ -154,7 +154,7 @@ object WatchUpdater {
             Log.i(TAG, "phone announced #${a.build} ${a.shortSha} v${a.version} code ${a.code} wear ${a.wearSha256.take(12)}")
         }
         val cfg = loadConfig(context)
-        val st = load(context)
+        val st = settled(context, alone = false)
         // Shown as "available" even with automatic sync off.
         val d = UpdatePolicy.decide(installed(context), a, st, cfg, manual = false, now = System.currentTimeMillis())
         if (d is UpdatePolicy.Decision.Skip && !st.phase.active && st.phase != Phase.WaitingConfirm) {
@@ -243,7 +243,8 @@ object WatchUpdater {
     fun run(context: Context, manual: Boolean, source: String, runAttempt: Int): Outcome {
         if (!running.compareAndSet(false, true)) {
             Log.i(TAG, "run skipped: another update run is in progress")
-            return Outcome.Done
+            // One by hand took the place of the work now running, which can no longer retry.
+            return if (manual) Outcome.Retry else Outcome.Done
         }
         return try {
             runLocked(context, manual, source, runAttempt)
@@ -264,7 +265,7 @@ object WatchUpdater {
             } catch (e: CheckFailed) {
                 return fail(context, Phase.Failed, e.message ?: "Reading the newest build failed", retry = false)
             } catch (e: IOException) {
-                return failTransient(context, null, "Reading the newest build: ${e.message}", runAttempt)
+                return failTransient(context, null, "Reading the newest build: ${e.message}")
             }
             else -> announced(context) ?: run {
                 set(context, Phase.Idle, "No build announced by the phone yet")
@@ -272,7 +273,7 @@ object WatchUpdater {
             }
         }
         val now = System.currentTimeMillis()
-        val st0 = load(context)
+        val st0 = settled(context, alone = true)
         // A new target starts its attempts afresh.
         if (st0.target?.build != target.build) update(context) { it.copy(attempts = 0) }
         val d = UpdatePolicy.decide(have, target, load(context), cfg, manual, now)
@@ -287,10 +288,7 @@ object WatchUpdater {
             return Outcome.Done
         }
         if (!manual) {
-            severeWarning(context)?.let {
-                set(context, Phase.Deferred, "Waiting: $it in force here") { s -> s.copy(target = target, source = source) }
-                return Outcome.Retry
-            }
+            if (deferred(context, target, source)) return Outcome.Retry
             if (cfg.chargingOnly && !charging(context)) {
                 set(context, Phase.Deferred, "Waiting for the charger") { it.copy(target = target, source = source) }
                 return Outcome.Retry
@@ -315,7 +313,7 @@ object WatchUpdater {
         val apk = try {
             download(context, target)
         } catch (e: IOException) {
-            return failTransient(context, target, "Download: ${e.message}", runAttempt)
+            return failTransient(context, target, "Download: ${e.message}")
         } catch (e: CheckFailed) {
             return fail(context, Phase.Rejected, e.message ?: "Verification failed", retry = false, reject = target.build)
         }
@@ -326,11 +324,13 @@ object WatchUpdater {
             return fail(context, Phase.Rejected, problem, retry = false, reject = target.build)
         }
         Log.i(TAG, "verified ${apk.name} (${apk.length()} bytes) for #${target.build}")
+        // A download takes minutes on a watch. The file is kept, so waiting costs no second one.
+        if (!manual && deferred(context, target, source)) return Outcome.Retry
         return try {
             install(context, apk, target, cfg)
             Outcome.Done
         } catch (e: IOException) {
-            failTransient(context, target, "Install session: ${e.message}", runAttempt)
+            failTransient(context, target, "Install session: ${e.message}")
         } catch (e: SecurityException) {
             fail(context, Phase.Rejected, "Android refused the install session: ${e.message}", retry = false, reject = target.build)
         }
@@ -345,12 +345,39 @@ object WatchUpdater {
         return if (retry) Outcome.Retry else Outcome.Done
     }
 
-    private fun failTransient(context: Context, target: Announcement?, why: String, runAttempt: Int): Outcome {
+    private fun failTransient(context: Context, target: Announcement?, why: String): Outcome {
         val st = update(context) { it.copy(attempts = it.attempts + 1, lastError = why) }
-        val more = st.attempts < UpdatePolicy.MAX_ATTEMPTS && runAttempt < UpdatePolicy.MAX_ATTEMPTS
+        // Not the worker's own count: that includes the runs that only waited for a warning to end.
+        val more = st.attempts < UpdatePolicy.MAX_ATTEMPTS
         Log.w(TAG, "transient failure ${st.attempts}/${UpdatePolicy.MAX_ATTEMPTS} at #${target?.build}: $why")
         set(context, Phase.Failed, if (more) "$why · retrying" else "$why · stopped; retry from settings")
         return if (more) Outcome.Retry else Outcome.Done
+    }
+
+    /**
+     * The state, without what a killed process left in it: a prompt whose session is gone, and, for
+     * the only run there is ([alone]), work nobody is doing. The session stays named, because its
+     * answer may still be on the way.
+     */
+    private fun settled(context: Context, alone: Boolean): UpdateState {
+        val st = load(context)
+        if (st.phase != Phase.WaitingConfirm && !(alone && st.phase.active)) return st
+        val prompt = st.phase == Phase.WaitingConfirm || st.phase == Phase.Installing
+        if (prompt && sessionAlive(context, st)) return st
+        Log.i(TAG, "${st.phase} was interrupted")
+        return set(context, Phase.Failed, "Interrupted (${st.phase.label}); will try again") {
+            it.copy(attempts = it.attempts + if (it.phase.active) 1 else 0)
+        }
+    }
+
+    private fun sessionAlive(context: Context, st: UpdateState) =
+        st.sessionId >= 0 && context.packageManager.packageInstaller.getSessionInfo(st.sessionId) != null
+
+    /** Installing stops this app, so not while a warning is in force here. True when it was put off. */
+    private fun deferred(context: Context, target: Announcement, source: String): Boolean {
+        val warning = severeWarning(context) ?: return false
+        set(context, Phase.Deferred, "Waiting: $warning in force here") { it.copy(target = target, source = source) }
+        return true
     }
 
     /** "Tornado Warning" when a warning is in force at "me" per the last refresh, else null. */
@@ -402,6 +429,8 @@ object WatchUpdater {
                 }
                 out.flush()
                 out.fd.sync()
+                // Cut off on the way is not a wrong file: it may be asked for again.
+                if (total > 0 && done < total) throw IOException("cut off at ${UpdatePolicy.progress(done, total)}")
             }
         }
         val got = digest.digest().joinToString("") { "%02x".format(it) }
@@ -427,7 +456,7 @@ object WatchUpdater {
         return d.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun fetchText(url: String): String = open(url).use { (_, input) ->
+    private fun fetchText(url: String): String = open(url).use { (conn, input) ->
         val out = java.io.ByteArrayOutputStream()
         val buf = ByteArray(8192)
         while (true) {
@@ -436,6 +465,7 @@ object WatchUpdater {
             out.write(buf, 0, n)
             if (out.size() > UpdatePolicy.MAX_MANIFEST) throw IOException("build.json is too large")
         }
+        if (out.size() < conn.contentLengthLong) throw IOException("build.json was cut off")
         String(out.toByteArray(), Charsets.UTF_8)
     }
 
@@ -448,12 +478,15 @@ object WatchUpdater {
         }
     }
 
+    /** Tests answer from fixtures here. Which hosts and files are taken is decided by the callers. */
+    internal var connect: (String) -> HttpURLConnection = { URL(it).openConnection() as HttpURLConnection }
+
     /** GET [url], following up to 5 redirects, each to an allowed GitHub host only. */
     private fun open(url: String): Opened {
         var at = url
         repeat(6) {
             if (!UpdatePolicy.allowedUrl(at)) throw CheckFailed("Refusing to download from ${URL(at).host}")
-            val conn = URL(at).openConnection() as HttpURLConnection
+            val conn = connect(at)
             conn.instanceFollowRedirects = false
             conn.connectTimeout = 20_000
             conn.readTimeout = 60_000
@@ -525,6 +558,8 @@ object WatchUpdater {
 
     private fun install(context: Context, apk: File, target: Announcement, cfg: UpdateConfig) {
         val pi = context.packageManager.packageInstaller
+        // Android answers for a session that is abandoned too. That is not this one's answer.
+        update(context) { it.copy(sessionId = -1) }
         cleanSessions(context)
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
@@ -588,6 +623,10 @@ object WatchUpdater {
         Log.i(TAG, "status $name ($code) session $session build #$build: $msg")
         val text = if (msg.isBlank()) name else "$name: $msg"
         val st = load(context)
+        if (session != st.sessionId) {
+            Log.i(TAG, "session $session is not the current ${st.sessionId}; ignored")
+            return
+        }
         when (code) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
@@ -656,11 +695,10 @@ object WatchUpdater {
      * is gone was interrupted; with automatic sync on it is tried again.
      */
     fun resume(context: Context) {
-        val st = load(context)
+        val st = settled(context, alone = false)
         loadConfig(context)
         val stale = System.currentTimeMillis() - st.updatedAt > UpdatePolicy.STALE_MS
-        val sessionAlive = st.sessionId >= 0 && context.packageManager.packageInstaller.getSessionInfo(st.sessionId) != null
-        if (st.phase.active && stale && !sessionAlive) {
+        if (st.phase.active && stale && !sessionAlive(context, st)) {
             Log.i(TAG, "resume: ${st.phase} was interrupted")
             set(context, Phase.Failed, "Interrupted (${st.phase.label}); will try again") { it.copy(sessionId = -1) }
             if (config.value.auto) UpdateWorker.enqueue(context, manual = false)

@@ -31,6 +31,7 @@ internal class PinReader(private val pin: ModelPin, private val runs: PointRuns,
     private val since: Long = runs.mark()) {
     private val v = pin.view
     private var why: String? = null
+    private var newer: Pair<Long, Int>? = null
     private var cycle: Cycle? = null
     private var other: Cycle? = null
     private lateinit var line: RunLine
@@ -41,9 +42,9 @@ internal class PinReader(private val pin: ModelPin, private val runs: PointRuns,
     private suspend fun read(key: RunKey, hours: List<Int>, main: Int): RunLine? {
         var got: RunLine? = null
         return try { runs.load(key, hours, main, keep + key, part = true, since = since) { got = it } } catch (e: IOException) {
-            if (got?.let { main in it.missing } != true) why = e.message
+            if (got?.let { main in it.missing } != true) why = e.words()
             // Nothing from this server now: the next pin would only wait for the same.
-            if (e.cause is IOException) lost = e
+            if (e.lost) lost = e
             got?.takeIf { main in it.samples || main in it.missing }
         }
     }
@@ -56,8 +57,11 @@ internal class PinReader(private val pin: ModelPin, private val runs: PointRuns,
         when (stage) {
             PinStage.Hour -> {
                 fun wanted(c: Cycle) = if (v.run == 0L) c.ready(v.lead) else c.run == v.run
-                val c = runs.cycles(v.model, enough = ::wanted).firstOrNull(::wanted)
+                val all = runs.cycles(v.model, enough = ::wanted)
+                val c = all.firstOrNull(::wanted)
                 cycle = c
+                // The one before it is shown, and why.
+                if (v.run == 0L) newer = all.firstOrNull()?.takeIf { it.run > (c?.run ?: it.run) }?.let { it.run to it.leads.last() }
                 line = when {
                     c != null -> read(v.key(c.run), listOf(v.lead), v.lead)
                     v.run != 0L -> runs.saved(v.key(v.run)).also { why = "Run no longer published" }
@@ -87,7 +91,7 @@ internal class PinReader(private val pin: ModelPin, private val runs: PointRuns,
                 }
             }
         }
-        return ModelReading(line, ref, now, why)
+        return ModelReading(line, ref, now, why, newer)
     }
 }
 
@@ -160,7 +164,8 @@ class PinWorker(context: Context, params: WorkerParameters) : Worker(context, pa
                             lost?.let { throw it }
                             step(p) { reader.read(stage) }
                         } catch (e: IOException) {
-                            val why = e.message.takeIf { e.cause == null } ?: "No connection"
+                            if (e.lost) lost = lost ?: e
+                            val why = e.words()
                             // What was read before stays under its own runs, with what went wrong now.
                             PinStore.model(c, p)?.let { PinStore.publish(c, p, it.copy(checked = now, why = why)) }
                             readers.remove(p)
@@ -220,21 +225,25 @@ class PinWorker(context: Context, params: WorkerParameters) : Worker(context, pa
                     Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(true).build()).build())
         }
 
-        /** What an open dashboard or a drawn tile finds old is asked for, at most every five minutes, and not on a low battery or with the saver on. */
+        /** What an open dashboard or a drawn tile finds old is asked for, at most every five minutes, and not on a low battery or with the saver on. True when there is work for it. */
         @Synchronized
-        fun stale(c: Context, radar: Boolean) {
+        fun stale(c: Context, radar: Boolean): Boolean {
             val now = System.currentTimeMillis()
             val old = PinStore.all(c).filter { p -> when (p) {
                 is ModelPin -> (PinStore.model(c, p)?.checked ?: 0) * 1000 !in now - 30 * 60_000L..now
                 is RadarPin -> radar && PinStore.radar(c, p)?.scan?.let { radarAge(it, Instant.ofEpochMilli(now)) } != RadarAge.Current
             } }
-            if (old.isEmpty()) return
+            if (old.isEmpty()) return false
             val power = PinPower.of(c)
-            if (power.saver || power.low) return
+            if (power.saver || power.low) return false
             val p = c.getSharedPreferences("pins_asked", Context.MODE_PRIVATE)
-            if (now - p.getLong("last", 0) in 0 until GAP_MS) return
+            if (now - p.getLong("last", 0) in 0 until GAP_MS) return false
             p.edit().putLong("last", now).apply()
-            if (PinQueue.ask(c, old, false).isNotEmpty()) enqueue(c, false)
+            // One asked for before and still waiting may have no work left: the saver ends it early.
+            val fresh = PinQueue.ask(c, old, false).isNotEmpty()
+            val wait = old.any { p -> PinQueue.tasks.value[p.id].let { it?.state == TaskState.Queued && !it.asked } }
+            if (fresh || wait) enqueue(c, false, if (fresh) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP)
+            return fresh || wait
         }
 
         /** Asked for by hand: [pin], or 0 for all. False when all of it was read within the minute. */
@@ -253,8 +262,8 @@ class PinWorker(context: Context, params: WorkerParameters) : Worker(context, pa
         }
 
         /** The asked and the unasked have work of their own: one may run on a low battery and the other not. */
-        private fun enqueue(c: Context, asked: Boolean) = runCatching {
-            WorkManager.getInstance(c).enqueueUniqueWork(if (asked) ASKED else NOW, ExistingWorkPolicy.APPEND_OR_REPLACE, OneTimeWorkRequestBuilder<PinWorker>()
+        private fun enqueue(c: Context, asked: Boolean, policy: ExistingWorkPolicy = ExistingWorkPolicy.APPEND_OR_REPLACE) = runCatching {
+            WorkManager.getInstance(c).enqueueUniqueWork(if (asked) ASKED else NOW, policy, OneTimeWorkRequestBuilder<PinWorker>()
                 .setInputData(workDataOf("asked" to asked))
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(!asked).build()).build())
         }
