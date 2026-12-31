@@ -8,6 +8,8 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -153,7 +155,7 @@ fun CrownInput(
 }
 
 internal class RowTarget {
-    var action: (() -> Unit)? = null
+    var action by mutableStateOf<(() -> Unit)?>(null)
 }
 
 internal val LocalTarget = compositionLocalOf<RowTarget?> { null }

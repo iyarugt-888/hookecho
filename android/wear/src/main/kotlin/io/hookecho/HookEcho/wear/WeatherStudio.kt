@@ -82,11 +82,13 @@ internal fun WeatherMenu(
     id: String, rows: List<Row>, leave: () -> Unit, centre: Int = 1,
     /** End with a Back row. Most of these menus bring their own, naming where it leads. */
     back: Boolean = false,
+    clock: String? = null,
+    lift: androidx.compose.ui.unit.Dp = 0.dp,
 ) {
     val holder = rememberSaveableStateHolder()
     key(id) {
         SwipeToDismissBox(onDismissed = leave) { behind ->
-            if (!behind) holder.SaveableStateProvider(id) { WatchList(rows, centre = centre, back = back) }
+            if (!behind) holder.SaveableStateProvider(id) { WatchList(rows, centre = centre, clock = clock, lift = lift, back = back) }
         }
     }
 }

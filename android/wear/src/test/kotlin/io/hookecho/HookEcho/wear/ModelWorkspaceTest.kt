@@ -146,7 +146,7 @@ class ModelWorkspaceTest {
         ModelShelf.last(c, ModelView(35.33, -97.60, "Oklahoma City", field = PointField.Wind))
         open().use { app ->
             settle()
-            tap("Models on watch")
+            tap("Tools"); tap("Models on watch")
             assertTrue("${texts()}", see("Models on this watch"))
             tap("Oklahoma City · Wind")
             until("No connection")

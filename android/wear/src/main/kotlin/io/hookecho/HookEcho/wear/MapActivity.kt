@@ -253,7 +253,7 @@ class MapActivity : CrownActivity() {
     }
 }
 
-private enum class Screen { Wheel, PhoneView, Today, Map, Dashboard, Places, Place, Observations, Rivers, Rain, Pinch, Crown, Tiles, Settings, Sites, Alerts, Alert, Storms, Track, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather, Models }
+private enum class Screen { Wheel, Tools, PhoneView, Today, Map, Dashboard, Places, Place, Observations, Rivers, Rain, Pinch, Crown, Tiles, Settings, Sites, Alerts, Alert, Storms, Track, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather, Models }
 
 @Composable
 private fun WatchApp(
@@ -710,6 +710,22 @@ private fun WatchApp(
             MapAction.Zoom, MapAction.Frames, MapAction.Tilt, MapAction.Loop -> Unit
         }
     }
+    val home: (Home) -> Unit = { place ->
+        open(when (place) {
+            Home.Now -> Screen.Dashboard
+            Home.Radar -> Screen.Map
+            Home.Alerts -> Screen.Alerts
+            Home.Tools -> Screen.Tools
+        })
+    }
+    // From the dashboard and the tools a forecast or station is for here, not for the map's centre.
+    val goHere: (MapAction) -> Unit = { action ->
+        if (action == MapAction.Today) today() else if (action == MapAction.Forecast) {
+            forecastPin = null
+            group = ForecastGroup.Overview
+            open(Screen.Forecast)
+        } else mapAction(action, here?.get(0) ?: view.lat, here?.get(1) ?: view.lon)
+    }
     // What the watch already holds for the Today place: the dashboard shows it and asks for nothing.
     val todayStored by TodayStore.changes.collectAsState()
     val dashboardToday by androidx.compose.runtime.produceState<TodayData?>(null, todayStored, screen == Screen.Dashboard) {
@@ -770,7 +786,7 @@ private fun WatchApp(
                 mapAction(MapAction.Forecast, lat, lon)
             }
             Screen.Dashboard -> Dashboard(
-                site, alerts, phoneCells, background, clock,
+                site, alerts, background, clock,
                 settings = settings,
                 update = update,
                 today = dashboardToday,
@@ -793,18 +809,8 @@ private fun WatchApp(
                     addModel = { models(null) },
                     addRadar = { open(Screen.Products) },
                 ),
-                go = { action ->
-                    if(action==MapAction.Today) today() else if (action == MapAction.Forecast) {
-                        forecastPin = null
-                        group = ForecastGroup.Overview
-                        open(Screen.Forecast)
-                    } else mapAction(action, here?.get(0) ?: view.lat, here?.get(1) ?: view.lon)
-                },
-                environment = {
-                    forecastPin = null
-                    group = ForecastGroup.Environment
-                    open(Screen.Forecast)
-                },
+                go = goHere,
+                home = home,
                 onBackground = {
                     chartProduct = it
                     compare = false
@@ -813,6 +819,11 @@ private fun WatchApp(
                 },
                 dismiss = dismiss,
             )
+            Screen.Tools -> ToolsScreen(toolRows(phoneCells, clock, goHere) {
+                forecastPin = null
+                group = ForecastGroup.Environment
+                open(Screen.Forecast)
+            }, alerts, clock, home, dismiss)
             Screen.Wheel -> WeatherMenu("wheel", wheelRows(settings, update), dismiss, back = true)
             Screen.PhoneView -> if (outgoing == null) LaunchedEffect(Unit) { dismiss() } else PhoneViewScreen(requireNotNull(outgoing), prior != null, restore = {
                 prior?.let { old ->
@@ -882,7 +893,7 @@ private fun WatchApp(
                     val z=maxOf(view.zoom,8.0)
                     update(settings.copy(site=nearest?.id?:site.id,lat=p.lat,lon=p.lon,zoom=z,archiveAt=0,followPhone=false))
                     showOnMap(p.lat,p.lon)
-                }, forecast = { p -> mapAction(MapAction.Forecast,p.lat,p.lon) }, dismiss=dismiss) }
+                }, forecast = { p -> mapAction(MapAction.Forecast,p.lat,p.lon) }, dismiss=dismiss, home=home) }
             Screen.Tiles -> WeatherMenu("tiles", tileRows(settings, update, tileActions, { id ->
                 context.startActivity(android.content.Intent(context, TilePanelActivity::class.java)
                     .putExtra(MapActivity.EXTRA_SCREEN, "plot/$id"))
@@ -890,6 +901,8 @@ private fun WatchApp(
             Screen.Pinch -> PinchLab(settings, update, dismiss)
             Screen.Crown -> CrownLab(settings, update, dismiss)
             Screen.Settings -> SettingsScreen(
+                alerts = alerts,
+                home = home,
                 onPinch = { open(Screen.Pinch) },
                 onCrown = { open(Screen.Crown) },
                 onDaily = { today(setup=true) },
@@ -961,6 +974,7 @@ private fun WatchApp(
                 alerts = alerts,
                 onOpen = ::openAlert,
                 onDismiss = dismiss,
+                home = home,
             )
             Screen.Alert -> {
                 val a = opened

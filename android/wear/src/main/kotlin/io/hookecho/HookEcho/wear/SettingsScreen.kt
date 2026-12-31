@@ -110,11 +110,13 @@ fun WatchList(rows: List<Row>, static: Boolean = false, centre: Int = 1, clock: 
     })
     val gap = if (LocalLook.current.compact) 2.dp else 4.dp
     Scaffold(
-        timeText = { clock?.let { shown -> ClockText(list, shown) } },
+        timeText = { clock?.let { shown -> ClockText(list, shown, lift) } },
         positionIndicator = { PositionIndicator(list) },
     ) {
         ScalingLazyColumn(
             state = list,
+            // By default the list stops where the second row is centred: a tall one would hold a lifted first row too high.
+            autoCentering = androidx.wear.compose.foundation.lazy.AutoCenteringParams(itemIndex = if (lift > 0.dp) 0 else 1),
             modifier = Modifier.fillMaxWidth().semantics { dismiss { goBack(); true } },
             verticalArrangement = Arrangement.spacedBy(gap, Alignment.Top),
         ) {
@@ -122,7 +124,8 @@ fun WatchList(rows: List<Row>, static: Boolean = false, centre: Int = 1, clock: 
                 item {
                     val focused = list.centerItemIndex == index
                     CompositionLocalProvider(LocalTarget provides if (focused) target else null) {
-                        FocusRow(focused, row)
+                        // A heading, a note or the bar has nothing for the crown to select.
+                        FocusRow(focused && target.action != null, row)
                     }
                 }
             }
@@ -138,9 +141,9 @@ fun WatchList(rows: List<Row>, static: Boolean = false, centre: Int = 1, clock: 
 
 /** The time over a list's first screen; it leaves with the first row instead of covering the next. */
 @Composable
-private fun ClockText(list: androidx.wear.compose.foundation.lazy.ScalingLazyListState?, shown: String) {
+private fun ClockText(list: androidx.wear.compose.foundation.lazy.ScalingLazyListState?, shown: String, lift: androidx.compose.ui.unit.Dp = 0.dp) {
     androidx.wear.compose.material.TimeText(
-        modifier = if (list == null) Modifier else Modifier.scrollAway(list, itemIndex = 0),
+        modifier = if (list == null) Modifier else Modifier.scrollAway(list, itemIndex = 0, offset = lift),
         timeTextStyle = androidx.wear.compose.material.TimeTextDefaults.timeTextStyle(color = Ink.quiet),
         timeSource = object : androidx.wear.compose.material.TimeSource {
             override val currentTime: String @Composable get() = shown
@@ -232,7 +235,7 @@ internal fun Toggle(label: String, checked: Boolean, note: String? = null, onCha
  * swipe right to go back to the map.
  */
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
     settings: WatchSettings,
     site: Site,
     onChange: (WatchSettings) -> Unit,
@@ -256,6 +259,8 @@ fun SettingsScreen(
     onDaily: () -> Unit = {},
     onPinch: () -> Unit = {},
     onCrown: () -> Unit = {},
+    alerts: WatchAlerts = WatchAlerts(),
+    home: ((Home) -> Unit)? = null,
 ) {
     val groups = settingsGroups(
         settings, site, onChange, onSites, onLocation, onRefreshNow, onAlerts, alertCount, here,
@@ -279,7 +284,10 @@ fun SettingsScreen(
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
         val list = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-        list.SaveableStateProvider("settings") { WatchList(settingsIndex(groups) { opened = it }) }
+        val rows = settingsIndex(groups) { opened = it }
+        list.SaveableStateProvider("settings") {
+            if (home != null) HomeList(null, alerts, phone.now, home, rows) else WatchList(rows)
+        }
     }
 }
 
@@ -586,7 +594,7 @@ fun settingsGroups(
     )),
     SettingsGroup("App", "Start screen · look · crown · pinch", listOf<Row>(
         { ListHeader { Text("App") } },
-        { ValueChip("Start screen", if(settings.todayLaunch) "Today" else if(settings.dashboard) "Dashboard" else "Radar") {
+        { ValueChip("Start screen", if(settings.todayLaunch) "Today" else if(settings.dashboard) "Now" else "Radar") {
             onChange(settings.copy(dashboard = !settings.dashboard && !settings.todayLaunch, todayLaunch = settings.dashboard))
         } },
         { ValueChip("Crown", crownText(settings.crown), onCrown) },

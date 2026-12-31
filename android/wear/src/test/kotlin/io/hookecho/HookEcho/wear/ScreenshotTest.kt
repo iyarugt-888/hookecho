@@ -162,7 +162,7 @@ class ScreenshotTest {
      * Render on the round screen, [settleMs] into the composition: a scrolling list positions its
      * items in an effect after the first frame, so a single frame at time zero shows none.
      */
-    private fun round(settleMs: Long = 0, look: Look = Look(), content: @androidx.compose.runtime.Composable () -> Unit) {
+    private fun round(settleMs: Long = 0, look: Look = Look(), scrolls: Boolean = false, content: @androidx.compose.runtime.Composable () -> Unit) {
         val view = ComposeView(paparazzi.context).apply {
             setContent {
                 HookTheme(look) {
@@ -170,7 +170,8 @@ class ScreenshotTest {
                 }
             }
         }
-        paparazzi.snapshot(view, offsetMillis = settleMs)
+        // A scrolling list needs several frames before it shows anything: the last is the one to look at.
+        if (scrolls) paparazzi.gif(view, end = settleMs, fps = 20) else paparazzi.snapshot(view, offsetMillis = settleMs)
     }
 
     @Test
@@ -495,7 +496,7 @@ class ScreenshotTest {
     @Test
     fun dashboard() {
         round(500) {
-            Dashboard(katx, WatchAlerts(area = alerts), null, null, Instant.parse("2026-12-10T18:00:00Z"), {}, {}, {}, static = true)
+            Dashboard(katx, WatchAlerts(area = alerts), null, Instant.parse("2026-12-10T18:00:00Z"), {}, {}, static = true)
         }
     }
 
@@ -507,10 +508,45 @@ class ScreenshotTest {
         val inForce = alerts.filter { it.event == "Flood Warning" }.take(1)
         round(500, settings.look()) {
             Dashboard(Site("KTLX", "Oklahoma City", "OK", 35.333, -97.278), if (warned) WatchAlerts(here = inForce, area = inForce) else WatchAlerts(),
-                null, null, now, {}, {}, {}, settings = settings, today = today, storms = cells,
+                null, now, {}, {}, settings = settings, today = today, storms = cells,
                 here = doubleArrayOf(testPoint.lat, testPoint.lon), phone = "KTLX · 2 min ago", static = true)
         }
     }
+    // The four top-level places as the watch opens them, the real scrolling list included.
+    private val longWarning = """{"type":"FeatureCollection","features":[{"properties":{"id":"a","event":"%3${'$'}s",
+        "headline":"","severity":"Extreme","urgency":"Immediate","areaDesc":"Oklahoma, OK","status":"Actual","messageType":"Alert",
+        "sent":"%1${'$'}s","expires":"%2${'$'}s","description":"","instruction":""},"geometry":null}]}"""
+    private fun danger(now: Instant, event: String) = NwsAlerts.parse(longWarning.format(now.minusSeconds(300), now.plusSeconds(2700), event)).also { check(it.size == 1) }
+    private fun home(place: Home, warned: Boolean, known: Boolean = true, today: TodayData? = exampleToday(), event: String = "Severe Thunderstorm Warning") {
+        val now = Instant.ofEpochSecond(testHour + 900)
+        val storm = danger(now, event)
+        val live = when {
+            !known -> WatchAlerts(area = storm, areaAt = now, notice = "State only · OK")
+            warned -> WatchAlerts(here = storm, area = storm, hereAt = now, areaAt = now)
+            else -> WatchAlerts(hereAt = now, areaAt = now)
+        }
+        val here = doubleArrayOf(testPoint.lat, testPoint.lon).takeIf { known }
+        val ktlx = Site("KTLX", "Oklahoma City", "OK", 35.333, -97.278)
+        round(500, scrolls = true) {
+            when (place) {
+                Home.Now -> Dashboard(ktlx, live, null, now, {}, {}, today = today, here = here, phone = "KTLX · 2 min ago")
+                Home.Alerts -> HomeList(Home.Alerts, live, now, {}, alertRows(live, now) {})
+                Home.Tools -> ToolsScreen(toolRows(null, now, {}) {}, live, now, {}, {})
+                Home.Radar -> SettingsScreen(WatchSettings(), ktlx, {}, {}, LocationActions(), {}, null, here, {}, {}, phone = PhoneActions(now), alerts = live, home = {})
+            }
+        }
+    }
+    @Test fun homeNow() = home(Home.Now, false)
+    @Test fun homeNowSmall() { smallRound(); home(Home.Now, false) }
+    @Test fun homeNowWarned() = home(Home.Now, true)
+    @Test fun homeNowWarnedSmallLarge() { smallRound(1.24f); home(Home.Now, true, event = "Extremely Dangerous Severe Thunderstorm Warning") }
+    @Test fun homeNowNoLocation() = home(Home.Now, false, known = false, today = null)
+    @Test fun homeNowNoLocationSmallLarge() { smallRound(1.24f); home(Home.Now, false, known = false, today = null) }
+    @Test fun homeAlertsSmallLarge() { smallRound(1.24f); home(Home.Alerts, true) }
+    @Test fun homeAlertsNone() = home(Home.Alerts, false)
+    @Test fun homeTools() = home(Home.Tools, false)
+    @Test fun homeToolsSmallLarge() { smallRound(1.24f); home(Home.Tools, true) }
+    @Test fun homeSettingsSmall() { smallRound(); home(Home.Radar, false) }
     @Test fun dashboardGlance() = glance()
     @Test fun smallDashboardGlance() { smallRound(); glance() }
     /** With the dew point and wind a fuller METAR brings (fixture values, as the rest of it). */
@@ -861,7 +897,7 @@ class ScreenshotTest {
     private val pinNow = Recorded.NEW + 9900
     private fun pins(board: PinBoard, settings: WatchSettings = WatchSettings(), now: Long = pinNow, order: List<Card> = listOf(DashCard.Alerts, PinCard(1), PinCard(2))) {
         val inForce = alerts.filter { it.event == "Flood Warning" }.take(1).map { it.copy(expires = Instant.ofEpochSecond(now + 3600)) }
-        round(500, settings.look()) { Dashboard(katx, WatchAlerts(here = inForce, area = inForce), null, null, Instant.ofEpochSecond(now), {}, {}, {}, static = true,
+        round(500, settings.look()) { Dashboard(katx, WatchAlerts(here = inForce, area = inForce), null, Instant.ofEpochSecond(now), {}, {}, static = true,
             settings = settings.copy(cards = order), here = doubleArrayOf(47.61, -122.33), board = board) }
     }
     @Test fun dashboardPins() = pins(pinBoard())

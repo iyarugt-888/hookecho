@@ -27,7 +27,9 @@ In a list, centre the action in the amber outline. A heading, note or paragraph 
 | Daily and periods | Browse up to seven watch-local dates. | Open the day for NWS periods or available forecast hours. |
 | Station and charts | Browse reports and step sample times. | Select temperature, wind or pressure for history. Reverse past the first sample to return. |
 | Today settings | Choose a saved place and interval or cycle units and threshold. | Select an interval to replace the subscription. Stop updates requires confirmation. |
-| Dashboard | Browse radar, NWS alerts, cells, observations, forecasts, environment, cached graphs, archive and settings. | Open a row. Radar returns to the map. Settings can choose dashboard launch. |
+| Now, Radar, Alerts, Tools | The bar at the top of the dashboard, the alerts, the tools, Today and Settings. From the map, the settings button opens it. | Tap a place. Alerts takes the warning's colour while one covers you. |
+| Now (dashboard) | What is in force at your location, conditions, rain timing and when it was read, the nearest storm, pins and cached graphs. | Open a row. A warning here is always first, even if its card is hidden; your card order is otherwise kept. |
+| Tools | Today, settings, map layers, cells, forecasts, models, environment, phone analysis, observations, gauges, places and archive. | Open a row. |
 | Radar sites and products | Browse the site list or grouped products. | Pick to return to radar. Back cancels to the caller. |
 | Elevation and layers | Step elevation on map or scroll to tilt, basemap, opacity, markers and overlays in settings. | Select to cycle a value or toggle a layer. Whole-volume products have no tilt mode. |
 | Location | Browse location controls in settings or position the map crosshair. | Choose automatic, off, manual or set to centre. Allow the OS location prompt when needed. |
@@ -65,7 +67,7 @@ The route stack preserves the actual caller. Compose saves list state while navi
 
 ## Today and the phone weather service
 
-Radar remains the default. Settings → Start screen cycles through Radar, Dashboard and Today. Open **Today here** at the radar cursor or open Today from a saved place. The dashboard, Today tile and daily complications prefer the subscribed point, then the last Today point. Without either, opening Today uses the watch location when available or the displayed map centre. Check the coordinates next to Live radar. Opening live radar leaves archive mode, sets the nearest radar site and stops following the phone map. The alert home stays unchanged.
+Radar remains the default. Settings → Start screen cycles through Radar, Now and Today. Open **Today here** at the radar cursor or open Today from a saved place. The dashboard, Today tile and daily complications prefer the subscribed point, then the last Today point. Without either, opening Today uses the watch location when available or the displayed map centre. Check the coordinates next to Live radar. Opening live radar leaves archive mode, sets the nearest radar site and stops following the phone map. The alert home stays unchanged.
 
 The optional pinch actions Today, Radar and Radar ↔ layer work with double or triple pinch. The toggle uses the last layer in this radar session or HRRR composite. Existing select and back gestures remain available. System tile and watch-face placement, system permissions and tapping a tile or complication are handled by Wear OS. All new in-app commands are reachable by crown.
 

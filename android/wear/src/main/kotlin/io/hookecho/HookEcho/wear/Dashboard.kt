@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -92,20 +91,18 @@ internal fun nearestStorm(storms: StormCells, lat: Double, lon: Double, unit: Sp
 }
 
 /**
- * The glance: what it is like here, when rain comes, what is in force, what is near; then the
- * tools. It reads what the watch already holds and asks for nothing. The forecast graphs are
+ * The glance: what is in force here, what it is like, when rain comes, what is near. It reads what the watch already holds and asks for nothing. The forecast graphs are
  * always labelled with their own point.
  */
 @Composable
 internal fun Dashboard(
     site: Site,
     alerts: WatchAlerts,
-    cells: PhoneCells?,
     forecast: PhoneForecast?,
     now: Instant,
     go: (MapAction) -> Unit,
-    environment: () -> Unit,
     dismiss: () -> Unit,
+    home: (Home) -> Unit = {},
     onBackground: (String) -> Unit = {},
     static: Boolean = false,
     settings: WatchSettings = WatchSettings(),
@@ -137,6 +134,13 @@ internal fun Dashboard(
     SwipeToDismissBox(onDismissed = dismiss) { behind ->
         if (behind) return@SwipeToDismissBox
         val rows = mutableListOf<Row>()
+        // While something is in force here it comes first, wherever its card is or if it is hidden.
+        // The saved order is not touched.
+        val warned = alerts.here.firstOrNull()
+        if (warned != null) rows += {
+            MarkedChip(warned.event, WatchTime.expiry(warned.expires, now) + " · at your location" + if (alerts.all.size > 1) " · ${alerts.all.size} in all" else "",
+                Color(NwsAlerts.color(warned.event))) { go(MapAction.Alerts) }
+        }
         for (card in settings.cards) when (card) {
             is PinCard -> when (val pin = board.find(card)) {
                 is ModelPin -> rows += { ModelCard(pin, board.models[pin.id], settings, now, board.coming[pin.id], board.tasks[pin.id]) { board.open(pin) } }
@@ -145,14 +149,17 @@ internal fun Dashboard(
             }
             DashCard.Now -> rows += { NowCard(today, settings, now) { go(MapAction.Today) } }
             DashCard.Rain -> if (today != null) rows += { RainCard(today, settings, now, precip) }
-            DashCard.Alerts -> rows += {
-                val first = alerts.here.firstOrNull() ?: alerts.all.firstOrNull()
+            DashCard.Alerts -> if (warned == null) rows += {
+                val first = alerts.all.firstOrNull()
                 MarkedChip(
                     first?.event ?: "NWS alerts",
                     when {
                         first == null -> alerts.none(now)
-                        alerts.here.isNotEmpty() -> "At your location" + if (alerts.all.size > 1) " · ${alerts.all.size} in all" else ""
-                        else -> ("${alerts.all.size} in ${site.state}, " + if (alerts.hereKnown(now)) "none at your location" else "your location not checked").takeIf { here != null } ?: "${alerts.all.size} in ${site.state}"
+                        else -> "${alerts.all.size} in ${site.state}, " + when {
+                            here == null -> "your location is not known"
+                            alerts.hereKnown(now) -> "none at your location"
+                            else -> "your location not checked"
+                        }
                     },
                     mark = first?.let { Color(NwsAlerts.color(it.event)) },
                 ) { go(MapAction.Alerts) }
@@ -162,7 +169,7 @@ internal fun Dashboard(
                 rows += {
                     ValueChip(
                         near?.first?.let { it + if (here == null) " of ${site.id}" else "" } ?: "Storm cells",
-                        near?.second ?: when {
+                        near?.second?.let { it + (storms.time?.let { at -> " · ${WatchTime.time(at)}" } ?: "") } ?: when {
                             !settings.storms -> "Storm tracks are off"
                             storms != null -> "None tracked by ${site.id}"
                             else -> "No recent storm data"
@@ -187,28 +194,12 @@ internal fun Dashboard(
         }
         if (board.pins.isNotEmpty()) rows += { ValueChip("Refresh pins", "Models and radar · now", board.refresh) }
         if (board.pins.isNotEmpty()) rows += { ValueChip("Refresh queue", queueText(board, now.epochSecond)) { queue = true } }
-        rows += { ListHeader { Text("Tools") } }
-        rows += { ValueChip("Radar · ${site.id}", site.city, dismiss) }
-        rows += { ValueChip("Map layers", "HRRR · RAP · NAM · MRMS") { go(MapAction.Layers) } }
-        if (DashCard.Alerts !in settings.cards)
+        rows += { ValueChip("Radar · ${site.id}", site.city) { home(Home.Radar) } }
+        if (warned == null && DashCard.Alerts !in settings.cards)
             rows += { ValueChip("NWS alerts", alerts.all.firstOrNull()?.event ?: alerts.none(now)) { go(MapAction.Alerts) } }
-        rows += {
-            ValueChip("Cell trends", cells?.let {
-                "${it.site} · ${it.cells.size} · " + if (it.fresh(now)) "recent" else "cached"
-            } ?: "From phone") { go(MapAction.Cells) }
-        }
-        rows += { ValueChip("Today", "Hourly · rain · daily") { go(MapAction.Today) } }
-        rows += { ValueChip("Forecasts", "HRRR · RAP · NAM · GFS") { go(MapAction.Forecast) } }
-        rows += { ValueChip("Models on watch", "Runs compared · no phone") { go(MapAction.Models) } }
-        rows += { ValueChip("Environment", "CAPE · moisture · heights", environment) }
-        rows += { ValueChip("Phone analysis", "Maps · profiles · SPC") { go(MapAction.Weather) } }
-        rows += { ValueChip("Observations", "Nearby METARs") { go(MapAction.Observations) } }
-        rows += { ValueChip("Flood gauges", "History · flood maps") { go(MapAction.Rivers) } }
-        rows += { ValueChip("Saved places", "Radar · forecasts · METAR") { go(MapAction.Places) } }
-        rows += { ValueChip("Archive", "Historical scans") { go(MapAction.Archive) } }
-        rows += { ValueChip("Settings", "Radar · phone · tiles") { go(MapAction.Settings) } }
+        rows += { ValueChip("Tools", "Forecasts · maps · settings") { home(Home.Tools) } }
         rows += { ValueChip("Edit dashboard", "Order, hide and pin cards") { editing = true } }
-        WatchList(rows, static = static, centre = 0, clock = WatchTime.time(now), lift = 26.dp)
+        HomeList(Home.Now, alerts, now, home, rows, static)
     }
 }
 
@@ -257,17 +248,16 @@ private fun RainCard(data: TodayData, s: WatchSettings, now: Instant, open: () -
     val hours = data.window(t, span).associateBy { ((it.at - start) / 3600).toInt() }
     val fresh = data.fresh(t)
     val words = (if (fresh) "" else "Stale · ") + data.window(t, span).rainSummary(s.rainThreshold)
+    val read = WatchTime.time(Instant.ofEpochSecond(data.fetched))
     val on = accentColor
     CrownAction(open)
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Ink.surface).clickable(onClick = open)
-            .semantics { contentDescription = "Rain chance, next $span hours. $words" }
+            .semantics { contentDescription = "Rain chance, next $span hours. $words. Read $read" }
             .padding(horizontal = 16.dp, vertical = 7.dp),
     ) {
-        Row(Modifier.fillMaxWidth()) {
-            Text("Rain", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text("$span h · ≥${s.rainThreshold}%", fontSize = 11.sp, color = Ink.quiet)
-        }
+        // When, first and largest: on a small face it is all that shows without a turn.
+        Text("Rain · $words", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = if (fresh) Ink.text else Ink.caution, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Canvas(Modifier.fillMaxWidth().height(24.dp).padding(vertical = 3.dp)) {
             val each = size.width / span
             for (i in 0 until span) {
@@ -282,6 +272,30 @@ private fun RainCard(data: TodayData, s: WatchSettings, now: Instant, open: () -
                 }
             }
         }
-        Text(words, fontSize = 12.sp, color = if (fresh) Ink.quiet else Ink.caution, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("$span h · ≥${s.rainThreshold}% · read $read", fontSize = 11.sp, color = Ink.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
+
+/** Everything the watch can open that is not one of the other three places. */
+internal fun toolRows(cells: PhoneCells?, now: Instant, go: (MapAction) -> Unit, environment: () -> Unit) = buildList<Row> {
+    add { ValueChip("Today", "Hourly · rain · daily") { go(MapAction.Today) } }
+    add { ValueChip("Settings", "Radar · phone · tiles") { go(MapAction.Settings) } }
+    add { ValueChip("Map layers", "HRRR · RAP · NAM · MRMS") { go(MapAction.Layers) } }
+    add {
+        ValueChip("Cell trends", cells?.let {
+            "${it.site} · ${it.cells.size} · " + if (it.fresh(now)) "recent" else "cached"
+        } ?: "From phone") { go(MapAction.Cells) }
+    }
+    add { ValueChip("Forecasts", "HRRR · RAP · NAM · GFS") { go(MapAction.Forecast) } }
+    add { ValueChip("Models on watch", "Runs compared · no phone") { go(MapAction.Models) } }
+    add { ValueChip("Environment", "CAPE · moisture · heights", environment) }
+    add { ValueChip("Phone analysis", "Maps · profiles · SPC") { go(MapAction.Weather) } }
+    add { ValueChip("Observations", "Nearby METARs") { go(MapAction.Observations) } }
+    add { ValueChip("Flood gauges", "History · flood maps") { go(MapAction.Rivers) } }
+    add { ValueChip("Saved places", "Radar · forecasts · METAR") { go(MapAction.Places) } }
+    add { ValueChip("Archive", "Historical scans") { go(MapAction.Archive) } }
+}
+
+@Composable
+internal fun ToolsScreen(rows: List<Row>, alerts: WatchAlerts, now: Instant, home: (Home) -> Unit, dismiss: () -> Unit, static: Boolean = false) =
+    SwipeToDismissBox(onDismissed = dismiss) { behind -> if (!behind) HomeList(Home.Tools, alerts, now, home, rows, static) }
