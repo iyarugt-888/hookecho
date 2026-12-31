@@ -68,8 +68,10 @@ internal fun parsePin(o: JSONObject?): Pin? = runCatching {
 }.getOrNull()
 
 /** What was read for a [ModelPin]: two lines, each naming its own run. */
-data class ModelReading(val line: RunLine, val ref: RunLine?, val checked: Long, /** What the last check did not get. */ val why: String? = null) {
-    fun json(): String = JSONObject().put("line", line.json()).put("ref", ref?.json()).put("checked", checked).put("why", why).toString()
+data class ModelReading(val line: RunLine, val ref: RunLine?, val checked: Long, /** What the last check did not get. */ val why: String? = null,
+    /** A newer run that does not reach the pinned hour or is still short, and the last hour it has. */ val newer: Pair<Long, Int>? = null) {
+    fun json(): String = JSONObject().put("line", line.json()).put("ref", ref?.json()).put("checked", checked).put("why", why)
+        .put("newer", newer?.first).put("newerTo", newer?.second).toString()
 
     /** Read for this very pin: its place, field, model and, where they are chosen, its runs. */
     fun fits(p: ModelPin): Boolean {
@@ -92,7 +94,7 @@ data class ModelReading(val line: RunLine, val ref: RunLine?, val checked: Long,
      */
     fun or(new: ModelReading, p: ModelPin): ModelReading = when {
         new.line.key.run < line.key.run || new.checked < checked -> this
-        compared(p) && !new.compared(p) -> copy(checked = new.checked, why = new.why)
+        compared(p) && !new.compared(p) -> copy(checked = new.checked, why = new.why, newer = new.newer)
         else -> new
     }
 
@@ -100,7 +102,8 @@ data class ModelReading(val line: RunLine, val ref: RunLine?, val checked: Long,
         fun parse(text: String?): ModelReading? = runCatching {
             val o = JSONObject(requireNotNull(text))
             ModelReading(requireNotNull(RunLine.parse(o.getString("line"))), if (o.has("ref")) RunLine.parse(o.getString("ref")) else null,
-                o.getLong("checked"), if (o.has("why")) o.getString("why") else null)
+                o.getLong("checked"), if (o.has("why")) o.getString("why") else null,
+                if (o.has("newer")) o.getLong("newer") to o.getInt("newerTo") else null)
         }.getOrNull()
     }
 }
@@ -192,7 +195,7 @@ internal fun ModelPin.glance(r: ModelReading?, s: WatchSettings, now: Long, zone
     val runs = "${view.model.label} ${runName(run)}" + if (other == null) "" else
         " vs " + (if (other.model == view.model) "" else other.model.label + " ") + runName(other.run)
     val source = "Read ${if (now - r.line.read < 20 * 3600L) WatchTime.time(Instant.ofEpochSecond(r.line.read), zone) else WatchTime.date(Instant.ofEpochSecond(r.line.read), zone)}" +
-        (r.why?.let { " · $it" } ?: "")
+        (r.why?.let { " · $it" } ?: "") + (r.newer?.takeIf { view.run == 0L }?.let { (at, to) -> " · Newer ${dayRun(at, now)} only to f%02d".format(Locale.ROOT, to) } ?: "")
     fun show(v: Double) = field.show(v, s)
     val change = r.ref?.let { RunChange.of(r.line, it) }
     val hours = (change as? RunChange.Yes)?.hours
@@ -271,6 +274,8 @@ internal object PinStore {
         prefs(c).edit().putString("pins", JSONArray(pins.map { it.json() }).toString()).apply()
         val names = pins.map { it.id.toString() }.toSet()
         dir(c).listFiles().orEmpty().filter { it.name.substringBefore('.') !in names }.forEach { it.delete() }
+        // Nobody waits for a removed pin any more.
+        PinQueue.load(c).values.filter { it.open && it.id.toString() !in names }.forEach { PinWorker.cancel(c, it.id) }
         changes.value++
         PinWorker.schedule(c)
         PinTile.refresh(c)

@@ -112,10 +112,12 @@ impl Place {
     }
 }
 
-fn known(beams: &[Beam]) -> Vec<(f64, f32)> {
+/// What [`sample_profile`] fills in from: every beam that says what is there, dry ones too.
+fn known(beams: &[Beam]) -> Vec<(f64, Option<f32>)> {
     let value = |b: &Beam| match b.gate {
-        Gate::Value(v) => Some((f64::from(b.height_km), v)),
-        _ => None,
+        Gate::Value(v) => Some((f64::from(b.height_km), Some(v))),
+        Gate::NoEcho => Some((f64::from(b.height_km), None)),
+        Gate::Folded => None,
     };
     beams.iter().filter_map(value).collect()
 }
@@ -145,7 +147,7 @@ pub(crate) fn beam_of(s: &BinnedSweep, ground: f64, az: f64) -> Option<(Beam, bo
     let (cell, slant) = gate_over_ground(s, ground, az)?;
     let (row, gate) = (cell / s.gate_count, cell % s.gate_count);
     let time_ms = s.bin_time_ms.get(row).copied();
-    let scanned = time_ms != Some(0);
+    let scanned = crate::xsection::scanned(s, cell);
     let found = match s.data[cell] {
         0 => Gate::NoEcho,
         1 => Gate::Folded,

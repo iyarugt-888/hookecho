@@ -169,14 +169,19 @@ object WatchUpdateSync {
         }
     }
 
+    /** [send] to every one of [nodes]: a watch that does not answer keeps nothing from the next. How many it reached. */
+    internal fun <T> each(nodes: Collection<T>, send: (T) -> Unit): Int = nodes.count { n ->
+        runCatching { send(n) }.onFailure { Log.w(TAG, "not sent: $it") }.isSuccess
+    }
+
     /** Send [command] ("check", "retry") to every connected watch. */
     private fun command(context: Context, command: String) {
         val app = context.applicationContext
         try {
             val nodes = Tasks.await(Wearable.getNodeClient(app).connectedNodes, 10, TimeUnit.SECONDS)
             val client = Wearable.getMessageClient(app)
-            nodes.forEach { Tasks.await(client.sendMessage(it.id, PATH_COMMAND, command.toByteArray()), 10, TimeUnit.SECONDS) }
-            Log.i(TAG, "sent '$command' to ${nodes.size} watch(es)")
+            val sent = each(nodes) { Tasks.await(client.sendMessage(it.id, PATH_COMMAND, command.toByteArray()), 10, TimeUnit.SECONDS) }
+            Log.i(TAG, "sent '$command' to $sent of ${nodes.size} watch(es)")
         } catch (t: Throwable) {
             Log.w(TAG, "command '$command' failed: $t")
         }

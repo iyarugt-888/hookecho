@@ -390,6 +390,25 @@ internal fun pointSample(key: RunKey, lead: Int, bytes: ByteArray): PointSample 
     return PointSample(at, from, m.value)
 }
 
+/** Coroutines may hand on a copy of an exception, with the exception itself as its cause. */
+private val Throwable.origin: Throwable get() = cause?.takeIf { it.javaClass == javaClass && it.message == message }?.origin ?: this
+
+/** The server is there and turns requests away. */
+private val IOException.busy get() = origin.cause?.message in listOf("HTTP 403", "HTTP 429", "HTTP 502", "HTTP 503", "HTTP 504")
+
+/** Whoever asks next would only get the same. */
+internal val IOException.lost get() = busy || origin.cause is IOException
+
+/** Why nothing came, for a person: the network's fault and the server's are told apart. */
+internal fun IOException.words(): String = origin.cause.let { of ->
+    when {
+        of == null -> message ?: "Not read"
+        busy -> "NOAA server busy"
+        of.message?.startsWith("HTTP ") == true -> "NOAA answered ${of.message}"
+        else -> "No connection"
+    }
+}
+
 /**
  * Reads runs, and keeps what it read. Everything that reads the same folder shares one of these
  * ([shared]), so an hour two of them want at once is asked for once. [get] answers a URL or throws; tests give it recordings.
@@ -549,7 +568,7 @@ class PointRuns(
             if (fresh > 0) save(line, keep)
         }
         if (line.samples.isEmpty() && line.settled) throw IOException("No values in this run")
-        if (!line.settled) throw if (fresh == 0 && failure is IOException) IOException("No connection", failure) else IOException("Some hours did not arrive")
+        if (!line.settled) throw if (fresh == 0 && failure != null) IOException("No connection", failure) else IOException("Some hours did not arrive")
         return line
     }
 
