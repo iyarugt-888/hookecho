@@ -86,7 +86,7 @@ internal fun widgetSummary(
     clock: (Long) -> String,
 ): WidgetSummary {
     if (results.isEmpty()) return WidgetSummary("No saved locations yet", false)
-    val incomplete = results.any { (_, alerts) -> alerts == null || alerts.any { it.expiredAt(now) } }
+    val incomplete = results.any { (_, alerts) -> alerts == null || alerts.any { it.expiredAt(now) && !it.runsOut } }
     val lines = results.flatMap { (name, alerts) ->
         val replaced = alerts.orEmpty().flatMap { it.replaces }.toSet()
         alerts.orEmpty().filterNot { it.cancelled || it.expiredAt(now) || it.id in replaced }

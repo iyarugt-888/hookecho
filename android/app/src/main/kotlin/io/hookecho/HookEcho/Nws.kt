@@ -62,6 +62,8 @@ object Nws {
         val replaces: List<String> = emptyList(),
         /** CAP message expiry, independent of the estimated end of the weather event. */
         val expiresAt: Long? = null,
+        /** The office has said it ends at [expiresAt]: past that it is over, not an answer gone old. */
+        val runsOut: Boolean = false,
         /** The VTEC event the message belongs to (`KOUN.TO.W.0012`), the same across its updates. */
         val track: String? = null,
     ) {
@@ -289,6 +291,7 @@ object Nws {
             replaces = (0 until (refs?.length() ?: 0)).mapNotNull {
                 refs?.optJSONObject(it)?.optString("identifier")?.takeIf { id -> id.isNotEmpty() }
             },
+            runsOut = runsOut(p) != null,
             track = trackOf(p),
         )
     }

@@ -171,13 +171,6 @@ fn area(segment: &str) -> String {
         .map_or_else(String::new, |l| l.to_string())
 }
 
-/// The VTEC end time `YYMMDDTHHMMZ`.
-fn vtec_end(line: &str) -> Option<DateTime<Utc>> {
-    let end = line.trim().trim_matches('/').rsplit('-').next()?;
-    let t = chrono::NaiveDateTime::parse_from_str(end, "%y%m%dT%H%MZ").ok()?;
-    Some(Utc.from_utc_datetime(&t))
-}
-
 /// Every warning segment in one product `text`, received at `received`. Ended events (CAN, EXP)
 /// are returned too, so [`merge`] can drop them.
 pub fn parse_product(text: &str, received: DateTime<Utc>) -> Vec<GeoFeature> {
@@ -222,6 +215,7 @@ pub fn parse_product(text: &str, received: DateTime<Utc>) -> Vec<GeoFeature> {
                 Action::New => "new",
                 Action::Continued => "continued",
                 Action::Extended => "extended",
+                Action::Ended if vtec_line.contains(".EXP.") => "expiring",
                 Action::Ended => "ended",
                 Action::Upgraded => "upgraded",
                 Action::Other => "update",
@@ -235,7 +229,7 @@ pub fn parse_product(text: &str, received: DateTime<Utc>) -> Vec<GeoFeature> {
             area: area.clone(),
             description: segment.trim().to_string(),
             instruction: String::new(),
-            expires: vtec_end(vtec_line),
+            expires: alerts::vtec_end(vtec_line),
             issued,
             effective: issued,
             max_hail_in,
@@ -407,6 +401,8 @@ mod tests {
         // One about to expire is, until it does.
         let expiring = parse_product(&SVR.replace("/O.NEW.", "/O.EXP."), now);
         assert_eq!(merge(Vec::new(), &expiring, now).len(), 1);
+        let said = &expiring[0].alert.as_ref().unwrap().headline;
+        assert!(said.contains("(expiring)"), "{said}");
         let end = at("2026-10-09T05:45:00Z");
         assert_eq!(merge(Vec::new(), &expiring, end).len(), 0);
         // Two wire messages for one event: the newest.

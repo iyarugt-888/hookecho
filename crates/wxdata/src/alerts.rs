@@ -263,6 +263,7 @@ fn build_alert(
         get("description"),
         get("instruction"),
     );
+    let vtec = param(props, "VTEC");
     let max_hail_in = param(props, "maxHailSize").and_then(|s| s.trim().parse::<f32>().ok());
     let alert = AlertInfo {
         id: get("id").to_string(),
@@ -271,9 +272,11 @@ fn build_alert(
         area: get("areaDesc").to_string(),
         description: get("description").to_string(),
         instruction: get("instruction").to_string(),
-        expires: chrono::DateTime::parse_from_rfc3339(get("expires"))
-            .ok()
-            .map(|d| d.with_timezone(&chrono::Utc)),
+        // An expiring event's message can stay listed for hours after the event is over.
+        expires: match vtec.as_deref().filter(|v| v.contains(".EXP.")) {
+            Some(v) => [rfc3339(get("expires")), vtec_end(v)].into_iter().flatten().min(),
+            None => rfc3339(get("expires")),
+        },
         max_hail_in,
         max_wind: param(props, "maxWindGust"),
         tornado_detection: param(props, "tornadoDetection"),
@@ -282,7 +285,7 @@ fn build_alert(
             // A snow squall's tag rides in the same field: it is the same kind of statement about
             // the same kind of warning, and everything downstream already reads this one.
             .or_else(|| param(props, "snowSquallImpact")),
-        vtec: param(props, "VTEC"),
+        vtec,
         source: param(props, "eventMotionDescription").or_else(|| Some("Radar indicated".into())),
         motion: param(props, "eventMotionDescription")
             .as_deref()
@@ -291,6 +294,14 @@ fn build_alert(
         effective: rfc3339(get("effective")),
     };
     Some((kind, rgb, detail, alert))
+}
+
+/// When the event of a VTEC line ends; `None` when that is not given.
+pub(crate) fn vtec_end(line: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    let end = line.trim().trim_matches('/').rsplit('-').next()?;
+    chrono::NaiveDateTime::parse_from_str(end, "%y%m%dT%H%MZ")
+        .ok()
+        .map(|t| t.and_utc())
 }
 
 /// An RFC 3339 time in UTC, or `None` when absent or malformed.
@@ -855,5 +866,22 @@ mod tests {
         );
         a.damage_threat = None;
         assert_eq!(escalation(&a), 0);
+    }
+
+    #[test]
+    fn an_expiring_event_ends_when_it_says_and_not_with_its_message() {
+        let expires = |vtec: &str| {
+            let json = serde_json::json!({"type": "FeatureCollection", "features": [{
+                "type": "Feature", "geometry": {"type": "Point", "coordinates": [-134.4, 58.3]},
+                "properties": {"id": "x", "event": "Gale Warning",
+                "expires": "2026-12-31T01:45:00-09:00", "parameters": {"VTEC": [vtec]}}}]});
+            let found = parse_alert_infos(&json.to_string()).unwrap();
+            found[0].expires.unwrap().to_rfc3339()
+        };
+        assert_eq!(expires("/O.EXP.PAJK.GL.W.0174.000000T0000Z-261231T0300Z/"), "2026-12-31T03:00:00+00:00");
+        // One that goes on past its message, and an end that is not given, keep the message's.
+        for v in ["/O.CON.PAJK.GL.W.0174.000000T0000Z-261231T0300Z/", "/O.EXP.PAJK.GL.W.0174.000000T0000Z-000000T0000Z/"] {
+            assert_eq!(expires(v), "2026-12-31T10:45:00+00:00", "{v}");
+        }
     }
 }

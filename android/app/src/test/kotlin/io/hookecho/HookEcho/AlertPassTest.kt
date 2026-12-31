@@ -600,6 +600,9 @@ class AlertPassTest {
         val result = widgetSummary(listOf("Home" to listOf(warning, expired), "Work" to null), now) { "4 PM" }
         assertTrue(result.incomplete)
         assertEquals("Tornado Warning — Home · expires 4 PM", result.text)
+        val over = widgetSummary(listOf("Home" to listOf(expired.copy(runsOut = true))), now) { "" }
+        assertEquals("No active alerts at saved points", over.text)
+        assertFalse(over.incomplete)
         val cancel = warning.copy(id = "c", cancelled = true, replaces = listOf("a"))
         val clear = widgetSummary(listOf("Home" to listOf(warning, cancel)), now) { "" }
         assertEquals("No active alerts at saved points", clear.text)
