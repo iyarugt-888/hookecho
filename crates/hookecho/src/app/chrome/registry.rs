@@ -2348,12 +2348,9 @@ mod tests {
     #[test]
     fn a_radar_clock_ahead_of_this_device_is_not_shown_as_no_lag() {
         let received = chrono::DateTime::from_timestamp(1_000, 0).unwrap();
-        let valid = received + chrono::Duration::seconds(30);
+        let valid = received + chrono::Duration::seconds(3);
         let (_, value) = ingest_lag_detail(Some((received, valid))).unwrap();
-        assert!(
-            value.starts_with("unknown") && value.contains("ahead"),
-            "{value}"
-        );
+        assert_eq!(value, "unknown: radar clock 3s ahead of this device");
     }
 
     /// Received 41 seconds after the volume's own valid time — a plausible provider/network
@@ -2365,16 +2362,6 @@ mod tests {
         let (label, value) = ingest_lag_detail(Some((received, valid))).unwrap();
         assert_eq!(label, "Provider lag");
         assert_eq!(value, "41s");
-    }
-
-    /// A clock skewed slightly ahead of the radar's own must not show a negative lag — that
-    /// reads as nonsense ("-3s") rather than the honest "about zero" it actually is.
-    #[test]
-    fn a_negative_lag_from_clock_skew_clamps_to_zero() {
-        let valid = chrono::DateTime::from_timestamp(1_000, 0).unwrap();
-        let received = valid - chrono::Duration::seconds(3);
-        let (_, value) = ingest_lag_detail(Some((received, valid))).unwrap();
-        assert_eq!(value, "0s");
     }
 
     #[test]

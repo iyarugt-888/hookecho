@@ -10,6 +10,19 @@
 //! (`wxdata::xsection::build`) whenever the line or the volume changes.
 use super::*;
 
+/// What a cross-section was sampled from (see `HookEchoApp::xsection_source`).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct XsectionSource {
+    pub(super) pane: usize,
+    pub(super) volume: String,
+    pub(super) revision: u64,
+    /// When that volume began.
+    pub(super) time: DateTime<Utc>,
+    pub(super) moment: Moment,
+    pub(super) tilts: usize,
+    pub(super) span: Option<(DateTime<Utc>, DateTime<Utc>)>,
+}
+
 /// Handle grab radius, points: a fingertip needs twice a cursor's.
 const GRAB_PT: f32 = 12.0;
 const GRAB_PT_TOUCH: f32 = 24.0;

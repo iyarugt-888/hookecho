@@ -27,7 +27,8 @@ pub(crate) use tornado_history_projection::map_context;
 #[cfg(test)]
 use trail::trail_status_line;
 use trail::TrailState;
-use xsection_edit::{sample_section, SectionSample};
+use comparison_display::{field_draw_opacity, format_diff_readout};
+use xsection_edit::{sample_section, SectionSample, XsectionSource};
 // For the headless verifier and its GPU check, which are native-only.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use column_product::column_upload;
@@ -79,6 +80,7 @@ mod beam_tools;
 pub(crate) mod camera_flight;
 mod capture_upload;
 mod chase;
+mod comparison_display;
 mod construct;
 mod contours;
 mod ensemble_stamps;
@@ -756,66 +758,10 @@ fn format_probe_field_value(
     })
 }
 
-const COMPARE_OVERLAY_ALPHA: f32 = 0.5;
-
 /// Whether a window this wide (points) is too narrow for the workstation's docks: a phone's
 /// width, M3's compact class.
 fn workstation_too_narrow(window_w: f32) -> bool {
     crate::ui::m3::width_class(window_w) == crate::ui::m3::WidthClass::Compact
-}
-
-/// Apply the pane-local comparison blend without changing the user's ordinary layer-opacity
-/// preference. The renderer owns a field-per-pane uniform, so this stays local even when another
-/// pane shows B alone at full opacity.
-fn field_draw_opacity(
-    layer: crate::render::FieldLayer,
-    configured: f32,
-    compare_overlay: bool,
-) -> f32 {
-    if compare_overlay && layer == crate::render::FieldLayer::CompareB {
-        configured * COMPARE_OVERLAY_ALPHA
-    } else {
-        configured
-    }
-}
-
-/// Human-readable form of one signed comparison sample for the selected display mode. Keeping
-/// this shared between the linked probe and hover tooltip prevents a categorical mask from
-/// claiming "disagree" in one surface and showing an unexplained number in the other.
-fn format_diff_readout(
-    mode: crate::fielddiff::DiffMode,
-    signed: f32,
-    deadband: f32,
-    units: &str,
-) -> String {
-    use crate::fielddiff::DiffMode;
-    match mode {
-        DiffMode::Signed => format!("{signed:+.1} {units}"),
-        DiffMode::Absolute => format!("{:.1} {units}", signed.abs()),
-        DiffMode::Percent => format!("{signed:+.0} % of B"),
-        DiffMode::Disagreement => {
-            let magnitude = signed.abs();
-            let class = if magnitude <= deadband {
-                "Agree"
-            } else {
-                "Disagree"
-            };
-            format!("{class} · Δ {magnitude:.1} {units}")
-        }
-    }
-}
-
-/// What a cross-section was sampled from (see `HookEchoApp::xsection_source`).
-#[derive(Clone, Debug, PartialEq)]
-struct XsectionSource {
-    pane: usize,
-    volume: String,
-    revision: u64,
-    /// When that volume began.
-    time: DateTime<Utc>,
-    moment: Moment,
-    tilts: usize,
-    span: Option<(DateTime<Utc>, DateTime<Utc>)>,
 }
 
 /// The ZDR-column cache: the volume it was computed for, its columns, and the bright band the
