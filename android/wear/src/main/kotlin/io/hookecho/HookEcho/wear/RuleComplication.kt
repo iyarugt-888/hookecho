@@ -93,7 +93,9 @@ abstract class RuleComplication(private val index: Int) : StatefulComplication()
     override fun slots(now: Instant): List<FaceSlot> {
         val rule = RuleStore.read(this, index) ?: return listOf(FaceSlot(
             if (RuleStore.slot(this, index).known) example else example.copy(short = "Update", long = "Update HookEcho to use this rule"), null))
-        return RuleData.read(this, rule.metric.source).evaluate(rule, now.epochSecond)
+        val slots = RuleData.read(this, rule.metric.source).evaluate(rule, now.epochSecond)
+        // The only source here that is about "me"; the others name a point of their own.
+        return if (rule.metric.source == RuleSource.Radar) slots.whilePlaced(placeUntil(this)) else slots
     }
 }
 

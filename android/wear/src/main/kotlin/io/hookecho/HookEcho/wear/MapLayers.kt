@@ -158,7 +158,7 @@ internal fun MapLayers(
                 { previous?.let(::load) },
                 radar,
             )
-        WeatherMenu(source ?: "layers", rows, ::back)
+        WeatherMenu(source ?: "layers", rows, ::back, back = true)
         return
     }
     val current = active ?: return

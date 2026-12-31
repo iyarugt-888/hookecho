@@ -21,6 +21,8 @@ const FRAMES = 6; // scans in the loop, ~15 minutes of weather
 const FRAME_MS = 400;
 const DWELL_MS = 1200; // extra time on the newest frame, so the loop reads as "now"
 const REFRESH_MS = 120000;
+// A radar scans every four to ten minutes. A newest scan older than this is said to be old.
+const OLD_MIN = 20;
 // The CPU paints every pixel of every frame, so the canvas is capped well below a modern desktop
 // window. Full screen makes the map bigger up to this, then stops growing.
 const MAX_CANVAS = 1400;
@@ -43,10 +45,15 @@ const state = {
   zoom: clampZoom(Number(params.get("zoom")) || 9),
   frame: 0,
   times: [],
+  newest: null, // the time of the newest scan there is, known before it has arrived
   keys: [], // the loop's S3 keys, so a refresh can tell what it already has
   playing: true,
-  loading: false,
-  warnings: [], // [{ event, rings }] already filtered to the current view
+  loading: null, // the load under way: { want: "<site> <product>" }
+  failed: false, // the last look for scans got no answer, which is not the same as no scans
+  alerts: null, // the national answer's features; null until one arrives
+  alertsAt: null, // when that was
+  alertsFailed: false,
+  warnings: [], // [{ event, rings }] of `alerts`, filtered to the current view
   storms: [], // [{ id, lat, lon, toward, kt, track: [{ min, lat, lon }] }] from the site's NST
   rotations: [], // [{ kind, lat, lon }] from the site's NMD
 };
@@ -149,11 +156,21 @@ function drawMarkers(w, h) {
   }
 }
 
+// Another radar or product: what is on screen is not it. The bytes stay in `held`.
+function startOver() {
+  viewer.clear_frames();
+  Object.assign(state, { times: [], keys: [], newest: null, frame: 0, failed: false });
+  if (ctx) ctx.clearRect(0, 0, el("radar").width, el("radar").height);
+}
+
 async function goToSite(site) {
   state.site = site;
   el("site").value = site.id;
+  startOver();
+  Object.assign(state, { storms: [], rotations: [] });
   applyView();
   permalink();
+  showWarnings(); // the last answer is national, so this radar's warnings are already in it
   await Promise.all([loadLoop(), loadWarnings(), loadStorms()]);
 }
 
@@ -190,7 +207,7 @@ function setZoom(z) {
   applyView();
   permalink();
   if (ctx) viewer.render(ctx, state.frame);
-  loadWarnings();
+  showWarnings();
 }
 
 function permalink() {
@@ -202,14 +219,22 @@ function permalink() {
   history.replaceState(null, "", u);
 }
 
+const clock = (t) => t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
 function showTime() {
   const t = state.times[state.frame];
   const total = viewer.frame_count();
+  const age = state.newest ? Math.round((Date.now() - state.newest) / 60000) : 0;
+  const old = age > OLD_MIN ? ` · newest is ${age < 120 ? `${age} min` : `${Math.round(age / 60)} h`} old` : "";
+  const cut = state.failed ? " · no answer from the radar server" : "";
   el("time").textContent = t
-    ? `${t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${state.frame + 1}/${total}`
+    ? `${clock(t)} · ${state.frame + 1}/${total}${old}${cut}`
     : state.loading
       ? "Loading…"
-      : "No scans available";
+      : state.failed
+        ? "No answer from the radar server, retrying"
+        : `No recent scans from ${state.site.id}`;
+  el("time").className = old || state.failed ? "old" : "";
 }
 
 // --- Data -------------------------------------------------------------------------------------
@@ -230,11 +255,13 @@ function keyTime(key) {
   return new Date(Date.UTC(+y, +mo - 1, +d, +hh, +mm, +ss));
 }
 
+// The newest scans, or null when the server could not be asked.
 async function listKeys() {
   const prod = { vel: "N0G", cc: "N0C" }[state.product] ?? "N0B";
   const site = l3Site(state.site.id);
   const now = new Date();
   const keys = [];
+  let asked = true;
   // Today first, then yesterday — a site that just rolled past midnight UTC still has a loop.
   for (const d of [now, new Date(now - 864e5)]) {
     const prefix = `${site}_${prod}_${dayPrefix(d)}`;
@@ -243,21 +270,33 @@ async function listKeys() {
     const after = new Date(d.getTime() - 3 * 3600e3);
     const start = `${site}_${prod}_${dayPrefix(after)}_${pad(after.getUTCHours())}`;
     const url = `${S3}/?list-type=2&prefix=${prefix}&start-after=${start}`;
-    const res = await fetch(url).catch(() => null);
-    if (!res || !res.ok) continue;
-    const xml = await res.text();
+    const xml = await fetch(url)
+      .then((r) => (r.ok ? r.text() : null))
+      .catch(() => null);
+    if (xml === null) {
+      asked = false;
+      continue;
+    }
     for (const m of xml.matchAll(/<Key>([^<]+)<\/Key>/g)) keys.push(m[1]);
     if (keys.length >= FRAMES) break;
   }
-  return keys.slice(-FRAMES);
+  return keys.length || asked ? keys.slice(-FRAMES) : null;
 }
 
 async function loadLoop() {
-  if (state.loading) return;
-  state.loading = true;
+  const want = `${state.site.id} ${state.product}`;
+  if (state.loading?.want === want) return;
+  // Picking another radar or product mid-load starts that one's load at once. This one then stops
+  // at its next step: its scans must not land under the other's name.
+  const mine = (state.loading = { want });
+  const current = () => state.loading === mine;
   showTime();
   try {
     const keys = await listKeys();
+    if (!current()) return;
+    state.failed = !keys;
+    if (!keys) return; // what is on screen stays, with its age
+    state.newest = keys.length ? keyTime(keys[keys.length - 1]) : null;
     // Nothing new has landed and every frame is still in hand: the loop already shows this.
     if (
       keys.length &&
@@ -284,6 +323,7 @@ async function loadLoop() {
     // for the slowest one before decoding any of them is how the first frame ends up last.
     for (const pending of inflight) {
       const item = await pending;
+      if (!current()) return;
       if (!item || !viewer.add_frame(item.bytes)) continue;
       held.set(item.key, item.bytes);
       loaded.push(item.key);
@@ -300,8 +340,11 @@ async function loadLoop() {
       // lets the browser actually put the frame above on screen, and keeps the toolbar clickable
       // while the rest arrive.
       await new Promise((r) => setTimeout(r, 0));
+      if (!current()) return;
     }
+    state.failed = keys.length > 0 && !times.length;
     state.times = times;
+    state.newest = times[times.length - 1] ?? null;
     state.keys = loaded;
     // Anything that slid out of the window, or belongs to the site or product just switched away
     // from, stops being held — six scans is the whole budget.
@@ -311,8 +354,10 @@ async function loadLoop() {
     state.frame = Math.max(0, times.length - 1);
     if (ctx) viewer.render(ctx, state.frame);
   } finally {
-    state.loading = false;
-    showTime();
+    if (current()) {
+      state.loading = null;
+      showTime();
+    }
   }
 }
 
@@ -347,10 +392,20 @@ async function loadWarnings() {
   const data = await fetch(ALERTS)
     .then((r) => (r.ok ? r.json() : null))
     .catch(() => null);
-  if (!data) return;
+  state.alertsFailed = !Array.isArray(data?.features);
+  if (!state.alertsFailed) {
+    state.alerts = data.features;
+    state.alertsAt = new Date();
+  }
+  showWarnings();
+}
+
+// The warnings in view from the last answer. Kept through a failed look, minus what has ended.
+function showWarnings() {
   const b = viewBounds();
   const kept = [];
-  for (const f of data.features ?? []) {
+  for (const f of state.alerts ?? []) {
+    if (Date.parse(f.properties.ends ?? f.properties.expires) < Date.now()) continue;
     // Zone-based alerts carry no geometry; there is nothing to outline.
     const g = f.geometry;
     if (!g) continue;
@@ -395,9 +450,22 @@ function drawWarnings() {
   drawStorms(g, left, top);
   const counts = new Map();
   for (const wrn of state.warnings) counts.set(wrn.event, (counts.get(wrn.event) ?? 0) + 1);
-  el("warns").innerHTML = [...counts]
-    .map(([event, n]) => `<b style="color:${WARN_COLOR[event] ?? "#fff"}">${n}</b> ${event.replace(" Warning", "")}`)
-    .join(" · ");
+  const parts = [...counts].map(([event, n]) => {
+    const b = document.createElement("b");
+    b.style.color = WARN_COLOR[event] ?? "#fff";
+    b.textContent = n;
+    return [b, ` ${event.replace(" Warning", "")}`];
+  });
+  // Nothing drawn must say which it is: nothing in force here, or nobody could be asked.
+  const out = parts.flatMap((p, i) => (i ? [" · ", ...p] : p));
+  if (state.alerts && !parts.length) out.push("No tornado, storm or flash flood warnings here");
+  if (state.alertsFailed) {
+    const note = document.createElement("span");
+    note.className = "old";
+    note.textContent = state.alerts ? ` (as of ${clock(state.alertsAt)}, not updating)` : "Warnings unavailable";
+    out.push(note);
+  }
+  if (out.length) el("warns").replaceChildren(...out);
 }
 
 // --- Storm cells -------------------------------------------------------------------------------
@@ -604,7 +672,9 @@ async function main() {
   fillPicker(sites);
 
   glue = await import(globalThis.__liteGlue);
-  await glue.default();
+  // Retries a cut, stalled or damaged download; see boot-load.js.
+  const { loadModule } = await import("/boot-load.js");
+  await glue.default({ module_or_path: await loadModule(globalThis.__liteWasm) });
   viewer = new glue.Viewer();
   viewer.set_product(state.product);
 
@@ -620,12 +690,13 @@ async function main() {
   applyView();
   permalink();
   tick();
-  await Promise.all([loadLoop(), loadWarnings(), loadStorms()]);
+  // Not waited for: on a line that hangs, the radar picker still has to work.
+  const first = Promise.all([loadLoop(), loadWarnings(), loadStorms()]);
 
   if (hero) {
     // No chrome to wire up, and the wheel and keyboard belong to the page around the iframe.
     heroRefreshers();
-    return;
+    return first;
   }
 
   el("site").addEventListener("change", (e) => goToSite(sites.find((s) => s.id === e.target.value)));
@@ -665,6 +736,7 @@ async function main() {
       state.product = p;
       for (const q of ["ref", "vel", "cc"]) el(q).setAttribute("aria-pressed", String(q === p));
       viewer.set_product(p); // clears the frames: they are one product's data levels
+      startOver();
       permalink();
       await loadLoop();
     });
@@ -681,6 +753,7 @@ async function main() {
   });
 
   heroRefreshers();
+  await first;
 }
 
 // A hidden tab is a tab nobody is watching: stop asking S3 for scans, and catch up on return.
@@ -699,9 +772,19 @@ function heroRefreshers() {
     loadLoop();
     loadWarnings();
   });
+  addEventListener("online", () => {
+    loadLoop();
+    loadWarnings();
+    loadStorms();
+  });
 }
 
 main().catch((e) => {
-  el("time").textContent = "Failed to start: " + e;
+  const again = document.createElement("button");
+  again.type = "button";
+  again.textContent = "Try again";
+  again.addEventListener("click", () => location.reload());
+  el("time").replaceChildren("HookEcho Lite could not start. Check your connection. ", again);
+  el("warns").textContent = "Warnings unavailable";
   console.error(e);
 });

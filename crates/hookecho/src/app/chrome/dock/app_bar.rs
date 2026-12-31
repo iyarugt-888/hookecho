@@ -158,9 +158,12 @@ impl HookEchoApp {
             .description(now, self.radar_fresh_secs());
         let delay_tip = if following {
             match self.views[self.active].last_live_arrival {
+                Some((arrived, valid)) if arrived < valid => {
+                    "Newest feed frame behind the current time. The radar's clock is ahead of this device's, so the delay at arrival is unknown.".to_string()
+                }
                 Some((arrived, valid)) => format!(
                     "Newest feed frame behind the current time. Last received frame was {} behind at arrival.",
-                    humanize((arrived - valid).num_seconds().max(0))
+                    humanize((arrived - valid).num_seconds())
                 ),
                 None => "Newest feed frame behind the current time. No live arrival measured yet.".to_string(),
             }

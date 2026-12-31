@@ -1,12 +1,5 @@
 package io.hookecho.HookEcho.wear
 
-import android.app.PendingIntent
-import android.content.Intent
-import androidx.wear.watchface.complications.data.*
-import androidx.wear.watchface.complications.datasource.ComplicationRequest
-import androidx.wear.watchface.complications.datasource.SuspendingComplicationDataSourceService
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.time.Instant
 
 internal data class TemperatureSample(val text: String, val point: String, val expires: Instant)
@@ -76,55 +69,41 @@ class WindComplication : TemperatureComplication() {
     override val code = 94
 }
 
-open class TemperatureComplication : SuspendingComplicationDataSourceService() {
+open class TemperatureComplication : StatefulComplication() {
     internal open val metric: StationMetric? = null
     protected open val title = "HRRR"
-    protected open val code = 92
-    protected open val screen: String get() =
+    override val code = 92
+    override val icon: Int? = null
+    override val screen: String get() =
         if (code == 92) MapActivity.SCREEN_TEMPERATURE else MapActivity.SCREEN_TODAY
-    override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
-        val sample = withContext(Dispatchers.IO) {
-            if (code == 104) return@withContext GaugePins.read(this@TemperatureComplication)
-            if (code != 92) {
-                val p = TodayStore.selected(this@TemperatureComplication) ?: return@withContext null
-                val data = TodayStore.read(this@TemperatureComplication, p) ?: return@withContext null
-                metric?.let {
-                    return@withContext data.stationSample(Instant.now().epochSecond, it, WatchSettings.load(this@TemperatureComplication))
-                }
-                val field = when (code) {
-                    97 -> TodayField.CHANCE
-                    98 -> TodayField.PEAK
-                    94 -> TodayField.WIND
-                    else -> TodayField.TEMP
-                }
-                return@withContext data.sample(Instant.now().epochSecond, field, WatchSettings.load(this@TemperatureComplication))
+    private val kind get() = if (metric == null && code != 104) "forecast" else "observed"
+    override val example get() = reading(TemperatureSample(when(code){104 -> "8.2 ft";101 -> "20 kt";102 -> "12°C";103 -> "+1.2";97 -> "40%";98 -> "70%";94 -> "8 kt";else -> "36°F"}, "35.47, -97.52", Instant.MAX))
+
+    private fun sample(now: Instant): TemperatureSample? {
+        if (code == 104) return GaugePins.read(this)
+        if (code != 92) {
+            val data = TodayStore.read(this, TodayStore.selected(this) ?: return null) ?: return null
+            metric?.let { return data.stationSample(now.epochSecond, it, WatchSettings.load(this)) }
+            val field = when (code) {
+                97 -> TodayField.CHANCE
+                98 -> TodayField.PEAK
+                94 -> TodayField.WIND
+                else -> TodayField.TEMP
             }
-            PhoneData.load(this@TemperatureComplication)
-            PhoneData.background.value?.temperature(Instant.now())
-        } ?: return NoDataComplicationData()
-        return render(request.complicationType, sample)
+            return data.sample(now.epochSecond, field, WatchSettings.load(this))
+        }
+        PhoneData.load(this)
+        return PhoneData.background.value?.temperature(now)
     }
 
-    override fun getPreviewData(type: ComplicationType): ComplicationData? =
-        render(type, TemperatureSample(when(code){104 -> "8.2 ft";101 -> "20 kt";102 -> "12°C";103 -> "+1.2";97 -> "40%";98 -> "70%";94 -> "8 kt";else -> "36°F"}, "35.47, -97.52", Instant.MAX))
+    private fun reading(s: TemperatureSample) = FaceReading(ReadingState.Reading, s.text, title, "${s.text} · ${s.point}",
+        "$title $kind", "$title $kind · ${s.text} · ${s.point}")
 
-    private fun render(type: ComplicationType, sample: TemperatureSample): ComplicationData? {
-        fun text(s: String) = PlainComplicationText.Builder(s).build()
-        val tap = PendingIntent.getActivity(this, code,
-            Intent(this, MapActivity::class.java)
-                .setAction("$packageName.complication.$code")
-                .putExtra(MapActivity.EXTRA_SCREEN, screen)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val kind = if (metric == null && code != 104) "forecast" else "observed"
-        val desc = text("$title $kind · ${sample.text} · ${sample.point}")
-        val valid = if (sample.expires == Instant.MAX) TimeRange.ALWAYS else TimeRange.before(sample.expires)
-        return when (type) {
-            ComplicationType.SHORT_TEXT -> ShortTextComplicationData.Builder(text(sample.text), desc)
-                .setTitle(text(title)).setValidTimeRange(valid).setTapAction(tap).build()
-            ComplicationType.LONG_TEXT -> LongTextComplicationData.Builder(desc, desc)
-                .setValidTimeRange(valid).setTapAction(tap).build()
-            else -> null
-        }
+    override fun slots(now: Instant): List<FaceSlot> {
+        val open = when (code) { 104 -> "Open Gauges"; 92 -> "Open Forecast"; else -> "Open Today" }
+        val s = sample(now) ?: return listOf(FaceSlot(FaceReading(ReadingState.Missing, "No data", title,
+            "No current reading", "$title $kind", "$title $kind unavailable. $open to refresh."), null))
+        return listOf(FaceSlot(reading(s), s.expires), FaceSlot(FaceReading(ReadingState.Stale, "Stale", title,
+            "Out of date · ${s.point}", "$title $kind", "$title $kind is out of date. ${s.point}. $open to refresh."), null))
     }
 }

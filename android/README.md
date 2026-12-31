@@ -29,6 +29,35 @@ creation.
   the device's real texture cap. Everything else — the radar/MRMS/HRRR pipelines and every data
   feature — is shared, unchanged.
 
+## Install a CI build
+
+The `feat/wsv3-redesign` workflow publishes two APKs on the fork's rolling
+[`wsv3-latest`](https://github.com/iyarugt-888/hookecho/releases/tag/wsv3-latest) release:
+
+| File | Device | Application id |
+| --- | --- | --- |
+| `HookEcho-wsv3-arm64-v8a.apk` | Phone, Android 10+, arm64. Also the Android Auto screen | `io.hookecho.HookEcho` |
+| `HookEcho-wsv3-wearos.apk` | Watch, Wear OS 3+, arm64 or armv7 | `io.hookecho.HookEcho` |
+
+Both carry the same id and the same key because Android only links a phone app and a watch app that
+match. They are still two apps: do not install the watch file on a phone.
+
+Phone: open the APK and allow installs from that app, or `adb install -r`. Watch: see
+[wear/README.md](wear/README.md#build-and-install). After that the phone offers new builds by itself
+and the watch follows its phone.
+
+To see what a file is before installing it, with the SDK's build tools:
+
+```sh
+apksigner verify --print-certs HookEcho-wsv3-arm64-v8a.apk   # same signer as the last one?
+aapt2 dump badging HookEcho-wsv3-arm64-v8a.apk | head -1     # package and version
+```
+
+`INSTALL_FAILED_UPDATE_INCOMPATIBLE`, or "App not installed", means the signer differs from the
+installed copy: a local build, a build of `d4vid87/hookecho`, or a fork without the signing secrets,
+whose every run signs with a new key. Uninstall first; that erases the app's data. The main
+README says [which build comes from where](../README.md#wsv3-test-builds).
+
 ## Build locally
 
 Prerequisites:
@@ -54,9 +83,15 @@ Gradle comes from the committed wrapper (`android/gradlew`), so the Gradle versi
 locally and in CI. `versionCode`/`versionName` are derived from the workspace `Cargo.toml`
 (0.5.0 → `50000`/`0.5.0`) — bump the crate version, not the Gradle file.
 
-## F-Droid
+## Stores
 
-The app qualifies: no proprietary dependencies, no Google Play Services, no telemetry. Store
+HookEcho is in no store. The release workflow also builds an AAB, which is what Play takes, but
+nothing has been submitted or approved.
+
+F-Droid would refuse the app as it stands: the watch link depends on
+`com.google.android.gms:play-services-wearable`, which is not free software, in both `app` and
+`wear`. It would need a build flavor without that module. The rest qualifies, with no telemetry and
+no other proprietary dependency. Store
 listing text and screenshots live in
 [`fastlane/metadata/android/en-US/`](fastlane/metadata/android/en-US/).
 

@@ -1,7 +1,8 @@
 package io.hookecho.HookEcho.wear
 
 /** After a pause, rock clockwise, back, clockwise. Never dispatch a click on a timer.
- * Buffer the short prefix so opening the wheel doesn't zoom or change the selection.
+ * Buffer the short prefix so opening the wheel doesn't zoom or change the selection. That delay is
+ * why the gesture is only listened for when it has been asked for: see [CrownTuning.gesture].
  */
 internal class CrownGesture(private val window: () -> Long = { WINDOW }) {
     data class Result(val move: Float = 0f, val select: Boolean = false)

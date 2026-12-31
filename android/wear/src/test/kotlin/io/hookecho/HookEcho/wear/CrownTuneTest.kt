@@ -33,13 +33,14 @@ class CrownTuneTest {
         return hit
     }
 
-    @Test fun theDefaultsAreHowTheCrownWas() {
+    @Test fun theDefaultsMoveAtOnceAndKeepTheOldTiming() {
         val d = WatchSettings().crown
         assertEquals(CrownTuning(), d)
         assertEquals(1f, d.gain, 0f)
         assertEquals(360L, d.window)
         assertEquals(CrownHaptics.Normal, d.haptics)
         assertFalse(d.rim)
+        assertFalse("the gesture is asked for", d.gesture)
         assertEquals("Normal", crownText(d))
         assertTrue(CrownTuning.WINDOWS.all { it < CrownGesture.REST })
         assertEquals(CrownHaptics.Normal, CrownHaptics.saved("from a later version"))

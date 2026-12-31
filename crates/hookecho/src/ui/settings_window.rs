@@ -1608,7 +1608,8 @@ fn alerts_tab(ui: &mut egui::Ui, settings: &mut Settings) {
     ui.checkbox(&mut settings.alert_follow_gps, "Alert where I am, too")
         .on_hover_text(
             "While a GPS fix is coming in, your own position joins the saved locations the \
-             lightning and rotation alerts watch. Nothing is saved or shared.",
+             lightning and rotation alerts watch. The check runs on this device, and the \
+             position is not saved.",
         );
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut settings.quiet_hours, "Quiet hours");

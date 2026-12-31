@@ -55,7 +55,7 @@ impl HookEchoApp {
         // The throttle lives in the URL, not sessionStorage — WebKit blocks storage in
         // third-party iframes (the StormDesk embed), and a throttle that fails open there is a
         // reload loop (the Ubuntu lockup). One reload per navigation: flag already present means
-        // this navigation was the retry, so stay on the dead canvas. index.src.html strips the
+        // this navigation was the retry, so stay here and say so. index.src.html strips the
         // flag after 60s of healthy running, earning a future retry. The retry runs on WebGL2
         // (`relaunch_backends` in lib.rs): a lost WebGPU device tends to be lost again.
         #[cfg(target_arch = "wasm32")]
@@ -67,6 +67,10 @@ impl HookEchoApp {
             let Some(win) = web_sys::window() else { return };
             let search = win.location().search().unwrap_or_default();
             if search.contains("relaunched") {
+                // The page says the picture is dead: the last frame would pass for a live one.
+                if let Ok(e) = web_sys::Event::new("hookecho-gpu-lost") {
+                    let _ = win.dispatch_event(&e);
+                }
                 return;
             }
             let sep = if search.is_empty() { "?" } else { "&" };

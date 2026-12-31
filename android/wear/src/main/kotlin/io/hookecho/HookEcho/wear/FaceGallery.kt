@@ -123,7 +123,7 @@ class FaceGallery : CrownActivity() {
                 }
                 rows.add { ValueChip("Done", "Close gallery") { finish() } }
                 SwipeToDismissBox(onDismissed = { finish() }) { background ->
-                    if (!background) key(versions != null) { WatchList(rows, centre = 2) }
+                    if (!background) key(versions != null) { WatchList(rows, centre = 2, back = false) }
                 }
             }
         }

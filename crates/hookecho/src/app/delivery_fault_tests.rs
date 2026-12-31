@@ -41,6 +41,18 @@ fn progress(scan: &Scan) -> wxdata::live::ScanProgress {
 }
 
 fn send(app: &HookEchoApp, view: usize, generation: u64, name: &str, scan: Arc<Scan>) {
+    let time = Identifier::new(NAME.into()).date_time().unwrap();
+    send_at(app, view, generation, name, scan, time);
+}
+
+fn send_at(
+    app: &HookEchoApp,
+    view: usize,
+    generation: u64,
+    name: &str,
+    scan: Arc<Scan>,
+    time: DateTime<Utc>,
+) {
     let observed = progress(&scan);
     let coverage = wxdata::live::RadialCoverage {
         progress: observed,
@@ -69,7 +81,7 @@ fn send(app: &HookEchoApp, view: usize, generation: u64, name: &str, scan: Arc<S
             site: SITE.into(),
             gen: generation,
             name: name.into(),
-            time: Identifier::new(NAME.into()).date_time().unwrap(),
+            time,
             received_at: None, // controlled channel input supplies no byte-transport receipt
             transfer: None,
             radial_coverage: Some(coverage),
@@ -570,6 +582,20 @@ fn app_delivery_recovery_keeps_archive_and_sibling_frames_owned() {
         ),
         sibling
     );
+    // A reconnect hands over the update already shown, then one older than it.
+    let timed = app.views[0].live_queue_timings.revision_traces().len();
+    let arrivals = app.views[0].live_history.len();
+    send(&app, 0, backup.generation, "resumed-backup", full.clone());
+    let older = time - chrono::Duration::seconds(30);
+    send_at(&app, 0, backup.generation, "older", partial.clone(), older);
+    app.poll_messages();
+    assert_eq!(app.views[0].live_scan_revision, 4);
+    assert_eq!(
+        app.views[0].live_queue_timings.revision_traces().len(),
+        timed,
+        "neither is a latency sample"
+    );
+    assert_eq!(app.views[0].live_history.len(), arrivals);
     // No callback and no End: the production lifecycle must retire the silent consumer.
     app.settings.radar_relay_url = "http://backup.control".into();
     app.settings.radar_provider_override = crate::settings::RadarProviderOverride::Backup;
@@ -601,7 +627,19 @@ fn app_delivery_recovery_keeps_archive_and_sibling_frames_owned() {
         partial.clone(),
     );
     app.poll_messages();
-    assert_eq!(app.views[0].live_scan_revision, 3);
+    assert_eq!(app.views[0].live_scan_revision, 4);
+    assert_eq!(
+        app.views[0].live_tally,
+        crate::render::live_trace::DeliveryTally {
+            accepted: 3,
+            repeated: 1,
+            rejected_older: 1,
+            rejected_retired: 2,
+            rejected_not_live: 2,
+            ..Default::default()
+        }
+    );
+    assert_eq!(app.views[1].live_tally.rejected_retired, 1);
     assert_eq!(
         frame(
             &mut app,

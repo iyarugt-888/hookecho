@@ -1,8 +1,9 @@
 //! Strict linked playback: the linked radar panes, the cross-section and the 3D views move to a
 //! new scan in one step, and only when every one of them has accepted that scan and revision.
 //!
-//! Fluid playback (the default, and unchanged) swaps the map as soon as its scan is decoded; the
-//! section and the 3D follow when their own work lands, each under its own time. Strict playback
+//! Strict is the default. Fluid playback, a choice for this session, swaps the map as soon as its
+//! scan is decoded; the section and the 3D follow when their own work lands, each under its own
+//! time, and the map says which of them are on another scan (`view_times`). Strict playback
 //! prepares the next scan off screen in a [`Stage`] while the last complete set stays up, then
 //! installs all of it at the start of a pass, before any view is painted ([`commit`]).
 //!
@@ -124,6 +125,8 @@ pub(super) struct StrictPlayback {
     /// Leads whose next set cannot be known before the playhead moves (another pane's day has
     /// to be listed first): the step is allowed, and the set is held afterwards instead.
     blind: Vec<usize>,
+    /// What each lead is waiting for, and since when it has been waiting for anything.
+    held: BTreeMap<usize, (Instant, String)>,
     /// The section was taken down because its radar changed; its line is kept.
     pub(super) section_down: bool,
 }
@@ -181,7 +184,7 @@ fn clock(name: &str) -> String {
 
 impl HookEchoApp {
     /// Whether pane `idx`'s timeline, rather than its live feed, decides what it shows.
-    fn on_timeline(&self, idx: usize) -> bool {
+    pub(super) fn on_timeline(&self, idx: usize) -> bool {
         let v = &self.views[idx];
         // Past the newest scan (the forecast tail) the last one stays up, as in fluid mode.
         (!v.timeline.following || v.timeline.playing)
@@ -287,6 +290,23 @@ impl HookEchoApp {
         }
     }
 
+    /// What pane `idx`'s set is held for, when that has to be said on the map: the scan its
+    /// timeline is on is not up (`behind`), or playback has waited `long` for the next one. A set
+    /// that is ready goes up at the start of the next pass, and is not a hold.
+    pub(super) fn strict_hold(&self, idx: usize, behind: bool, long: Duration) -> Option<String> {
+        let groups = self.strict_groups();
+        let g = groups.iter().find(|g| g.panes.contains(&idx))?;
+        if self.strict.stages.get(&g.lead).is_some_and(|s| s.ready) {
+            return None;
+        }
+        let held = self.strict.held.get(&g.lead);
+        match held {
+            Some((since, line)) if behind || since.elapsed() >= long => Some(line.clone()),
+            None if behind => Some("Preparing the selected scan.".into()),
+            _ => None,
+        }
+    }
+
     fn next_playhead(&self, idx: usize) -> Option<usize> {
         let tl = &self.views[idx].timeline;
         crate::loop3d::next_frame(
@@ -384,6 +404,7 @@ impl HookEchoApp {
 
     /// Once a pass, after messages are read and before anything is drawn.
     pub(crate) fn drive_strict_playback(&mut self, ctx: &egui::Context) {
+        self.vol3d.painted = None;
         if self.vol3d.strict {
             // A pane given another radar lets go of the old one here, before its section and 3D
             // are drawn; `sync_pane` waits for this and then starts on the new one.
@@ -405,6 +426,7 @@ impl HookEchoApp {
         self.keep_section_with_its_radar(&groups, ctx);
         self.vol3d.strict_status = None;
         if !self.vol3d.strict || !crate::platform::activity::is_active() {
+            self.strict.held.clear();
             self.reserve_for_sets();
             if self.strict.stages.is_empty() {
                 // Its answer has nowhere to go; the thread finishes on its own.
@@ -415,8 +437,11 @@ impl HookEchoApp {
         self.loop3d_jobs.drain(&mut self.loop3d);
         self.drain_strict_worker();
         let mut status = Vec::new();
+        let mut was = std::mem::take(&mut self.strict.held);
         for g in &groups {
             if let Some((line, again)) = self.drive_group(g, ctx) {
+                let since = was.remove(&g.lead).map_or_else(Instant::now, |(t, _)| t);
+                self.strict.held.insert(g.lead, (since, line.clone()));
                 status.push(line);
                 ctx.request_repaint_after(again);
             }
@@ -837,11 +862,13 @@ impl HookEchoApp {
                     self.section.columns = None;
                     self.section.why = Some("This scan has none of this product");
                     self.strict.section_down = true;
-                    if let Some(src) = self.xsection_source.as_mut() {
+                    let time = self.views[k.pane].volume.as_ref().map(|v| v.time);
+                    if let Some((src, time)) = self.xsection_source.as_mut().zip(time) {
                         *src = XsectionSource {
                             pane: k.pane,
                             volume: k.volume,
                             revision: 0,
+                            time,
                             moment: k.moment,
                             tilts: 0,
                             span: None,

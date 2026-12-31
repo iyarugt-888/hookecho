@@ -1172,7 +1172,8 @@ pub struct MapView {
     pub error: Option<String>,
     /// Wall clock the last time a *live* volume actually landed here — a completed poll or a live
     /// stream sweep merge, never an archive/loop-replay redisplay of something already fetched.
-    /// Paired with that arrival's own `Volume::time` this is the provider ingest lag: how far
+    /// Paired with the clock of the newest radial in it (None when the feed left it unknown) this
+    /// is the provider ingest lag: how far
     /// behind wall clock the data already was by the time this client got it, independent of
     /// whatever a rolling loop happens to be showing on screen right now.
     pub last_live_arrival: Option<(DateTime<Utc>, DateTime<Utc>)>,
@@ -1200,12 +1201,17 @@ pub struct MapView {
     /// `wxdata::live::Update::decode_time`. Only ever set from a live-stream sweep merge, so it
     /// stays meaningful (not zeroed by an unrelated redraw) between updates.
     pub last_decode_time: Option<std::time::Duration>,
-    /// Recent live arrivals for the Analyst log's graph, oldest first: `(arrived, ingest lag in
-    /// seconds, optional measured decode milliseconds)`. Capped at [`LIVE_HISTORY`].
-    pub live_history: std::collections::VecDeque<(DateTime<Utc>, f32, Option<f32>)>,
+    /// Recent live arrivals for the Analyst log's graph, oldest first: `(arrived, seconds since the
+    /// radar scanned the last radial, measured decode milliseconds)`, each None when unknown.
+    /// Capped at [`LIVE_HISTORY`].
+    pub live_history: std::collections::VecDeque<(DateTime<Utc>, Option<f32>, Option<f32>)>,
     /// One-shot client transport receipt for the next 2D upload and bounded queue timings.
     pub live_render_started: Option<Instant>,
     pub live_queue_timings: Arc<crate::render::LiveQueueTimings>,
+    /// Timings of the sources this pane followed before, newest last, for the diagnostics export:
+    /// each distribution stays with its own source, and a change of source does not lose one.
+    pub live_timings_before: std::collections::VecDeque<Arc<crate::render::LiveQueueTimings>>,
+    pub live_tally: crate::render::live_trace::DeliveryTally,
     /// National field layers drawn in this pane. Per-pane rather than app-wide: two panes is how
     /// you compare two fields, and the model-difference layer would rather be a pair of panes
     /// than a subtraction. The grids themselves stay in one shared cache — only the choice of
@@ -1410,6 +1416,8 @@ impl MapView {
             last_decode_time: None,
             live_render_started: None,
             live_queue_timings: Arc::new(crate::render::LiveQueueTimings::default()),
+            live_timings_before: Default::default(),
+            live_tally: Default::default(),
             fields_on: Default::default(),
             blink_compare: false,
             overlay_compare: false,
@@ -1483,6 +1491,29 @@ impl MapView {
             self.live_scan.nothing_shown();
         }
         self.live_scan.accept_volume(name, time, Utc::now())
+    }
+
+    /// Start new timings: the radar or its source changed, and one distribution never spans two.
+    /// Uploads in flight keep the old ones.
+    pub(crate) fn restart_live_timings(&mut self) {
+        const KEPT: usize = 4;
+        self.live_render_started = None;
+        let old = std::mem::take(&mut self.live_queue_timings);
+        if !old.revision_traces().is_empty() {
+            self.live_timings_before.push_back(old);
+            if self.live_timings_before.len() > KEPT {
+                self.live_timings_before.pop_front();
+            }
+        }
+    }
+
+    /// Every revision trace still held, earlier sources first.
+    pub(crate) fn live_revision_traces(&self) -> Vec<crate::render::live_trace::RevisionTrace> {
+        self.live_timings_before
+            .iter()
+            .chain([&self.live_queue_timings])
+            .flat_map(|t| t.revision_traces())
+            .collect()
     }
 
     /// Neither the volume shown nor any kept from before.
@@ -1669,6 +1700,50 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_change_of_source_starts_new_timings_and_keeps_the_old_ones_apart() {
+        let mut view = MapView::new(
+            Some("KTLX".into()),
+            crate::render::mercator::Camera::at_lonlat(-97.0, 35.0, 6.0),
+        );
+        for (revision, provider) in (1..=7).zip(["a", "b", "c", "d", "e", "f", "g"]) {
+            view.live_render_started = Some(Instant::now());
+            view.restart_live_timings();
+            view.restart_live_timings(); // nothing timed since: nothing to keep
+            assert!(view.live_render_started.is_none());
+            assert!(view.live_queue_timings.revision_traces().is_empty());
+            view.live_queue_timings.accept_revision(
+                crate::render::live_trace::RevisionIdentity {
+                    receiver_pane: 0,
+                    site: view.site.clone(),
+                    provider: Some(provider.into()),
+                    volume: provider.into(),
+                    volume_start_unix_ms: None,
+                    accepted_revision: revision,
+                    raw_acquisition: None,
+                },
+                Some(Instant::now()),
+                None,
+                None,
+            );
+        }
+        let traces = view.live_revision_traces();
+        let held: Vec<_> = traces
+            .iter()
+            .map(|t| t.identity.provider.as_deref().unwrap())
+            .collect();
+        assert_eq!(
+            held,
+            ["c", "d", "e", "f", "g"],
+            "the last four and this one"
+        );
+        let summary = crate::render::live_latency::summarise(&traces);
+        assert!(summary
+            .iter()
+            .filter(|s| s.stage == "receipt_to_accept")
+            .all(|s| s.samples == 1));
     }
 
     #[test]

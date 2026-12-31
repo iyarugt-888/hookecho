@@ -73,6 +73,13 @@ Longest review, so start here.
   push. Promote to `stable` once it has been installed from `edge` on a machine
   that is not the build machine.
 
+## Not submittable yet
+
+- **Google Play**: `release.yml` builds the AAB, but there is no developer account, listing review or
+  declaration behind it.
+- **F-Droid**: refused as it stands, because `app` and `wear` depend on
+  `play-services-wearable`. See [android/README.md](../android/README.md#stores).
+
 ## After any of them lands
 
 Update the install section of the README with the real command, and say in the

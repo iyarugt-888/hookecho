@@ -58,6 +58,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -134,7 +139,7 @@ abstract class CrownActivity : ComponentActivity() {
  * Drag pans; the crown zooms while the loop plays and steps frames once it is paused (a tap on
  * the caption swaps the two; a tick under the finger each step); double tap zooms in. A tap reads
  * the gate under the finger in the product's own units and how far it is from you, a long press
- * opens point commands. A clockwise, reverse, clockwise gesture opens them at the centre. NWS warning polygons are drawn over the radar. The buttons at the
+ * opens point commands (as does rocking the crown, for who has turned that on). NWS warning polygons are drawn over the radar. The buttons at the
  * bottom pause the loop, open the alerts (when any are in force) and open the settings, whose
  * "Go to" rows centre the map on you, the radar or a storm from the storms list. Every list
  * screen scrolls with the crown ([CrownBus]).
@@ -145,6 +150,8 @@ class MapActivity : CrownActivity() {
     private val radar by lazy { Radar() }
     /** Bumped when the forecast tile opens the app, so it shows the forecast screen. */
     private val openAlerts = mutableIntStateOf(0)
+    /** Bumped each time the app is looked at again: its timers stand still while the watch sleeps. */
+    private val resumed = mutableIntStateOf(0)
     private val openTemperature = mutableIntStateOf(0)
     private val openToday = mutableIntStateOf(0)
     private val openForecast = mutableIntStateOf(0)
@@ -227,11 +234,17 @@ class MapActivity : CrownActivity() {
                 locationAnswered = locationAnswered.intValue,
                 openForecast = openForecast.intValue,
                 openAlerts = openAlerts.intValue,
+                resumed = resumed.intValue,
                 openTemperature = openTemperature.intValue,
                 mapLaunch = mapLaunch.value,
                 openToday = openToday.intValue,
             )
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed.intValue++
     }
 
     override fun onDestroy() {
@@ -255,6 +268,7 @@ private fun WatchApp(
     locationAnswered: Int,
     openForecast: Int = 0,
     openAlerts: Int = 0,
+    resumed: Int = 0,
     openTemperature: Int = 0,
     mapLaunch: Pair<Int, String> = 0 to "",
     openToday: Int = 0,
@@ -353,7 +367,13 @@ private fun WatchApp(
     LaunchedEffect(openAlerts) {
         if (openAlerts > 0) open(Screen.Alerts)
     }
-    LaunchedEffect(site.state, pointUrl, openAlerts) {
+    var recheck by remember { mutableIntStateOf(0) }
+    LaunchedEffect(resumed) {
+        clock = Instant.now()
+        if (settings.locationMode == LocationMode.Auto && resumed > 1 && position() == null) locating++
+        if (alertsAnswered && listOfNotNull(feed.hereAt, feed.areaAt).none { it > clock.minusSeconds(300) }) recheck++
+    }
+    LaunchedEffect(site.state, pointUrl, openAlerts, recheck) {
         WarningComplication.refresh(context)
         while (true) {
             val (point, area) = withContext(Dispatchers.IO) {
@@ -367,7 +387,11 @@ private fun WatchApp(
             val checked = Instant.now()
             clock = checked
             feed = feed.refreshed(point, area, checked).let {
-                if (pointUrl == null && area != null) it.copy(notice = "State only · ${site.state}") else it
+                when {
+                    pointUrl == null -> it.copy(notice = if (area != null) "State only · ${site.state}" else it.notice, hereAt = null)
+                    settings.locationMode == LocationMode.Auto && position() == null -> it.copy(notice = it.notice ?: "Location over 15 min old")
+                    else -> it
+                }
             }
             alertsAnswered = true
             delay(if (point == null || area == null) 60_000 else 300_000)
@@ -389,7 +413,8 @@ private fun WatchApp(
             delay(if (got == null) 60_000 else 180_000)
         }
     }
-    var view by remember(site.id) {
+    // Saved with the screen: with the site left on "nearest" the settings do not say where the map was.
+    var view by rememberSaveable(site.id, stateSaver = viewSaver) {
         mutableStateOf(
             if (!settings.lat.isNaN() && settings.site == site.id) View(settings.lat, settings.lon, settings.zoom)
             else View(site.lat, site.lon, settings.zoom),
@@ -788,7 +813,7 @@ private fun WatchApp(
                 },
                 dismiss = dismiss,
             )
-            Screen.Wheel -> WeatherMenu("wheel", wheelRows(settings, update), dismiss)
+            Screen.Wheel -> WeatherMenu("wheel", wheelRows(settings, update), dismiss, back = true)
             Screen.PhoneView -> if (outgoing == null) LaunchedEffect(Unit) { dismiss() } else PhoneViewScreen(requireNotNull(outgoing), prior != null, restore = {
                 prior?.let { old ->
                     view = View(old.lat, old.lon, old.zoom)
@@ -861,7 +886,7 @@ private fun WatchApp(
             Screen.Tiles -> WeatherMenu("tiles", tileRows(settings, update, tileActions, { id ->
                 context.startActivity(android.content.Intent(context, TilePanelActivity::class.java)
                     .putExtra(MapActivity.EXTRA_SCREEN, "plot/$id"))
-            }, refreshNow, tilePreview), dismiss)
+            }, refreshNow, tilePreview), dismiss, back = true)
             Screen.Pinch -> PinchLab(settings, update, dismiss)
             Screen.Crown -> CrownLab(settings, update, dismiss)
             Screen.Settings -> SettingsScreen(
@@ -1439,6 +1464,18 @@ private fun MapScreen(
             .onSizeChanged { size = it }
             .focusRequester(focus)
             .focusable()
+            // Everything a press, a double tap or the crown does here, for a screen reader.
+            .semantics {
+                contentDescription = "Radar map, ${site.id} ${settings.product.label}"
+                onLongClick("Open the map's menu") { if (menu == null) selectMap(); true }
+                customActions = listOf(
+                    CustomAccessibilityAction("Read the centre") {
+                        pick(MapMenuState(Offset(size.width / 2f, size.height / 2f), view.lat, view.lon, options()), MapAction.Reading); true
+                    },
+                    CustomAccessibilityAction("Zoom in") { onZoom(1.0); true },
+                    CustomAccessibilityAction("Zoom out") { onZoom(-1.0); true },
+                )
+            }
             .pointerInput(site.id) {
                 detectDragGestures { change, drag ->
                     change.consume()
@@ -1570,7 +1607,7 @@ internal fun androidx.compose.foundation.layout.BoxScope.CrownOverlay(mode: MapA
         if (pan) {
             Caption("%.4f, %.4f".format(java.util.Locale.US, view.lat, view.lon))
             if (gate != null) Caption(gate, true)
-        } else if (mode == MapAction.Zoom) Text("Z${decimal(view.zoom)} · ↻ ↺ ↻ menu", fontSize = 10.sp, color = Ink.quiet)
+        } else if (mode == MapAction.Zoom) Text("Z${decimal(view.zoom)} · " + if (CrownTune.now.gesture) "↻ ↺ ↻ menu" else "hold for menu", fontSize = 10.sp, color = Ink.quiet)
     }
 }
 
