@@ -274,6 +274,11 @@ object Nws {
         val tier = tierOf(p, event)
         if (tier == 0) return null
         val refs = p.optJSONArray("references")
+        // Missing or malformed metadata must not suppress a real warning.
+        val expires = p.optString("expires").takeIf { it.isNotBlank() && it != "null" }?.let {
+            runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull()
+        }
+        val end = runsOut(p)
         return Alert(
             id = p.optString("id").ifEmpty { event + p.optString("sent") },
             event = event,
@@ -281,17 +286,12 @@ object Nws {
             headline = if (p.isNull("headline")) event else p.optString("headline"),
             tier = tier,
             cancelled = p.optString("messageType") == "Cancel" || over(p),
-            // Missing or malformed metadata must not suppress a real warning.
-            expiresAt = listOfNotNull(
-                p.optString("expires").takeIf { it.isNotBlank() && it != "null" }?.let {
-                    runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull()
-                },
-                runsOut(p),
-            ).minOrNull(),
+            expiresAt = listOfNotNull(expires, end).minOrNull(),
             replaces = (0 until (refs?.length() ?: 0)).mapNotNull {
                 refs?.optJSONObject(it)?.optString("identifier")?.takeIf { id -> id.isNotEmpty() }
             },
-            runsOut = runsOut(p) != null,
+            // A message that runs out before its event says nothing of the time between.
+            runsOut = end != null && (expires == null || end <= expires),
             track = trackOf(p),
         )
     }
@@ -380,8 +380,8 @@ object Nws {
         }
     }
 
-    /** The alerts at a point. Throws when the service did not answer. */
-    fun alertsAt(lat: Double, lon: Double): List<Alert> = parseAlerts(get(pointUrl(lat, lon), 30_000))
+    /** The service's answer for a point. Throws when there is none. */
+    fun answerAt(lat: Double, lon: Double): String = get(pointUrl(lat, lon), 30_000)
 
     /**
      * Escalation tier from the alert's own tags and words. The top tier is what quiet hours let

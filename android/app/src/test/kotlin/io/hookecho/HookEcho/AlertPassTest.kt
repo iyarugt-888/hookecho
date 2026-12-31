@@ -608,4 +608,21 @@ class AlertPassTest {
         assertEquals("No active alerts at saved points", clear.text)
         assertEquals("Could not verify all locations", widgetSummary(listOf("Home" to null), now) { "" }.text)
     }
+
+    @Test
+    fun theWidgetGivesNoAllClearOnWhatItCouldNotReadOrThatRanOutEarly() {
+        val at = java.time.Instant.parse("2024-04-27T01:40:00Z").toEpochMilli()
+        fun said(vararg a: JSONObject) = widgetSummary(widgetAnswer("Home", list(a.toList())), at) { "" }.text
+        fun expiring(expires: String) = alert("x", type = "Update", vtec = vtec("EXP")).apply {
+            getJSONObject("properties").put("expires", expires)
+        }
+        val unread = JSONObject().put("properties", JSONObject.NULL)
+        assertEquals("No active alerts at saved points", said())
+        assertEquals("Could not verify all locations", said(unread))
+        assertTrue(said(unread, alert("a")).startsWith("Tornado Warning"))
+        assertEquals("Could not verify all locations", widgetSummary(widgetAnswer("Home", "<html>"), at) { "" }.text)
+        // The event ends at 1:45. Its message is listed until later, or runs out before.
+        assertTrue(said(expiring("2024-04-27T02:45:00Z")).startsWith("Tornado Warning"))
+        assertEquals("Could not verify all locations", said(expiring("2024-04-27T01:35:00Z")))
+    }
 }

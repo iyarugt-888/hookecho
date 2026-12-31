@@ -29,8 +29,8 @@ class AlertWidget : AppWidgetProvider() {
 
     private fun render(context: Context, manager: AppWidgetManager, ids: IntArray) {
         val watched = Nws.watched(context.filesDir)
-        val results = watched.map { place ->
-            place.name to runCatching { Nws.alertsAt(place.lat, place.lon) }.getOrNull()
+        val results = watched.flatMap { place ->
+            widgetAnswer(place.name, runCatching { Nws.answerAt(place.lat, place.lon) }.getOrNull())
         }
         val now = System.currentTimeMillis()
         val summary = widgetSummary(results, now) { AlertPoll.clock(context, it) }
@@ -76,6 +76,11 @@ class AlertWidget : AppWidgetProvider() {
         }
     }
 }
+
+/** What [body] says of a place, and a null beside it when any of that could not be read: that may be a warning. */
+internal fun widgetAnswer(name: String, body: String?): List<Pair<String, List<Nws.Alert>?>> = runCatching {
+    listOfNotNull(name to Nws.parseAlerts(body!!), (name to null).takeIf { !Nws.complete(body) })
+}.getOrElse { listOf(name to null) }
 
 internal data class WidgetSummary(val text: String, val incomplete: Boolean)
 
