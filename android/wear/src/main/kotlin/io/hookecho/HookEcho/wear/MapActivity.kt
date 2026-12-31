@@ -345,9 +345,11 @@ private fun WatchApp(
         Relay.pull(context)
         PhoneData.pull(context)
     }
-    LaunchedEffect(Unit) {
+    // Behind the watch face only the warnings below keep their own time.
+    val shown = screenLifecycle()
+    LaunchedEffect(shown) {
         while (true) {
-            delay(60_000L - System.currentTimeMillis() % 60_000L)
+            shown.shownDelay(60_000L - System.currentTimeMillis() % 60_000L)
             clock = Instant.now()
         }
     }
@@ -410,7 +412,7 @@ private fun WatchApp(
             if (got != null) storms = got
             // An archive time's cells do not change: once is enough.
             if (got != null && at != null) return@LaunchedEffect
-            delay(if (got == null) 60_000 else 180_000)
+            shown.shownDelay(if (got == null) 60_000 else 180_000)
         }
     }
     // Saved with the screen: with the site left on "nearest" the settings do not say where the map was.
@@ -1268,6 +1270,8 @@ private fun MapScreen(
 
     // Fetch, then keep the loop fresh while the map is open (a super-res scan lands every few
     // minutes; checking every two costs one listing request).
+    // Behind the watch face it waits, and looks again as soon as it is back.
+    val shown = screenLifecycle()
     // The radar outlives this screen (it belongs to the activity), so on coming back from the
     // settings the scans may already be held and load() reports "nothing changed": render what is
     // held then, not only on a change. With nothing yet (watch offline, link still waking) try
@@ -1303,7 +1307,7 @@ private fun MapScreen(
             radar.problem?.let { status = it }
             // An archive loop is complete once held: nothing new will come.
             if (held && settings.archive != null && !cached) return@LaunchedEffect
-            delay(if (held) 120_000 else 15_000)
+            shown.shownDelay(if (held) 120_000 else 15_000)
         }
     }
     // Re-rasterise once the view has been still for a moment; until then the last loop is drawn
@@ -1329,7 +1333,7 @@ private fun MapScreen(
             return@LaunchedEffect
         }
         while (true) {
-            delay(if (frame == n - 1) settings.frameMs * 3L else settings.frameMs.toLong())
+            shown.shownDelay(if (frame == n - 1) settings.frameMs * 3L else settings.frameMs.toLong())
             frame = (frame + 1) % n
         }
     }
