@@ -465,11 +465,11 @@ pub static TEST_METERED: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 /// for our purposes). Cached for a minute — the answer changes when the user walks out of Wi-Fi
 /// range, not between frames.
 pub fn is_metered() -> bool {
-    #[cfg(test)]
-    if TEST_METERED.load(std::sync::atomic::Ordering::Relaxed) {
-        return true;
+    #[cfg(all(test, not(target_os = "android")))]
+    {
+        TEST_METERED.load(std::sync::atomic::Ordering::Relaxed)
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(test, target_os = "android")))]
     {
         false
     }

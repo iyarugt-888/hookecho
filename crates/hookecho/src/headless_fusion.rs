@@ -157,8 +157,8 @@ fn section_image(
             let y = p * (h + GAP_PX) + (grid.nz - 1 - k) as u32 * LEVEL_PX + LEVEL_PX - 1;
             for x in 0..w {
                 let px = img.get_pixel_mut(x, y);
-                for c in 0..3 {
-                    px.0[c] = px.0[c].saturating_add(28);
+                for c in &mut px.0[..3] {
+                    *c = c.saturating_add(28);
                 }
             }
         }

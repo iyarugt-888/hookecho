@@ -241,14 +241,18 @@ fn codes(b: &[u8], depth: u32, n: usize) -> Vec<u32> {
     match depth {
         8 => b.iter().take(n).map(|&v| u32::from(v)).collect(),
         16 => b
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .take(n)
-            .map(|c| u32::from(u16::from_be_bytes([c[0], c[1]])))
+            .map(|c| u32::from(u16::from_be_bytes(*c)))
             .collect(),
         32 => b
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .take(n)
-            .map(|c| u32::from_be_bytes([c[0], c[1], c[2], c[3]]))
+            .map(|c| u32::from_be_bytes(*c))
             .collect(),
         _ => Vec::new(),
     }

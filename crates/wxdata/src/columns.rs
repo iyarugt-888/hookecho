@@ -409,10 +409,11 @@ mod tests {
         let line = LineColumns::along(&sweeps, A, B, 41).unwrap();
         let s = line.section(121, 12.0, |_| 0.0, false);
         let (mut seen, mut unseen) = (0, 0);
-        for c in 0..s.cols {
+        assert_eq!(line.columns.len(), s.cols);
+        for (c, column) in line.columns.iter().enumerate() {
             for r in 0..s.rows {
                 let h = 12.0 * (1.0 - r as f32 / 120.0);
-                match through(&line.columns[c], h) {
+                match through(column, h) {
                     Some(b) => {
                         seen += 1;
                         assert!(s.is_covered(c, r));

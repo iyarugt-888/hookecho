@@ -1217,9 +1217,7 @@ mod tests {
         assert_eq!(run(&apart), 0);
         // A bin no radial landed in (time 0) cannot be one half of a couplet either.
         let mut hole = together.clone();
-        for a in 96..=104 {
-            hole.bin_time_ms[a] = 0;
-        }
+        hole.bin_time_ms[96..=104].fill(0);
         assert_eq!(run(&hole), 0);
         // No timing at all: taken at its word, as every fixture is.
         assert_eq!(run(&s), 1);
