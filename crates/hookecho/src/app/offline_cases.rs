@@ -189,12 +189,25 @@ enum Miss {
     Stop(String),
 }
 
+/// `read`, if it is a radar volume to its last radial. The case keeps the hash of what it is
+/// given, so a cached copy that went bad would be vouched for from then on.
+async fn whole(read: Option<Vec<u8>>) -> Option<Vec<u8>> {
+    use wxdata::level2::{decode_volume, scan_complete};
+    let bytes = read?;
+    let look = move || {
+        let whole = decode_volume(bytes.clone()).is_ok_and(|s| scan_complete(&s));
+        whole.then_some(bytes)
+    };
+    wxdata::task::blocking(look).await.ok().flatten()
+}
+
 async fn download(http: &reqwest::Client, item: &Item, p: &Progress) -> Result<Vec<u8>, Miss> {
     if item.kind == Kind::Radar {
         // One that was watched already is likely still in the cache.
         let file = crate::paths::cache_dir().map(|d| d.join("volumes").join(&item.name));
         let read = file.and_then(|f| std::fs::read(f).ok());
-        if let Some(b) = read.filter(|b| item.bytes > 0 && b.len() as u64 == item.bytes) {
+        let read = read.filter(|b| item.bytes > 0 && b.len() as u64 == item.bytes);
+        if let Some(b) = whole(read).await {
             p.done.fetch_add(b.len() as u64, Ordering::Relaxed);
             return Ok(b);
         }
@@ -915,5 +928,38 @@ mod live {
         assert_eq!((why, m.missing().len()), (None, 0));
         assert!(m.dated().is_some());
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Of the right name and length is not enough for a cached volume to go into a case.
+    #[tokio::test]
+    async fn a_damaged_cached_volume_does_not_go_into_a_case() {
+        const WHOLE: &[u8] = include_bytes!("../../tests/data/tgftp/KFTG_20261013_002258.bz2");
+        let name = format!("KFTG20261013_002258_T{}", std::process::id());
+        let volumes = crate::paths::cache_dir().unwrap().join("volumes");
+        std::fs::create_dir_all(&volumes).unwrap();
+        let file = volumes.join(&name);
+        // Nothing answers there: what comes is from the cache.
+        let item: Item = serde_json::from_value(serde_json::json!({
+            "kind": "radar", "name": name, "time": "2026-10-13T00:22:58Z",
+            "source": "http://127.0.0.1:9/volume", "bytes": WHOLE.len(),
+        }))
+        .unwrap();
+        let http = reqwest::Client::new();
+        let mut damaged = WHOLE.to_vec();
+        let middle = damaged.len() / 2;
+        damaged[middle..].fill(0);
+        for (bytes, good) in [(WHOLE.to_vec(), true), (damaged, false)] {
+            std::fs::write(&file, &bytes).unwrap();
+            let p = Progress::default();
+            let got = download(&http, &item, &p).await;
+            assert_eq!(got.is_ok_and(|b| b == bytes), good);
+            assert_eq!(p.done.load(Ordering::Relaxed) > 0, good);
+        }
+        std::fs::remove_file(&file).unwrap();
     }
 }

@@ -62,8 +62,8 @@ pub fn spawn() -> Option<Receiver<(f64, f64)>> {
 
 /// Watch the browser's own position. There is no daemon to be missing here — the thing that can
 /// go wrong is the user saying no, which arrives as an error on the callback rather than as a
-/// failure to start. So this returns a live receiver either way and the channel just stays empty,
-/// which is the same thing chase mode already does while waiting for a first fix.
+/// failure to start. So this returns a live receiver either way; a refusal drops the sender, which
+/// the receiver sees as disconnected, and any other error leaves the channel waiting.
 ///
 /// Calling `watchPosition` is what raises the permission prompt, and it is only ever called from a
 /// button the user pressed — the app never asks for a location out of nowhere.
@@ -77,6 +77,8 @@ pub fn spawn() -> Option<Receiver<(f64, f64)>> {
 
     let geo = web_sys::window()?.navigator().geolocation().ok()?;
     let (tx, rx) = mpsc::channel();
+    let tx = std::rc::Rc::new(std::cell::RefCell::new(Some(tx)));
+    let refused = tx.clone();
 
     let on_fix = Closure::wrap(Box::new(move |pos: JsValue| {
         // `unchecked_into`, not `dyn_into`: web-sys still calls this interface `Position`, while
@@ -86,13 +88,18 @@ pub fn spawn() -> Option<Receiver<(f64, f64)>> {
         let pos: web_sys::Position = pos.unchecked_into();
         let c = pos.coords();
         // Dropped receiver means the user disconnected GPS; nothing to do but stop sending.
-        let _ = tx.send((c.longitude(), c.latitude()));
+        if let Some(tx) = tx.borrow().as_ref() {
+            let _ = tx.send((c.longitude(), c.latitude()));
+        }
     }) as Box<dyn FnMut(JsValue)>);
 
     let on_err = Closure::wrap(Box::new(move |e: JsValue| {
         // Same renaming story as the fix callback (`GeolocationPositionError` now).
         let msg: web_sys::PositionError = e.unchecked_into();
         log::warn!("geolocation: {}", msg.message());
+        if msg.code() == web_sys::PositionError::PERMISSION_DENIED {
+            refused.borrow_mut().take();
+        }
     }) as Box<dyn FnMut(JsValue)>);
 
     // High accuracy: this is chase follow-me, where the difference between a cell-tower fix and a

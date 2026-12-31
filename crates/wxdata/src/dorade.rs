@@ -346,7 +346,7 @@ fn values(
                 .collect()
         }
         2 => {
-            let words = data.chunks_exact(2).map(w16);
+            let words = data.as_chunks::<2>().0.iter().map(|w| w16(w));
             let raw: Vec<i32> = if compressed {
                 let w: Vec<u32> = words.map(|w| w as u16 as u32).collect();
                 unpack_hrd(&w, 16, n, p.bad)

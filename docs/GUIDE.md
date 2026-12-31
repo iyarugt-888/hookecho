@@ -200,7 +200,8 @@ warned for.
 - **Themes**: 13 built in.
 - **Keyboard**: every binding is remappable in Settings.
 - **Workspaces**: save a pane arrangement (sites, products, tilts, overlays) and
-  restore it in one command. Three ship — Chase, National overview, Analysis.
+  restore it in one command. Ten ship, among them Explore, Chase, National overview
+  and Analysis; yours are never changed by them.
 - **Placefiles**: the GRLevelX format, rendered natively, with per-layer opacity.
 - **Plugins**: any command that prints a placefile on stdout. See
   [plugins.md](plugins.md).

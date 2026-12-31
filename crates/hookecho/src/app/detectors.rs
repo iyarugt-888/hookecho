@@ -72,7 +72,7 @@ impl HookEchoApp {
     ) {
         use crate::rules::Detection;
         use crate::settings::RuleTrigger as T;
-        if self.settings.alert_rules.iter().all(|r| !r.enabled) {
+        if self.settings.alert_rules.iter().all(|r| !r.enabled) || !self.scan_speaks_for_now(idx) {
             return;
         }
         let key = self.volume_key(idx);
@@ -838,7 +838,9 @@ impl HookEchoApp {
             .copied()
             .filter(|h| h.confidence >= min)
             .collect();
-        self.rotation_near_you(&alertable);
+        if self.scan_speaks_for_now(idx) {
+            self.rotation_near_you(&alertable);
+        }
 
         // The user's confidence threshold is applied on the way out (after corroboration, not
         // baked into the cache), so lowering it shows the hidden ones at once instead of at the

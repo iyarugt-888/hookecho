@@ -40,17 +40,11 @@ pub(crate) fn key(release: &Release) -> String {
 /// A touch device: an Android phone or tablet (or the debug phone emulation), or a browser with
 /// a touch screen.
 pub(crate) fn touch_device() -> bool {
-    if crate::platform::phone_layout() || crate::platform::form_factor::touch_tablet() {
-        return true;
-    }
     #[cfg(target_arch = "wasm32")]
-    {
-        web_sys::window().is_some_and(|w| w.navigator().max_touch_points() > 0)
-    }
+    let screen = web_sys::window().is_some_and(|w| w.navigator().max_touch_points() > 0);
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        false
-    }
+    let screen = false;
+    screen || crate::platform::phone_layout() || crate::platform::form_factor::touch_tablet()
 }
 
 /// Whether to open the sheet at launch: on a touch device, after setup, with highlights to show

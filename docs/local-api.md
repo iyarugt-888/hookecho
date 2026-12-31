@@ -23,6 +23,12 @@ no-store`).
 | `/api/v1/snapshot.png` | the window as a PNG |
 | `/api/v1/events` | Server-Sent Events: an `event: state` carrying the `/state` JSON now and again whenever the active pane's volume, tilt or product changes; a `: keep-alive` comment every 15 s |
 
+**Check `live` before acting on an answer.** `/state` (each pane), `/detections` and `/frames`
+carry it: `true` only when the newest scan is what is on display and that scan is recent, so
+`false` in a replay, a loop, a step back, the forecast, or when the radar has gone quiet.
+`following_live` says only that the pane is set to follow. `/warnings` has its own: `false` when
+the list is of the archived time on the map and not of now.
+
 The state is refreshed about once a second. Detections, warnings and health are HookEcho's own
 readings — **the detections are heuristics, not NWS products.**
 

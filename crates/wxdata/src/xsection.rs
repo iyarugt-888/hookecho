@@ -184,6 +184,38 @@ pub(crate) fn column_samples(
     out.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
 }
 
+/// Whether a radial was recorded in the azimuth row `cell` is in. A row without one holds the same
+/// code as a gate that found nothing, and is not the same thing.
+pub(crate) fn scanned(s: &BinnedSweep, cell: usize) -> bool {
+    s.bin_time_ms.get(cell / s.gate_count.max(1)) != Some(&0)
+}
+
+/// [`column_samples`] with the beams that found nothing kept, as `None`: what [`sample_profile`]
+/// needs to leave their air empty. A folded gate, or a direction a tilt has no radial in, says
+/// nothing either way and is left out.
+pub(crate) fn measured_samples(
+    sweeps: &[BinnedSweep],
+    ground_km: f64,
+    az: f64,
+    out: &mut Vec<(f64, Option<f32>)>,
+) {
+    out.clear();
+    for s in sweeps {
+        let Some((cell, slant)) = gate_over_ground(s, ground_km, az) else {
+            continue;
+        };
+        let code = s.data[cell];
+        if code == 1 || !scanned(s, cell) {
+            continue;
+        }
+        // Each sweep decodes with its own range: velocity's Nyquist differs by tilt.
+        let v = (code >= 2)
+            .then(|| s.value_min + (code as f32 - 2.0) / 253.0 * (s.value_max - s.value_min));
+        out.push((beam_height_km(slant, s.elevation_deg as f64), v));
+    }
+    out.sort_by(|x, y| x.0.total_cmp(&y.0));
+}
+
 /// Build a cross-section along the ground line A→B (both `(lon, lat)`), sampling all `sweeps`.
 /// Returns `None` if there are no sweeps.
 pub fn build(
@@ -201,7 +233,7 @@ pub fn build(
     let length_km = dist_bearing(a.0, a.1, b.0, b.1).0;
     let mut dbz = vec![None; cols * rows];
     let mut beam_covered = vec![false; cols * rows];
-    let mut samples: Vec<(f64, f32)> = Vec::with_capacity(sweeps.len());
+    let mut samples = Vec::with_capacity(sweeps.len());
 
     // One beam-rise line per distinct elevation. A SAILS/MRLE volume repeats a low tilt several
     // times within one volume; those repeats share the same angle and so the same geometry, and
@@ -224,7 +256,7 @@ pub fn build(
         let (ground_km, az) = dist_bearing(rlon, rlat, plon, plat);
 
         // One sample per tilt whose beam reaches this ground range and has data at (az, range).
-        column_samples(sweeps, ground_km, az, &mut samples);
+        measured_samples(sweeps, ground_km, az, &mut samples);
 
         for r in 0..rows {
             let hr = max_height_km as f64 * (1.0 - r as f64 / (rows - 1) as f64); // row 0 = top
@@ -237,7 +269,7 @@ pub fn build(
         // the ground at this column's actual ground range from the radar — which is not the same
         // axis as "distance along A→B" whenever the cut line doesn't pass through the radar. The
         // panel's own x-axis is A→B, so the line is stored per-column exactly like `dbz` is; the
-        // geometry underneath still comes from `ground_km`, matching what `column_samples` above
+        // geometry underneath still comes from `ground_km`, matching what `measured_samples` above
         // used to decide which gate was sampled into this same column.
         for line in &mut beam_lines {
             let e = line.elevation_deg as f64;
@@ -257,25 +289,28 @@ pub fn build(
     })
 }
 
-/// Interpolate the vertical profile at height `hr` (km): linear between the two bracketing tilt
+/// Fill in the vertical profile at height `hr` (km): linear between the two bracketing tilt
 /// beams when the gap is reasonable (< 4 km), nearest within 1.5 km at the panel edges, else None.
+///
+/// A sample of `None` is a beam that found nothing there. It is a measurement: rain seen above and
+/// below is not drawn through it, nor carried past it. Between it and a beam with echo the nearer
+/// one decides, as in a CAPPI ([`crate::cappi`]).
 ///
 /// The second element of the result is whether this is real coverage (linear interpolation
 /// between two beams that actually bracket `hr`) as opposed to a nearest-sample extension past the
 /// true boundary — `false` whenever the first element is `None` too, so a caller can match on the
 /// value alone and only consult this when it wants to. See [`CrossSection::beam_covered`].
-pub(crate) fn sample_profile(samples: &[(f64, f32)], hr: f64) -> (Option<f32>, bool) {
-    if samples.is_empty() {
+pub(crate) fn sample_profile(samples: &[(f64, Option<f32>)], hr: f64) -> (Option<f32>, bool) {
+    let (Some(low), Some(high)) = (samples.first(), samples.last()) else {
         return (None, false);
-    }
+    };
     // Below the lowest / above the highest beam: use the nearest if it's close. This is a filled
     // pixel with no beam actually passing through it — never "covered".
-    if hr <= samples[0].0 {
-        return ((samples[0].0 - hr < 1.5).then_some(samples[0].1), false);
+    if hr <= low.0 {
+        return (low.1.filter(|_| low.0 - hr < 1.5), false);
     }
-    if hr >= samples[samples.len() - 1].0 {
-        let last = samples[samples.len() - 1];
-        return ((hr - last.0 < 1.5).then_some(last.1), false);
+    if hr >= high.0 {
+        return (high.1.filter(|_| hr - high.0 < 1.5), false);
     }
     // Between two beams: linear interpolate if the vertical gap isn't a huge void.
     for w in samples.windows(2) {
@@ -285,8 +320,12 @@ pub(crate) fn sample_profile(samples: &[(f64, f32)], hr: f64) -> (Option<f32>, b
             if h1 - h0 > 4.0 {
                 return (None, false);
             }
-            let k = ((hr - h0) / (h1 - h0)) as f32;
-            return (Some(v0 + (v1 - v0) * k), true);
+            let v = match (v0, v1) {
+                (Some(a), Some(b)) => Some(a + (b - a) * ((hr - h0) / (h1 - h0)) as f32),
+                _ if hr - h0 <= h1 - hr => v0,
+                _ => v1,
+            };
+            return (v, v.is_some());
         }
     }
     (None, false)
@@ -419,7 +458,7 @@ mod tests {
 
     #[test]
     fn profile_interpolates_between_beams() {
-        let s = vec![(1.0, 20.0f32), (3.0, 40.0)];
+        let s = vec![(1.0, Some(20.0f32)), (3.0, Some(40.0))];
         assert_eq!(sample_profile(&s, 2.0), (Some(30.0), true)); // midpoint, real coverage
         assert_eq!(sample_profile(&s, 10.0), (None, false)); // far above top beam
     }
@@ -430,7 +469,7 @@ mod tests {
     /// exactly this distinction to tell the two apart.
     #[test]
     fn a_held_over_edge_sample_is_not_marked_covered() {
-        let s = vec![(1.0, 20.0f32), (3.0, 40.0)];
+        let s = vec![(1.0, Some(20.0f32)), (3.0, Some(40.0))];
         // 0.2 km below the lowest beam: close enough to hold over, but no beam is actually there.
         let (value, covered) = sample_profile(&s, 0.8);
         assert_eq!(value, Some(20.0));
@@ -438,6 +477,40 @@ mod tests {
             !covered,
             "held over from the nearest beam, not real coverage"
         );
+    }
+
+    /// A beam that found nothing is a measurement: nothing is drawn through it or carried past it.
+    #[test]
+    fn a_dry_beam_stops_what_is_filled_in() {
+        let wet = Some(40.0f32);
+        let s = [(1.0, wet), (2.0, None), (3.0, wet), (4.0, None)];
+        for (km, want) in [(1.4, wet), (1.6, None), (2.0, None), (2.4, None)] {
+            assert_eq!(sample_profile(&s, km).0, want, "{km} km");
+        }
+        assert_eq!(sample_profile(&s, 2.6).0, wet);
+        // 1.2 km over the last echo, but the beam over that was clear.
+        assert_eq!(sample_profile(&s, 4.2).0, None);
+        assert_eq!(sample_profile(&s[1..], 1.5).0, None);
+    }
+
+    /// The beam against figures worked out elsewhere: the antenna at (0, a) of a circle of radius
+    /// a = 4/3 x 6371 km, the gate at (r cos e, a + r sin e), and the circle's own arc and height.
+    #[test]
+    fn beams_are_where_a_plane_drawing_puts_them() {
+        for (e, slant, height, ground) in [
+            (0.5, 50.0, 0.583_458, 49.994_951),
+            (0.5, 100.0, 1.461_133, 99.981_304),
+            (0.5, 230.0, 5.119_279, 229.880_780),
+            (2.4, 150.0, 7.602_307, 149.742_175),
+            (19.5, 50.0, 16.820_840, 47.039_170),
+        ] {
+            assert!(
+                (beam_height_km(slant, e) - height).abs() < 1e-5,
+                "{e} {slant}"
+            );
+            assert!((ground_from_slant_km(slant, e) - ground).abs() < 1e-5);
+            assert!((slant_from_ground_km(ground, e) - slant).abs() < 1e-4);
+        }
     }
 
     /// The slant/ground conversion has to round-trip, or the cross-section is sampling the wrong

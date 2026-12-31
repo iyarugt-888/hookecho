@@ -321,8 +321,8 @@ fn clip_to_tile(verts: &mut Vec<OverlayVertex>, indices: &mut Vec<u32>, id: Tile
     let mut out = Vec::new();
     let mut index = Vec::new();
     let mut moved = vec![u32::MAX; verts.len()];
-    for t in indices.chunks_exact(3) {
-        let tri = [t[0], t[1], t[2]].map(|i| verts[i as usize]);
+    for t in indices.as_chunks::<3>().0 {
+        let tri = t.map(|i| verts[i as usize]);
         let far = tri.map(|v| sides(&v));
         if (0..4).any(|s| far.iter().all(|f| f[s] < 0.0)) {
             continue;
