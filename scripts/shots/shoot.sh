@@ -522,7 +522,9 @@ ASHOTS="$OUT/android"
 FASTLANE="$REPO/android/fastlane/metadata/android/en-US/images/phoneScreenshots"
 # Tap targets, in device pixels on a 1440x3120 screen (S24 Ultra, density 640). Every one of them
 # was read off a capture rather than guessed — see README.md in this directory.
-A_WELCOME_GO=(310 2022)   # "Show me the radar" on the first-run screen
+# The first alone was worked out, not read off: the phone rig at 360x780 points with this phone's
+# 126-pixel status bar and Android's type sizes. Check it on the next shoot.
+A_WELCOME_GO=(334 1896)   # "Show me the radar" on the first-run screen
 A_LAYERS=(1302 670)       # the stack icon in the control column
 A_TAB_DATA=(168 922)      # "Data" / "Alerts (n)" inside the sheet
 A_TAB_ALERTS=(490 922)
