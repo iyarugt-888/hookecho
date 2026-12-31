@@ -2649,6 +2649,7 @@ impl HookEchoApp {
                 .and_then(|id| id.date_time())
                 .unwrap_or_else(chrono::Utc::now),
             product: v.moment.short_name().to_string(),
+            live: self.shows_now(self.active),
         }
     }
 
@@ -6905,6 +6906,8 @@ impl HookEchoApp {
             || self.screenshot_pending.is_some()
             || self.share_card.is_some()
             || self.views[self.active].volume.is_none()
+            // The home screen says what is happening now.
+            || !self.scan_speaks_for_now(self.active)
         {
             return;
         }
@@ -6933,6 +6936,11 @@ impl HookEchoApp {
             return;
         }
         let title = self.snapshot_push.take().expect("checked above");
+        // The words have gone out. A picture of another day under them would not be of this alert.
+        let old = |i: usize| self.views[i].volume.is_some() && !self.scan_speaks_for_now(i);
+        if self.replaying() || (0..self.views.len()).any(old) {
+            return;
+        }
         self.request_capture(ctx, ShotDest::Push(title));
     }
 }
@@ -8235,6 +8243,13 @@ impl HookEchoApp {
             let v = &mut self.views[self.active];
             v.site = Some(fin.site.clone());
             ui::site_dialog::center_on_site(&mut v.camera, &fin.site);
+            let starters = crate::workspace::starters();
+            if let Some(ws) = starters
+                .into_iter()
+                .find(|w| Some(w.name.as_str()) == fin.arrange)
+            {
+                self.apply_workspace(&ws, ctx);
+            }
             if fin.located {
                 // Nobody chose this site, so say which one it is and that it can be changed.
                 self.toast(

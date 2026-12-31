@@ -30,6 +30,22 @@ impl HookEchoApp {
         crate::platform::haptic(crate::platform::Haptic::Alert);
     }
 
+    /// Whether what is found on pane `idx`'s scan may leave the app as something happening now: a
+    /// push, a webhook, MQTT, a rule. Not in a replay, and not from a scan too old to say anything
+    /// about now, a radar gone quiet included ([`crate::marker_words::past`]).
+    pub(crate) fn scan_speaks_for_now(&self, idx: usize) -> bool {
+        let scan = self.views[idx].volume.as_ref().map(|v| v.time);
+        !self.replaying() && !crate::marker_words::past(scan, chrono::Utc::now())
+    }
+
+    /// Whether pane `idx` shows the newest scan, and that is a recent one: what the local API and
+    /// a plugin are told is live. A loop, a step back and the forecast are not.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn shows_now(&self, idx: usize) -> bool {
+        let tl = &self.views[idx].timeline;
+        tl.following && !tl.playing && tl.forecast_hour().is_none() && self.scan_speaks_for_now(idx)
+    }
+
     /// A sound quiet hours does not silence: the escalated warning tiers and the two detections
     /// that mean a tornado may be on the ground. `mute_alerts` still wins — that switch is the
     /// user saying so about right now, where quiet hours is a standing preference.

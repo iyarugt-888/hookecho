@@ -81,7 +81,15 @@ impl HookEchoApp {
             let stale = match (lp.last_fetch, plugin_secs) {
                 (None, _) => true,
                 // A failed plugin retries on its cadence rather than every frame.
-                (Some(t), Some(secs)) => t.elapsed().as_secs() >= secs.max(5) as u64,
+                // One slower than its cadence is left to finish: the next run would take its place
+                // before it had answered, every time.
+                (Some(t), Some(secs)) => {
+                    t.elapsed().as_secs() >= secs.max(5) as u64
+                        && !self
+                            .acquisition
+                            .health(&RequestLane::Placefile(lp.url.clone()))
+                            .fetching
+                }
                 (Some(t), None) => {
                     lp.loaded
                         && lp.pf.refresh_secs > 0

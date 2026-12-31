@@ -1334,7 +1334,8 @@ impl VolumeFile {
         self.fresh.is_some()
     }
 
-    /// The second half of [`download_scan`]: decode, and keep a fresh download that is whole.
+    /// The second half of [`download_scan`]: decode, and keep a fresh download that is whole. A
+    /// kept one found damaged is let go of, so that asking again reads the archive and not it.
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn decode(self) -> anyhow::Result<Scan> {
         let VolumeFile {
@@ -1348,7 +1349,19 @@ impl VolumeFile {
         // bzip2 decompression plus the message decode is tens of MB of pure CPU. On the async worker
         // it blocks every other fetch sharing that thread for as long as it runs; the records then
         // spread across rayon.
-        let (scan, bytes) = crate::task::blocking(move || begun.finish(bytes, fed)).await??;
+        let done = crate::task::blocking(move || begun.finish(bytes, fed)).await?;
+        if fresh.is_none() {
+            let whole = done.as_ref().ok().map(|(scan, _)| scan_complete(scan));
+            let kept = receipt_file.as_ref().is_some_and(|r| r.exists());
+            // Every volume with a receipt was read to its end before it was kept.
+            if whole.is_none() || kept && whole == Some(false) {
+                for f in cache_file.iter().chain(&receipt_file) {
+                    let _ = std::fs::remove_file(f);
+                }
+                anyhow::bail!("the copy kept on this device was damaged and is removed: try again");
+            }
+        }
+        let (scan, bytes) = done?;
         // Only a whole volume is kept: a truncated download is shown for what it has, and fetched
         // again next time rather than cached as if it were the real thing.
         if let (Some(p), Some(received), true) = (cache_file, fresh, scan_complete(&scan)) {
@@ -4252,6 +4265,45 @@ mod tests {
         .unwrap();
         assert_eq!(archive_receipt(&dir, "KTLX20130520_201229_V06"), Some(r));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A volume that went bad in the disk cache is dropped and said to be, not shown for what is
+    /// left of it each time it is asked for.
+    #[tokio::test]
+    async fn a_damaged_cached_volume_is_let_go_of() {
+        const WHOLE: &[u8] =
+            include_bytes!("../../hookecho/tests/data/tgftp/KFTG_20261013_002258.bz2");
+        let dir = std::env::temp_dir().join(format!("hookecho-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("volumes")).unwrap();
+        let name = "KFTG20261013_002258_V06";
+        let (path, receipt) = (dir.join("volumes").join(name), receipt_path(&dir, name));
+        let keep = |bytes: &[u8]| {
+            keep_volume(&path, Some(receipt.clone()), chrono::Utc::now(), bytes);
+        };
+        let read = || download_scan(Identifier::new(name.into()), Some(dir.clone()));
+
+        keep(WHOLE);
+        assert!(scan_complete(&read().await.unwrap()));
+        assert!(path.exists() && receipt.exists());
+
+        // Cut short, it still decodes, as a scan without its end.
+        let cut = &WHOLE[..WHOLE.len() * 2 / 3];
+        assert!(!scan_complete(&decode_volume(cut.to_vec()).unwrap()));
+        keep(cut);
+        let why = read().await.expect_err("damaged").to_string();
+        assert!(why.contains("damaged"), "{why}");
+        assert!(!path.exists() && !receipt.exists());
+
+        // Nothing says this one was ever whole: it is shown for what it has, and stays.
+        std::fs::write(&path, cut).unwrap();
+        assert!(!scan_complete(&read().await.unwrap()));
+        assert!(path.exists());
+
+        std::fs::write(&path, b"no radar volume at all").unwrap();
+        assert!(read().await.is_err());
+        assert!(!path.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The AWS archive reaches back to June 1991 — a decade earlier than the app used to claim.

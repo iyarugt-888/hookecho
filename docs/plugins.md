@@ -12,7 +12,7 @@ Desktop only. Android can't execute a program you dropped in app storage.
 
 ## What your plugin is told
 
-Four environment variables, set before every run:
+Five environment variables, set before every run:
 
 | Variable | Example | Meaning |
 |---|---|---|
@@ -20,6 +20,7 @@ Four environment variables, set before every run:
 | `HOOKECHO_BBOX` | `-98.4,34.6,-96.1,36.2` | The visible map, `min_lon,min_lat,max_lon,max_lat`. |
 | `HOOKECHO_TIME` | `2013-05-20T20:15:00+00:00` | The instant on screen. **Archive-aware** — scrub back and your plugin is asked about then, not now. |
 | `HOOKECHO_PRODUCT` | `REF` | The moment being displayed. |
+| `HOOKECHO_LIVE` | `1` or `0` | `1` when the newest scan is on screen and it is a recent one. `0` in a replay, a loop, a step back or a forecast: a plugin that does more than draw (sends, switches, records) should do it only on `1`. |
 
 Answering for `HOOKECHO_TIME` rather than for "now" is what makes a plugin work during an event
 replay, which is most of the point.
@@ -46,7 +47,7 @@ tells you why instead of quietly not appearing.
 ## Rules of the road
 
 - **Output cap:** 10 MB. Past that the read stops.
-- **Timeout:** 10 s, then the process is killed. Refreshes are seconds to minutes apart; a plugin
+- **Timeout:** 10 s, then the process is killed, on Linux and macOS with everything it started. Refreshes are seconds to minutes apart; a plugin
   that can't answer in ten seconds is hung, not slow.
 - **Empty output is an error.** A plugin that runs cleanly and draws nothing is nearly always
   broken, and saying so beats a silently missing overlay.

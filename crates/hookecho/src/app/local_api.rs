@@ -219,10 +219,13 @@ impl HookEchoApp {
                     "volume": vol.map(|vol| vol.name.clone()),
                     "volume_time_utc": vol.map(|vol| vol.time.to_rfc3339()),
                     "following_live": v.timeline.following,
+                    "live": self.shows_now(i),
                     "camera": { "lon": lon, "lat": lat, "zoom": v.camera.zoom },
                 })
             })
             .collect();
+        // The map's warnings are of the time it shows: in a replay, that day's.
+        let warnings_live = self.arch_warn_shown.is_none() && self.kept_warnings().is_none();
         let state = json!({
             "app_version": env!("CARGO_PKG_VERSION"),
             "time_utc": chrono::Utc::now().to_rfc3339(),
@@ -230,7 +233,12 @@ impl HookEchoApp {
             "panes": panes,
         });
 
-        let detections = self.local_api_detections();
+        let mut detections = self.local_api_detections();
+        detections["live"] = json!(self.shows_now(self.active));
+        detections["volume_time_utc"] = json!(self.views[self.active]
+            .volume
+            .as_ref()
+            .map(|vol| vol.time.to_rfc3339()));
 
         let warnings: Vec<_> = self
             .active_alert_features()
@@ -265,6 +273,7 @@ impl HookEchoApp {
             "site": v.site,
             "playhead": v.timeline.playhead,
             "following_live": v.timeline.following,
+            "live": self.shows_now(self.active),
             "frames_utc": v
                 .timeline
                 .frames
@@ -276,7 +285,7 @@ impl HookEchoApp {
         Snapshot {
             state: state.to_string(),
             detections: detections.to_string(),
-            warnings: json!({ "warnings": warnings }).to_string(),
+            warnings: json!({ "live": warnings_live, "warnings": warnings }).to_string(),
             health: serde_json::to_string(&json!({ "sources": health })).unwrap_or_default(),
             products: products.to_string(),
             frames: frames.to_string(),

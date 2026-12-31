@@ -269,7 +269,7 @@ internal fun ModelWorkspace(start: ModelView?, fallback: ModelView, places: List
             }
             status = null
         } catch (e: IOException) {
-            status = listOfNotNull(e.message?.takeIf { e.cause == null || it == "No connection" } ?: "No connection",
+            status = listOfNotNull(e.words(),
                 line?.let { "read ${ageWords(now - it.read)}" }).joinToString(" · ")
         }
     }
@@ -277,7 +277,7 @@ internal fun ModelWorkspace(start: ModelView?, fallback: ModelView, places: List
         val model = when (page) { "runs" -> view.model; "pin" -> pinModel; else -> return@LaunchedEffect }
         cycles = null
         cycles = try { runs.cycles(model) } catch (e: IOException) {
-            status = "No connection"
+            status = e.words()
             // What is kept can still be opened.
             runs.savedRuns(view.key(0).copy(model = model)).map { Cycle(it.key.run, it.published) }
         }

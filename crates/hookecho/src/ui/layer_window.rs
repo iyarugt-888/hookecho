@@ -138,8 +138,7 @@ pub(crate) fn show(
         ui.separator();
         let n = settings.placefiles.len();
         let mut swap: Option<(usize, usize)> = None;
-        for i in 0..n {
-            let cfg = &mut settings.placefiles[i];
+        for (i, cfg) in settings.placefiles.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 changed |= ui.checkbox(&mut cfg.enabled, "").changed();
                 // The URL's file name is the readable part; the full URL is the tooltip.
@@ -193,11 +192,10 @@ fn gis_layers(
     ui.weak("Top of the list paints first (underneath).");
     let n = settings.gis_layers.len();
     let mut shift: Option<(u64, isize)> = None;
-    for i in 0..n {
-        let id = settings.gis_layers[i].id;
+    for (i, layer) in settings.gis_layers.iter_mut().enumerate() {
+        let id = layer.id;
         let row = imported.rows.iter().find(|r| r.id == id);
         ui.horizontal(|ui| {
-            let layer = &mut settings.gis_layers[i];
             changed |= ui
                 .checkbox(&mut layer.visible, "")
                 .on_hover_text("Show this layer")
