@@ -536,6 +536,21 @@ impl Phone {
         self.tap_at(at);
     }
 
+    /// Press a row of the open menu, drawing the menu up first as far as the row needs.
+    pub fn tap_row(&mut self, name: &str) {
+        let low = self.size.y * 0.5;
+        for _ in 0..12 {
+            match self.items.iter().find(|i| i.name.contains(name)) {
+                Some(i) if i.rect.center().y > low => {
+                    self.scroll(egui::pos2(i.rect.left() + 40.0, low), -160.0);
+                }
+                Some(_) => return self.tap(name),
+                None => break,
+            }
+        }
+        panic!("{name:?} is not to be reached among {:#?}", self.names());
+    }
+
     /// A finger drawn from `from` to `to` over `frames`.
     pub fn drag(&mut self, from: egui::Pos2, to: egui::Pos2, frames: usize) {
         self.touch(egui::TouchPhase::Start, from);

@@ -89,7 +89,7 @@ fn gpu_views_saved_reopened_and_briefed_on_a_phone() {
     // From the menu, as a finger finds it.
     p.tap("Settings, tools, share and help");
     p.rest(5);
-    p.tap("Saved views and briefings");
+    p.tap_row("Saved views and briefings");
     p.rest(10);
     assert!(p.says("Start with"), "{:#?}", p.texts);
     p.rig.app.toasts.clear();

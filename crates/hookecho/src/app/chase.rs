@@ -65,8 +65,8 @@ impl HookEchoApp {
 
     /// The tracked position while it can stand for where you are now.
     pub(crate) fn here_now(&self) -> Option<(f64, f64)> {
-        let old = self.here_age_s().is_some_and(|s| s > crate::gps::OLD_S);
-        self.chase_pos.filter(|_| !old)
+        self.chase_pos
+            .filter(|p| self.gps_health.stands_for_now(*p, crate::share::now()))
     }
 
     /// `name`, with the position's age once it is old: "You, 4 min ago".

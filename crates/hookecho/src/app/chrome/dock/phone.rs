@@ -512,6 +512,11 @@ fn menu_rows(ui: &mut egui::Ui, t: &ws::Tokens, workspaces: &[String]) -> Option
     if let Some(p) = window_rows(ui, t, Menu::Help) {
         pick = Some(p);
     }
+    // A finger's press shuts the menu by itself. A screen reader's or a switch's does not, and
+    // while a menu is open they are given nothing beside it.
+    if pick.is_some() {
+        ui.close();
+    }
     pick
 }
 
@@ -1028,6 +1033,13 @@ impl HookEchoApp {
                                                 }
                                             }
                                         });
+                                        // As in the menu behind the logo.
+                                        if action.is_some()
+                                            || pick_tilt.is_some()
+                                            || want_3d.is_some()
+                                        {
+                                            ui.close();
+                                        }
                                     });
                             });
                         });

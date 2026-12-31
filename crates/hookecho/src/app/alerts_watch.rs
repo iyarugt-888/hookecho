@@ -19,6 +19,15 @@ pub(crate) fn archived_or_live<'a, T>(
     }
 }
 
+/// See [`HookEchoApp::scan_speaks_for_now`].
+fn speaks_for_now(
+    replaying: bool,
+    scan: Option<chrono::DateTime<chrono::Utc>>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    !replaying && !crate::marker_words::past(scan, now)
+}
+
 impl HookEchoApp {
     /// Every alert sound goes through here, so one mute switch covers all of them (and any that
     /// get added later) instead of a guard per call site.
@@ -35,7 +44,7 @@ impl HookEchoApp {
     /// about now, a radar gone quiet included ([`crate::marker_words::past`]).
     pub(crate) fn scan_speaks_for_now(&self, idx: usize) -> bool {
         let scan = self.views[idx].volume.as_ref().map(|v| v.time);
-        !self.replaying() && !crate::marker_words::past(scan, chrono::Utc::now())
+        speaks_for_now(self.replaying(), scan, chrono::Utc::now())
     }
 
     /// Whether pane `idx` shows the newest scan, and that is a recent one: what the local API and
@@ -596,5 +605,22 @@ mod tests {
             archived_or_live(Some(8), fetched, &live).is_empty(),
             "bucket 8 still loading: nothing, not the live set or bucket 7's"
         );
+    }
+}
+
+#[cfg(test)]
+mod speaks_for_now_tests {
+    use super::speaks_for_now;
+
+    #[test]
+    fn a_replay_or_an_old_scan_says_nothing_about_now() {
+        let now = chrono::Utc::now();
+        let ago = |m| Some(now - chrono::Duration::minutes(m));
+        assert!(speaks_for_now(false, ago(3), now));
+        assert!(!speaks_for_now(false, ago(60), now));
+        // Whatever the time of the scan: a replay can be of this morning, or of a minute ago.
+        for m in [0, 3, 60, 7_000_000] {
+            assert!(!speaks_for_now(true, ago(m), now), "{m}");
+        }
     }
 }

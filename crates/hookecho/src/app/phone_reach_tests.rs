@@ -320,8 +320,10 @@ fn gpu_reach_my_location_owns_up_to_an_old_position() {
     let off = middle(&p);
     assert!((off.0 - there.0).abs() + (off.1 - there.1).abs() < 1e-9);
     p.shot("my-location-old");
+    assert_eq!(p.rig.app.here_now(), None, "ten minutes ago is not now");
     fix(0);
     assert_eq!(asked(&mut p), "Map centered on your location");
+    assert!(p.rig.app.here_now().is_some());
     tx.send(Report::Denied).unwrap();
     let said = asked(&mut p);
     assert!(

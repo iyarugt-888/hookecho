@@ -90,7 +90,7 @@ fn gpu_impact_on_a_phone_through_the_moore_storm() {
     settle(&mut p, "the scan");
     p.tap("Settings, tools, share and help");
     p.rest(5);
-    p.tap("Storm inspector");
+    p.tap_row("Storm inspector");
     p.rest(5);
     p.tap("Places");
     p.rest(5);

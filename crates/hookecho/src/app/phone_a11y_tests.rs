@@ -384,3 +384,32 @@ fn gpu_a11y_an_alert_row_says_all_of_it() {
     }
     p.shot("a11y-alerts");
 }
+
+/// What a reader opens from a menu is what it is on next, not the menu left open over it.
+#[test]
+#[ignore = "GPU + HOOKECHO_PHONE: run in its own process"]
+fn gpu_a11y_a_menu_row_shuts_the_menu_and_shows_its_page() {
+    let _f = Feeds::start();
+    let mut p = Phone::new(390.0, 844.0);
+    scans(&mut p);
+    for row in ["Storm inspector", "Preferences"] {
+        p.activate("Settings, tools, share and help");
+        p.rest(5);
+        assert!(p.hears("Archive events"));
+        p.activate(row);
+        p.rest(30);
+        assert!(!p.hears("Archive events"), "{row}: {:#?}", p.names());
+        if row == "Storm inspector" {
+            assert!(p.hears("Pick on map"), "{:#?}", p.names());
+        }
+        p.back();
+        p.rest(5);
+    }
+    p.activate("radar, product and tilt");
+    p.rest(5);
+    let m = wxdata::level2::Moment::CorrelationCoefficient;
+    p.activate(crate::products::info(m).name);
+    p.rest(10);
+    assert_eq!(p.rig.app.views[0].moment, m);
+    assert!(!p.hears("All tilts (four panes)"), "{:#?}", p.names());
+}

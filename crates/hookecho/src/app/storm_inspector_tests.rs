@@ -106,7 +106,7 @@ fn gpu_storm_inspected_through_an_archived_event() {
 
     p.tap("Settings, tools, share and help");
     p.rest(5);
-    p.tap("Storm inspector");
+    p.tap_row("Storm inspector");
     p.rest(5);
     p.tap("Pick on map");
     p.rest(10);

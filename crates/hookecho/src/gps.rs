@@ -58,7 +58,8 @@ impl Health {
                     ..f
                 };
                 let sound = f.lon.abs() <= 180.0 && f.lat.abs() <= 90.0;
-                if !sound || self.last.is_some_and(|l| f.at < l.at) {
+                // One from after now was taken before the clock was set back.
+                if !sound || self.last.is_some_and(|l| l.at <= now && f.at < l.at) {
                     return None;
                 }
                 *self = Self {
@@ -76,6 +77,11 @@ impl Health {
     pub fn age_s(&self, pos: (f64, f64), now: i64) -> Option<i64> {
         let f = self.last.filter(|f| (f.lon, f.lat) == pos)?;
         Some((now - f.at).max(0))
+    }
+
+    /// Whether `pos` can stand for where you are now: not once its fix is older than [`OLD_S`].
+    pub fn stands_for_now(&self, pos: (f64, f64), now: i64) -> bool {
+        self.age_s(pos, now).is_none_or(|s| s <= OLD_S)
     }
 
     /// Why nothing newer comes, for beside the age.
@@ -306,5 +312,20 @@ mod tests {
         assert!(parse_tpv(r#"{"class":"TPV","mode":1,"lat":35.0,"lon":-97.0}"#).is_none());
         assert!(parse_tpv(r#"{"class":"SKY","satellites":[]}"#).is_none());
         assert!(parse_tpv("not json").is_none());
+    }
+
+    #[test]
+    fn a_position_stands_for_now_for_two_minutes_and_a_clock_set_back_does_not_hold_it() {
+        let fix = |lon: f64, at: i64| Report::Fix(Fix { lon, lat: 35.0, at });
+        let mut h = Health::default();
+        assert!(h.take(fix(-97.0, 10_000), 10_000).is_some());
+        let here = (-97.0, 35.0);
+        assert!(h.stands_for_now(here, 10_000 + OLD_S));
+        assert!(!h.stands_for_now(here, 10_001 + OLD_S));
+        // One set by hand has no age.
+        assert!(h.stands_for_now((-90.0, 40.0), 99_999));
+        // An older one is refused, but not for being from before the clock was set back an hour.
+        assert!(h.take(fix(-96.0, 9_000), 10_000).is_none());
+        assert!(h.take(fix(-96.0, 6_400), 6_400).is_some());
     }
 }
