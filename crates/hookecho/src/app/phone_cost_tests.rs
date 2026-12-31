@@ -19,7 +19,7 @@ fn cost(p: &mut Phone, n: usize) -> (f64, f64, Option<f64>) {
     count.swap(0, std::sync::atomic::Ordering::Relaxed);
     let mut ms: Vec<f64> = (0..n)
         .map(|_| {
-            let t = std::time::Instant::now();
+            let t = wxdata::clock::Instant::now();
             p.frame(Vec::new());
             t.elapsed().as_secs_f64() * 1e3
         })
@@ -41,7 +41,7 @@ fn gpu_cost_a_screen_nobody_touches_sleeps() {
     let mut busy = Vec::new();
     let mut look = |p: &mut Phone, what: &str| {
         // Past what opening it animates, and past the service notice's six seconds.
-        let t = std::time::Instant::now();
+        let t = wxdata::clock::Instant::now();
         while t.elapsed().as_secs_f32() < 7.0 {
             p.rest(5);
             std::thread::sleep(std::time::Duration::from_millis(50));
