@@ -201,6 +201,8 @@ pub struct Path {
     pub end: End,
     /// Scans in which more than one core may be this storm: for the user to say.
     pub choices: Vec<Choice>,
+    /// Every scan this was looked for in, found or not.
+    pub read: Vec<i64>,
 }
 
 /// The cores that may be a storm in one scan, the largest share of it first.
@@ -296,12 +298,13 @@ impl Watch {
         self.pinned = false;
     }
 
-    /// Take what a new reading says; scans it did not cover keep what was known of them.
+    /// Take what a new reading says; scans it did not cover keep what was known of them. In one it
+    /// did cover and has no row for, the storm no longer is.
     pub fn take(&mut self, path: &Path) -> bool {
         if path.end == End::Unread {
             return false;
         }
-        let covered = |t: i64| path.rows.iter().any(|r| r.time == t);
+        let covered = |t: i64| path.read.contains(&t) || path.rows.iter().any(|r| r.time == t);
         let mut rows: Vec<Row> = self
             .rows
             .iter()
@@ -407,6 +410,7 @@ pub fn follow(records: &[&Record], seeds: &[Seed], pinned: bool) -> Path {
         beside: Vec::new(),
         end: End::Unread,
         choices: Vec::new(),
+        read: Vec::new(),
     };
     let params = AssociationParams::default();
     let mut history = StormHistory::new(params);
@@ -440,6 +444,14 @@ pub fn follow(records: &[&Record], seeds: &[Seed], pinned: bool) -> Path {
         let Some(i) = i else {
             if k == 0 {
                 return unread;
+            }
+            // From here on it is another storm, and which one is not known without that scan.
+            out.rows.retain(|r| r.time < seed.time);
+            out.beside.retain(|b| b.time < seed.time);
+            out.choices.retain(|c| c.time < seed.time);
+            out.read.retain(|t| *t < seed.time);
+            if let Some(last) = out.rows.iter().rfind(|r| r.link != Link::Missing) {
+                out.end = End::Gap { last: last.time };
             }
             continue;
         };
@@ -495,6 +507,8 @@ pub fn follow(records: &[&Record], seeds: &[Seed], pinned: bool) -> Path {
             continue;
         };
         out.fixed = false;
+        out.read.retain(|t| *t < from);
+        out.read.extend(records.iter().map(|r| r.time).filter(|t| *t >= from));
         let first = storm.observations[0].time;
         let last = storm.observations[storm.observations.len() - 1].time;
         let mut ll = place(&storm.observations[0]);
@@ -980,6 +994,49 @@ mod tests {
             .collect();
         let p = path(&bare, &[seed(0, 0., 0.)]);
         assert!(p.end == End::Followed && p.rows.len() == 5);
+    }
+
+    #[test]
+    fn scans_read_later_take_back_what_was_followed_into_another_core() {
+        let r = drawn(&[
+            &[(0., 0., 7.)],
+            &[(4., 0., 7.)],
+            &[(8., 0., 7.)],
+            &[(12., 7.4, 0.9), (12., -7.6, 12.5)],
+            &[(16., 7.4, 0.9), (16., -7.6, 12.5)],
+        ]);
+        let mut list = Watchlist::default();
+        let id = list.add("KTLX", seed(2, 8., 0.), None).unwrap();
+        let w = list.get_mut(id).unwrap();
+        // From the scan it was picked in on, nothing says where it was heading.
+        w.take(&path(&r[2..], &w.seeds.clone()));
+        assert_eq!(w.rows.len(), 3);
+        // The scans before say so: from the split on it is not this storm.
+        let p = path(&r, &w.seeds.clone());
+        assert!(matches!(p.end, End::Parted { .. }));
+        w.take(&p);
+        let times: Vec<i64> = w.rows.iter().map(|r| (r.time - T0) / 270).collect();
+        assert_eq!(times, [0, 1, 2]);
+    }
+
+    #[test]
+    fn a_storm_the_user_went_on_with_stays_while_the_scan_of_that_choice_is_away() {
+        // Two storms side by side. The user went on with the northern one in the third scan.
+        let both = |x: f64| [(x, 0.), (x, 25.)];
+        let at: Vec<_> = (0..5).map(|i| both(4.0 * f64::from(i))).collect();
+        let r = scans(&at.iter().map(|c| &c[..]).collect::<Vec<_>>());
+        let mut list = Watchlist::default();
+        let id = list.add("KTLX", seed(0, 0., 0.), None).unwrap();
+        let w = list.get_mut(id).unwrap();
+        w.continue_with(seed(2, 8., 25.));
+        w.take(&path(&r, &w.seeds.clone()));
+        let north = |w: &Watch| w.rows.iter().map(|r| r.ll[1] > 35.4).collect::<Vec<_>>();
+        assert_eq!(north(w), [false, false, true, true, true]);
+        let without: Vec<Record> = r.iter().filter(|r| r.time != T0 + 540).cloned().collect();
+        let p = path(&without, &w.seeds.clone());
+        assert_eq!(p.end, End::Gap { last: T0 + 270 });
+        w.take(&p);
+        assert_eq!(north(w), [false, false, true, true, true]);
     }
 
     #[test]

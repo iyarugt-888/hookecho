@@ -184,7 +184,8 @@ internal fun ModelWorkspace(start: ModelView?, fallback: ModelView, places: List
     var refresh by remember { mutableIntStateOf(0) }
     var asked by remember { mutableIntStateOf(0) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
-    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30_000); now = System.currentTimeMillis() / 1000 } }
+    val screen = screenLifecycle()
+    LaunchedEffect(screen) { while (true) { screen.shownDelay(30_000); now = System.currentTimeMillis() / 1000 } }
     fun change(next: ModelView) {
         if (next.copy(run = 0, pinRun = 0, name = "", lead = 0) != view.copy(run = 0, pinRun = 0, name = "", lead = 0)) line = null
         if (next.pin != view.pin) pinned = null

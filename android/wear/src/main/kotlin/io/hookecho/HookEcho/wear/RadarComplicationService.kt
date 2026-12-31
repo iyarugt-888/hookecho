@@ -1,85 +1,58 @@
 package io.hookecho.HookEcho.wear
 
-import android.app.PendingIntent
-import android.content.Intent
-import android.graphics.BitmapFactory
-import android.graphics.drawable.Icon
-import androidx.wear.watchface.complications.data.ComplicationData
-import androidx.wear.watchface.complications.data.ComplicationType
-import androidx.wear.watchface.complications.data.LongTextComplicationData
-import androidx.wear.watchface.complications.data.NoDataComplicationData
-import androidx.wear.watchface.complications.data.PlainComplicationText
-import androidx.wear.watchface.complications.data.ShortTextComplicationData
-import androidx.wear.watchface.complications.data.SmallImage
-import androidx.wear.watchface.complications.data.SmallImageComplicationData
-import androidx.wear.watchface.complications.data.SmallImageType
-import androidx.wear.watchface.complications.datasource.ComplicationRequest
-import androidx.wear.watchface.complications.datasource.SuspendingComplicationDataSourceService
-import androidx.wear.watchface.complications.data.TimeRange
 import java.time.Instant
+import java.time.ZoneId
 
 /**
  * Watch-face complications from the [Snapshot]: the strongest echo near you as a short number
- * ("38 dBZ"), a long line with the site and age, or the radar picture itself. Tapping any of them
- * opens the map. They read the snapshot file only; the background refresh does the fetching.
+ * ("38 dBZ"), a long line with the site, product and scan time, or the radar picture itself. They
+ * read the snapshot file only; the background refresh does the fetching. With no refresh they step
+ * to stale by themselves.
  */
-class RadarComplicationService : SuspendingComplicationDataSourceService() {
-    override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
-        val meta = Snapshot.meta(this) ?: return NoDataComplicationData()
-        if (meta.origin == "Site" || !validRadarScan(meta.scan, Instant.now())) return NoDataComplicationData()
-        return build(request.complicationType, meta, WatchSettings.load(this).speedUnit)
-    }
+class RadarComplicationService : StatefulComplication() {
+    override val code = 0
+    override val screen = MapActivity.SCREEN_RADAR
+    override val icon: Int? = null
+    override val example = FaceReading(ReadingState.Reading, "38", "dBZ", "38 dBZ · 4:05 pm", "KTLX REF · 15 km",
+        "Strongest reflectivity within 15 km: 38 dBZ")
 
-    override fun getPreviewData(type: ComplicationType): ComplicationData? {
-        val meta = Snapshot.Meta("KTLX", Product.Reflectivity, Instant.now().minusSeconds(240), 38f, 35.33, -97.28)
-        return build(type, meta, SpeedUnit.Knots)
+    override fun slots(now: Instant): List<FaceSlot> {
+        val settings = WatchSettings.load(this)
+        val meta = Snapshot.meta(this)
+        val slots = radarSlots(meta, settings, now)
+        if (meta == null || slots.first().reading.state == ReadingState.Stale) RefreshWorker.requestStale(this)
+        return if (meta?.origin == "Auto") slots.whilePlaced(placeUntil(this)) else slots
     }
-
-    private fun build(type: ComplicationType, meta: Snapshot.Meta, unit: SpeedUnit): ComplicationData? {
-        val tap = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MapActivity::class.java)
-                .putExtra(MapActivity.EXTRA_SCREEN, MapActivity.SCREEN_RADAR)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val fix = if (meta.origin == "Auto") currentFix(this) ?: return NoDataComplicationData() else null
-        val end = meta.scan.plusSeconds(RADAR_LIFETIME)
-        val validity = TimeRange.before(fix?.let { minOf(end, Instant.ofEpochMilli(it.measured + 900_000L)) } ?: end)
-        val number = strongestText(meta, unit)
-        val units = strongestUnit(meta, unit)
-        val line = "${meta.site}: $number $units within ${Snapshot.NEAR_KM.toInt()} km · " +
-            WatchTime.time(meta.scan)
-        val description = plain(line)
-        return when (type) {
-            ComplicationType.SHORT_TEXT -> ShortTextComplicationData.Builder(plain(number), description)
-                .setTitle(plain(units))
-                .setValidTimeRange(validity)
-                .setTapAction(tap)
-                .build()
-            ComplicationType.LONG_TEXT -> LongTextComplicationData.Builder(plain(line), description)
-                .setTitle(plain("Radar near you"))
-                .setValidTimeRange(validity)
-                .setTapAction(tap)
-                .build()
-            ComplicationType.SMALL_IMAGE -> {
-                val png = Snapshot.png(this, meta.generation) ?: return NoDataComplicationData()
-                val bmp = BitmapFactory.decodeFile(png.absolutePath) ?: return NoDataComplicationData()
-                SmallImageComplicationData.Builder(
-                    SmallImage.Builder(Icon.createWithBitmap(bmp), SmallImageType.PHOTO).build(),
-                    description,
-                ).setValidTimeRange(validity)
-                .setTapAction(tap).build()
-            }
-            else -> null
-        }
-    }
-
-    private fun plain(s: String) = PlainComplicationText.Builder(s).build()
 }
 
-private const val RADAR_LIFETIME = 30 * 60L
+/**
+ * The strongest echo of [meta], then stale. [meta] is null when nothing saved matches the site,
+ * product, tilt and place now chosen, which says nothing about the echo there.
+ */
+internal fun radarSlots(meta: Snapshot.Meta?, settings: WatchSettings, now: Instant, zone: ZoneId = ZoneId.systemDefault()): List<FaceSlot> {
+    fun missing(long: String) = listOf(FaceSlot(
+        FaceReading(ReadingState.Missing, "No data", "Radar", long, "Radar near you", "Radar near you unavailable. $long."), null))
+    if (meta == null) return missing("No scan saved for here")
+    if (meta.origin == "Site") return missing("No recent location")
+    if (meta.scan > now.plusSeconds(60)) return missing("Scan time is wrong")
+    val source = "${meta.site} ${meta.shown}"
+    val end = meta.scan.plusSeconds(STORM_LIFETIME)
+    val day = WatchTime.day(meta.scan, zone)
+    val stale = FaceSlot(FaceReading(ReadingState.Stale, "Stale", "Radar", "Stale · $day", source,
+        "Radar near you is out of date. Last $source scan $day."), null)
+    if (now >= end) return listOf(stale)
+    val time = WatchTime.time(meta.scan, zone)
+    val number = strongestText(meta, settings.speedUnit)
+    val units = strongestUnit(meta, settings.speedUnit)
+    // The slot is asked for a strength, and some products have none.
+    val instead = if (settings.product == meta.product) "" else " ${settings.product.label} has no strength, so this is ${meta.product.label.lowercase()}."
+    val within = "within ${Snapshot.NEAR_KM.toInt()} km of ${formatPoint(meta.homeLat, meta.homeLon)}"
+    val reading = if (meta.strongest == null)
+        FaceReading(ReadingState.Missing, "—", units, "No echo sample · $time", source, "No echo sample $within. $source scan $time.$instead", meta.scan.epochSecond, meta.generation)
+    else FaceReading(ReadingState.Reading, number, units, "$number $units · $time", "$source · ${Snapshot.NEAR_KM.toInt()} km",
+        "Strongest ${meta.product.label.lowercase()} $within: $number $units. $source scan $time.$instead", meta.scan.epochSecond, meta.generation)
+    return listOf(FaceSlot(reading, end), stale)
+}
 
 internal fun validRadarScan(scan: Instant, now: Instant) =
     radarAge(scan, now) != RadarAge.Expired

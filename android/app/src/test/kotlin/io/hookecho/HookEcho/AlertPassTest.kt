@@ -48,13 +48,17 @@ class AlertPassTest {
     private fun alert(
         id: String, event: String = "Tornado Warning", type: String = "Alert",
         replaces: List<String> = emptyList(), ring: List<List<Double>>? = null, status: String = "Actual",
-        threat: String? = null,
+        threat: String? = null, vtec: String? = null, tags: Map<String, String> = emptyMap(),
     ) = JSONObject().put(
         "properties",
         JSONObject().put("id", id).put("event", event).put("headline", "$event headline $id")
             .put("messageType", type).put("status", status)
             .put("references", JSONArray(replaces.map { JSONObject().put("identifier", it) }))
-            .put("parameters", JSONObject().apply { threat?.let { put("tornadoDamageThreat", JSONArray(listOf(it))) } }),
+            .put("parameters", JSONObject().apply {
+                threat?.let { put("tornadoDamageThreat", JSONArray(listOf(it))) }
+                vtec?.let { put("VTEC", JSONArray(listOf(it))) }
+                tags.forEach { (k, v) -> put(k, JSONArray(listOf(v))) }
+            }),
     ).put(
         "geometry",
         ring?.let { JSONObject().put("type", "Polygon").put("coordinates", JSONArray(listOf(JSONArray(it.map { p -> JSONArray(p) })))) }
@@ -75,10 +79,10 @@ class AlertPassTest {
 
     private var log = DeliveredLog()
 
-    private fun pass(quiet: Boolean = false, http: Nws.Http = server, lastVerified: (String) -> Long = { 0 }) =
+    private fun pass(quiet: Boolean = false, http: Nws.Http = server, restore: Boolean = false, lastVerified: (String) -> Long = { 0 }) =
         AlertPass(
             http, { Nws.watched(dir) }, Nws.StateCache(File(dir, "alert_states.txt")), sink, quiet,
-            { enabled }, { now },
+            { enabled }, { now }, restore,
         ).run(log, lastVerified)
 
     /** The record as another schedule, or a restarted process, would read it. */
@@ -168,6 +172,120 @@ class AlertPassTest {
         )
         pass()
         assertNotEquals(shown[1].first.slot, shown[2].first.slot)
+    }
+
+    @Test
+    fun aReplacedMessageIsNotAnnouncedBesideItsUpdate() {
+        // Newest first in one reply, with the original never seen before.
+        save(home)
+        active = listOf(alert("b", type = "Update", replaces = listOf("a")), alert("a"))
+        pass()
+        assertEquals(listOf("Tornado Warning headline b"), shown.map { it.first.headline })
+        // Later, from a server that has not caught up.
+        restart()
+        active = listOf(alert("a"))
+        pass()
+        assertEquals(1, shown.size)
+        // Or that still offers it after the cancellation of a warning this phone never showed.
+        active = listOf(alert("d", type = "Cancel", replaces = listOf("c")))
+        pass()
+        active = listOf(alert("c"))
+        assertFalse(pass().hot)
+        assertEquals(1, shown.size)
+    }
+
+    private fun vtec(action: String, etn: String = "0012") = "/O.$action.KOUN.TO.W.$etn.240427T0100Z-240427T0145Z/"
+
+    @Test
+    fun anUpdateWhosePredecessorWasMissedStillTakesOverTheNotification() {
+        save(home)
+        active = listOf(alert("a", vtec = vtec("NEW")))
+        pass()
+        // "b" was issued and replaced while the phone was offline.
+        answer = { throw IOException("offline") }
+        pass()
+        answer = { null }
+        restart()
+        active = listOf(alert("c", type = "Update", replaces = listOf("b"), vtec = vtec("CON")))
+        pass(); pass(); pass()
+        assertEquals(2, shown.size)
+        assertEquals(shown[0].first.slot, shown[1].first.slot)
+        assertTrue("replaced, not ended", revised.isEmpty())
+        active = listOf(alert("e", vtec = vtec("NEW", "0013")))
+        pass()
+        assertNotEquals("another event", shown[0].first.slot, shown[2].first.slot)
+    }
+
+    @Test
+    fun twoCurrentPartsOfOneEventKeepTheirOwnNotifications() {
+        save(home)
+        active = listOf(alert("a1", vtec = vtec("NEW")))
+        pass()
+        active = listOf(alert("a2", vtec = vtec("NEW")), alert("a1", vtec = vtec("NEW")))
+        pass(); pass(); pass()
+        assertEquals(2, shown.map { it.first.slot }.toSet().size)
+        assertTrue(revised.isEmpty())
+    }
+
+    @Test
+    fun aMessageWhoseEventIsOverIsNotAnnouncedAndCallsOffTheOneThatWas() {
+        save(home)
+        active = listOf(alert("x", type = "Update", vtec = vtec("EXP")))
+        pass()
+        assertTrue(shown.isEmpty())
+        active = listOf(alert("a", vtec = vtec("NEW", "0013")))
+        pass()
+        active = listOf(alert("b", type = "Update", replaces = listOf("a"), vtec = vtec("CAN", "0013")))
+        pass()
+        assertEquals(1, shown.map { it.first.slot }.toSet().size)
+        assertTrue(shown.last().first.cancelled)
+    }
+
+    @Test
+    fun anUnreadableEntryLeavesThePlaceUncheckedButDeliversTheRest() {
+        save(home)
+        active = listOf(JSONObject().put("properties", JSONObject.NULL), alert("a"))
+        val out = pass()
+        assertEquals(1, shown.size)
+        assertTrue(out.verified.isEmpty())
+        assertEquals(Failure.BAD_REPLY, out.failure)
+    }
+
+    @Test
+    fun quietHoursLetThroughEverythingTheSettingPromises() {
+        save(home)
+        val loud = listOf(
+            alert("1", "Severe Thunderstorm Warning", tags = mapOf("thunderstormDamageThreat" to "DESTRUCTIVE")),
+            alert("2", "Flash Flood Warning", tags = mapOf("flashFloodDamageThreat" to "CATASTROPHIC")),
+            alert("3", tags = mapOf("tornadoDetection" to "OBSERVED")),
+            alert("4").apply { getJSONObject("properties").put("description", "This is a particularly dangerous situation.") },
+        )
+        active = loud + alert("5", "Severe Thunderstorm Warning", tags = mapOf("thunderstormDamageThreat" to "CONSIDERABLE"))
+        pass(quiet = true)
+        assertEquals(listOf("1", "2", "3", "4"), shown.map { it.first.headline.takeLast(1) })
+        assertTrue(shown.all { it.second && it.first.tier == Nws.TIER_EMERGENCY })
+    }
+
+    @Test
+    fun aRebootPutsWhatWasShownBackSilentlyAndNothingElse() {
+        save(home)
+        active = listOf(alert("a"))
+        pass()
+        active = listOf(alert("a"), alert("held"))
+        pass(quiet = true)
+        restart()
+        pass(restore = true)
+        assertEquals(listOf(true, false), shown.map { it.second })
+        assertEquals(shown[0].first.slot, shown[1].first.slot)
+        assertEquals(listOf("Home"), shown[1].first.names)
+    }
+
+    @Test
+    fun aNullHeadlineIsNotTheWordNull() {
+        save(home)
+        active = listOf(alert("a").apply { getJSONObject("properties").put("headline", JSONObject.NULL) })
+        pass()
+        assertEquals("Tornado Warning", shown.single().first.headline)
     }
 
     @Test

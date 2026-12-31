@@ -6,10 +6,15 @@ order: 2
 
 [The download page](/download/) helps you choose the right build for your machine.
 Use [the rolling beta build](https://github.com/d4vid87/hookecho/releases/tag/latest)
-for the current filenames below, or choose a versioned release from
-[all releases](https://github.com/d4vid87/hookecho/releases). Versioned
-`v*` releases are the stable channel; a rolling `latest` prerelease carries the
-newest work if you don't want to wait for a tag.
+for the filenames below. It is remade on every change, so it is the newest work
+and it is beta software. Versioned builds, when one is public, are on the same
+[releases page](https://github.com/d4vid87/hookecho/releases); a finished
+version is hidden there again once a newer rolling build replaces it.
+
+The files are not signed by a publisher, so Windows and macOS warn before
+opening them. GitHub lists a SHA-256 beside each file on the release page:
+compare it with `sha256sum FILE` (`Get-FileHash FILE` in PowerShell) before you
+allow a file you were warned about.
 
 Or don't install anything: [app.hookecho.io](https://app.hookecho.io) is the
 whole app running in your browser on live data.
@@ -44,7 +49,9 @@ build today, but none are published to their stores yet.
 
 Sideload **`HookEcho-arm64-v8a.apk`** (arm64, Android 10 or newer): open it on
 the device with "install unknown apps" enabled, or run `adb install -r` from a
-computer. It's the same Rust app as the desktop build, with a phone interface —
+computer. "App not installed" means the HookEcho already on the phone was signed
+with another key, usually a local or fork build: uninstall that one first, which
+erases its saved places and settings. It's the same Rust app as the desktop build, with a phone interface —
 see [On your phone](/docs/on-your-phone/).
 
 ## macOS (experimental)
@@ -72,8 +79,15 @@ cd hookecho
 cargo run --release
 ```
 
-Needs a Rust toolchain, and on Linux the ALSA, Wayland and GTK development
-headers. Android builds go through `android/build.sh` with the NDK and
+On Linux it also needs the ALSA, Wayland and GTK development headers. On Debian
+or Ubuntu:
+
+```sh
+sudo apt install build-essential pkg-config libasound2-dev libudev-dev \
+  libxkbcommon-dev libwayland-dev libxcb1-dev libgtk-3-dev
+```
+
+Android builds go through `android/build.sh` with the NDK and
 `cargo-ndk`.
 
 ## Update an existing installation

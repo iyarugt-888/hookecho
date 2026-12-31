@@ -320,13 +320,13 @@ impl Track {
         let mut out = String::from(
             "tornado_id,time_utc,volume,lon,lat,tier,score,max_shear_s1,low_shear_s1,vrot_ms,\
              depth_km,tilts,rooted,debris,min_cc,mean_cc,motion_heading_deg,motion_ms,\
-             width_est_low_m,width_est_high_m,width_est_basis\n",
+             width_est_low_m,width_est_high_m,width_est_basis,note\n",
         );
         let opt = |v: Option<f32>, d: usize| v.map_or(String::new(), |v| format!("{v:.d$}"));
         for p in &self.points {
             let (heading, speed) = p.heading_speed().unzip();
             out.push_str(&format!(
-                "{},{},{},{:.4},{:.4},{},{:.3},{:.4},{},{},{:.2},{},{},{},{},{},{},{},{},{},{}\n",
+                "{},{},{},{:.4},{:.4},{},{:.3},{:.4},{},{},{:.2},{},{},{},{},{},{},{},{},{},{},{}\n",
                 self.id,
                 p.time.to_rfc3339(),
                 p.volume,
@@ -348,6 +348,7 @@ impl Track {
                 opt(p.width.map(|w| w.low_m), 0),
                 opt(p.width.map(|w| w.high_m), 0),
                 p.width.map_or("", |w| w.basis.label()),
+                crate::marker_words::NOT_CSV,
             ));
         }
         out
@@ -846,6 +847,11 @@ pub(crate) mod tests {
         let csv = t.csv();
         assert_eq!(csv.lines().count(), 5);
         assert!(csv.lines().nth(3).unwrap().contains("Tornado debris"));
+        let columns = csv.lines().next().unwrap().split(',').count();
+        for line in csv.lines().skip(1) {
+            assert_eq!(line.split(',').count(), columns, "{line}");
+            assert!(line.ends_with(crate::marker_words::NOT_CSV), "{line}");
+        }
     }
 
     /// The real Moore volume (the scientific corpus's cached copy): one scan's evidence yields

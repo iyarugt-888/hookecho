@@ -123,6 +123,16 @@ class MainActivity : GameActivity() {
         super.onResume()
         visible = true
         AlertService.resumeIfStoppedByOs(this)
+        AlertService.blockedNotice(this)?.let { why ->
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Android is blocking background alerts")
+                .setMessage(why)
+                .setPositiveButton("Alert delivery") { _, _ ->
+                    startActivity(Intent(this, AlertHealthActivity::class.java))
+                }
+                .setNegativeButton("Not now", null)
+                .show()
+        }
     }
 
     override fun onPause() {

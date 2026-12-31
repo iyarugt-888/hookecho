@@ -26,7 +26,15 @@ data class CarModel(
     val scan: Instant? = null,
     /** Strongest echo within [NEAR_KM] of the car: dBZ, |m/s| for velocity or the highest CC; null = none. */
     val strongest: Float? = null,
+    /** When [position] was measured; null counts as now. */
+    val positionAt: Instant? = null,
+    /** The alerts of the last check that worked, for near where the car is now; null = none has. */
     val alerts: List<CarAlert>? = null,
+    /** When that check was, and whether one since then failed. */
+    val alertsAt: Instant? = null,
+    val alertsFailed: Boolean = false,
+    /** The position that check was for. */
+    val alertsFor: DoubleArray? = null,
     /** The radar's tracked storm cells (NST), drawn on the map; null before the first fetch. */
     val storms: StormCells? = null,
     val problem: String? = null,
@@ -91,8 +99,9 @@ data class CarModel(
      * reaches you in about 30 min, moving NE 38 kt" when a tracked cell's forecast passes within
      * [STORM_KM]; null otherwise, or with no position.
      */
-    fun stormText(): String? {
+    fun stormText(now: Instant): String? {
         val p = position ?: return null
+        val storms = stormsNow(now)
         storms?.rotations?.filter { it.tornadic }
             ?.map { it to MapMath.km(p[0], p[1], it.lat, it.lon) }
             ?.filter { it.second <= TVS_KM }
@@ -105,19 +114,62 @@ data class CarModel(
         return "Storm ${c.id} $time$motion"
     }
 
-    /** "3 alerts · Winter Storm Warning", "No alerts here", or why there are none to show. */
-    fun alertsText(): String {
-        val a = alerts ?: return if (position == null) "Alerts need your location" else "Checking alerts…"
-        if (a.isEmpty()) return "No active alerts here"
+    /**
+     * After a check at [at], [found] = null when it failed. A failure keeps the last answer, marked,
+     * unless the car has since left the place it was for.
+     */
+    fun checkedAlerts(at: DoubleArray?, fixAt: Instant?, found: List<CarAlert>?, checked: Instant): CarModel {
+        val moved = copy(position = at, positionAt = fixAt)
+        if (at == null) return moved.copy(alerts = null, alertsAt = null, alertsFor = null, alertsFailed = false)
+        if (found != null) return moved.copy(alerts = found, alertsAt = checked, alertsFor = at, alertsFailed = false)
+        val near = alertsFor?.let { MapMath.km(it[0], it[1], at[0], at[1]) <= ALERTS_KM } == true
+        return moved.copy(alerts = alerts.takeIf { near }, alertsFailed = true)
+    }
+
+    /** The alerts still in effect: one can end between two checks. */
+    fun current(now: Instant): List<CarAlert>? = alerts?.filter { !it.ended && it.expires?.isAfter(now) != false }
+
+    /** "25 min" when the last fix is too old to call it where the car is; null otherwise. */
+    fun oldFix(now: Instant): String? = positionAt?.takeIf { position != null }
+        ?.let { Duration.between(it, now).toMinutes() }?.takeIf { it > OLD_FIX_MIN }?.let(::minutes)
+
+    /** Why the alerts may not be the ones in effect here and now, or null when nothing says so. */
+    fun alertsNote(now: Instant): String? {
+        if (position == null) return null
+        if (alertsFailed) {
+            return if (alerts == null || alertsAt == null) "Trying again every 2 minutes"
+            else "Last checked ${minutes(Duration.between(alertsAt, now).toMinutes().coerceAtLeast(0))} ago"
+        }
+        return oldFix(now)?.let { "For where you were $it ago" }
+    }
+
+    /** "3 alerts · Winter Storm Warning", "No active alerts here", or why that is not known. */
+    fun alertsText(now: Instant): String {
+        if (position == null) return "Alerts need your location"
+        val a = current(now) ?: return if (alertsFailed) "Could not check alerts" else "Checking alerts…"
+        // An old empty answer is not the all-clear.
+        if (a.isEmpty()) return if (alertsFailed) "Could not check alerts" else "No active alerts" + if (oldFix(now) == null) " here" else ""
         val n = if (a.size == 1) "1 alert" else "${a.size} alerts"
         return "$n · ${a.first().event}"
+    }
+
+    /** The storm cells while they are recent enough to say where a storm is. */
+    fun stormsNow(now: Instant): StormCells? =
+        storms?.takeIf { s -> s.time?.let { Duration.between(it, now).toMinutes() <= STALE_MIN } != false }
+
+    /** The last pane row, "title" to "text": where the car is when that is in doubt, else storms. */
+    fun lastRow(now: Instant): Pair<String, String> {
+        if (position == null) return "Location is off" to "Showing the radar site, not the car"
+        oldFix(now)?.let { return "Location is old" to "Last known $it ago" }
+        return "Storm tracks" to (stormText(now) ?: if (stormsNow(now) == null) "Not available now" else "None tracked toward you")
     }
 
     // DoubleArray has identity equality; compare by value so the screen does not redraw for nothing.
     override fun equals(other: Any?): Boolean = other is CarModel &&
         site == other.site && product == other.product && view == other.view &&
         following == other.following && position.contentEqualsNullable(other.position) &&
-        scan == other.scan && strongest == other.strongest && alerts == other.alerts && storms == other.storms &&
+        scan == other.scan && strongest == other.strongest && alerts == other.alerts && positionAt == other.positionAt &&
+        alertsAt == other.alertsAt && alertsFailed == other.alertsFailed && storms == other.storms &&
         problem == other.problem && loading == other.loading
 
     override fun hashCode(): Int = listOf(site, product, view, scan, strongest, alerts, storms, problem).hashCode()
@@ -127,7 +179,13 @@ data class CarModel(
         const val STORM_KM = 10.0
         const val TVS_KM = 40.0
         const val STALE_MIN = 15L
+        /** Ten minutes on a highway is about 20 km, more than [NEAR_KM]. */
+        const val OLD_FIX_MIN = 10L
+        /** Alerts checked further away than this say nothing about here once a check fails. */
+        const val ALERTS_KM = 10.0
         const val DEFAULT_ZOOM = 8.0
+
+        private fun minutes(m: Long) = if (m < 120) "$m min" else "${m / 60} h"
 
         private fun DoubleArray?.contentEqualsNullable(o: DoubleArray?) =
             if (this == null) o == null else o != null && contentEquals(o)

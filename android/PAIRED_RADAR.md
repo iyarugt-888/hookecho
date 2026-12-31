@@ -16,7 +16,7 @@ Long-press HookEcho's launcher icon and choose **Connected watch**. The existing
 
 | Screen | Crown interaction |
 | --- | --- |
-| Radar | Pause, turn clockwise, reverse, then clockwise again to open the wheel. Use the same gesture to select. Long press remains available. |
+| Radar | Press and hold to open the wheel, turn along it and tap to select. With **Rock to select** on (Settings › App › Crown), pausing and turning clockwise, back, clockwise does both. |
 | Quick menu | Turn through favorites, then Navigate & places, Radar controls or Weather & tools. A submenu ends with Quick menu. Close or turn past the first item to dismiss. |
 | Edit quick menu | Keep one to eight commands. Remove then add to move one to the end. Unsupported tilt and archive commands hide automatically. |
 | Radar controls | Switch REF ↔ VEL, return to the previous product, or select Radar status for source time, scan count and map width. |

@@ -123,15 +123,15 @@ internal fun Dashboard(
     var queue by rememberSaveable { mutableStateOf(false) }
     if (queue && board.pins.isNotEmpty()) {
         BackHandler { queue = false }
-        WeatherMenu("pin-queue", queueRows(board, now.epochSecond), { queue = false }, 0)
+        WeatherMenu("pin-queue", queueRows(board, now.epochSecond), { queue = false }, 0, back = true)
         return
     }
     if (editing) {
         val card = chosen?.let { DashCard.parse(it).firstOrNull() }?.takeIf { board.label(it) != null }
         val back = { if (card != null) chosen = null else editing = false }
         BackHandler { back() }
-        if (card != null) WeatherMenu("dashboard-card-" + card.name, cardRows(card, settings, update, board, now.epochSecond) { chosen = null }, back)
-        else WeatherMenu("dashboard-cards", cardListRows(settings, update, board) { chosen = it.name }, back)
+        if (card != null) WeatherMenu("dashboard-card-" + card.name, cardRows(card, settings, update, board, now.epochSecond) { chosen = null }, back, back = true)
+        else WeatherMenu("dashboard-cards", cardListRows(settings, update, board) { chosen = it.name }, back, back = true)
         return
     }
     SwipeToDismissBox(onDismissed = dismiss) { behind ->
@@ -150,9 +150,9 @@ internal fun Dashboard(
                 MarkedChip(
                     first?.event ?: "NWS alerts",
                     when {
-                        first == null -> alerts.notice ?: "No active alerts"
+                        first == null -> alerts.none(now)
                         alerts.here.isNotEmpty() -> "At your location" + if (alerts.all.size > 1) " · ${alerts.all.size} in all" else ""
-                        else -> "${alerts.all.size} in ${site.state}, none at your location".takeIf { here != null } ?: "${alerts.all.size} in ${site.state}"
+                        else -> ("${alerts.all.size} in ${site.state}, " + if (alerts.hereKnown(now)) "none at your location" else "your location not checked").takeIf { here != null } ?: "${alerts.all.size} in ${site.state}"
                     },
                     mark = first?.let { Color(NwsAlerts.color(it.event)) },
                 ) { go(MapAction.Alerts) }
@@ -191,7 +191,7 @@ internal fun Dashboard(
         rows += { ValueChip("Radar · ${site.id}", site.city, dismiss) }
         rows += { ValueChip("Map layers", "HRRR · RAP · NAM · MRMS") { go(MapAction.Layers) } }
         if (DashCard.Alerts !in settings.cards)
-            rows += { ValueChip("NWS alerts", alerts.all.firstOrNull()?.event ?: alerts.notice ?: "No active alerts") { go(MapAction.Alerts) } }
+            rows += { ValueChip("NWS alerts", alerts.all.firstOrNull()?.event ?: alerts.none(now)) { go(MapAction.Alerts) } }
         rows += {
             ValueChip("Cell trends", cells?.let {
                 "${it.site} · ${it.cells.size} · " + if (it.fresh(now)) "recent" else "cached"

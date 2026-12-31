@@ -50,12 +50,61 @@ fn buffer() -> &'static Mutex<VecDeque<LogEntry>> {
     BUFFER.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
+/// `text` with every web address cut back to its host. A failed request puts its whole URL in the
+/// error, and that is where a position (`?point=`, `/points/`, a route), a key or a webhook's
+/// secret would be. Paths in the public data buckets hold only file names, so those stay.
+pub fn without_addresses(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains("://") {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let (head, tail) = rest.split_at(at + 3);
+        out.push_str(head);
+        let end = tail
+            .find(|c: char| c.is_whitespace() || "\"'<>()[]{}".contains(c))
+            .unwrap_or(tail.len());
+        let (url, after) = tail.split_at(end);
+        let host = url.find(['/', '?', '#']).unwrap_or(url.len());
+        // `user:password@host`.
+        let name = url[..host].rsplit('@').next().unwrap_or_default();
+        out.push_str(name);
+        let path = &url[host..];
+        if name.ends_with(".amazonaws.com") && !path.contains(['?', '#']) {
+            out.push_str(path);
+        } else if path.len() > 1 {
+            out.push_str("/\u{2026}");
+            if path.ends_with(':') {
+                out.push(':');
+            }
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out.into()
+}
+
+/// Hand `record` to `print` with [`without_addresses`] applied.
+fn cleaned(record: &log::Record, print: impl FnOnce(&log::Record)) {
+    let text = record.args().to_string();
+    print(
+        &log::Record::builder()
+            .metadata(record.metadata().clone())
+            .module_path(record.module_path())
+            .file(record.file())
+            .line(record.line())
+            .args(format_args!("{}", without_addresses(&text)))
+            .build(),
+    );
+}
+
 fn capture(record: &log::Record) {
     let entry = LogEntry {
         ts_ms: chrono::Utc::now().timestamp_millis(),
         level: record.level().to_string(),
         target: record.target().to_string(),
-        message: format!("{}", record.args()),
+        message: without_addresses(&record.args().to_string()).into_owned(),
     };
     let Ok(mut buf) = buffer().lock() else { return };
     buf.push_back(entry);
@@ -257,7 +306,9 @@ mod native {
             if self.inner.matches(record) || record.level() <= capture_level() {
                 capture(record);
             }
-            self.inner.log(record);
+            if self.inner.matches(record) {
+                cleaned(record, |r| self.inner.log(r));
+            }
         }
 
         fn flush(&self) {
@@ -333,7 +384,7 @@ mod android {
                 capture(record);
             }
             if record.level() <= self.print {
-                log::Log::log(&self.inner, record);
+                cleaned(record, |r| log::Log::log(&self.inner, r));
             }
         }
 
@@ -372,7 +423,7 @@ mod web {
             // Analyst Mode. Capture additionally follows `capture_level` — see that function's
             // doc comment for why `self.enabled(...)` alone isn't enough once Analyst Mode is on.
             if self.enabled(record.metadata()) {
-                console_log::log(record);
+                cleaned(record, |r| console_log::log(r));
             }
             if self.enabled(record.metadata()) || record.level() <= capture_level() {
                 capture(record);
@@ -469,6 +520,29 @@ mod tests {
         assert_eq!(recent_warnings(1).len(), 1, "the limit is respected");
         // A read, not a drain: the shipper's own drain still sees everything just pushed.
         assert_eq!(drain().len(), 4);
+    }
+
+    #[test]
+    fn a_logged_address_keeps_its_host_and_loses_the_position_and_the_key() {
+        let cut = |s: &str| without_addresses(s).into_owned();
+        for (said, want) in [
+            (
+                "HTTP status client error (400) for url (https://api.weather.gov/alerts/active?point=35.3331,-97.2776); trying again",
+                "HTTP status client error (400) for url (https://api.weather.gov/\u{2026}); trying again",
+            ),
+            (
+                "https://r.example/route/v1/driving/-97.27,35.33;-97.5,35.4: timed out",
+                "https://r.example/\u{2026}: timed out",
+            ),
+            ("https://me:secret@relay.example/x", "https://relay.example/\u{2026}"),
+            ("a wss://x.example/live?k=1 b https://y.example", "a wss://x.example/\u{2026} b https://y.example"),
+        ] {
+            assert_eq!(cut(said), want);
+        }
+        let bucket = "404 for https://noaa-goes19.s3.amazonaws.com/GLM/2026/file.nc";
+        assert_eq!(cut(bucket), bucket);
+        assert!(!cut("https://b.s3.amazonaws.com/?prefix=k").contains("prefix"));
+        assert_eq!(cut("reflectivity at 35.3, no address"), "reflectivity at 35.3, no address");
     }
 
     #[test]

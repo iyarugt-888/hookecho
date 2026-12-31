@@ -35,6 +35,18 @@ About the truth: 976 report and survey rows stood for 411 tornadoes counted in t
 
 **Changed after the first scoring,** which had 264 windows. Seven had failed because the storm-report server dropped the connection, which has nothing to do with the marker; `holdout.py retry` ran exactly those, with the same program. Intervals of zero width, where one day held every tornado, are now left out. No rule, threshold, window or match changed.
 
+## Errors found in the scoring on 2026-12-29
+
+An audit of `holdout.py`. The marker, the windows and the two results files are untouched: these are corrections to how the figures above should be read, worked out from `results.json`, not a new test. The scorer is fixed for the next set, [marker-holdout-2027](../marker-holdout-2027/README.md).
+
+- **Some tornadoes are counted twice.** Two radars' windows can watch one tornado. The counts are of tornado-radar pairs: the 142 squall-line pairs are 132 tornadoes, of which 34 were found from some radar; the 113 supercell pairs are 103, 59 found; severe 11 are 10, 2 found; weak 86 are 82, 29 found; distant has none.
+- **FAR counted unrecorded reports as true.** The nine markers that only such a report supports were left out of the false ones but not out of the total, contrary to what is said above. Without them the per-marker FAR is 0.67 for squall lines, not 0.66; 0.61 for weak and 0.29 for supercell tornadoes are unchanged. The per-track figure has the same fault, and cannot be corrected without the exports.
+- **Thirteen intervals in results.md should not be there.** They rest on tornadoes from two to four days, under the five the rule needs, because days with no such tornado were counted too. They are the POD intervals of: severe by type (qlcs, unlabelled), by rating (EF0, EF1) and at 30-60 and 60-100 km; qlcs of type supercell and rating EFU; supercell rated EF3 and at 0-30 km; distant of type mixed and rated EF2; weak of type mixed. FAR intervals may have the same fault. None of the table above rests on so few, except perhaps the FAR of the severe row.
+- **Windows with no radar data were left out of POD** without saying what they could have changed. The next set gives POD with their tornadoes missed and found.
+- **The lead medians are of found tornadoes only,** as said above. Quote "warned N minutes", which counts the missed ones.
+
+`check_frozen` now stops, as it should: `celltrack.rs` has since gained storm outlines, though the cells it returns are the same. These windows cannot be run again as the frozen test.
+
 ## Protocol
 
 **Frozen.** `protocol.json` holds a digest of every detector source file the marker depends on, the text of each of its 14 rules, the switches (HRRR environment gate and every low-level pass on, as the app ships), the draw's settings and a digest of the windows. `holdout.py run` and `score` refuse to go on if any has changed. No threshold is read, swept or changed.

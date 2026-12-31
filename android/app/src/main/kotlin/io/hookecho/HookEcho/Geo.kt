@@ -16,14 +16,14 @@ object Geo {
     /**
      * Whether a circle of [radiusMi] around ([lat], [lon]) touches the polygon [ring]. Its
      * vertices are `[lat, lon]`, and it may be closed or open. A zero radius is a plain point in
-     * polygon test.
+     * polygon test, in which a point on the boundary counts as inside.
      */
     fun circleTouches(lat: Double, lon: Double, radiusMi: Double, ring: List<DoubleArray>): Boolean {
         if (ring.size < 3) return false
         val pts = ring.map { project(lat, lon, it) }
         if (inside(0.0, 0.0, pts)) return true
-        val r = radiusMi.coerceAtLeast(0.0) * KM_PER_MI
-        if (r == 0.0) return false
+        // A metre of slack: `inside` may put a point on the boundary either way.
+        val r = radiusMi.coerceAtLeast(0.0) * KM_PER_MI + 0.001
         return pts.indices.any { i ->
             val a = pts[i]
             val b = pts[(i + 1) % pts.size]
