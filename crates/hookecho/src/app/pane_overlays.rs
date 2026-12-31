@@ -402,10 +402,9 @@ impl HookEchoApp {
         let galley = painter.layout_no_wrap(text, font, color);
         // Clear of a colour scale standing at the left edge.
         let mut at = prect.left_top() + egui::vec2(10.0 + self.left_scale_clear(idx), 10.0);
-        // And of the phone's pill, which covers this corner of the map and would hide it.
+        // And of the phone's pill, and of a new warning, which cover this corner and would hide it.
         if self.phone_station() && !self.mobile_chrome_hidden {
-            at.y =
-                at.y.max(self.chrome_rect.top() + crate::app::chrome::PHONE_PILL_CLEAR);
+            at.y = at.y.max(self.phone_notice_top(painter.ctx()));
         }
         let back = egui::Rect::from_min_size(at, galley.size() + egui::vec2(14.0, 8.0));
         painter.rect_filled(back, 4.0, egui::Color32::from_black_alpha(215));

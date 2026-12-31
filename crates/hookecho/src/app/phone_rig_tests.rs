@@ -26,6 +26,8 @@ mod buffer;
 mod exact;
 #[path = "forecast_phone_tests.rs"]
 mod forecast;
+#[path = "phone_layout_tests.rs"]
+mod layout;
 #[path = "guidance_phone_tests.rs"]
 mod guidance;
 #[path = "observe_tests.rs"]
