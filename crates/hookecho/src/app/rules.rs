@@ -137,7 +137,7 @@ impl HookEchoApp {
         if let Some((lon, lat)) = self.chase_pos {
             points.push((
                 GPS_POINT_ID.to_string(),
-                "your location".to_string(),
+                self.here_name("your location"),
                 [lon, lat],
             ));
         }

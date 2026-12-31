@@ -471,7 +471,15 @@ impl HookEchoApp {
                         let c = o.color();
                         self.detail = Some(Detail {
                             title: format!("AQI {} — {}", o.aqi, o.category_name()),
-                            body: format!("{}\n{}", o.site, o.param),
+                            body: format!(
+                                "{}\n{}\n{}\nAirNow (U.S. EPA and partners), preliminary. U.S. AQI.",
+                                o.site,
+                                o.param,
+                                o.hour.map_or("Hour not given".into(), |t| {
+                                    let z = crate::timefmt::fmt_clock(t, self.active_tz(), false);
+                                    format!("Hour from {z}")
+                                }),
+                            ),
                             color: [c[0], c[1], c[2], 255],
                             image: None,
                             link: None,

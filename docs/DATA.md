@@ -8,6 +8,35 @@ one — the app talks to NOAA, the NWS and the rest directly from your machine.
 Cadence is how often a new one appears. Both are the services' numbers, not
 ours, and both move around during busy weather.
 
+## By region
+
+Most of this is American. **There is no worldwide warning coverage**: outside the United States,
+Canada and the European services named below, an empty alert list means HookEcho has no feed
+there, and it says so. The same table is in the app, under Data source health, Coverage by region.
+
+<!-- regions -->
+| Layer | United States | Canada | Europe | Elsewhere | Units | Time shown | Credit |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Warnings | NWS, all states and territories | ECCC public alerts | Eleven services; MeteoAlarm's other members need a key | **none** | each service's own levels | expiry, in the radar's time zone or UTC | NWS; ECCC; EUMETNET MeteoAlarm |
+| Radar sites | WSR-88D and TDWR | **none** | Germany and ten OPERA countries | Only a file you open | dBZ, m/s or kt, dB | scan time | NOAA; DWD; EUMETNET OPERA (CC BY 4.0) |
+| Radar composite | MRMS | ECCC rain and snow; MRMS near the border | Germany (DWD) | IMERG satellite estimate, hours old | dBZ, mm/h | analysis time | NOAA MRMS; ECCC; DWD; NASA GIBS |
+| MRMS fields | 48 states; precipitation type also in AK, HI, PR and Guam | South of about 55°N | **none** | **none** | each field's own, on its scale | analysis time | NOAA MRMS |
+| Satellite | GOES-East and West | GOES, poor in the far north | **none** | GOES in the Americas, Himawari in the western Pacific | °C or reflectance | scan start | NOAA GOES; JMA Himawari; NASA GIBS |
+| Lightning | GLM flashes to about 54°N; ground strikes in the 48 states | GLM flashes to about 54°N | **none** | GLM flashes in the Americas | flashes | flash time | NOAA GOES GLM; MRMS |
+| Winter | Severity index and snowfall analysis in the 48 states | **none** | **none** | **none** | impact level; inches | valid period | NWS WPC; NOHRSC |
+| Tropical | NHC advisories and cones | NHC advisories and cones | **none** | NHC in the Atlantic and eastern Pacific; JTWC tracks elsewhere | kt, hPa | advisory time | NHC; JTWC |
+| Surface reports | Airports, buoys and personal stations | Airports and some buoys | Airports and some buoys | Airports and some buoys | °F or °C, kt, ft | report time | aviationweather.gov; NDBC |
+| Aviation hazards | SIGMETs, G-AIRMETs, flight restrictions and pilot reports | Pilot reports only | Pilot reports only, few | Pilot reports only, few | flight levels, ft | valid time | aviationweather.gov; FAA |
+| Rivers | NWPS gauges | **none** | **none** | **none** | ft, kcfs | reading time | NOAA NWPS |
+| Air quality | AirNow monitors, with your key | Those that report to AirNow, with your key | **none** | The few that report to AirNow, with your key | U.S. AQI | hour measured | U.S. EPA AirNow and partners; preliminary |
+| Forecast models | HRRR, RAP, NAM, NBM and the global models | Global models; HRRR and RAP in the south | Global models | Global models | each field's own, on its scale | run and valid time | NCEP; ECMWF; ECCC; Open-Meteo |
+<!-- /regions -->
+
+Without a key, Europe's warnings are those of Estonia, France, Latvia, Lithuania, Luxembourg, the
+Netherlands, Norway, Slovenia, Sweden, Switzerland and the United Kingdom, whose feeds carry their
+own outlines. `HOOKECHO_METEOALARM_KEY` adds the other members (not in a browser). When a feed
+does not answer, its last warnings stay until they expire and the list says which feed is missing.
+
 ## Radar
 
 | Feed | Source | Cadence | Latency | Key |
@@ -19,7 +48,9 @@ ours, and both move around during busy weather.
 | N0B mosaic (multi-radar stitch) | Unidata S3, six nearest sites | per volume, per site | ~1–2 min; sites disagree by a scan | no |
 | TDWR (44 airport radars) | Unidata S3 Level 3 tilts (TZ0–2, TV0–2) | ~1 min | ~1–2 min | no |
 | MRMS national mosaic and fields | NOAA MRMS on AWS | ~2 min | ~2–4 min | no |
-| ODIM_H5 (European radars) | decode only — open a file; no open live source | — | — | no |
+| Germany | DWD Open Data | ~5 min | minutes | no |
+| Belgium, Croatia, Czechia, Denmark, Iceland, Ireland, Netherlands, Poland, Romania, Slovenia | EUMETNET OPERA, OpenRadarData (CC BY 4.0) | ~5–15 min | minutes | no |
+| Other ODIM_H5 radars | open a file | — | — | no |
 
 Archive coverage runs back to **June 1991** for Level 2, and every WSR-88D plus
 the 44 TDWRs are addressable.
@@ -114,6 +145,8 @@ the original `flashflood` layer ID still selects the 30-minute product.
 | Feed | Source | Cadence | Latency | Key |
 | --- | --- | --- | --- | --- |
 | Active alerts | `api.weather.gov/alerts/active` | polled, ~1 min | seconds after issue | no |
+| Canadian alerts | ECCC GeoMet `Current-Alerts` | polled with the alerts, over Canada only | minutes | no |
+| European warnings | EUMETNET MeteoAlarm | polled with the alerts, over those countries only | minutes | some (see By region) |
 | Archived warning polygons | IEM `sbw.py` GeoJSON | on demand, any past instant | archival | no |
 | SPC Day 1–3 outlooks | SPC static GeoJSON | per outlook issue | minutes | no |
 | SPC mesoscale discussions | NWS map service | as issued | minutes | no |

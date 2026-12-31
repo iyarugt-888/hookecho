@@ -78,21 +78,11 @@ pub fn crs_from_prj(prj: &str) -> Result<Crs> {
             .map_err(|e| anyhow!("this shapefile cannot be placed: {e}"));
     }
     if upper.trim_start().starts_with("GEOGCS") {
-        let ok = [
-            "WGS_1984",
-            "WGS 84",
-            "WGS84",
-            "NORTH_AMERICAN_1983",
-            "NAD83",
-            "NAD_1983",
-        ]
-        .iter()
-        .any(|k| upper.contains(k));
-        if ok {
+        if crate::projection::datum_is_modern(prj) {
             return Ok(Crs::LonLat);
         }
         bail!(
-            "this shapefile uses the geographic datum {}, which is not WGS 84 or NAD 83 and can \
+            "this shapefile uses the geographic datum {}, which is not WGS 84, NAD 83 or ETRS 89 and can \
              sit tens of metres off — re-export it as WGS 84 (EPSG:4326)",
             wkt_name(prj)
         );
@@ -1163,6 +1153,10 @@ mod tests {
     fn an_older_datum_is_refused_because_it_can_sit_tens_of_metres_off() {
         let prj = r#"GEOGCS["GCS_North_American_1927",DATUM["D_North_American_1927"]]"#;
         assert!(crs_from_prj(prj).unwrap_err().to_string().contains("1927"));
+        let ed50 = r#"GEOGCS["GCS_European_1950",DATUM["D_European_1950"]]"#;
+        assert!(crs_from_prj(ed50).is_err());
+        let etrs = r#"GEOGCS["GCS_ETRS_1989",DATUM["D_ETRS_1989"]]"#;
+        assert_eq!(crs_from_prj(etrs).unwrap(), Crs::LonLat);
     }
 
     #[test]

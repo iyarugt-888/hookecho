@@ -81,6 +81,7 @@ pub(crate) fn active_health_rows(entries: &[PaletteEntry]) -> Vec<&SourceHealth>
 pub(crate) fn show(
     ctx: &egui::Context,
     entries: &[PaletteEntry],
+    view: wxdata::regions::Bounds,
     open: &mut bool,
     drawer: &mut crate::ui::drawer::Drawer,
 ) {
@@ -97,6 +98,18 @@ pub(crate) fn show(
         return;
     };
     window.show(ctx, |ui| {
+        let tab = ui.id().with("coverage_tab");
+        let mut coverage = ui.data(|d| d.get_temp(tab).unwrap_or(false));
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut coverage, false, "Status");
+            ui.selectable_value(&mut coverage, true, "Coverage by region");
+        });
+        ui.data_mut(|d| d.insert_temp(tab, coverage));
+        ui.separator();
+        if coverage {
+            coverage_table(ui, view);
+            return;
+        }
         let rows = active_health_rows(entries);
         if rows.is_empty() {
             ui.weak("No active source is being tracked right now — enable a layer to see it here.");
@@ -174,9 +187,94 @@ pub(crate) fn show(
     *open = keep;
 }
 
+/// What each layer is in each region, the view's own regions marked.
+fn coverage_table(ui: &mut egui::Ui, view: wxdata::regions::Bounds) {
+    use wxdata::regions::{regions_in, warning_note, Region, LAYERS};
+    let here = regions_in(view);
+    let names: Vec<_> = here.iter().map(|(r, _)| r.label()).collect();
+    ui.label(format!("This view: {}.", names.join(", ")));
+    if let Some(note) = warning_note(view, &[], wxdata::meteoalarm::has_key(), false) {
+        ui.label(note);
+    }
+    ui.weak("Borders are approximate. A layer can also be empty because its source is down: see Status.");
+    ui.add_space(6.0);
+    egui::ScrollArea::both().show(ui, |ui| {
+        egui::Grid::new("coverage_grid")
+            .num_columns(6)
+            .spacing([12.0, 8.0])
+            .striped(true)
+            .show(ui, |ui| {
+                ui.strong("Layer");
+                for r in Region::ALL {
+                    let shown = here.iter().any(|(h, _)| *h == r);
+                    let text = RichText::new(r.label()).strong();
+                    ui.label(if shown { text.underline() } else { text });
+                }
+                ui.strong("Units, time and credit");
+                ui.end_row();
+                let cell = |ui: &mut egui::Ui, width: f32, text: RichText| {
+                    ui.scope(|ui| {
+                        ui.set_max_width(width);
+                        ui.add(egui::Label::new(text).wrap());
+                    });
+                };
+                for l in LAYERS {
+                    ui.strong(l.name);
+                    for c in l.cells {
+                        let text = match c {
+                            Some(c) => RichText::new(c),
+                            None => RichText::new("None").weak(),
+                        };
+                        cell(ui, 130.0, text);
+                    }
+                    let foot = format!("{}\nTime: {}\n{}", l.units, l.time, l.credit);
+                    cell(ui, 190.0, RichText::new(foot).small());
+                    ui.end_row();
+                }
+            });
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_coverage_page_says_where_nothing_warns() {
+        let ctx = egui::Context::default();
+        let texts = |view| {
+            let out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1400.0, 2400.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| coverage_table(ui, view),
+            );
+            let mut all = String::new();
+            for s in &out.shapes {
+                if let egui::Shape::Text(t) = &s.shape {
+                    all += t.galley.text();
+                    all.push('\n');
+                }
+            }
+            all
+        };
+        let tokyo = (138.0, 35.0, 141.0, 37.0);
+        texts(tokyo); // the grid lays out on its second pass
+        let t = texts(tokyo);
+        assert!(t.contains("This view: Elsewhere."), "{t}");
+        assert!(t.contains("no warning feed here"), "{t}");
+        assert!(t.contains("not an all clear"), "{t}");
+        for l in wxdata::regions::LAYERS {
+            assert!(t.contains(l.name) && t.contains(l.credit), "{}", l.name);
+        }
+        let oklahoma = texts((-98.0, 35.0, -97.0, 36.0));
+        assert!(oklahoma.contains("This view: United States."));
+        assert!(!oklahoma.contains("not an all clear"));
+    }
     use crate::app::PaletteAction;
     use crate::render::FieldLayer;
 

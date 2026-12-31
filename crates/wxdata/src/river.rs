@@ -641,6 +641,12 @@ pub async fn fetch_bbox(
     lat1: f64,
     lon1: f64,
 ) -> anyhow::Result<Vec<Gauge>> {
+    // The gauges are all in the Americas and Guam: a view past the antimeridian is asked about
+    // from the side that has them, by the span that is not clamped away.
+    let (lon0, lon1) = crate::regions::lon_spans(lon0, lon1)
+        .into_iter()
+        .max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)))
+        .unwrap_or((lon0, lon1));
     let params = bbox_params(lat0, lon0, lat1, lon1)?;
     let response = client
         .get(crate::net::fetch_url(GAUGES_URL))

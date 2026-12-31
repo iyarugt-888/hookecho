@@ -120,7 +120,7 @@ pub fn set_clipboard_text(_text: &str) {}
 /// Start streaming the device's location (Android only; desktop uses gpsd — see `gps.rs`).
 /// Returns `None` off-Android so the caller falls back to the gpsd path.
 #[cfg(not(target_os = "android"))]
-pub fn start_location() -> Option<std::sync::mpsc::Receiver<(f64, f64)>> {
+pub fn start_location() -> Option<crate::gps::Reports> {
     None
 }
 
@@ -1687,8 +1687,9 @@ mod android_textview {
 
 #[cfg(target_os = "android")]
 mod android_location {
+    use crate::gps::{Fix, Report, Reports};
     use jni::objects::JObject;
-    use std::sync::mpsc::{self, Receiver, Sender};
+    use std::sync::mpsc::{self, Sender};
     use std::time::Duration;
 
     /// Request the fine-location permission if it isn't already granted, then poll the system's
@@ -1697,20 +1698,21 @@ mod android_location {
     /// Polling `getLastKnownLocation` on a plain thread instead of registering a
     /// `LocationListener` is deliberate: a listener needs a `Looper`-backed thread and a Java
     /// callback object, and a NativeActivity has neither to spare. The cost is that a fix can be
-    /// a little stale — irrelevant at chase cadence, where the camera moves every couple of minutes.
+    /// stale, by a lot when nothing on the device asks for one, so each goes with its own time.
     ///
     /// A NativeActivity also can't observe the permission dialog's result, so the poll re-checks
-    /// the grant each pass and starts reporting once the user says yes. Until then (and if they
-    /// say no) the tap-to-set-position path keeps working.
-    pub fn start_location() -> Option<Receiver<(f64, f64)>> {
+    /// the grant each pass and starts reporting once the user says yes. The dialog takes the
+    /// activity out of the foreground, so a pass that still finds no grant is a refusal, and is
+    /// reported. The tap-to-set-position path keeps working.
+    pub fn start_location() -> Option<Reports> {
         super::android::app()?;
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || poll_loop(tx));
         Some(rx)
     }
 
-    fn poll_loop(tx: Sender<(f64, f64)>) {
-        let mut last: Option<(f64, f64)> = None;
+    fn poll_loop(tx: Sender<Report>) {
+        let mut last: Option<Fix> = None;
         let mut asked = false;
         loop {
             if !super::activity::is_active() {
@@ -1719,16 +1721,26 @@ mod android_location {
                 continue;
             }
             match read_fix(&mut asked) {
-                Ok(Some(pos)) => {
-                    // Only send real movement (~1 m) so the chase handoff isn't re-run every poll.
-                    let moved = last.is_none_or(|(lo, la): (f64, f64)| {
-                        (lo - pos.0).abs() > 1e-5 || (la - pos.1).abs() > 1e-5
-                    });
-                    if moved {
-                        last = Some(pos);
-                        if tx.send(pos).is_err() {
+                Ok(Some(Report::Fix(mut fix))) => {
+                    // Only real movement (~1 m) moves the position, so the chase handoff isn't
+                    // re-run every poll. A newer fix in the same place is sent for its time.
+                    if let Some(l) = last {
+                        if (l.lon - fix.lon).abs() <= 1e-5 && (l.lat - fix.lat).abs() <= 1e-5 {
+                            (fix.lon, fix.lat) = (l.lon, l.lat);
+                        }
+                    }
+                    if last != Some(fix) {
+                        last = Some(fix);
+                        if tx.send(Report::Fix(fix)).is_err() {
                             return; // app dropped the receiver
                         }
+                    }
+                }
+                Ok(Some(other)) => {
+                    // A grant taken away and given again starts over.
+                    last = None;
+                    if tx.send(other).is_err() {
+                        return;
                     }
                 }
                 Ok(None) => {}
@@ -1738,8 +1750,8 @@ mod android_location {
         }
     }
 
-    /// One permission check + `getLastKnownLocation("gps")` round trip.
-    fn read_fix(asked: &mut bool) -> jni::errors::Result<Option<(f64, f64)>> {
+    /// One permission check + `getLastKnownLocation` round trip.
+    fn read_fix(asked: &mut bool) -> jni::errors::Result<Option<Report>> {
         let Some(app) = super::android::app() else {
             return Ok(None);
         };
@@ -1747,29 +1759,39 @@ mod android_location {
         let mut env = vm.attach_current_thread()?;
         let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
 
-        let perm = env.new_string("android.permission.ACCESS_FINE_LOCATION")?;
-        let granted = env
-            .call_method(
-                &activity,
-                "checkSelfPermission",
-                "(Ljava/lang/String;)I",
-                &[(&perm).into()],
-            )?
-            .i()?;
-        if granted != 0 {
-            // PackageManager.PERMISSION_GRANTED == 0; anything else means we must ask (once).
+        // Since Android 12 the two are asked for together, or the system drops the request, and
+        // the person may allow only the approximate one.
+        let fine = env.new_string("android.permission.ACCESS_FINE_LOCATION")?;
+        let coarse = env.new_string("android.permission.ACCESS_COARSE_LOCATION")?;
+        let mut granted = false;
+        for perm in [&fine, &coarse] {
+            // PackageManager.PERMISSION_GRANTED == 0.
+            granted |= env
+                .call_method(
+                    &activity,
+                    "checkSelfPermission",
+                    "(Ljava/lang/String;)I",
+                    &[perm.into()],
+                )?
+                .i()?
+                == 0;
+        }
+        if !granted {
             if !*asked {
                 *asked = true;
-                let arr = env.new_object_array(1, "java/lang/String", &perm)?;
+                let arr = env.new_object_array(2, "java/lang/String", &fine)?;
+                env.set_object_array_element(&arr, 1, &coarse)?;
                 env.call_method(
                     &activity,
                     "requestPermissions",
                     "([Ljava/lang/String;I)V",
                     &[(&arr).into(), 1i32.into()],
                 )?;
+                let _ = env.exception_clear();
+                return Ok(None);
             }
             let _ = env.exception_clear();
-            return Ok(None);
+            return Ok(Some(Report::Denied));
         }
 
         let service = env.new_string("location")?;
@@ -1785,9 +1807,8 @@ mod android_location {
             return Ok(None);
         }
         // "gps" alone is null indoors and for the first minutes of a cold start. "fused" is the
-        // one the platform actually keeps warm, and "network" is the last resort — take whichever
-        // answers first.
-        let mut loc = JObject::null();
+        // one the platform actually keeps warm, and "network" is the last resort — take the newest.
+        let mut best: Option<Fix> = None;
         for name in ["fused", "gps", "network"] {
             let provider = env.new_string(name)?;
             let l = env
@@ -1799,19 +1820,18 @@ mod android_location {
                 )
                 .map(|v| v.l());
             let _ = env.exception_clear(); // an unknown provider throws; try the next one
-            if let Ok(Ok(l)) = l {
-                if !l.is_null() {
-                    loc = l;
-                    break;
-                }
+            let Ok(Ok(loc)) = l else { continue };
+            if loc.is_null() {
+                continue;
+            }
+            let at = env.call_method(&loc, "getTime", "()J", &[])?.j()? / 1000;
+            if best.is_none_or(|b| at > b.at) {
+                let lat = env.call_method(&loc, "getLatitude", "()D", &[])?.d()?;
+                let lon = env.call_method(&loc, "getLongitude", "()D", &[])?.d()?;
+                best = Some(Fix { lon, lat, at });
             }
         }
-        if loc.is_null() {
-            return Ok(None); // no fix yet from any provider
-        }
-        let lat = env.call_method(&loc, "getLatitude", "()D", &[])?.d()?;
-        let lon = env.call_method(&loc, "getLongitude", "()D", &[])?.d()?;
-        Ok(Some((lon, lat)))
+        Ok(best.map(Report::Fix)) // `None`: no fix yet from any provider
     }
 }
 

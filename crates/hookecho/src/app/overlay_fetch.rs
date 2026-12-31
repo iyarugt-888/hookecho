@@ -5,7 +5,8 @@
 use super::*;
 
 pub(crate) enum OverlayMsg {
-    Alerts(Vec<GeoFeature>),
+    /// The alerts in force, and the feeds that were asked and did not answer.
+    Alerts(Vec<GeoFeature>, Vec<wxdata::regions::WarningGap>),
     /// The polygon warnings alone, from the 30 s poll between full refreshes.
     WarningPolygons(Vec<GeoFeature>),
     /// Last run's alert overlay, read from disk off the launch path. Applied only if no live
@@ -468,14 +469,16 @@ impl OverlaySource {
         Ok(match self {
             OverlaySource::Alerts(points, bounds) => {
                 let mut feats = alerts::fetch_active(http, &points).await?;
+                let mut gaps = Vec::new();
                 // Europe's warnings come from a different publisher on a different continent, so
                 // they are only asked for when the view is actually over one of the countries
                 // that publishes them — otherwise this is a no-op with no request at all.
                 if !wxdata::meteoalarm::countries_in_view(bounds).is_empty() {
-                    match wxdata::meteoalarm::fetch_in_view(http, bounds).await {
-                        Ok(eu) => feats.extend(eu),
-                        // A European feed being down must not cost the US alerts already fetched.
-                        Err(e) => log::warn!("meteoalarm fetch failed ({e})"),
+                    // A European feed being down must not cost the US alerts already fetched.
+                    let (eu, failed) = wxdata::meteoalarm::fetch_in_view(http, bounds).await;
+                    feats.extend(eu);
+                    if !failed.is_empty() {
+                        gaps.push(wxdata::regions::WarningGap::Europe(failed));
                     }
                 }
                 // Canada's the same story one border north: gated on the view, and its own
@@ -483,10 +486,13 @@ impl OverlaySource {
                 if wxdata::eccc::in_view(bounds) {
                     match wxdata::eccc::fetch_in_view(http, bounds).await {
                         Ok(ca) => feats.extend(ca),
-                        Err(e) => log::warn!("eccc alerts fetch failed ({e})"),
+                        Err(e) => {
+                            log::warn!("eccc alerts fetch failed ({e})");
+                            gaps.push(wxdata::regions::WarningGap::Canada);
+                        }
                     }
                 }
-                OverlayMsg::Alerts(feats)
+                OverlayMsg::Alerts(feats, gaps)
             }
             OverlaySource::WarningPolygons => OverlayMsg::WarningPolygons(
                 alerts::fetch_polygon_alerts(http)
