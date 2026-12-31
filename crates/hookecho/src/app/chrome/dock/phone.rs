@@ -27,7 +27,7 @@ use egui_phosphor::regular as ph;
 use wxdata::level2::Moment;
 
 /// The sheet's drag handle strip.
-pub(super) const HANDLE_H: f32 = 24.0;
+const HANDLE_H: f32 = 24.0;
 /// A round map button's diameter.
 const RAIL_BTN: f32 = 46.0;
 /// The floating pill's height.
@@ -44,7 +44,7 @@ const MAP_MIN_H: f32 = 96.0;
 const UNFOLD_MIN: f32 = 80.0;
 
 /// The side sheet's width on a phone turned on its side, and the strip of tabs it folds to.
-const SIDE_W: f32 = 340.0;
+const SIDE_W: f32 = 300.0;
 const SIDE_STRIP_W: f32 = 56.0;
 
 /// Whether the phone is on its side: too short for a sheet under the map (the timeline and the

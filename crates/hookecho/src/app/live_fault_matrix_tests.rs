@@ -486,9 +486,33 @@ fn app_survives_dropped_late_duplicate_and_stalled_sweeps_and_an_archive_pick_wh
         "real_ms": resumed.elapsed().as_millis() as u64}),
     );
 
+    // The export still has each source's own distribution after the failover and back, with what
+    // was left out of it counted.
+    let tally = app.views[0].live_tally.clone();
+    let traces = app.views[0].live_revision_traces();
+    let latency = crate::render::live_latency::summarise(&traces);
+    for provider in [PRIMARY_LABEL, DEGRADED_LABEL] {
+        assert!(
+            latency
+                .iter()
+                .any(|s| s.provider == provider && s.stage == "receipt_to_accept" && s.samples > 0),
+            "{provider} is missing from the export"
+        );
+    }
+    assert!(latency
+        .iter()
+        .filter(|s| s.stage == "receipt_to_visible_presentation")
+        .all(|s| s.samples == 0 && s.p50_ms.is_none()));
+    assert!(tally.source_changes >= 2, "{tally:?}");
+    assert_eq!(
+        tally.accepted + tally.repeated,
+        app.views[0].live_scan_revision
+    );
+
     std::fs::write(
         dir.join("observations.json"),
         serde_json::to_vec_pretty(&serde_json::json!({
+            "deliveries": tally, "latency": latency,
             "gpu": format!("{} ({:?}, {:?})", gpu.name, gpu.backend, gpu.device_type),
             "size": SIZE, "volumes": VOLUMES, "events": events, "frames": frames,
             "scope": "real app loop, failover manager, monitor, TGFTP adapter over loopback HTTP, merge and GPU upload; scripted primary wire and source clock; no window, compositor or scan-out",

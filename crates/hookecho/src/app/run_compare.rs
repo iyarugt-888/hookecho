@@ -796,6 +796,7 @@ impl HookEchoApp {
                 rect = rect.translate(egui::vec2(0.0, prect.bottom() - up - rect.bottom()));
             }
         }
+        self.note_forecast_strip(ui.ctx(), idx, rect.bottom());
         // A tap turns to the other run: quicker than the panel's own buttons.
         let hit = rect.expand2(egui::vec2(0.0, ((48.0 - rect.height()) / 2.0).max(0.0)));
         let id = ui.id().with(("compared runs", idx));

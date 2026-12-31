@@ -1,0 +1,22 @@
+{
+ "year": 2027,
+ "seed": 2027,
+ "range_km": 150.0,
+ "match_km": 10.0,
+ "match_min": 15,
+ "weak_max_km": 100.0,
+ "distant_min_km": 100.0,
+ "nontornadic_min_reports": 5,
+ "windows_a_day": 2,
+ "designs": [
+  ["severe", 120, 20, 8],
+  ["quiet", 60, 0, 8],
+  ["nontornadic", 90, 20, 8],
+  ["qlcs", 90, 35, 12],
+  ["supercell", 90, 35, 12],
+  ["distant", 60, 35, 12],
+  ["weak", 90, 35, 12]
+ ],
+ "lead_steps_min": [0, 5, 10, 15, 20, 25],
+ "bootstrap_replicates": 1000
+}

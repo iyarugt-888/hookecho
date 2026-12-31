@@ -143,9 +143,10 @@ fun rememberUpdateUi(context: Context): UpdateUi {
         }
     }
     // Re-read the permission and ages now and then: the user may come back from the system page.
-    LaunchedEffect(Unit) {
+    val screen = screenLifecycle()
+    LaunchedEffect(screen) {
         while (true) {
-            kotlinx.coroutines.delay(3000)
+            screen.shownDelay(3000)
             tick++
         }
     }

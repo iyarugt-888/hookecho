@@ -31,6 +31,7 @@
         border-radius: 6px; padding: 6px 10px; font: inherit; cursor: pointer; }
       #bar button[aria-pressed="true"] { background: #3d6fd6; }
       #time { color: #8a8a95; white-space: nowrap; }
+      #time.old, #warns .old { color: #ffb74d; }
       #range { color: #8a8a95; white-space: nowrap; min-width: 5.5em; text-align: center; }
       #warns { margin-left: auto; white-space: nowrap; color: #d8d8e2; }
       #warns b { font-weight: 600; }
@@ -65,8 +66,8 @@
       <button id="in" type="button" aria-label="Zoom in" title="Zoom in">+</button>
       <button id="play" type="button" aria-pressed="true">Pause</button>
       <button id="full" type="button" aria-pressed="false">Full screen</button>
-      <span id="warns"></span>
       <span id="time">Loading…</span>
+      <span id="warns">Checking warnings…</span>
     </div>
     <div id="map">
       <div id="view">
@@ -88,9 +89,10 @@
       </p>
     </noscript>
     <!-- The wasm glue is content-hashed by scripts/web/build.sh, which rewrites this line when it
-         generates index.html from this file. app.js imports whatever it names. -->
+         generates index.html from this file. app.js loads whatever it names. -->
     <script>
       globalThis.__liteGlue = "/dist/lite.js";
+      globalThis.__liteWasm = "/dist/lite_bg.wasm";
     </script>
     <script type="module" src="./app.js"></script>
   </body>

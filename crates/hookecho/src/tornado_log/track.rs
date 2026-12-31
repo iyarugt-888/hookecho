@@ -92,6 +92,7 @@ pub fn geojson(t: &Tornado, pts: &[&Entry]) -> String {
                 "width_est_high_m": t.width.map(|w| w.high_m.round()),
                 "width_est_basis": t.width.map(|w| w.basis.label()),
                 "verdicts": pts.len(),
+                "note": crate::marker_words::NOT,
             })
             .as_object()
             .cloned()
@@ -114,6 +115,7 @@ pub fn geojson(t: &Tornado, pts: &[&Entry]) -> String {
                 "live": e.live(),
                 "width_est_low_m": e.width.map(|w| w.low_m.round()),
                 "width_est_high_m": e.width.map(|w| w.high_m.round()),
+                "note": crate::marker_words::NOT,
             })
             .as_object()
             .cloned()
@@ -304,6 +306,9 @@ mod tests {
             g => panic!("{g:?}"),
         }
         assert_eq!(back[0].properties["peak"], "debris");
+        for f in &back {
+            assert_eq!(f.properties["note"], crate::marker_words::NOT);
+        }
         assert_eq!(back[3].properties["tier"], "debris");
         assert!(file_stem(&t).starts_with("tornado-KTLX-20130520-"));
 

@@ -33,6 +33,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Test the publish check
+        run: python3 -m unittest discover -s scripts/release
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -53,6 +55,8 @@ jobs:
         shell: bash
         run: |
           # Retry a dependency resolution failure once. Test and compiler failures stay red.
+          # Nothing downloads inside a test: Gradle resolves Robolectric's Android jars too
+          # (android/build.gradle.kts), so a failed test is never a network failure.
           log="$RUNNER_TEMP/gradle-resolution.log"
           if ! ./gradlew testReleaseUnitTest --no-daemon --console=plain 2>&1 | tee "$log"; then
             if grep -Eq 'tests completed, .*failed|Compilation error|^e: ' "$log" ||
@@ -297,30 +301,13 @@ jobs:
           path: dl
           merge-multiple: true
 
-      - name: Write build.json
+      # Before either release is touched: every file is here, whole, and built from this commit.
+      # The same check runs locally on a downloaded build; it publishes nothing.
+      - name: Check the files and write build.json
         run: |
           ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          cd dl
-          ls -l
-          {
-            echo "{"
-            echo "  \"build\": ${{ github.run_number }},"
-            echo "  \"sha\": \"${{ github.sha }}\","
-            echo "  \"version\": \"$ver\","
-            echo "  \"built_at\": \"$(date -u +%Y-%m-%dT%H:%MZ)\","
-            echo "  \"assets\": {"
-            first=1
-            for f in *.exe *.apk; do
-              [ $first -eq 1 ] || echo ","
-              first=0
-              printf '    "%s": "%s"' "$f" "$(sha256sum "$f" | cut -d' ' -f1)"
-            done
-            echo ""
-            echo "  }"
-            echo "}"
-          } > build.json
-          cat build.json
-          python3 -m json.tool build.json > /dev/null
+          python3 scripts/release/rolling_build.py write dl \
+            --build "${{ github.run_number }}" --sha "${{ github.sha }}" --version "$ver"
 
       # The watch updater installs the build its phone runs, which may no longer be the rolling
       # release's: each build's watch APK and build.json also go on a release of their own that

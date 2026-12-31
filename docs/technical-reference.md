@@ -35,8 +35,8 @@ built from NOAA's free GRIB grids, so it needs no API key.</sub>
 
 - **Linux**: download `HookEcho-x86_64.AppImage` from
   [Releases](https://github.com/d4vid87/hookecho/releases), `chmod +x`, run. Debian/Ubuntu users can install
-  `hookecho_<version>_amd64.deb` from the same place
-  (`sudo apt install ./hookecho_*.deb`) to get the menu entry and icon.
+  `HookEcho-amd64.deb` from the same place
+  (`sudo apt install ./HookEcho-amd64.deb`) to get the menu entry and icon.
 - **Windows**: grab the installer from [Releases](https://github.com/d4vid87/hookecho/releases) —
   `HookEcho-setup-x86_64.exe` (setup wizard) or `HookEcho-x86_64.msi`
   (MSI, for scripted/enterprise installs). A portable
@@ -63,9 +63,12 @@ built from NOAA's free GRIB grids, so it needs no API key.</sub>
   ALSA/Wayland/GTK dev headers — see `.github/workflows/ci.yml`). Android builds
   via `android/build.sh` (NDK + `cargo-ndk`).
 
-Versioned `v*` releases are the stable channel. Every push to `main` also
-refreshes a [`latest`](https://github.com/d4vid87/hookecho/releases/tag/latest) rolling prerelease carrying the
-same artifacts, if you want the newest work without waiting for a tag.
+Every push to `main` refreshes one rolling release,
+[`latest`](https://github.com/d4vid87/hookecho/releases/tag/latest), which GitHub also marks as the
+latest. A `v*` tag makes a versioned release of the same artifacts; the next push to `main` turns
+finished versions into drafts (`demote-old` in `release.yml`), so only prereleases stay public beside
+the rolling build. The WSV3 test builds are a separate channel on a fork: see the
+[README](../README.md#wsv3-test-builds).
 
 First launch asks one question: which radar do you open to. Let it use your
 location and it picks the nearest one and gets out of the way; otherwise search
@@ -855,8 +858,9 @@ velocity — so a link means the same thing whichever Units the recipient uses. 
 applies to the product the link names, which is why `VEL,thr:15` thresholds
 velocity rather than whatever happened to be showing.
 
-The browser build takes the same thing in the URL fragment, which never leaves
-the client — no server sees where you are looking:
+The browser build takes the same thing in the URL fragment. The browser does not
+send the fragment itself, but the map and weather requests that follow do show
+roughly where you are looking ([what is sent, and to whom](https://hookecho.io/privacy/)):
 
 ```
 https://app.hookecho.io/#goto=KTLX,-97.28,35.33,9,VEL

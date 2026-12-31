@@ -2,7 +2,7 @@
 """Pool live observation files into p50/p95/p99 per provider and stage.
 
 Each file is one run of `observe_live_revisions`: a {"run": ...} line, then one revision per
-line. A percentile the sample cannot support, and a stage nobody measured, prints as null.
+line, then a {"deliveries": ...} count of what became of every update. A percentile the sample cannot support, and a stage nobody measured, prints as null.
 Cross-clock stages contain the unknown offset between the source's clock and the observer's.
 """
 import argparse
@@ -18,6 +18,8 @@ CROSS = "source UTC to client UTC, offset unknown"
 
 def last_radial(row):
     raw = row["identity"]["raw_acquisition"] or {}
+    if raw.get("unknown_clock_radials"):
+        return None  # an unknown clock may be the last one
     known = raw.get("known_interval_unix_ms")
     return known[1] if known else None
 
@@ -27,7 +29,7 @@ def between(end, start):
 
 
 def micros(name):
-    return lambda row: None if row[name] is None else row[name] / 1000
+    return lambda row: None if row.get(name) is None else row[name] / 1000
 
 
 STAGES = {
@@ -41,6 +43,7 @@ STAGES = {
     "decode_work": (MONOTONIC, micros("decode_work_us")),
     "receipt_to_accept": (MONOTONIC, micros("receipt_to_accept_us")),
     "receipt_to_gpu_callback": (MONOTONIC, micros("receipt_to_gpu_callback_us")),
+    "receipt_to_present_returned": (MONOTONIC, micros("receipt_to_present_returned_us")),
     "last_radial_to_accept": (CROSS, lambda r: between(r["accepted_unix_ms"], last_radial(r))),
     "receipt_to_visible_presentation": (MONOTONIC, micros("receipt_to_visible_presentation_us")),
 }
@@ -57,7 +60,10 @@ def load(path):
     lines = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     if not lines or "run" not in lines[0]:
         raise ValueError(f"{path}: no run header")
-    return lines[0]["run"], lines[1:]
+    header, rows = dict(lines[0]["run"]), [line for line in lines[1:] if "identity" in line]
+    for line in lines[1:]:
+        header.update({key: line[key] for key in ("deliveries",) if key in line})
+    return header, rows
 
 
 def pool(runs, target=1000):
@@ -84,7 +90,12 @@ def pool(runs, target=1000):
                 "p50_ms": percentile(values, 50), "p95_ms": percentile(values, 95),
                 "p99_ms": percentile(values, 99), "max_ms": max(values, default=None),
             })
+    deliveries = {}
+    for header, _ in runs:
+        for name, count in header.get("deliveries", {}).items():
+            deliveries[name] = deliveries.get(name, 0) + count
     return {
+        "deliveries": deliveries or None,
         "observations": len(seen), "target": target, "target_met": len(seen) >= target,
         "repeated_observations_dropped": duplicates,
         "sites": sorted({header["site"] for header, _ in runs}),
