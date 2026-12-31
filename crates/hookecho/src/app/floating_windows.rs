@@ -928,33 +928,6 @@ impl HookEchoApp {
             self.show_hodo = false;
         }
         self.show_region_stats(ctx);
-        self.section_page(ctx);
-        // The workstation shows the volume in its 3D volume tool window (`chrome/dock/volume.rs`).
-        if self.show_3d {
-            // Source revisions, sweep policy, selected beams and palette all belong to the grid.
-            if self.volume3d_supported {
-                self.build_volume3d();
-            }
-            self.drain_volume3d(ctx);
-            self.sync_vol3d_fusion(ctx);
-        }
-        if self.show_3d && !self.workstation_chrome() {
-            let mut open = true;
-            ui::volume3d_window::show(
-                ctx,
-                &mut open,
-                &mut self.vol3d,
-                &mut self.vol3d_pending,
-                VOL3D_N as u32,
-                VOL3D_NZ as u32,
-                VOL3D_TOP_KM,
-                self.vol3d_range,
-                self.cappi_alt_km,
-                &mut self.drawer,
-                ui::motion::degraded(),
-            );
-            self.show_3d = open;
-        }
         if self.show_cappi {
             self.update_cappi(ctx);
             let open = match self.cappi_tex.clone() {
@@ -1011,6 +984,35 @@ impl HookEchoApp {
             for idx in 0..self.views.len() {
                 self.sync_pane(idx, ctx);
             }
+        }
+        // After the panes have taken their scans, so neither is a scan behind the map below.
+        self.refresh_xsection(ctx);
+        self.section_page(ctx);
+        // The workstation shows the volume in its 3D volume tool window (`chrome/dock/volume.rs`).
+        if self.show_3d {
+            // Source revisions, sweep policy, selected beams and palette all belong to the grid.
+            if self.volume3d_supported {
+                self.build_volume3d();
+            }
+            self.drain_volume3d(ctx);
+            self.sync_vol3d_fusion(ctx);
+        }
+        if self.show_3d && !self.workstation_chrome() {
+            let mut open = true;
+            ui::volume3d_window::show(
+                ctx,
+                &mut open,
+                &mut self.vol3d,
+                &mut self.vol3d_pending,
+                VOL3D_N as u32,
+                VOL3D_NZ as u32,
+                VOL3D_TOP_KM,
+                self.vol3d_range,
+                self.cappi_alt_km,
+                &mut self.drawer,
+                ui::motion::degraded(),
+            );
+            self.show_3d = open;
         }
         self.sync_gis_layers();
         self.release_3d();

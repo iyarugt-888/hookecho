@@ -62,9 +62,79 @@ struct Pass {
     grid: Shown,
     /// Pane 0's own smooth volume, when its 3D map drew one.
     smooth: Shown,
+    /// Every piece of text the pass painted.
+    texts: Vec<String>,
+}
+
+fn gather(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<String>) {
+    match shape {
+        egui::Shape::Vec(v) => v.iter().for_each(|s| gather(s, clip, out)),
+        egui::Shape::Text(t) if clip.intersects(t.galley.rect.translate(t.pos.to_vec2())) => {
+            out.push(t.galley.text().to_string());
+        }
+        _ => {}
+    }
+}
+
+/// `HH:MM:SS` out of a volume's name.
+fn hms(name: &str) -> String {
+    format!("{}:{}:{}", &name[13..15], &name[15..17], &name[17..19])
 }
 
 impl Pass {
+    fn says(&self, what: &str) -> bool {
+        self.texts.iter().any(|t| t.contains(what))
+    }
+
+    /// What in this pass was not on the lead map's scan and revision without the pass saying so,
+    /// worked out here from the sources the views were painted from. `grid_open`: the 3D window
+    /// is, so a blank one needs a word too.
+    fn undisclosed(&self, grid_open: bool) -> Vec<String> {
+        let mut out = Vec::new();
+        let Some(map) = &self.maps[0] else {
+            return out;
+        };
+        let both = |other: &str| format!("is {}Z, map is {}Z", hms(other), hms(&map.0));
+        if let Some(s) = self.section.as_ref().filter(|s| *s != map) {
+            if !self.says(&format!("Section {}", both(&s.0))) {
+                out.push(format!("section {s:?} beside {map:?}"));
+            }
+        }
+        match &self.grid {
+            Some(g)
+                if g != map
+                    && !(self.says(&format!("3D volume {}", both(&g.0)))
+                        && self.says(&format!("3D {}", both(&g.0)))) =>
+            {
+                out.push(format!("3D {g:?} beside {map:?}"));
+            }
+            None if grid_open
+                && !self.says("3D volume is being prepared")
+                && !self.says("the previous grid is hidden")
+                && !self.says("No 3D volume for this scan")
+                && !self.says(&format!("map is {}Z", hms(&map.0))) =>
+            {
+                out.push(format!("a blank 3D view beside {map:?}"));
+            }
+            _ => {}
+        }
+        // Each linked pane is under the time of the scan it really shows.
+        if self.maps.len() > 1 {
+            for m in self.maps.iter().flatten() {
+                if !self.says(&format!(
+                    "{}-{}-{} {}",
+                    &m.0[4..8],
+                    &m.0[8..10],
+                    &m.0[10..12],
+                    hms(&m.0)
+                )) {
+                    out.push(format!("a linked map of {m:?} without its time"));
+                }
+            }
+        }
+        out
+    }
+
     /// The scans on screen in the lead pane, its section and the 3D view, blank ones left out.
     fn lead_scans(&self) -> Vec<&(String, u64)> {
         [&self.maps[0], &self.section, &self.grid, &self.smooth]
@@ -301,6 +371,10 @@ impl Rig {
         for (id, delta) in &output.textures_delta.set {
             renderer.update_texture(device, queue, *id, delta);
         }
+        let mut texts = Vec::new();
+        for s in &output.shapes {
+            gather(&s.shape, s.clip_rect, &mut texts);
+        }
         let jobs = self.ctx.tessellate(output.shapes, 1.0);
         let size = SIZE.0.max(SIZE.1);
         let screen = ScreenDescriptor {
@@ -363,6 +437,7 @@ impl Rig {
                 .filter(|k| app.smooth_vol_key[0].as_ref() == Some(k))
                 .filter(|_| app.smooth_vol_dims[0].is_some())
                 .map(|k| (k.source.name, k.source.revision)),
+            texts,
         });
         self.passes.last().unwrap()
     }
@@ -418,6 +493,10 @@ impl Rig {
             "label": label,
             "seconds": took,
             "passes": run.len(),
+            "passes_undisclosed": run
+                .iter()
+                .filter(|p| !p.undisclosed(self.app.show_3d).is_empty())
+                .count(),
             "passes_mixed_scans": run.iter().filter(|p| p.mixed()).count(),
             "passes_3d_blank": run.iter().filter(|p| p.grid.is_none()).count(),
             "passes_section_behind_map": run
@@ -463,6 +542,16 @@ impl Rig {
         std::fs::write(out_dir().join(format!("{name}.json")), text).unwrap();
     }
 
+    /// The last pass as it was drawn, in `target/linked-playback/{name}.png`.
+    fn picture(&self, name: &str) {
+        let side = SIZE.0.max(SIZE.1);
+        let (device, queue) = (&self.state.device, &self.state.queue);
+        let rgba = crate::headless::read_target(device, queue, &self.target, side);
+        let whole = image::RgbaImage::from_raw(side, side, rgba).unwrap();
+        let shown = image::imageops::crop_imm(&whole, 0, 0, SIZE.0, SIZE.1).to_image();
+        shown.save(out_dir().join(format!("{name}.png"))).unwrap();
+    }
+
     /// One line per change of what is on screen.
     fn trace(&self, from: usize) -> String {
         let short = |s: &Shown| {
@@ -495,20 +584,136 @@ impl Rig {
 }
 
 /// The documented lag, in fluid mode: at 4 fps on a software renderer the 3D grid is not ready
-/// for the scan the map has moved to, and the section is one pass behind it.
+/// for the scan the map has moved to. The section goes with the map.
 #[test]
 #[ignore = "GPU + HOOKECHO_MOORE_DIR + dead proxy: run in its own process"]
 fn gpu_fluid_playback_lags_as_documented() {
     let mut rig = Rig::new(false);
     rig.open_views();
+    rig.app.vol3d.strict = false;
     let from = rig.passes.len();
     rig.play(4.0);
     let run = rig.measure("fluid 4 fps", 15.0);
     println!("{}", rig.trace(from));
     let n = |k: &str| run[k].as_u64().unwrap();
-    assert!(n("passes_section_behind_map") > 0, "{run}");
+    assert_eq!(n("passes_section_behind_map"), 0, "{run}");
     assert!(n("passes_3d_blank") > 0, "{run}");
+    assert_all_disclosed(&rig, from);
     rig.report("fluid-lag", vec![run]);
+}
+
+/// No pass of `rig` since `from` showed two scans, or a blank 3D view, without saying so.
+fn assert_all_disclosed(rig: &Rig, from: usize) {
+    for p in &rig.passes[from..] {
+        let missed = p.undisclosed(rig.app.show_3d);
+        assert!(
+            missed.is_empty(),
+            "at {:.2} s: {missed:?}\nsaid {:?}\n{}",
+            p.at,
+            p.texts,
+            rig.trace(from)
+        );
+    }
+}
+
+/// Two linked radars with a section and the 3D view, first as the app starts (synchronized),
+/// then fluid: played, scrubbed backward, seeks given up for others, onto a scan that is missing
+/// and back to live. Whatever a pass paints from another scan than the map's, it says.
+#[test]
+#[ignore = "GPU + HOOKECHO_MOORE_DIR + dead proxy: run in its own process"]
+fn gpu_linked_views_never_differ_without_saying_so() {
+    let mut rig = Rig::new(true);
+    assert!(rig.app.vol3d.strict, "linked analysis starts synchronized");
+    rig.open_views();
+    rig.until("the linked pane", 60, |r| r.app.views[1].volume.is_some());
+    let mut runs = Vec::new();
+    for strict in [true, false] {
+        rig.app.vol3d.strict = strict;
+        let name = if strict { "synchronized" } else { "fluid" };
+        let from = rig.passes.len();
+        rig.play(4.0);
+        runs.push(rig.measure(&format!("{name}, played"), 10.0));
+        rig.app.views[0].timeline.playing = false;
+
+        // Backward, slower than the builds and then a step a pass.
+        for (wait, i) in [(3, 5), (3, 4), (3, 3), (0, 2), (0, 1), (0, 0)] {
+            rig.app.views[0].timeline.playhead = i;
+            for _ in 0..=wait {
+                rig.pass();
+                let p = rig.passes.last().unwrap();
+                if p.grid.is_some() && p.grid != p.maps[0] {
+                    rig.picture(&format!("{name}-3d-behind"));
+                }
+            }
+        }
+        // Seeks given up for another before their builds are done.
+        for i in 0..12 {
+            rig.app.views[0].timeline.playhead = (i * 5 + 3) % 6;
+            rig.pass();
+        }
+        rig.picture(&format!("{name}-sought"));
+        rig.app.views[0].timeline.playhead = 1;
+        rig.until("the scan sought last", 60, |r| r.lead_settled(KTLX[1]));
+
+        // Onto a scan that cannot be had: what is up stays, and the map says it is not that one.
+        let gap = rig.app.scan_cache.pop(KTLX[2]).unwrap();
+        rig.app.views[0].forget_recent();
+        rig.app.views[0].timeline.playhead = 2;
+        for _ in 0..12 {
+            rig.paced_pass();
+        }
+        let p = rig.passes.last().unwrap();
+        assert_eq!(p.maps[0].as_ref().unwrap().0, KTLX[1]);
+        assert!(
+            p.says(&format!("{}Z", hms(KTLX[2]))) && p.says("\u{26a0}"),
+            "{:?}",
+            p.texts
+        );
+        rig.picture(&format!("{name}-missing"));
+        rig.app.scan_cache.put(KTLX[2].to_string(), gap);
+        rig.until("the scan that turned up", 60, |r| r.lead_settled(KTLX[2]));
+
+        if strict {
+            assert_never_mixed(&rig, from);
+        }
+        assert_all_disclosed(&rig, from);
+        let log: Vec<_> = rig.passes[from..]
+            .iter()
+            .map(|p| {
+                serde_json::json!({
+                    "s": p.at, "playhead": p.playhead, "maps": p.maps, "section": p.section,
+                    "volume": p.grid,
+                    "said": p.texts.iter().find(|t| t.starts_with('\u{26a0}')),
+                })
+            })
+            .collect();
+        let differed = rig.passes[from..].iter().filter(|p| p.mixed()).count();
+        println!(
+            "{name}: {} passes, {differed} on two scans, all said",
+            log.len()
+        );
+        std::fs::write(
+            out_dir().join(format!("sources-{name}.json")),
+            serde_json::to_string_pretty(&log).unwrap(),
+        )
+        .unwrap();
+    }
+    // Live again: nothing of the archive set is still being prepared or held.
+    let from = rig.passes.len();
+    for v in &mut rig.app.views {
+        v.last_poll = Some(Instant::now());
+    }
+    rig.app.vol3d.strict = true;
+    rig.app.views[0].timeline.playhead = 5;
+    rig.pass();
+    rig.app.views[0].timeline.go_head();
+    for _ in 0..6 {
+        rig.pass();
+    }
+    assert!(rig.app.strict.is_idle());
+    assert_never_mixed(&rig, from);
+    assert_all_disclosed(&rig, from);
+    rig.report("disclosed", runs);
 }
 
 /// Every pass of `rig` since `from` showed one scan and revision in the lead pane's views.
