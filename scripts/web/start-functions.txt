@@ -42,11 +42,12 @@
 <&mut serde_json::ser::Serializer as serde_core::ser::Serializer>::serialize_u64
 <&mut serde_json::ser::Serializer as serde_core::ser::Serializer>::serialize_unit
 <&mut wxdata::celltrack::replay::{closure#1}::{closure#0}::{closure#0} as core::ops::function::FnMut>::call_mut
-<&mut wxdata::meteoalarm::countries_in_view::{closure#0} as core::ops::function::FnMut>::call_mut
 <&serde_json::map::Map as serde_core::ser::Serialize>::serialize
 <&str as alloc::string::ToString>::to_string
 <&str as core::cmp::PartialEq>::eq
 <&str as core::cmp::PartialEq>::ne
+<&str as core::cmp::PartialOrd>::__chaining_lt
+<&str as core::convert::Into>::into[1]
 <&str as core::fmt::Debug>::fmt
 <&str as core::fmt::Display>::fmt
 <&str as core::hash::Hash>::hash
@@ -104,6 +105,7 @@
 <<hookecho::app::HookEchoApp>::dock_toolbar::{closure#9} as core::ops::function::FnOnce>::call_once::{shim:vtable#0}
 <<hookecho::app::HookEchoApp>::dock_toolbar::{closure#9}::{closure#0}::{closure#0} as core::ops::function::FnOnce>::call_once::{shim:vtable#0}
 <<hookecho::app::HookEchoApp>::draw_panes::{closure#0} as core::ops::function::FnOnce>::call_once::{shim:vtable#0}
+<<hookecho::app::HookEchoApp>::error_chip::{closure#3}::{closure#0} as core::ops::function::FnOnce>::call_once::{shim:vtable#0}
 <<hookecho::app::HookEchoApp>::quality_chip::{closure#0}::{closure#0} as core::ops::function::FnOnce>::call_once::{shim:vtable#0}
 <<hookecho::app::HookEchoApp>::show_open_volume_page::{closure#0} as core::ops::function::FnOnce>::call_once::{shim:vtable#0}
 <<hookecho::app::HookEchoApp>::show_open_volume_page::{closure#0}::{closure#0} as core::ops::function::FnOnce>::call_once::{shim:vtable#0}
@@ -233,7 +235,6 @@
 <[usize]>::contains
 <[wxdata::overlay::GeoFeature]>::to_vec
 <[wxdata::xsection::BeamRiseLine]>::reverse
-<accesskit::NodeId as <[_]>::to_vec_in::ConvertVec>::to_vec
 <ahash::fallback_hash::AHasher as core::hash::Hasher>::finish
 <ahash::fallback_hash::AHasher as core::hash::Hasher>::write
 <ahash::fallback_hash::AHasher as core::hash::Hasher>::write_str
@@ -252,11 +253,13 @@
 <alloc::borrow::Cow as core::clone::Clone>::clone
 <alloc::borrow::Cow as core::cmp::PartialEq>::eq
 <alloc::borrow::Cow as core::convert::From>::from
+<alloc::borrow::Cow as core::fmt::Display>::fmt
 <alloc::borrow::Cow as core::hash::Hash>::hash
 <alloc::borrow::Cow as core::ops::deref::Deref>::deref
 <alloc::borrow::Cow>::into_owned
 <alloc::borrow::Cow>::into_owned[3]
 <alloc::boxed::Box as core::clone::Clone>::clone
+<alloc::boxed::Box as core::convert::From>::from
 <alloc::boxed::Box as core::default::Default>::default
 <alloc::boxed::Box as core::fmt::Debug>::fmt
 <alloc::boxed::Box as core::ops::drop::Drop>::drop
@@ -548,6 +551,7 @@
 <core::option::Option>::unwrap_or_else
 <core::pin::Pin as core::future::future::Future>::poll
 <core::range::Range as core::slice::index::SliceIndex>::get
+<core::result::Result as core::clone::Clone>::clone
 <core::result::Result as naga::span::MapErrWithSpan>::map_err_inner
 <core::result::Result as wasm_bindgen::UnwrapThrowExt>::expect_throw
 <core::result::Result as wasm_bindgen::UnwrapThrowExt>::unwrap_throw
@@ -563,6 +567,7 @@
 <core::slice::iter::Iter as core::iter::adapters::zip::TrustedRandomAccessNoCoerce>::size
 <core::slice::iter::Iter as core::iter::traits::iterator::Iterator>::fold
 <core::slice::iter::Iter as core::iter::traits::iterator::Iterator>::size_hint
+<core::slice::sort::shared::smallsort::CopyOnDrop as core::ops::drop::Drop>::drop
 <core::str::iter::Split as core::iter::traits::iterator::Iterator::advance_by::SpecAdvanceBy>::spec_advance_by
 <core::str::iter::Split as core::iter::traits::iterator::Iterator>::next
 <core::str::iter::Split as core::iter::traits::iterator::Iterator>::next[2]
@@ -577,6 +582,7 @@
 <core::str::pattern::MultiCharEqSearcher as core::str::pattern::Searcher>::next
 <core::str::pattern::MultiCharEqSearcher as core::str::pattern::Searcher>::next_match
 <core::str::pattern::TwoWaySearcher>::next
+<core::str::pattern::TwoWaySearcher>::next::[1]
 <core::str::pattern::TwoWaySearcher>::next::[2]
 <core::str::pattern::TwoWaySearcher>::next::[3]
 <core::str::pattern::TwoWaySearcher>::next::[4]
@@ -607,6 +613,7 @@
 <f32 as fearless_simd::traits::SimdInto>::simd_into
 <f32 as serde_core::ser::Serialize>::serialize
 <f32>::clamp
+<f32>::clamp[1]
 <f32>::clamp[3]
 <f32>::total_cmp
 <f64 as core::fmt::Display>::fmt
@@ -849,6 +856,7 @@
 <hookecho::app::HookEchoApp>::goto_view
 <hookecho::app::HookEchoApp>::in_quiet_hours
 <hookecho::app::HookEchoApp>::iso_key_for
+<hookecho::app::HookEchoApp>::keep_place
 <hookecho::app::HookEchoApp>::left_scale_clear
 <hookecho::app::HookEchoApp>::light_frame
 <hookecho::app::HookEchoApp>::light_key
@@ -866,6 +874,7 @@
 <hookecho::app::HookEchoApp>::mrms_ready_for
 <hookecho::app::HookEchoApp>::new::{closure#2}
 <hookecho::app::HookEchoApp>::observable
+<hookecho::app::HookEchoApp>::on_timeline
 <hookecho::app::HookEchoApp>::only_past
 <hookecho::app::HookEchoApp>::overlay_flag
 <hookecho::app::HookEchoApp>::overlay_hits
@@ -911,9 +920,11 @@
 <hookecho::app::HookEchoApp>::shown_volume_key
 <hookecho::app::HookEchoApp>::smooth_key_for
 <hookecho::app::HookEchoApp>::stop_point_forecast
+<hookecho::app::HookEchoApp>::strict_grid_pane
 <hookecho::app::HookEchoApp>::strict_groups
 <hookecho::app::HookEchoApp>::strict_owns
 <hookecho::app::HookEchoApp>::strict_panes
+<hookecho::app::HookEchoApp>::strict_section_pane
 <hookecho::app::HookEchoApp>::takes_first_tilt
 <hookecho::app::HookEchoApp>::toast
 <hookecho::app::HookEchoApp>::try_pick_site::{closure#0}
@@ -976,7 +987,7 @@
 <hookecho::app::chrome::dock::phone_tray::QuickTray as core::clone::Clone>::clone
 <hookecho::app::chrome::dock::phone_tray::QuickTray as core::default::Default>::default
 <hookecho::app::chrome::dock::storms::StormIdentity>::feed
-<hookecho::app::chrome::dock::tool_window::{closure#1} as core::ops::function::FnOnce>::call_once::{shim:vtable#0}
+<hookecho::app::chrome::dock::tool_window::{closure#2} as core::ops::function::FnOnce>::call_once::{shim:vtable#0}
 <hookecho::app::contours::ContourKind>::display_label
 <hookecho::app::contours::ContourKind>::label
 <hookecho::app::dprf_pane::BUILT::{closure#0} as core::ops::function::FnOnce>::call_once
@@ -1089,6 +1100,7 @@
 <hookecho::render::FieldLayer>::paint_order
 <hookecho::render::FieldLayer>::slug
 <hookecho::render::LiveQueueTimings>::record_into
+<hookecho::render::LiveQueueTimings>::revision_traces
 <hookecho::render::RasterContext as core::cmp::PartialEq>::eq
 <hookecho::render::RenderResources as core::any::Any>::type_id
 <hookecho::render::RenderResources>::build_field_layer
@@ -1187,6 +1199,8 @@
 <hookecho::view::MapView>::displayed_radar_time
 <hookecho::view::MapView>::moments
 <hookecho::view::MapView>::new
+<hookecho::view::MapView>::on_archive_axis
+<hookecho::view::MapView>::restart_live_timings
 <hookecho::view::MapView>::show_light_volume
 <hookecho::view::MapView>::show_volume
 <hookecho::view::MapView>::shown_visit
@@ -1617,6 +1631,7 @@
 <str>::rfind::[1]
 <str>::split
 <str>::split_at
+<str>::split_at[1]
 <str>::split_once
 <str>::starts_with
 <str>::starts_with::[1]
@@ -1651,6 +1666,7 @@
 <u32 as serde_core::ser::Serialize>::serialize
 <u32>::_fmt
 <u32>::next_multiple_of
+<u64 as <[_]>::to_vec_in::ConvertVec>::to_vec
 <u64 as alloc::string::ToString>::to_string
 <u64 as core::fmt::Debug>::fmt
 <u64 as core::fmt::Display>::fmt
@@ -1705,25 +1721,35 @@
 <wxdata::task::PANIC_GUARDED::{closure#0} as core::ops::function::FnOnce>::call_once
 <wxdata::vtec::Vtec>::parse
 <xml::name::OwnedName as core::clone::Clone>::clone
+<xml::name::OwnedName as core::fmt::Display>::fmt
 <xml::name::OwnedName as core::str::traits::FromStr>::from_str
 <xml::name::OwnedName>::borrow
 <xml::namespace::Namespace>::get
 <xml::namespace::NamespaceStack>::get
 <xml::namespace::NamespaceStack>::push_empty
 <xml::namespace::NamespaceStack>::put
+<xml::reader::error::ErrorKind as core::clone::Clone>::clone
+<xml::reader::error::SyntaxError>::to_cow
 <xml::reader::lexer::Lexer>::dispatch_char
 <xml::reader::lexer::Lexer>::move_to_with_unread
 <xml::reader::lexer::Lexer>::next_token
+<xml::reader::lexer::Token as alloc::string::ToString>::to_string
 <xml::reader::lexer::Token as core::cmp::PartialEq>::eq
+<xml::reader::lexer::Token as core::fmt::Display>::fmt
 <xml::reader::lexer::Token>::push_to_string
 <xml::reader::parser::MarkupData>::take_ref_data
 <xml::reader::parser::PullParser>::emit_end_element
 <xml::reader::parser::PullParser>::emit_start_element
+<xml::reader::parser::PullParser>::error
 <xml::reader::parser::PullParser>::is_valid_xml_char_not_restricted
 <xml::reader::parser::PullParser>::push_pos
 <xml::reader::parser::PullParser>::read_qualified_name::::{closure#0}
 <xml::reader::parser::PullParser>::set_encountered
+<xml::reader::parser::PullParser>::set_final_result
 <xml::reader::parser::PullParser>::take_buf
+<xml::reader::parser::PullParser>::take_buf_boxed
+<xml::util::Encoding as alloc::string::ToString>::to_string
+<xml::util::Encoding as core::fmt::Display>::fmt
 <zmij::Buffer>::format_finite
 <zmij::Pow10SignificandTable>::get_unchecked
 Ref(String) -> Externref externref shim
@@ -1850,6 +1876,7 @@ hookecho::app::actions::encode_site_id
 hookecho::app::archive_fetch::volume_time
 hookecho::app::archive_replay::open_id
 hookecho::app::camera_flight::views_apart
+hookecho::app::chrome::dock::banner_id
 hookecho::app::chrome::dock::category_color
 hookecho::app::chrome::dock::contained
 hookecho::app::chrome::dock::cursor_readout
@@ -1870,18 +1897,22 @@ hookecho::app::chrome::dock::inspector::radar_coverage_rows
 hookecho::app::chrome::dock::layers::group::{closure#0}
 hookecho::app::chrome::dock::layers::row_h
 hookecho::app::chrome::dock::paint_dock_targets
+hookecho::app::chrome::dock::phone::tools_width
+hookecho::app::chrome::dock::phone::tools_width_id
 hookecho::app::chrome::dock::phone_transport::scan_status
 hookecho::app::chrome::dock::phone_tray::panel
 hookecho::app::chrome::dock::phone_tray::panel_id
 hookecho::app::chrome::dock::phone_tray::panel_open
 hookecho::app::chrome::dock::side_slot
 hookecho::app::chrome::dock::sweeping_tilt
+hookecho::app::chrome::dock::timeline::jump_field
 hookecho::app::chrome::dock::timeline::slot_x
 hookecho::app::chrome::registry::field_layer_is_health_tracked
 hookecho::app::chrome::registry::format_millis
 hookecho::app::detector_markers::tornado_card_request_id
 hookecho::app::display_units
 hookecho::app::field_upload_indexed
+hookecho::app::figure::is_figure_frame
 hookecho::app::goes_context::is_goes
 hookecho::app::goto::goto_link
 hookecho::app::humanize
@@ -1915,6 +1946,7 @@ hookecho::app::spatial_groups::sync_cameras
 hookecho::app::spatial_groups::sync_sites
 hookecho::app::to_upload
 hookecho::app::view_library::open_id
+hookecho::app::view_times::clock
 hookecho::basemap_style::casing
 hookecho::basemap_style::colors
 hookecho::basemap_style::fill
@@ -1928,6 +1960,7 @@ hookecho::colormap::parse_pal
 hookecho::colormap::parse_pal::{closure#4}
 hookecho::devlog::buffer
 hookecho::devlog::set_analyst_mode
+hookecho::devlog::without_addresses
 hookecho::fielddiff::layer_ready
 hookecho::fonts::decorate
 hookecho::fonts::fetch_deferred::{closure#0}
@@ -1935,6 +1968,7 @@ hookecho::fonts::full::{closure#0}
 hookecho::fonts::spawn_load::{closure#0}
 hookecho::hotkeys::active
 hookecho::hotkeys::defaults
+hookecho::hotkeys::is_navigation_key
 hookecho::hotkeys::pretty
 hookecho::labelplace::key
 hookecho::loop3d::next_frame
@@ -2024,6 +2058,7 @@ hookecho::ui::legend::draw_vertical::{closure#3}
 hookecho::ui::motion::degraded
 hookecho::ui::motion::ease_out_cubic
 hookecho::ui::motion::reduced
+hookecho::ui::motion::still::{closure#1}
 hookecho::ui::phone_surface
 hookecho::ui::reader::announce
 hookecho::ui::reader::describe
@@ -2145,6 +2180,7 @@ wxdata::celltrack::regions
 wxdata::census::esri_polygon
 wxdata::census::parse_places
 wxdata::dwd::site_by_id
+wxdata::eccc::in_view
 wxdata::hrrr::run_choices
 wxdata::level3::fetch_cell_history::{closure#0}::{closure#0}::{closure#0}
 wxdata::level3::fetch_latest::{closure#0}
@@ -2167,6 +2203,11 @@ wxdata::overlay::polygons_of
 wxdata::overlay::upstream_error
 wxdata::radar_file::sniff
 wxdata::raob::synoptic_before
+wxdata::regions::feature_bounds
+wxdata::regions::lon_spans
+wxdata::regions::overlap
+wxdata::regions::region_at
+wxdata::regions::regions_in
 wxdata::spc::parse_md::{closure#0}
 wxdata::task::sleep::{closure#0}
 wxdata::task::sleep_while::::{closure#0}

@@ -49,7 +49,7 @@
       globalThis.__deferredUrls = __DEFERRED_URLS__;
     </script>
     <script>
-      globalThis.__geo = fetch("/geo.json").then((r) => r.text()).catch(() => null);
+      globalThis.__geo = fetch("/geo.json").then((r) => (r.ok ? r.text() : "null")).catch(() => null);
     </script>
     <!-- An installable app on Android/desktop Chromium. -->
     <script>
