@@ -14,7 +14,7 @@ In a list, centre the action in the amber outline. A heading, note or paragraph 
 
 | Screen | Rotation | Select and return |
 | --- | --- | --- |
-| Radar map | Zoom, scrub scans, move the crosshair east/west or north/south, or step supported tilts. The badge names the mode. | Open the wheel at centre. A long press opens it at the touched point. |
+| Radar map | A tap reads the gate with its radar, scan time and distance. A loop that is cached, delayed or partial says so with its age and is asked for again within 15 s, then less often. Zoom, scrub scans, move the crosshair east/west or north/south, or step supported tilts. The badge names the mode. | Open the wheel at centre. A long press opens it at the touched point. |
 | Map layers | Choose a model or MRMS and step its timeline. | Open controls for valid times, products, playback, radar overlay when eligible and return to radar. |
 | Command wheel | Move through commands. Vertical drag also works. | Choose mode, play/pause, read the radar gate, centre, set home, pick nearest radar, forecast, METAR, send view to phone or open a screen. Close or turn past the start to cancel. |
 | Today | Scroll conditions, point alerts, precipitation, radar, hours, days, station, maps and settings. | Choose a row with ↻ ↺ ↻. Turn past the start for Back. |

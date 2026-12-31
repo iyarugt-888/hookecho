@@ -62,7 +62,7 @@ class RecreationTest {
 
     private fun settings(change: (WatchSettings) -> WatchSettings) {
         val c = ApplicationProvider.getApplicationContext<android.content.Context>()
-        WatchSettings.save(c, change(WatchSettings(notifyWarnings = false, locationMode = LocationMode.Off, storms = false)))
+        WatchSettings.save(c, change(WatchSettings(basemap = Basemap.None, notifyWarnings = false, locationMode = LocationMode.Off, storms = false)))
     }
 
     private fun settle() {

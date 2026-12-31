@@ -161,7 +161,7 @@ class PinJourneyTest {
             System.setProperty("$scheme.proxyPort", "9")
         }
         compose.mainClock.autoAdvance = false
-        WatchSettings.save(c, WatchSettings(notifyWarnings = false, locationMode = LocationMode.Off, storms = false, fahrenheit = false,
+        WatchSettings.save(c, WatchSettings(basemap = Basemap.None, notifyWarnings = false, locationMode = LocationMode.Off, storms = false, fahrenheit = false,
             cards = listOf(DashCard.Alerts, DashCard.Now)))
     }
     private fun settle() {

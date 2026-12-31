@@ -180,6 +180,9 @@ internal fun <T> childTiles(
 
 internal typealias TileReader = (Basemap, Int, Int, Int) -> Bitmap?
 
+/** The waits before each try at a tile: quick at first, then once a minute for as long as it is on screen and missing. */
+internal fun tileWaits() = sequenceOf(0L, 1200L, 5000L, 20000L) + generateSequence(60_000L) { it }
+
 @Composable
 internal fun MapBackdrop(
     view: View,
@@ -193,6 +196,7 @@ internal fun MapBackdrop(
         return
     }
     val context = LocalContext.current
+    val shown = screenLifecycle()
     val dir = remember(context) { File(context.cacheDir, "usgs-v1") }
     var size by remember { mutableStateOf(IntSize.Zero) }
     val placements = remember(view, size) { visibleTiles(view, size) }
@@ -230,8 +234,8 @@ internal fun MapBackdrop(
                         return@LaunchedEffect
                     }
                     delay(85)
-                    for (wait in listOf(0L, 1200L, 5000L, 20000L)) {
-                        delay(wait)
+                    for (wait in tileWaits()) {
+                        shown.shownDelay(wait)
                         if (TileStore.load(dir, id)) {
                             failed.remove(id)
                             revision++

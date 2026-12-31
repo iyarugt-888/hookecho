@@ -27,7 +27,7 @@ class ModelWorkspaceTest {
     @get:Rule val compose = createEmptyComposeRule()
     @get:Rule val tmp = TemporaryFolder()
     private val c get() = ApplicationProvider.getApplicationContext<Context>()
-    private val settings = WatchSettings(notifyWarnings = false, locationMode = LocationMode.Off, storms = false, fahrenheit = false)
+    private val settings = WatchSettings(basemap = Basemap.None, notifyWarnings = false, locationMode = LocationMode.Off, storms = false, fahrenheit = false)
 
     @org.junit.Before fun quiet() {
         if (!androidx.work.WorkManager.isInitialized()) androidx.work.WorkManager.initialize(c,

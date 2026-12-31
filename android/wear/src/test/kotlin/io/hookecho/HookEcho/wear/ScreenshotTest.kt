@@ -199,6 +199,31 @@ class ScreenshotTest {
         }
     }
 
+    /** An old velocity loop, with the scale's ends named, and what a tap says over it. */
+    private fun latePreview(width: Int, reading: String?) {
+        val at = Instant.parse("2026-12-09T17:27:21Z")
+        val now = at.plusSeconds(24 * 60)
+        val loop = Loop(katx, Product.Velocity, view, 456, 456, listOf(res("/katx_n0b_20261209_172721.png")!!), listOf(at), listOf(.5f))
+        round {
+            MapFace(
+                settings = WatchSettings(product = Product.Velocity), site = katx, here = null, view = view, loop = loop, frame = 0,
+                tile = { _, z, x, y -> res("/tiles/${z}_${x}_$y.jpg") }, tilesVersion = 0,
+                reading = reading?.let { Offset(width * .7f, width * .66f) to it }, status = lateCaption(katx, Product.Velocity, "Delayed", at, now, 0, .5f),
+                onSettings = {}, onToggleLoop = {}, now = now, clockText = "5:51 pm",
+                legend = IntArray(48) { i -> if (i < 24) android.graphics.Color.rgb(0, 255 - i * 8, 90) else android.graphics.Color.rgb(60 + i * 4, 0, 30) },
+            )
+        }
+    }
+    @Test fun lateVelocity() = latePreview(456, "-32 kt inbound\nKATX ${WatchTime.time(Instant.parse("2026-12-09T17:27:21Z"))} · 12 km SW of you")
+    private fun lateMark(width: Int) {
+        val at = Instant.parse("2026-12-09T17:27:21Z")
+        val m = RelayMark(RelayKind.Tornado, 47.6, -122.3, "Likely tornado signature", "score 0.82 · TDS on 3 tilts · rotation 48 kt")
+        latePreview(width, relayText(Relayed("KATX", at, .5, at, listOf(m)), m, "12 km SW of you", at.plusSeconds(540)))
+    }
+    @Test fun lateRelayMark() = lateMark(456)
+    @Test fun lateRelayMarkSmallLarge() { smallRound(1.24f); lateMark(384) }
+    @Test fun lateVelocitySmallLarge() { smallRound(1.24f); latePreview(384, null) }
+
     @Test fun cursor() = cursorPreview(456)
     private fun cursorPreview(width: Int) {
         val frame = res("/katx_n0b_20261209_172721.png")!!
