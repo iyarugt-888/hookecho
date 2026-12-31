@@ -32,6 +32,8 @@ pub struct Context {
     /// The instant on screen — the archive time when scrubbing, so a plugin can answer for then.
     pub time: chrono::DateTime<chrono::Utc>,
     pub product: String,
+    /// The newest scan is on screen and it is recent: `time` is about now.
+    pub live: bool,
 }
 
 impl Context {
@@ -44,7 +46,22 @@ impl Context {
             ("HOOKECHO_BBOX", format!("{w},{s},{e},{n}")),
             ("HOOKECHO_TIME", self.time.to_rfc3339()),
             ("HOOKECHO_PRODUCT", self.product.clone()),
+            ("HOOKECHO_LIVE", if self.live { "1" } else { "0" }.into()),
         ]
+    }
+}
+
+/// Ends the plugin's whole process group unless disarmed. Killing the plugin alone leaves what it
+/// started (`sh -c "a | b"`) running, one more copy with every refresh.
+#[cfg(all(unix, not(target_os = "android")))]
+struct Group(Option<rustix::process::Pid>);
+
+#[cfg(all(unix, not(target_os = "android")))]
+impl Drop for Group {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
     }
 }
 
@@ -69,6 +86,8 @@ pub async fn run(
         .stderr(Stdio::piped())
         // A plugin that outlives its refresh would pile up copies of itself.
         .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
     for (k, v) in ctx.env() {
         cmd.env(k, v);
     }
@@ -76,19 +95,37 @@ pub async fn run(
         .spawn()
         .map_err(|e| anyhow::anyhow!("could not run {command}: {e}"))?;
 
+    // Dropped with this future too, when the app gives up on the run.
+    #[cfg(unix)]
+    let mut group = Group(
+        child
+            .id()
+            .and_then(|id| rustix::process::Pid::from_raw(id as i32)),
+    );
+
     let mut out = Vec::new();
-    let mut err = String::new();
+    let mut err = Vec::new();
+    let (so, se) = (child.stdout.take(), child.stderr.take());
     let read = async {
-        if let Some(mut so) = child.stdout.take() {
-            // `take` caps the read itself, so a plugin that never stops writing can't grow us.
-            (&mut so)
-                .take(MAX_OUTPUT as u64)
-                .read_to_end(&mut out)
-                .await?;
-        }
-        if let Some(mut se) = child.stderr.take() {
-            (&mut se).take(64 * 1024).read_to_string(&mut err).await?;
-        }
+        // Both at once: a plugin blocked on a full stderr never gets to its placefile.
+        futures_util::future::try_join(
+            async {
+                if let Some(so) = so {
+                    // `take` caps the read itself, so a plugin that never stops writing can't
+                    // grow us.
+                    so.take(MAX_OUTPUT as u64).read_to_end(&mut out).await?;
+                }
+                std::io::Result::Ok(())
+            },
+            async {
+                if let Some(mut se) = se {
+                    (&mut se).take(64 * 1024).read_to_end(&mut err).await?;
+                    tokio::io::copy(&mut se, &mut tokio::io::sink()).await?;
+                }
+                Ok(())
+            },
+        )
+        .await?;
         child.wait().await
     };
     let status = match tokio::time::timeout(TIMEOUT, read).await {
@@ -98,7 +135,12 @@ pub async fn run(
             anyhow::bail!("{command} did not finish within {}s", TIMEOUT.as_secs());
         }
     };
+    #[cfg(unix)]
+    {
+        group.0 = None; // its id is free for another process now
+    }
     if !status.success() {
+        let err = String::from_utf8_lossy(&err);
         let tail = err.lines().next_back().unwrap_or("no output on stderr");
         anyhow::bail!("{command} exited with {status}: {tail}");
     }
@@ -138,6 +180,7 @@ mod tests {
                 .unwrap()
                 .with_timezone(&chrono::Utc),
             product: "REF".into(),
+            live: false,
         }
     }
 
@@ -149,6 +192,7 @@ mod tests {
         assert_eq!(get("HOOKECHO_BBOX").unwrap(), "-98,34,-96,36");
         assert_eq!(get("HOOKECHO_TIME").unwrap(), "2013-05-20T20:15:00+00:00");
         assert_eq!(get("HOOKECHO_PRODUCT").unwrap(), "REF");
+        assert_eq!(get("HOOKECHO_LIVE").unwrap(), "0");
     }
 
     #[cfg(not(target_os = "android"))]
@@ -195,6 +239,55 @@ mod tests {
         let err = run(command, &args, &ctx()).await.unwrap_err();
         assert!(err.to_string().contains("did not finish"), "{err}");
         assert!(started.elapsed() < TIMEOUT + Duration::from_secs(5));
+    }
+
+    /// What a hung plugin started ends with it, and one that answers is not held up meanwhile.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_hung_plugin_takes_its_children_with_it_and_holds_nobody_up() {
+        let dir = std::env::temp_dir().join(format!("hookecho-plugin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let beat = dir.join("beat");
+        let slow = [
+            "-c".to_string(),
+            format!(
+                "(while :; do echo x >> '{}'; sleep 0.1; done) & wait",
+                beat.display()
+            ),
+        ];
+        let quick = [
+            "-c".to_string(),
+            "printf 'Line: 2, 0\\n 35, -97\\n 36, -96\\nEnd:\\n'".into(),
+        ];
+        let c = ctx();
+        let started = std::time::Instant::now();
+        let (hung, answered) = futures_util::join!(run("sh", &slow, &c), async {
+            let r = run("sh", &quick, &c).await;
+            (r, started.elapsed())
+        });
+        assert_eq!(answered.0.unwrap().items.len(), 1);
+        assert!(answered.1 < Duration::from_secs(5), "{:?}", answered.1);
+        assert!(hung.unwrap_err().to_string().contains("did not finish"));
+        let len = || std::fs::metadata(&beat).unwrap().len();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let after = len();
+        assert!(after > 0);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert_eq!(len(), after, "its child still runs");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// More than a pipe holds on stderr, and not all of it text, before the placefile.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_noisy_plugin_still_gets_to_its_placefile() {
+        let args = [
+            "-c".to_string(),
+            "head -c 300000 /dev/zero | tr '\\0' '\\377' >&2; \
+             printf 'Line: 2, 0\\n 35, -97\\n 36, -96\\nEnd:\\n'"
+                .into(),
+        ];
+        assert_eq!(run("sh", &args, &ctx()).await.unwrap().items.len(), 1);
     }
 
     #[cfg(not(target_os = "android"))]

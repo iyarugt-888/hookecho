@@ -1263,6 +1263,12 @@ pub(super) struct ToolWindow {
     pub float_at: egui::Pos2,
 }
 
+/// How much of the map's top a banner takes this frame. Floating windows start under it: one left
+/// beneath it could be neither moved nor closed.
+fn banner_id() -> egui::Id {
+    egui::Id::new("dock_banner_h")
+}
+
 /// Draw a tool window's frame where it sits and run `body` inside it (the body draws its own
 /// header). Docked, the side's panel is already there ([`HookEchoApp::dock_side`]); floating, it
 /// is a movable window kept inside the map.
@@ -1289,7 +1295,9 @@ pub(super) fn tool_window(
                 .id(egui::Id::new(id))
                 .title_bar(false)
                 .resizable(false)
-                .constrain_to(map_rect)
+                .constrain_to(map_rect.with_min_y(
+                    map_rect.top() + ctx.data(|d| d.get_temp(banner_id())).unwrap_or(0.0),
+                ))
                 .default_pos(float_at)
                 .frame(ws::card_frame(t));
             // Just torn out of a dock: its header under the pointer that tore it.
@@ -1483,6 +1491,7 @@ impl HookEchoApp {
     pub(crate) fn dock_layout(&mut self, root: &mut egui::Ui, ctx: &egui::Context) {
         self.dock.phone = false;
         ws::set_touch(ctx, false);
+        ctx.data_mut(|d| d.insert_temp::<f32>(banner_id(), self.archive.bar_h));
         self.dock_sync_arrangement();
         self.dock_page_frame(ctx);
         self.dock_sync_bulletin();

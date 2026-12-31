@@ -116,7 +116,7 @@ impl HookEchoApp {
             return;
         };
         let idx = self.active;
-        if !self.views[idx].timeline.following {
+        if !self.views[idx].timeline.following || !self.scan_speaks_for_now(idx) {
             return;
         }
         // Once per volume, like compute_tds/compute_couplets: called per frame, the detector's
