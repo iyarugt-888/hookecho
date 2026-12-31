@@ -36,7 +36,9 @@ position: "nearest" falls back to KTLX and the tile centres on the site. Your
 place, whether the watch's own or the one you set, is sent to two others:
 
 - The **National Weather Service** (`api.weather.gov`) gets it to four decimals, about 10 m, to
-  answer which alerts cover it. That happens while the app is open and at each background refresh.
+  answer which alerts cover it. That happens while the app is open and at each
+  background refresh, except on *Automatic* once the last position is 15 minutes old: then nothing
+  is sent, and no warning can be notified.
 - **Your own phone** gets the point of a forecast you ask it for, and asks the forecast service.
 
 The map squares and radar site the watch downloads also show roughly where you are looking. *Off*

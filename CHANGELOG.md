@@ -46,6 +46,17 @@ The rolling `latest` release tracks `main` and is not listed here.
 - On the watch, buzzing for the experimental tornado marker is off until you turn it on,
   also on a watch where it was on before.
 
+### Fixed: warnings on the phone and the watch
+
+- An update to a warning takes over its notification instead of adding one. A warning that is
+  over is relabelled, and one about to expire stands until it does.
+- Warnings in effect are not lost when the phone restarts, and quiet hours no longer hold back
+  one raised to the emergency tier. Settings has a page for what Android is blocking.
+- The watch says "No warnings" only for a quarter of an hour after it asked. **With its location
+  on Automatic it checks only while it has a position less than 15 minutes old, which in practice
+  is while the app is open or shortly after.** After that no warning notification can come, and
+  the tile says there is no recent location. Set a place by hand to have it checked all day.
+
 ### Fixed: an empty alert list says what it could not check
 
 When Canada's or a European country's warnings do not load, the list names the feed and keeps
@@ -55,7 +66,7 @@ is not an all clear. Data source health has a page of what each layer covers, by
 ### Fixed: an old position is not taken for where you are
 
 Without a new GPS fix for two minutes, the chase readout holds back the closest approach and the
-way out, and says why. A refused or lost position is said, on every platform.
+way out, and says why, a refused or lost position included.
 
 ### Improved: the phone app with large text, TalkBack and switches
 
