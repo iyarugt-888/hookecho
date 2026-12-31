@@ -422,7 +422,9 @@ fn gpu_buffer_scrubs_breaks_and_gaps() {
     rig.start_over(true);
     link.gone.lock().unwrap().push(KTLX[1].into());
     rig.show_frame(1);
-    rig.until("word of the gap", 20, |r| state(r, 1) == Unavailable);
+    rig.until("word of the gap", 20, |r| {
+        state(r, 1) == Unavailable && r.app.views[0].error.is_some()
+    });
     assert!(rig.app.views[0]
         .error
         .as_deref()
