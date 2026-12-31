@@ -244,5 +244,8 @@ internal object Glyphs {
     val Pause = line("Pause", "M9 6V18M15 6V18")
     val Play = line("Play", "M8 5.5L18.5 12L8 18.5Z")
     val Sliders = line("Settings", "M4 7H7M12 7H20M4 12H13M18 12H20M4 17H6M11 17H20", ring(9.5f, 7f, 2.5f), ring(15.5f, 12f, 2.5f), ring(8.5f, 17f, 2.5f))
+    val Clock = line("Now", ring(12f, 12f, 8.5f), "M12 7.5V12L15 14")
+    val Sweep = line("Radar", ring(12f, 12f, 8.5f), ring(12f, 12f, 3.5f), "M12 12L18 6")
+    val Grid = line("Tools", "M4.5 4.5H10V10H4.5Z", "M14 4.5H19.5V10H14Z", "M4.5 14H10V19.5H4.5Z", "M14 14H19.5V19.5H14Z")
     val Warning = line("Warning", "M12 4L21 19.5H3Z", "M12 10V14", "M12 16.9V17")
 }

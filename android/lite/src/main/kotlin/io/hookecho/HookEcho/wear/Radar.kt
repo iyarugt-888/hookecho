@@ -45,9 +45,14 @@ class Radar : AutoCloseable {
     @Volatile var expected = 0
         private set
     private val held = LinkedHashMap<String, ByteArray>()
+    /** Scans that came but could not be read. Once may be the link; a second time it is the scan. */
+    private val unread = HashSet<String>()
     private var decodedKeys: List<String> = emptyList()
     private var decodedProduct: Product? = null
     private var decodedTimes: List<Instant> = emptyList()
+
+    /** Whether a scan of the loop is still to come: worth asking again before the next one is due. */
+    val short: Boolean @Synchronized get() = retained || keys.size < expected
 
     /** Why the last load came back empty, for the screen; null when it worked. */
     @Volatile var problem: String? = null
@@ -124,11 +129,13 @@ class Radar : AutoCloseable {
             keys = latest.filter { it in held }
             onProgress?.invoke(keys.size, wanted)
         }
-        missing.lastOrNull()?.let { k -> Level3.fetch(k)?.let { store(k, it) } }
+        // Queued scans of a load that was overtaken would hold the new one's threads, a slow link's timeout each.
+        fun fetch(k: String) { if (synchronized(this) { generation == ticket }) Level3.fetch(k)?.let { store(k, it) } }
+        missing.lastOrNull()?.let(::fetch)
         val rest = missing.dropLast(1)
         if (rest.isNotEmpty()) {
             runCatching {
-                pool.invokeAll(rest.map { k -> java.util.concurrent.Callable { Level3.fetch(k)?.let { store(k, it) } } })
+                pool.invokeAll(rest.map { k -> java.util.concurrent.Callable { fetch(k) } })
             }
         }
         synchronized(this) {
@@ -139,6 +146,7 @@ class Radar : AutoCloseable {
             }
             retained = latest.last() !in held
             held.keys.retainAll(latest.toSet())
+            unread.retainAll(latest.toSet())
             keys = latest.filter { it in held }
             problem = if (keys.isEmpty()) "Could not download ${site.id} scans" else null
         }
@@ -186,8 +194,10 @@ class Radar : AutoCloseable {
             val times = ArrayList<Instant>()
             for (k in wanted) {
                 if (raster.addFrame(held[k]!!)) times += Level3.timeOf(k)!!
+                else if (unread.add(k)) held.remove(k)
             }
-            decodedKeys = wanted
+            keys = keys.filter { it in held }
+            decodedKeys = wanted.filter { it in held }
             decodedProduct = product
             decodedTimes = times
         }

@@ -130,12 +130,13 @@ fun alertDetailRows(a: Alert, now: Instant): List<Row> {
 }
 
 @Composable
-fun AlertsScreen(alerts: WatchAlerts, onOpen: (Alert) -> Unit, onDismiss: () -> Unit) {
+internal fun AlertsScreen(alerts: WatchAlerts, onOpen: (Alert) -> Unit, onDismiss: () -> Unit, home: (Home) -> Unit = {}) {
     SwipeToDismissBox(onDismissed = onDismiss) { background ->
         if (background) return@SwipeToDismissBox
         // The caller's clock may be from before the watch slept.
         val now = Instant.now()
-        WatchList(alertRows(alerts.active(now), now, onOpen))
+        val live = alerts.active(now)
+        HomeList(Home.Alerts, live, now, home, alertRows(live, now, onOpen))
     }
 }
 

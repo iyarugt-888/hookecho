@@ -90,6 +90,10 @@ internal fun todayRows(
         val hour = hours.firstOrNull()?.takeIf { it.at <= now }
         val temp = obs?.c?.let { it * 1.8 + 32 } ?: hour?.f
         add { ListHeader { Text("Today") } }
+        // What is in force here comes before the weather.
+        for ((i, a) in alerts.here.withIndex()) add {
+            MarkedChip(a.event, WatchTime.expiry(a.expires, Instant.ofEpochSecond(now)) + " · NWS", Color(NwsAlerts.color(a.event))) { go("alert$i") }
+        }
         weatherReading(
             settings.degrees(temp) +
                 " · " +
@@ -104,7 +108,6 @@ internal fun todayRows(
         }
         if (data != null && !data.fresh(now) && hours.isNotEmpty())
             info("Stale forecast · " + stamp(data.hourlyIssued))
-        for ((i, a) in alerts.here.withIndex()) pick(a.event, "NWS · details") { go("alert$i") }
         weatherReading(
             "Precip ≥${settings.rainThreshold}% · 12 h",
             data?.window(now, 12).orEmpty().rainSummary(settings.rainThreshold),
@@ -125,10 +128,7 @@ internal fun todayRows(
         pick("Today settings", "Updates · units · rain") { go("settings") }
         if (data != null && data.source.isNotBlank())
             info(data.source + " · hourly " + stamp(data.hourlyIssued))
-        info(
-            alerts.notice
-                ?: if (alerts.here.isEmpty()) "No active NWS alerts" else "NWS point alerts"
-        )
+        info("NWS alerts · " + if (alerts.here.isEmpty()) alerts.none(Instant.ofEpochSecond(now)) else alerts.notice ?: "in force here")
     }
 
 @Composable
@@ -145,6 +145,7 @@ internal fun TodayScreen(
     radar: (DailyPoint) -> Unit,
     forecast: (DailyPoint) -> Unit,
     dismiss: () -> Unit,
+    home: (Home) -> Unit = {},
 ) {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -712,5 +713,7 @@ internal fun TodayScreen(
                     }
                 }
             }
-    WeatherMenu(page + p.key, rows, ::back)
+    if (page == "home") WeatherMenu(page + p.key, listOf<Row>({ HomeBar(null, live, clock, home) }) + rows, ::back, centre = 0, back = true,
+        clock = WatchTime.time(clock), lift = homeLift())
+    else WeatherMenu(page + p.key, rows, ::back, back = page !in setOf("future", "download", "planner", "outing"))
 }

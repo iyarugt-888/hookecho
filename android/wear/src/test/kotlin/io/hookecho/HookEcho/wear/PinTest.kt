@@ -161,7 +161,7 @@ class PinJourneyTest {
             System.setProperty("$scheme.proxyPort", "9")
         }
         compose.mainClock.autoAdvance = false
-        WatchSettings.save(c, WatchSettings(notifyWarnings = false, locationMode = LocationMode.Off, storms = false, fahrenheit = false,
+        WatchSettings.save(c, WatchSettings(basemap = Basemap.None, notifyWarnings = false, locationMode = LocationMode.Off, storms = false, fahrenheit = false,
             cards = listOf(DashCard.Alerts, DashCard.Now)))
     }
     private fun settle() {
@@ -225,7 +225,7 @@ class PinJourneyTest {
             assertFalse(PinCard(radar.id) in WatchSettings.load(c).cards)
             tap("Home · Temp"); tap("On the tile and face")
         }
-        open("pin/99").use { until("NWS alerts") }
+        open("pin/99").use { until("Tools") }
         // A pin's tile reopens it.
         open("pin/${model.id}").use { until("HRRR · Temperature"); until("f03") }
     }

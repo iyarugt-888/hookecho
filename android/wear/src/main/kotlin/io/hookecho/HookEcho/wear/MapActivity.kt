@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -74,6 +75,7 @@ import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Duration
@@ -253,7 +255,7 @@ class MapActivity : CrownActivity() {
     }
 }
 
-private enum class Screen { Wheel, PhoneView, Today, Map, Dashboard, Places, Place, Observations, Rivers, Rain, Pinch, Crown, Tiles, Settings, Sites, Alerts, Alert, Storms, Track, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather, Models }
+private enum class Screen { Wheel, Tools, PhoneView, Today, Map, Dashboard, Places, Place, Observations, Rivers, Rain, Pinch, Crown, Tiles, Settings, Sites, Alerts, Alert, Storms, Track, Products, PhoneCells, PhoneCell, CellTrend, Forecast, ForecastChart, Comparison, Archive, Weather, Models }
 
 @Composable
 private fun WatchApp(
@@ -345,13 +347,16 @@ private fun WatchApp(
         Relay.pull(context)
         PhoneData.pull(context)
     }
-    LaunchedEffect(Unit) {
+    // Behind the watch face only the warnings below keep their own time.
+    val shown = screenLifecycle()
+    LaunchedEffect(shown) {
         while (true) {
-            delay(60_000L - System.currentTimeMillis() % 60_000L)
+            shown.shownDelay(60_000L - System.currentTimeMillis() % 60_000L)
             clock = Instant.now()
         }
     }
-    val relayMarks = relayed?.takeIf { settings.archive == null && settings.relay && it.fresh(clock) }?.marks.orEmpty()
+    val relay = relayed?.takeIf { settings.archive == null && settings.relay && it.fresh(clock) }
+    val relayMarks = relay?.marks.orEmpty()
     // "Same as phone" follows the radar HookEcho on the phone last relayed.
     val phoneSite = relayed?.takeIf { it.fresh(clock) }?.site
     val site = remember(settings.site, here, sites, phoneSite) {
@@ -410,16 +415,15 @@ private fun WatchApp(
             if (got != null) storms = got
             // An archive time's cells do not change: once is enough.
             if (got != null && at != null) return@LaunchedEffect
-            delay(if (got == null) 60_000 else 180_000)
+            shown.shownDelay(if (got == null) 60_000 else 180_000)
         }
     }
     // Saved with the screen: with the site left on "nearest" the settings do not say where the map was.
+    val lastView = remember { arrayOfNulls<View>(1) }
     var view by rememberSaveable(site.id, stateSaver = viewSaver) {
-        mutableStateOf(
-            if (!settings.lat.isNaN() && settings.site == site.id) View(settings.lat, settings.lon, settings.zoom)
-            else View(site.lat, site.lon, settings.zoom),
-        )
+        mutableStateOf(startView(settings, site, lastView[0]))
     }
+    androidx.compose.runtime.SideEffect { lastView[0] = view }
 
     val store = remember(context) { SavedPlace.store(context) }
     var places by remember { mutableStateOf(SavedPlace.decode(store.getString("points", "[]") ?: "[]", sites)) }
@@ -710,6 +714,22 @@ private fun WatchApp(
             MapAction.Zoom, MapAction.Frames, MapAction.Tilt, MapAction.Loop -> Unit
         }
     }
+    val home: (Home) -> Unit = { place ->
+        open(when (place) {
+            Home.Now -> Screen.Dashboard
+            Home.Radar -> Screen.Map
+            Home.Alerts -> Screen.Alerts
+            Home.Tools -> Screen.Tools
+        })
+    }
+    // From the dashboard and the tools a forecast or station is for here, not for the map's centre.
+    val goHere: (MapAction) -> Unit = { action ->
+        if (action == MapAction.Today) today() else if (action == MapAction.Forecast) {
+            forecastPin = null
+            group = ForecastGroup.Overview
+            open(Screen.Forecast)
+        } else mapAction(action, here?.get(0) ?: view.lat, here?.get(1) ?: view.lon)
+    }
     // What the watch already holds for the Today place: the dashboard shows it and asks for nothing.
     val todayStored by TodayStore.changes.collectAsState()
     val dashboardToday by androidx.compose.runtime.produceState<TodayData?>(null, todayStored, screen == Screen.Dashboard) {
@@ -770,7 +790,7 @@ private fun WatchApp(
                 mapAction(MapAction.Forecast, lat, lon)
             }
             Screen.Dashboard -> Dashboard(
-                site, alerts, phoneCells, background, clock,
+                site, alerts, background, clock,
                 settings = settings,
                 update = update,
                 today = dashboardToday,
@@ -793,18 +813,8 @@ private fun WatchApp(
                     addModel = { models(null) },
                     addRadar = { open(Screen.Products) },
                 ),
-                go = { action ->
-                    if(action==MapAction.Today) today() else if (action == MapAction.Forecast) {
-                        forecastPin = null
-                        group = ForecastGroup.Overview
-                        open(Screen.Forecast)
-                    } else mapAction(action, here?.get(0) ?: view.lat, here?.get(1) ?: view.lon)
-                },
-                environment = {
-                    forecastPin = null
-                    group = ForecastGroup.Environment
-                    open(Screen.Forecast)
-                },
+                go = goHere,
+                home = home,
                 onBackground = {
                     chartProduct = it
                     compare = false
@@ -813,6 +823,11 @@ private fun WatchApp(
                 },
                 dismiss = dismiss,
             )
+            Screen.Tools -> ToolsScreen(toolRows(phoneCells, clock, goHere) {
+                forecastPin = null
+                group = ForecastGroup.Environment
+                open(Screen.Forecast)
+            }, alerts, clock, home, dismiss)
             Screen.Wheel -> WeatherMenu("wheel", wheelRows(settings, update), dismiss, back = true)
             Screen.PhoneView -> if (outgoing == null) LaunchedEffect(Unit) { dismiss() } else PhoneViewScreen(requireNotNull(outgoing), prior != null, restore = {
                 prior?.let { old ->
@@ -859,7 +874,7 @@ private fun WatchApp(
                 storms = storms?.takeIf { track ->
                     settings.archive != null || track.time?.let { clock.epochSecond - it.epochSecond in 0..900 } == true
                 },
-                relay = relayMarks,
+                relay = relay,
                 onMapAction = mapAction,
                 onTilt = { update(settings.copy(tilt = it)) },
             )
@@ -882,7 +897,7 @@ private fun WatchApp(
                     val z=maxOf(view.zoom,8.0)
                     update(settings.copy(site=nearest?.id?:site.id,lat=p.lat,lon=p.lon,zoom=z,archiveAt=0,followPhone=false))
                     showOnMap(p.lat,p.lon)
-                }, forecast = { p -> mapAction(MapAction.Forecast,p.lat,p.lon) }, dismiss=dismiss) }
+                }, forecast = { p -> mapAction(MapAction.Forecast,p.lat,p.lon) }, dismiss=dismiss, home=home) }
             Screen.Tiles -> WeatherMenu("tiles", tileRows(settings, update, tileActions, { id ->
                 context.startActivity(android.content.Intent(context, TilePanelActivity::class.java)
                     .putExtra(MapActivity.EXTRA_SCREEN, "plot/$id"))
@@ -890,6 +905,8 @@ private fun WatchApp(
             Screen.Pinch -> PinchLab(settings, update, dismiss)
             Screen.Crown -> CrownLab(settings, update, dismiss)
             Screen.Settings -> SettingsScreen(
+                alerts = alerts,
+                home = home,
                 onPinch = { open(Screen.Pinch) },
                 onCrown = { open(Screen.Crown) },
                 onDaily = { today(setup=true) },
@@ -961,6 +978,7 @@ private fun WatchApp(
                 alerts = alerts,
                 onOpen = ::openAlert,
                 onDismiss = dismiss,
+                home = home,
             )
             Screen.Alert -> {
                 val a = opened
@@ -1203,7 +1221,7 @@ private fun MapScreen(
     onSettings: () -> Unit,
     onToggleLoop: () -> Unit,
     storms: StormCells?,
-    relay: List<RelayMark> = emptyList(),
+    relay: Relayed? = null,
     onTilt: (Int) -> Unit,
     onMapAction: (MapAction, Double, Double) -> Unit = { _, _, _ -> },
 ) {
@@ -1254,13 +1272,17 @@ private fun MapScreen(
 
     // Fetch, then keep the loop fresh while the map is open (a super-res scan lands every few
     // minutes; checking every two costs one listing request).
+    // Behind the watch face it waits, and looks again as soon as it is back.
+    val shown = screenLifecycle()
     // The radar outlives this screen (it belongs to the activity), so on coming back from the
     // settings the scans may already be held and load() reports "nothing changed": render what is
     // held then, not only on a change. With nothing yet (watch offline, link still waking) try
     // again soon rather than in two minutes.
     LaunchedEffect(site.id, settings.product, settings.shownTilt, settings.frames, settings.archiveAt) {
         status = "Loading ${site.id}…"
+        fetching = null
         var first = true
+        var wait = RETRY_MS
         val screen = this
         while (true) {
             // The newest scan is drawn the moment it lands (the rest fill in behind it); the
@@ -1288,25 +1310,44 @@ private fun MapScreen(
             expected = radar.expected
             radar.problem?.let { status = it }
             // An archive loop is complete once held: nothing new will come.
-            if (held && settings.archive != null && !cached) return@LaunchedEffect
-            delay(if (held) 120_000 else 15_000)
+            if (held && settings.archive != null && !radar.short) return@LaunchedEffect
+            // A loop with a scan missing is worth asking about soon, then less and less often.
+            wait = if (!held) RETRY_MS else if (radar.short) wait else REFRESH_MS
+            shown.shownDelay(wait)
+            wait = if (held && wait < REFRESH_MS) wait * 2 else RETRY_MS
         }
     }
     // Re-rasterise once the view has been still for a moment; until then the last loop is drawn
-    // moved and scaled to the new view, so panning and zooming stay smooth.
-    LaunchedEffect(view, size, dataVersion, sourceKey) {
+    // moved and scaled to the new view, so panning and zooming stay smooth. A move that has left
+    // that loop behind does not wait to end: the rest of the screen would stay blank until it did.
+    val wanted by androidx.compose.runtime.rememberUpdatedState(view)
+    LaunchedEffect(size, dataVersion, sourceKey) {
         if (size.width == 0 || dataVersion == 0) return@LaunchedEffect
-        delay(150)
-        val l = withContext(Dispatchers.Default) {
-            runCatching { radar.renderMatching(site, settings.product, settings.shownTilt, settings.archive, view, size.width, size.height, RASTER_SCALE) }.getOrNull()
+        suspend fun draw(view: View) {
+            val l = withContext(Dispatchers.Default) {
+                runCatching { radar.renderMatching(site, settings.product, settings.shownTilt, settings.archive, view, size.width, size.height, RASTER_SCALE) }.getOrNull()
+            }
+            if (l != null) {
+                loop = l
+                legend = withContext(Dispatchers.Default) { runCatching { radar.legend() }.getOrDefault(IntArray(0)) }
+                frame = frame.coerceAtMost(l.frames.size - 1)
+                status = ""
+            } else if (loop == null) status = radar.problem ?: "No readable scans · retrying"
         }
-        if (l != null) {
-            loop = l
-            legend = withContext(Dispatchers.Default) { runCatching { radar.legend() }.getOrDefault(IntArray(0)) }
-            frame = frame.coerceAtMost(l.frames.size - 1)
-            status = ""
-        } else if (loop == null) status = radar.problem ?: "No readable scans · retrying"
-        onViewSettled(view)
+        var drawn: View? = null
+        var settled: View? = null
+        while (true) {
+            val at = snapshotFlow { wanted }.first { it != drawn || it != settled }
+            val moving = kotlinx.coroutines.withTimeoutOrNull(150) { snapshotFlow { wanted }.first { it != at } } != null
+            if (moving && loop?.let { covers(it, wanted, size.width, size.height) } != false) continue
+            val now = if (moving) wanted else at
+            if (now != drawn) draw(now)
+            drawn = now
+            if (!moving) {
+                onViewSettled(now)
+                settled = now
+            }
+        }
     }
     LaunchedEffect(loop?.frames?.size, settings.loop, settings.frameMs) {
         val n = loop?.frames?.size ?: return@LaunchedEffect
@@ -1315,7 +1356,7 @@ private fun MapScreen(
             return@LaunchedEffect
         }
         while (true) {
-            delay(if (frame == n - 1) settings.frameMs * 3L else settings.frameMs.toLong())
+            shown.shownDelay(if (frame == n - 1) settings.frameMs * 3L else settings.frameMs.toLong())
             frame = (frame + 1) % n
         }
     }
@@ -1326,6 +1367,15 @@ private fun MapScreen(
         }
     }
 
+    /** The gate at a point, with the scan it is from: the loop may be on any of them. */
+    fun readGate(p: Offset, at: DoubleArray) {
+        val l = loop
+        if (l == null) { hint = "Scan unavailable"; return }
+        val q = MapMath.toScreen(l.view, at[0], at[1], size.width, size.height)
+        val raw = radar.reading(frame, (q[0] / RASTER_SCALE).toInt(), (q[1] / RASTER_SCALE).toInt())
+        reading = p to formatReading(raw, l.product, settings.speedUnit) +
+            "\n${l.site.id}${l.times.getOrNull(frame)?.let { " " + WatchTime.time(it) }.orEmpty()} · ${whereText(at, here, site)}"
+    }
     // The crown: frames or zoom (see crownFrames), handed over by the activity (CrownBus).
     fun options() = wheelMenu(settings)
     fun pick(m: MapMenuState, action: MapAction) {
@@ -1352,12 +1402,7 @@ private fun MapScreen(
             }
             MapAction.Loop -> onToggleLoop()
             MapAction.Reading -> {
-                val l = loop
-                if (l == null) hint = "Scan unavailable" else {
-                    val at = MapMath.toScreen(l.view, m.lat, m.lon, size.width, size.height)
-                    val raw = radar.reading(frame, (at[0] / RASTER_SCALE).toInt(), (at[1] / RASTER_SCALE).toInt())
-                    reading = m.at to "${formatReading(raw, l.product, settings.speedUnit)}\n${whereText(doubleArrayOf(m.lat, m.lon), here, site)}"
-                }
+                readGate(m.at, doubleArrayOf(m.lat, m.lon))
             }
             MapAction.Home -> {
                 onSetHome(m.lat, m.lon)
@@ -1497,15 +1542,15 @@ private fun MapScreen(
                         val ll = MapMath.fromScreen(view, p.x.toDouble(), p.y.toDouble(), size.width, size.height)
                         // A detection from the phone under the finger answers first, then a storm
                         // cell (within 14 dp), then the gate.
-                        val mark = relay.minByOrNull {
+                        val mark = relay?.marks?.minByOrNull {
                             val q = MapMath.toScreen(view, it.lat, it.lon, size.width, size.height)
                             Math.hypot(q[0] - p.x, q[1] - p.y)
                         }?.takeIf {
                             val q = MapMath.toScreen(view, it.lat, it.lon, size.width, size.height)
                             Math.hypot(q[0] - p.x, q[1] - p.y) <= 16.dp.toPx()
                         }
-                        if (mark != null) {
-                            reading = p to "${mark.title}\n${mark.detail}\n${whereText(doubleArrayOf(mark.lat, mark.lon), here, site)}"
+                        if (relay != null && mark != null) {
+                            reading = p to relayText(relay, mark, whereText(doubleArrayOf(mark.lat, mark.lon), here, site), mapClock)
                             return@detectTapGestures
                         }
                         val sc = storms
@@ -1532,14 +1577,7 @@ private fun MapScreen(
                             reading = p to it.report.detail
                             return@detectTapGestures
                         }
-                        val l = loop ?: return@detectTapGestures
-                        val at = MapMath.toScreen(l.view, ll[0], ll[1], size.width, size.height)
-                        val raw = radar.reading(
-                            frame,
-                            (at[0] / RASTER_SCALE).toInt(),
-                            (at[1] / RASTER_SCALE).toInt(),
-                        )
-                        reading = p to "${formatReading(raw, l.product, settings.speedUnit)}\n${whereText(ll, here, site)}"
+                        readGate(p, ll)
                     },
                 )
             },
@@ -1549,8 +1587,8 @@ private fun MapScreen(
             reading, if (loop != null && settings.archive == null) {
                 val newest = loop?.times?.lastOrNull()
                 val state = radarHealth(newest, mapClock, false, cached, loop?.frames?.size ?: 0, expected)
-                if (state == "Live") status else "${site.id} · ${settings.code} · $state\n" +
-                    (loop?.times?.getOrNull(frame)?.let { WatchTime.time(it) } ?: "No scan time")
+                if (state == "Live") status else lateCaption(site, settings.product, state, loop?.times?.getOrNull(frame), mapClock,
+                    settings.shownTilt, loop?.elevations?.getOrNull(frame))
             } else status, onSettings, onToggleLoop,
             legend = legend,
             now = mapClock,
@@ -1564,7 +1602,7 @@ private fun MapScreen(
             },
             alerts = alerts, onAlerts = onAlerts,
             storms = storms,
-            relay = relay,
+            relay = relay?.marks.orEmpty(),
             fetching = fetching,
         )
         if (menu == null && reading == null) {
@@ -1781,7 +1819,7 @@ fun MapFace(
                 }
                 drawBezel(loop?.frames?.size ?: 0, frame, crownFrames, fetching, loaded)
             }
-            if (settings.legend && legend.isNotEmpty() && loop != null) Legend(settings.product, legend)
+            if (settings.legend && legend.isNotEmpty() && loop != null) Legend(settings.product, legend, settings.speedUnit)
             TimeText(timeSource = object : androidx.wear.compose.material.TimeSource {
                 override val currentTime: String
                     @Composable get() = clockText ?: WatchTime.time(now ?: Instant.now())
@@ -1797,7 +1835,7 @@ fun MapFace(
                         lines.first(), fontSize = if (lines.first().length <= 12) 19.sp else 13.sp, fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center, color = Ink.text,
                     )
-                    for (line in lines.drop(1)) Text(line, fontSize = 12.sp, textAlign = TextAlign.Center, color = Ink.quiet)
+                    for (line in lines.drop(1)) Text(line, fontSize = 12.sp, textAlign = TextAlign.Center, color = Ink.quiet, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
             }
             Column(
@@ -1815,7 +1853,8 @@ fun MapFace(
                 // Late data says so in words (from the status) and in colour; a frame picked out of the loop is not late.
                 val late = settings.archive == null && (status.isNotEmpty() && whenText != null ||
                     shown != null && frame == count - 1 && Duration.between(shown, at).toMinutes() > 15)
-                Plate(
+                // A long reading needs this room on a small face, and names its own scan.
+                if ((reading?.second?.count { it == '\n' } ?: 0) < 3) Plate(
                     Modifier.widthIn(max = 176.dp).clip(RoundedCornerShape(12.dp))
                         .clickable(onClickLabel = "Switch the crown between zoom and scans", onClick = onCaption),
                 ) {
@@ -1923,10 +1962,11 @@ private val RING_KM = listOf(50, 100, 150, 200, 250, 300, 350, 400, 450)
  * Precipitation type has one step a class, snow to hail.
  */
 @Composable
-private fun Legend(product: Product, colours: IntArray) {
+private fun Legend(product: Product, colours: IntArray, unit: SpeedUnit) {
     val (lo, hi) = when (product) {
         Product.Reflectivity -> "-10" to "75 dBZ"
-        Product.Velocity -> "in" to "out"
+        // The scale's ±40 m/s, in the unit readings are in.
+        Product.Velocity -> formatKnots(40 * 1.943844f, unit).let { "in $it" to "out $it" }
         Product.Correlation -> "0.2" to "1.05"
         Product.Hydrometeor -> "snow" to "hail"
         Product.EchoTops -> "5" to "70 kft"
@@ -1990,17 +2030,53 @@ fun caption(
     elevation: Float? = null,
     archive: Boolean = false,
 ): String {
-    val short = when {
-        elevation != null -> "${product.short} %.1f°".format(elevation)
-        tilt > 0 -> "${product.short} T${tilt + 1}"
-        else -> product.short
-    }
+    val short = shortName(product, tilt, elevation)
     if (time == null) return "${site.id} · $short" + if (archive) " · archive" else ""
     // An archive scan's age means nothing; its date and local time do.
     if (archive) return "${site.id} · $short · ${ArchiveTime.captionText(time)}"
     val age = Duration.between(time, now).toMinutes().coerceAtLeast(0)
     return "${site.id} · $short · ${WatchTime.time(time)} · ${age} min"
 }
+
+private fun shortName(product: Product, tilt: Int, elevation: Float?) = when {
+    elevation != null -> "${product.short} %.1f°".format(elevation)
+    tilt > 0 -> "${product.short} T${tilt + 1}"
+    else -> product.short
+}
+
+/** [caption] for a loop that is not live: "KTLX · REF 0.5° · Cached", then its time and how long ago that was. */
+internal fun lateCaption(site: Site, product: Product, state: String, time: Instant?, now: Instant, tilt: Int = 0, elevation: Float? = null) =
+    "${site.id} · ${shortName(product, tilt, elevation)} · $state\n" + when {
+        time == null -> "No scan time"
+        // Ahead of this clock: any age would be made up.
+        time > now.plusSeconds(60) -> WatchTime.time(time)
+        else -> "${WatchTime.time(time)} · ${agoText(time.toEpochMilli(), now.toEpochMilli())}"
+    }
+
+/** A mark from the phone, tapped: what it is, that it is a guess, and the scan it was made from. */
+internal fun relayText(r: Relayed, m: RelayMark, where: String, now: Instant) = "${m.title}\nExperimental · ${r.site} scan " +
+    (r.volumeTime?.let { "${agoText(it.toEpochMilli(), now.toEpochMilli())}, ${WatchTime.time(it)}" } ?: "time unknown") + "\n$where\n${m.detail}"
+
+/** Whether [loop], moved and scaled to [view], still fills a [w] × [h] screen (but for a sliver) without being blown up. */
+internal fun covers(loop: Loop, view: View, w: Int, h: Int): Boolean {
+    val scale = Math.pow(2.0, view.zoom - loop.view.zoom)
+    val c = MapMath.toScreen(view, loop.view.lat, loop.view.lon, w, h)
+    fun fills(centre: Double, drawn: Double, side: Int) = centre - drawn / 2 <= side * .1 && centre + drawn / 2 >= side * .9
+    return scale <= 4 && fills(c[0], loop.width * scale, w) && fills(c[1], loop.height * scale, h)
+}
+
+/** Where the map opens for [site]: where it was left, or on the radar. Left on "nearest", a radar that changes under a map in its range does not move the map. */
+internal fun startView(settings: WatchSettings, site: Site, last: View?): View = when {
+    !settings.lat.isNaN() && settings.site == site.id -> View(settings.lat, settings.lon, settings.zoom)
+    settings.site.isEmpty() && last != null && MapMath.km(last.lat, last.lon, site.lat, site.lon) <= RANGE_KM -> last
+    else -> View(site.lat, site.lon, settings.zoom)
+}
+
+/** How far the watch's products reach from the radar, but for super-res reflectivity. */
+private const val RANGE_KM = 230.0
+/** How soon a loop with something missing is asked for again, and how often a whole one is. */
+private const val RETRY_MS = 15_000L
+private const val REFRESH_MS = 120_000L
 
 /** "12 km SW of you", or "40 km from KTLX" when there is no "you". */
 fun whereText(at: DoubleArray, here: DoubleArray?, site: Site): String =

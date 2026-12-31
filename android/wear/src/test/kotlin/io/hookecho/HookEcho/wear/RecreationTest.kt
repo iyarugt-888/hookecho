@@ -62,7 +62,7 @@ class RecreationTest {
 
     private fun settings(change: (WatchSettings) -> WatchSettings) {
         val c = ApplicationProvider.getApplicationContext<android.content.Context>()
-        WatchSettings.save(c, change(WatchSettings(notifyWarnings = false, locationMode = LocationMode.Off, storms = false)))
+        WatchSettings.save(c, change(WatchSettings(basemap = Basemap.None, notifyWarnings = false, locationMode = LocationMode.Off, storms = false)))
     }
 
     private fun settle() {
@@ -97,17 +97,17 @@ class RecreationTest {
         settings { it.copy(dashboard = true) }
         open(null).use {
             settle()
-            assertTrue(see("Phone link"))
-            tap("NWS alerts")
-            assertFalse(see("Phone link"))
+            assertTrue(onNow())
+            go("Alerts")
+            assertFalse(onNow())
             assertTrue(see("State unavailable"))
             it.rebuild()
             assertTrue("still on the alerts", see("State unavailable"))
-            assertFalse(see("Phone link"))
+            assertFalse(onNow())
             it.back()
-            assertTrue("back leads to the dashboard it was opened from", see("Phone link"))
+            assertTrue("back leads to the dashboard it was opened from", onNow())
             it.back()
-            assertFalse(see("Phone link"))
+            assertFalse(onNow())
         }
     }
 
@@ -147,7 +147,7 @@ class RecreationTest {
                     assertEquals(1.6 * RimCrown.PX_PER_RADIAN, got.sum().toDouble(), 3.0)
                 }
                 settle()
-                assertTrue("a turn over a row does not open it", see("Phone link"))
+                assertTrue("a turn over a row does not open it", onNow())
                 // Off, the same touch is the screen's.
                 CrownTune.now = CrownTuning()
                 got.clear()
@@ -260,6 +260,99 @@ class RecreationTest {
             assertNotEquals(start, panned)
             scenario.rebuild()
             assertEquals(panned, where())
+        }
+    }
+
+    /** The bar's own button: they are the screen's only tabs. */
+    private fun place(name: String) = hasClickAction() and SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab) and
+        hasContentDescription(name, substring = true)
+    private fun go(name: String) { compose.onNode(place(name)).performSemanticsAction(SemanticsActions.OnClick); settle() }
+    private fun at(name: String) = compose.onNode(place(name)).assertIsSelected()
+    private fun onNow() = compose.onAllNodes(place("Now") and isSelected()).fetchSemanticsNodes().isNotEmpty()
+
+    @Test fun theFourPlacesAreOneTapFromEachOtherAndTwoFromTheRadar() {
+        settings { it.copy(site = "KTLX", basemap = Basemap.None) }
+        open(null).use { scenario ->
+            settle()
+            for (to in listOf("Now", "Alerts", "Tools")) {
+                compose.onNodeWithContentDescription("Settings and layers").performSemanticsAction(SemanticsActions.OnClick)
+                settle()
+                go(to)
+                at(to)
+                for (next in listOf("Now", "Alerts", "Tools")) { go(next); at(next) }
+                go("Radar")
+                compose.onNodeWithContentDescription("Radar map", substring = true).assertExists()
+                assertTrue("back at the root, whatever was walked", compose.onAllNodes(place("Now")).fetchSemanticsNodes().isEmpty())
+            }
+            // What the dashboard used to list is under Tools. A row that led nowhere would leave Back with Tools to close.
+            compose.onNodeWithContentDescription("Settings and layers").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            go("Tools")
+            for (row in listOf("Today", "Cell trends", "Forecasts", "Models on watch", "Environment", "Phone analysis",
+                "Observations", "Flood gauges", "Saved places", "Archive")) {
+                tap(row)
+                scenario.back()
+                assertTrue("back from $row", compose.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().isNotEmpty())
+                compose.onAllNodes(hasScrollToIndexAction())[0].performScrollToIndex(0)
+                settle()
+                at("Tools")
+            }
+            tap("Map layers")
+            assertTrue(compose.onAllNodes(place("Tools")).fetchSemanticsNodes().isEmpty())
+            scenario.back()
+            compose.onNodeWithContentDescription("Radar map", substring = true).assertExists()
+        }
+    }
+
+    @Test fun theSavedStartScreenAndTheLinksOpenWhatTheyAlwaysDid() {
+        settings { it.copy(site = "KTLX", basemap = Basemap.None) }
+        open(null).use { settle(); compose.onNodeWithContentDescription("Radar map", substring = true).assertExists() }
+        open("dashboard").use { settle(); at("Now") }
+        open("alerts").use { settle(); at("Alerts") }
+        settings { it.copy(site = "KTLX", dashboard = true, basemap = Basemap.None) }
+        open(null).use { settle(); at("Now"); it.back(); compose.onNodeWithContentDescription("Radar map", substring = true).assertExists() }
+        open("radar").use { settle(); compose.onNodeWithContentDescription("Radar map", substring = true).assertExists() }
+        settings { it.copy(site = "KTLX", todayLaunch = true, basemap = Basemap.None) }
+        open(null).use { settle(); assertTrue(see("Today")); compose.onNode(place("Now")).assertExists().assertIsNotSelected() }
+    }
+
+    private val warning = Alert(event = "Tornado Warning", headline = "", severity = "Extreme", urgency = "Immediate", area = "Oklahoma, OK",
+        expires = java.time.Instant.parse("2026-12-24T21:00:00Z"), description = "", instruction = "", id = "a")
+
+    @Test fun aWarningHereComesBeforeEverythingAndTheSavedOrderStays() {
+        val now = java.time.Instant.parse("2026-12-24T20:00:00Z")
+        val site = Site("KTLX", "Oklahoma City", "OK", 35.333, -97.278)
+        // The card for alerts is hidden, and still it shows.
+        val kept = WatchSettings(cards = listOf(DashCard.Phone, DashCard.Now), storms = false)
+        var alerts by mutableStateOf(WatchAlerts(here = listOf(warning), area = listOf(warning), hereAt = now, areaAt = now))
+        var here by mutableStateOf<DoubleArray?>(doubleArrayOf(35.4, -97.5))
+        settings { it }
+        open(null).use { scenario ->
+            scenario.onActivity { it.setContent { Dashboard(site, alerts, null, now, {}, {}, settings = kept, here = here, phone = "KTLX · now") } }
+            settle()
+            fun top(text: String) = compose.onAllNodesWithText(text, substring = true)[0].getUnclippedBoundsInRoot().top
+            assertTrue(see("at your location"))
+            assertTrue(top("Tornado Warning") < top("Phone link"))
+            compose.onNode(place("Alerts, 1 at your location")).assertExists()
+            alerts = WatchAlerts(hereAt = now, areaAt = now)
+            settle()
+            assertFalse(see("Tornado Warning"))
+            assertEquals(listOf(DashCard.Phone, DashCard.Now), kept.cards)
+        }
+    }
+
+    @Test fun withNoLocationNothingSaysItIsClearHere() {
+        val now = java.time.Instant.parse("2026-12-24T20:00:00Z")
+        settings { it }
+        open(null).use { scenario ->
+            scenario.onActivity { it.setContent {
+                Dashboard(Site("KTLX", "Oklahoma City", "OK", 35.333, -97.278), WatchAlerts(area = listOf(warning), areaAt = now), null, now, {}, {},
+                    settings = WatchSettings(cards = listOf(DashCard.Alerts), storms = false), here = null)
+            } }
+            settle()
+            assertTrue(see("1 in OK, your location is not known"))
+            compose.onNode(place("your location not checked")).assertExists()
+            assertFalse(see("none at your location"))
         }
     }
 
