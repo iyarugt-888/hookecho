@@ -105,12 +105,7 @@ impl HookEchoApp {
             && self.zone_pts.len() >= 3
             && (response.double_clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)))
         {
-            let mut ring = std::mem::take(&mut self.zone_pts);
-            // The two clicks of the closing double-click each dropped a vertex on the same spot.
-            ring.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9);
-            let n = self.settings.alert_polygons.len() + 1;
-            self.zone_naming = Some((ring, format!("Zone {n}")));
-            self.tool = MapTool::Interrogate;
+            self.close_zone();
         }
         // The draw tool takes the drag away from the pan, the same deal the measure tool makes
         // with the click: while it's armed, a drag draws. Disarm it (Esc / another tool) to pan.

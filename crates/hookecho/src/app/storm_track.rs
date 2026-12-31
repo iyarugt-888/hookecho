@@ -675,6 +675,14 @@ impl StormTracks {
         }
     }
 
+    /// A track put down by two points instead of a drag: where the storm is, and in an hour.
+    pub(crate) fn place(&mut self, from: [f64; 2], to: [f64; 2], t0: DateTime<Utc>) {
+        let mut track = ManualTrack::new(from, t0);
+        track.aim_from(from, to, false);
+        self.tracks.push(track);
+        self.selected = Some(self.tracks.len() - 1);
+    }
+
     fn owns_drag(&self, pane: usize) -> bool {
         self.drag.as_ref().is_some_and(|drag| drag.pane == pane)
     }

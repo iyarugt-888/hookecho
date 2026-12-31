@@ -28,6 +28,8 @@ mod exact;
 mod forecast;
 #[path = "phone_layout_tests.rs"]
 mod layout;
+#[path = "phone_reach_tests.rs"]
+mod reach;
 #[path = "guidance_phone_tests.rs"]
 mod guidance;
 #[path = "observe_tests.rs"]

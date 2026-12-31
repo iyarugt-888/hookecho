@@ -6,10 +6,30 @@ use super::*;
 
 const FORECAST_STRIP: &str = "forecast_strip";
 
+const TOOL_HINT: &str = "tool_hint";
+
+fn noted(ctx: &egui::Context, what: &str) -> Option<f32> {
+    let (pass, bottom): (u64, f32) = ctx.data(|d| d.get_temp(egui::Id::new(what)))?;
+    (pass + 1 >= ctx.cumulative_pass_nr()).then_some(bottom)
+}
+
 /// Where the strip naming a forecast ends, if one is on the active pane.
 pub(crate) fn forecast_strip_bottom(ctx: &egui::Context) -> Option<f32> {
-    let (pass, bottom): (u64, f32) = ctx.data(|d| d.get_temp(egui::Id::new(FORECAST_STRIP)))?;
-    (pass + 1 >= ctx.cumulative_pass_nr()).then_some(bottom)
+    noted(ctx, FORECAST_STRIP)
+}
+
+/// Where a service notice may begin: under that strip and under an armed tool's words.
+pub(crate) fn words_bottom(ctx: &egui::Context) -> Option<f32> {
+    let words = noted(ctx, TOOL_HINT);
+    words
+        .into_iter()
+        .chain(forecast_strip_bottom(ctx))
+        .reduce(f32::max)
+}
+
+pub(crate) fn note_tool_hint(ctx: &egui::Context, bottom: f32) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(TOOL_HINT), (pass, bottom)));
 }
 
 impl HookEchoApp {

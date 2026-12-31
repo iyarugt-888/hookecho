@@ -10,6 +10,7 @@
 //! top edge (there is no room for the desktop legend box), the hide-all-chrome eye, and the
 //! system-back chain that decides what a back gesture dismisses.
 
+mod point_tool;
 pub(crate) mod sheet;
 
 use crate::ui::a11y::Named as _;
@@ -343,6 +344,7 @@ impl super::HookEchoApp {
             // Its scale is the tall one down the map's edge; the strips are for the floating
             // chrome, which has no room for one.
             self.mobile_tool_hint(ctx, content);
+            self.point_tool(ctx);
             return true;
         }
 
@@ -373,6 +375,7 @@ impl super::HookEchoApp {
         }
 
         self.mobile_tool_hint(ctx, content);
+        self.point_tool(ctx);
         true
     }
 
@@ -389,35 +392,53 @@ impl super::HookEchoApp {
             crate::app::MapTool::Sounding => "Tap a point for a sounding",
             crate::app::MapTool::Climatology => "Tap a point for the tornado surveys near it",
             crate::app::MapTool::Route => "Tap route points: start, stops, then the destination",
-            crate::app::MapTool::StormTrack => "Drag from a storm to where it will be in an hour",
+            crate::app::MapTool::StormTrack => {
+                "Drag from a storm to where it will be in an hour, or use the points below"
+            }
+            crate::app::MapTool::Draw => {
+                "Drag to draw, or move the map under the cross and add points"
+            }
+            crate::app::MapTool::AlertZone => "Tap each corner of the zone, or add it at the cross",
             _ => return,
         };
         let accent = crate::theme::accent(self.settings.theme);
-        // Under Station's bars, or under the floating chrome's pill.
-        let y = if self.phone_station() {
-            self.chrome_rect.top() - content.top() + 12.0
+        // Under what Station's map says of itself, or under the floating chrome's pill.
+        let station = self.phone_station();
+        let map = self.chrome_rect;
+        let mut area = egui::Area::new(Id::new("m_toolhint"));
+        if station {
+            let under = self.phone_notice_top(ctx) + 28.0;
+            let strip = crate::app::pane_legends::forecast_strip_bottom(ctx);
+            let y = under.max(strip.map_or(under, |y| y + 6.0));
+            area = area
+                .pivot(Align2::CENTER_TOP)
+                .fixed_pos(pos2(map.center().x, y));
         } else {
-            92.0
-        };
-        egui::Area::new(Id::new("m_toolhint"))
-            .anchor(Align2::CENTER_TOP, vec2(0.0, y))
-            .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(accent)
-                    .corner_radius(crate::ui::m3::R_FULL)
-                    .inner_margin(egui::Margin::symmetric(
-                        crate::ui::m3::SP_4 as i8,
-                        crate::ui::m3::SP_2 as i8,
-                    ))
-                    .show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new(text)
-                                .size(crate::ui::m3::T_LABEL_LG)
-                                .strong()
-                                .color(Color32::BLACK),
-                        );
-                    });
-            });
+            area = area.anchor(Align2::CENTER_TOP, vec2(0.0, 92.0));
+        }
+        let shown = area.show(ctx, |ui| {
+            if station {
+                ui.set_max_width(map.width() - 20.0);
+            }
+            egui::Frame::new()
+                .fill(accent)
+                .corner_radius(crate::ui::m3::R_FULL)
+                .inner_margin(egui::Margin::symmetric(
+                    crate::ui::m3::SP_4 as i8,
+                    crate::ui::m3::SP_2 as i8,
+                ))
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(text)
+                            .size(crate::ui::m3::T_LABEL_LG)
+                            .strong()
+                            .color(Color32::BLACK),
+                    );
+                });
+        });
+        if station {
+            crate::app::pane_legends::note_tool_hint(ctx, shown.response.rect.bottom());
+        }
         let _ = content;
     }
 

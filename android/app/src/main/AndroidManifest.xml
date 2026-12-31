@@ -68,11 +68,14 @@
         <!-- singleTask, not the default: `android_main` runs once per process, so a second activity
              instance (a deep link, or relaunching after back) leaves the Rust event loop attached to
              the activity that is gone — the app freezes on its last frame or sits on the splash
-             screen forever. One instance means every later launch arrives through onNewIntent. -->
+             screen forever. One instance means every later launch arrives through onNewIntent.
+             configChanges names every change there is, for the same reason: one that is missing
+             makes Android build a second activity. A new text size, language, colour mode or SIM
+             in the system settings did. -->
         <activity
             android:name=".MainActivity"
             android:launchMode="singleTask"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|fontWeightAdjustment|locale|layoutDirection|colorMode|touchscreen|mcc|mnc|grammaticalGender"
             android:screenOrientation="sensor"
             android:windowSoftInputMode="adjustResize"
             android:exported="true"

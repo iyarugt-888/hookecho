@@ -73,6 +73,7 @@ impl HookEchoApp {
         let taken = crate::platform::phone_layout()
             && (!self.toasts.is_empty()
                 || self.chrome_rect.height() < 170.0
+                || self.point_tool_open()
                 || (cut.enabled && cut.inspect));
         if !crate::ui::motion::degraded() || taken {
             return;
@@ -167,7 +168,7 @@ impl HookEchoApp {
             && self.toasts.is_empty()
             && !super::phone_tools_open(ctx)
         {
-            let strip = crate::app::pane_legends::forecast_strip_bottom(ctx);
+            let strip = crate::app::pane_legends::words_bottom(ctx);
             let tools = super::phone_tools_width(ctx);
             if let Some(slot) = service_slot(self.chrome_rect, tools, strip) {
                 egui::Area::new(id)
@@ -199,6 +200,8 @@ impl HookEchoApp {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .show(ctx, |ui| {
+                    // With the bar above it, which has the button that closes it.
+                    crate::ui::reader::only(ctx, ui.layer_id().id);
                     ui.set_width((screen.width() - 52.0).clamp(140.0, 380.0));
                     ui.horizontal_wrapped(|ui| {
                         if ui.button("Copy details").clicked() {
@@ -528,6 +531,10 @@ impl HookEchoApp {
             self.tool = MapTool::Interrogate;
             self.gate_popup = None;
             self.suitability_popup = None;
+            return;
+        }
+        // The phone says it in words of its own (`mobile_tool_hint`), which fit there.
+        if self.phone_station() {
             return;
         }
         egui::Area::new(egui::Id::new("info_chip"))
