@@ -1,7 +1,7 @@
 //! Models in the low sheet: the last preset, the product, the run and the hour each one press
 //! away under a map that stays in use. One of them is open at a time and shuts once something is
 //! picked. The sheet at its full height is the editor with everything else.
-use super::phone::{fit_text, sideways, HANDLE_H};
+use super::phone::{fit_text, sideways};
 use super::*;
 use crate::model_browser::{format_lead, BModel, Selection};
 use crate::ui::a11y::Named as _;
@@ -10,6 +10,8 @@ use egui_phosphor::regular as ph;
 
 /// A finger's height.
 const TALL: f32 = 48.0;
+/// The handle's height. Lower than the full sheet's: what it does, "All model controls" does too.
+const GRIP: f32 = 16.0;
 /// The most of the screen inside the system bars that the sheet takes, standing up.
 const SHARE: f32 = 0.35;
 /// The least a control needs under the row of them, whatever the share comes to: large type.
@@ -35,7 +37,7 @@ pub(crate) struct Strip {
 
 /// How tall the sheet is: what is in it needs, or all of its share, and never more.
 fn height(screen: f32, room: f32, needs: Option<f32>) -> f32 {
-    let head = HANDLE_H + TALL;
+    let head = GRIP + TALL;
     let most = (screen * SHARE)
         .max(head + LEAST)
         .min((room - 40.0).max(head));
@@ -269,7 +271,7 @@ impl HookEchoApp {
 
     fn strip_handle(&mut self, ui: &mut egui::Ui, t: &ws::Tokens) {
         let (r, handle) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), HANDLE_H),
+            egui::vec2(ui.available_width(), GRIP),
             Sense::click_and_drag(),
         );
         let pill = Rect::from_center_size(r.center(), egui::vec2(40.0, 5.0));
@@ -380,8 +382,8 @@ impl HookEchoApp {
                             continue;
                         };
                         let now = on && last.first() == Some(&p.id) && sel == input.sel;
-                        let b = egui::Button::selectable(now, &p.name)
-                            .min_size(egui::vec2(TALL, TALL - 8.0));
+                        let b =
+                            egui::Button::selectable(now, &p.name).min_size(egui::vec2(TALL, TALL));
                         if ui.add(b).on_hover_text(p.describes()).clicked() {
                             open = Some(p.id);
                         }
@@ -410,17 +412,17 @@ impl HookEchoApp {
             return (format!("{model} {lead}{of} is not published. {next}"), true);
         }
         if let Some(stamp) = &input.stamp {
-            let run = stamp
-                .run_time
-                .map_or(of, |r| format!(" of {}", r.format("%HZ")));
+            let run = stamp.run_time.or(run);
+            let hour = run.map_or(String::new(), |r| format!(" {}", r.format("%HZ")));
             // "Latest" walks back to a run that has the hour: said, not left to be noticed.
             if let Some(newer) = stamp.run_time.and_then(|r| self.skipped_run(input, r)) {
                 let words = format!("{} has no {lead}: this is", newer.format("%HZ"));
-                return (format!("{words} the forecast{run}, not observed"), true);
+                return (format!("{words} the forecast of{hour}, not observed"), true);
             }
+            // Short enough for one line on the narrowest phone: a second one is map.
             let ago = crate::ui::model_panel::ago(stamp.received_time, chrono::Utc::now());
             return (
-                format!("{model} forecast{run}, not observed. Fetched {ago}"),
+                format!("{model}{hour} forecast, not observed \u{b7} fetched {ago}"),
                 false,
             );
         }
@@ -673,13 +675,13 @@ mod tests {
             let screen = screen - bars;
             let open = height(screen, screen - 48.0, None);
             assert!(open <= screen * SHARE + 0.01, "{screen}: {open}");
-            assert!(open - HANDLE_H - TALL >= LEAST, "{screen}: {open}");
+            assert!(open - GRIP - TALL >= LEAST, "{screen}: {open}");
             assert!(height(screen, screen - 48.0, Some(72.0)) <= open);
         }
         // Text at twice the size halves the points: a row and its control, and some map.
         let (screen, room) = (284.0, 236.0);
         let h = height(screen, room, None);
-        assert!(h >= HANDLE_H + TALL + LEAST && h <= room - 40.0, "{h}");
+        assert!(h >= GRIP + TALL + LEAST && h <= room - 40.0, "{h}");
     }
 
     #[test]

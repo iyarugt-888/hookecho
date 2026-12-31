@@ -154,6 +154,8 @@ fn observe_live_revisions() {
         }
         seen = now;
     }
+    let deliveries = serde_json::json!({"deliveries": app.views[0].live_tally});
+    writeln!(file, "{deliveries}").unwrap();
     println!("{written} of {wanted} revisions -> {}", path.display());
     assert!(
         written > 0,

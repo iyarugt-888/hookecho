@@ -32,12 +32,23 @@ internal fun TodayData.sample(now: Long, field: TodayField, s: WatchSettings): T
 }
 
 internal object TodayTile {
-    fun write(c: Context) {
+    /** When the picture drawn at [now] stops being true: its station report, its forecast or its hour. Null when it says so already. */
+    fun holdsUntil(d: TodayData?, now: Long): Instant? {
+        d ?: return null
+        val report = d.current(now)?.takeIf { it.c != null }?.let { it.at + 5400 }
+        val hour = if (report != null) null else d.upcoming(now).firstOrNull()?.takeIf { it.at <= now && it.f != null }?.let { it.at + 3600 }
+        return listOfNotNull(report, hour, (d.hourlyIssued + 10800).takeIf { d.fresh(now) }).minOrNull()?.takeIf { it > now }?.let(Instant::ofEpochSecond)
+    }
+
+    /** Draws it and says how long the drawing holds. */
+    fun write(c: Context): Instant? {
         val d = TodayStore.selected(c)?.let { TodayStore.read(c, it) }
-        val bitmap = render(d, WatchSettings.load(c), Instant.now().epochSecond)
+        val now = Instant.now().epochSecond
+        val bitmap = render(d, WatchSettings.load(c), now)
         val tmp = File(c.filesDir, "today.tmp")
         tmp.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         check(tmp.renameTo(File(c.filesDir, "today.png")))
+        return holdsUntil(d, now)
     }
 
     fun render(d: TodayData?, s: WatchSettings, now: Long): Bitmap {

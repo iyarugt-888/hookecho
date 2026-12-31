@@ -96,14 +96,20 @@ class RelayListener : WearableListenerService() {
 
 /**
  * The buzz for a relayed tornado near "me": a tornado ID verdict of "likely" or stronger, or a
- * debris signature, within [NEAR_KM]. Once an episode, not once a volume: it buzzes again only for
- * something more serious than the last buzz, or after [QUIET] with none.
+ * debris signature, within [NEAR_KM]. Only for someone who turned it on. Once an episode, not once a
+ * volume: it buzzes again only for something more serious than the last buzz, or after [QUIET] with
+ * none. It has its own channel, below the one for NWS warnings, and neither reads nor changes theirs.
  */
 object RelayAlarm {
     const val NEAR_KM = 40.0
     val QUIET: Duration = Duration.ofMinutes(30)
-    private const val CHANNEL = "phone_detections"
+    /** Past this a storm has moved too far from its scan to buzz about. */
+    val OLDEST_SCAN: Duration = Relay.STALE
+    private const val CHANNEL = "experimental_detections"
+    /** Made at the importance and category of an NWS warning. A channel cannot be toned down once made. */
+    private const val OLD_CHANNEL = "phone_detections"
     private const val PREFS = "relay_alarm"
+    internal const val ID = 0x7E1A
 
     /** How serious a mark is for the buzz: 0 not at all, then debris 3, likely 3, debris tier 4, confirmed 5. */
     fun rank(m: RelayMark): Int = when (m.kind) {
@@ -114,58 +120,80 @@ object RelayAlarm {
 
     /** The mark to buzz for now, or null: the most serious one near [home] that clears the rules. */
     fun due(r: Relayed, home: DoubleArray, lastRank: Int, lastAt: Instant?, now: Instant): RelayMark? {
-        if (r.volumeTime == null || !r.fresh(now)) return null
+        if (r.volumeTime == null || !r.fresh(now) || Duration.between(r.volumeTime, now) > OLDEST_SCAN) return null
         val m = r.marks.filter { rank(it) > 0 && MapMath.km(home[0], home[1], it.lat, it.lon) <= NEAR_KM }
             .maxByOrNull { rank(it) } ?: return null
         val quiet = lastAt == null || Duration.between(lastAt, now) >= QUIET
         return m.takeIf { quiet || rank(it) > lastRank }
     }
 
-    fun check(context: Context, r: Relayed) {
+    /**
+     * The notification's title and text: whose radar and which scan, how old it was when sent, and
+     * that it is a guess. [official] is the NWS warning in force at "me", which comes first.
+     */
+    fun words(r: Relayed, m: RelayMark, home: DoubleArray, official: String?, now: Instant): Pair<String, String> {
+        val scan = r.volumeTime?.let {
+            "${r.site} scan ${WatchTime.time(it)}, ${Duration.between(it, now).toMinutes().coerceAtLeast(0)} min old when sent"
+        } ?: "${r.site} scan, time unknown"
+        return "Experimental · " + relayLine(m, home[0], home[1]) to listOfNotNull(
+            official?.let { "NWS $it in force here. Follow that." },
+            "$scan · ${m.detail}",
+            "A radar guess by HookEcho on your phone. It can be wrong, and the storm has moved since the scan. " +
+                "Not an NWS warning, and not a confirmed tornado.",
+        ).joinToString("\n\n")
+    }
+
+    fun check(context: Context, r: Relayed, now: Instant = Instant.now()) {
         val settings = WatchSettings.load(context)
         if (!settings.relay || !settings.notifyRelay) return
         val home = settings.home(autoPosition(context)) ?: return
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val lastAt = p.getLong("at", 0).takeIf { it > 0 }?.let(Instant::ofEpochSecond)
-        val now = Instant.now()
+        // A time ahead of the clock is from before the clock was set back, and says nothing.
+        val lastAt = p.getLong("at", 0).takeIf { it in 1..now.epochSecond }?.let(Instant::ofEpochSecond)
         val m = due(r, home, p.getInt("rank", 0).takeIf { lastAt != null && Duration.between(lastAt, now) < QUIET } ?: 0, lastAt, now)
             ?: return
-        if (!post(context, m, home)) return
+        if (!post(context, r, m, home, now)) return
         p.edit().putLong("at", now.epochSecond).putInt("rank", rank(m)).apply()
     }
 
-    private fun post(context: Context, m: RelayMark, home: DoubleArray): Boolean {
+    private fun post(context: Context, r: Relayed, m: RelayMark, home: DoubleArray, now: Instant): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             return false
         }
         val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+        nm.deleteNotificationChannel(OLD_CHANNEL)
         if (nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Experimental tornado markers from your phone", NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = "HookEcho on your phone found a tornado signature near you"
+                NotificationChannel(CHANNEL, "Experimental tornado markers from your phone", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "HookEcho on your phone found a possible tornado signature near you. Not an NWS warning."
                     enableVibration(true)
-                    vibrationPattern = longArrayOf(0, 600, 200, 600, 200, 600)
+                    vibrationPattern = longArrayOf(0, 200, 150, 200)
                 },
             )
         }
+        // Not counted as told when Android would drop it.
+        if (!nm.areNotificationsEnabled() || nm.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return false
         val open = PendingIntent.getActivity(
             context, 1,
             Intent(context, MapActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val (title, body) = words(r, m, home, WarningComplication.current(context)?.event, now)
         val n = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_radar)
-            .setContentTitle("Experimental · " + relayLine(m, home[0], home[1]))
-            .setContentText(m.detail)
-            .setStyle(Notification.BigTextStyle().bigText("${m.detail}\n\nExperimental radar marker from HookEcho on your phone. Not a warning, and not a confirmed tornado."))
-            .setColor(0xFFFF1744.toInt())
-            .setCategory(Notification.CATEGORY_ALARM)
+            .setContentTitle(title)
+            .setContentText(body.substringBefore("\n\n"))
+            .setStyle(Notification.BigTextStyle().bigText(body))
+            .setColor(0xFFFF4FD8.toInt())
+            .setCategory(Notification.CATEGORY_STATUS)
             .setContentIntent(open)
+            // Gone when the scan no longer says anything about now.
+            .setTimeoutAfter(Duration.between(now, (r.volumeTime ?: now).plus(QUIET)).toMillis().coerceAtLeast(1))
             .setAutoCancel(true)
             .build()
-        nm.notify(0x7E1A, n)
+        nm.notify(ID, n)
         return true
     }
 }

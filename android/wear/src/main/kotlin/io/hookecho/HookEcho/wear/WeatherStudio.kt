@@ -78,15 +78,15 @@ internal fun analysisRows(site: String, shortcut: MapShortcut? = null, go: (Stri
     }
 
 @Composable
-internal fun WeatherMenu(id: String, rows: List<Row>, back: () -> Unit) =
-    WeatherMenu(id, rows, back, 1)
-
-@Composable
-internal fun WeatherMenu(id: String, rows: List<Row>, back: () -> Unit, centre: Int) {
+internal fun WeatherMenu(
+    id: String, rows: List<Row>, leave: () -> Unit, centre: Int = 1,
+    /** End with a Back row. Most of these menus bring their own, naming where it leads. */
+    back: Boolean = false,
+) {
     val holder = rememberSaveableStateHolder()
     key(id) {
-        SwipeToDismissBox(onDismissed = back) { behind ->
-            if (!behind) holder.SaveableStateProvider(id) { WatchList(rows, centre = centre) }
+        SwipeToDismissBox(onDismissed = leave) { behind ->
+            if (!behind) holder.SaveableStateProvider(id) { WatchList(rows, centre = centre, back = back) }
         }
     }
 }

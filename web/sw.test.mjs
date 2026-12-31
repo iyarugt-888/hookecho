@@ -159,6 +159,25 @@ test("a page from another deploy fails the install", async () => {
   await assert.rejects(worker.install(), /another deploy/);
 });
 
+test("a map tile is kept, the newest satellite picture is not", async () => {
+  const b = new Browser();
+  const { worker } = deploy(b, 1);
+  await worker.install();
+  const gibs = "/proxy/gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-East_ABI_GeoColor/default";
+  const road = "/proxy/basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/5/12/7";
+  const frame = `${gibs}/2026-12-29T20:00:00Z/GoogleMapsCompatible_Level7/5/12/7.png`;
+  for (const path of [road, frame]) {
+    b.net[path] = "first";
+    await worker.get(path);
+    await new Promise((r) => setTimeout(r));
+    b.net[path] = "second";
+    assert.equal(await body(worker.get(path)), "first", path);
+  }
+  const newest = `${gibs}/default/GoogleMapsCompatible_Level7/5/12/7.png`;
+  b.net[newest] = "first";
+  assert.equal(await worker.get(newest), undefined, "left to the network");
+});
+
 test("a broken server falls back to the shell; live data and lite are never touched", async () => {
   const b = new Browser();
   const { js, worker } = deploy(b, 1);

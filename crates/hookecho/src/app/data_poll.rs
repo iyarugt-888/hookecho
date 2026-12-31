@@ -63,12 +63,24 @@ impl HookEchoApp {
                 continue;
             }
             if idx >= self.views.len() || self.views[idx].site.as_deref() != Some(msg.site()) {
+                if let (DataMsg::Live { .. }, Some(v)) = (&msg, self.views.get_mut(idx)) {
+                    v.live_tally.rejected_retired += 1;
+                }
                 continue; // view gone or its site changed since the fetch spawned
             }
             if let DataMsg::Live { gen, .. } | DataMsg::LiveProgress { gen, .. } = &msg {
                 if !self.live_session.accepts_delivery(idx, *gen, &self.views) {
                     // Intake precedes manage_stream: a just-scrubbed/looping pane can still
                     // have the old transport generation. Neither gates nor progress own it.
+                    if matches!(msg, DataMsg::Live { .. }) {
+                        let current = self.live_session.accepts(idx, *gen);
+                        let tally = &mut self.views[idx].live_tally;
+                        if current {
+                            tally.rejected_not_live += 1;
+                        } else {
+                            tally.rejected_retired += 1;
+                        }
+                    }
                     continue;
                 }
             }
@@ -98,8 +110,10 @@ impl HookEchoApp {
                     // Compared with the stream's clock, which dates an update by its end. The
                     // volume's start would lose to the partial copy of the same volume that a
                     // dead stream left on screen.
-                    let source_end = wxdata::live::newest_radial_clock(&scan, time).unwrap_or(time);
+                    let newest_radial = wxdata::live::newest_radial_clock(&scan, time);
+                    let source_end = newest_radial.unwrap_or(time);
                     if live_poll && v.timeline.following && !v.accept_live(&name, source_end) {
+                        v.live_tally.rejected_polls += 1;
                         v.loading = false;
                         continue;
                     }
@@ -113,9 +127,8 @@ impl HookEchoApp {
                                 v.site.as_deref().unwrap_or("?"),
                             );
                             v.live_scan.set_switch_reason(reason);
-                            v.live_render_started = None;
-                            v.live_queue_timings =
-                                Arc::new(crate::render::LiveQueueTimings::default());
+                            v.restart_live_timings();
+                            v.live_tally.source_changes += 1;
                         }
                     }
                     let looping = v.timeline.live_looping();
@@ -166,7 +179,7 @@ impl HookEchoApp {
                     // when the result actually lands, rather than trusted from when the fetch
                     // started.
                     if live_poll && v.timeline.following {
-                        v.last_live_arrival = Some((Utc::now(), time));
+                        v.last_live_arrival = newest_radial.map(|newest| (Utc::now(), newest));
                     }
                     v.loading = false;
                     v.error = None;
@@ -204,13 +217,20 @@ impl HookEchoApp {
                 } => {
                     let v = &mut self.views[view];
                     if v.timeline.playing {
+                        v.live_tally.rejected_not_live += 1;
                         continue; // looping pane owns its displayed frame (cf. Volume above)
-                    }
-                    if !v.accept_live(&name, time) {
-                        continue; // late chunk from an older volume cannot reverse display time
                     }
                     let source_clock =
                         wxdata::live::update_source_clock(time, radial_coverage.as_ref());
+                    // The same update again after a reconnect. A relay numbers its updates afresh
+                    // on each connection, but dates them by their newest radial.
+                    let repeated = v.live_scan.volume_time == Some(time)
+                        && (v.live_scan.volume.as_deref() == Some(name.as_str())
+                            || (radial_coverage.is_some() && source_clock == time));
+                    if !v.accept_live(&name, time) {
+                        v.live_tally.rejected_older += 1;
+                        continue; // late chunk from an older volume cannot reverse display time
+                    }
                     v.live_sweep = radial_coverage.as_ref().and_then(|coverage| {
                         live_sweep::LiveSweep::capture(&scan, v.site.as_deref(), coverage)
                     });
@@ -221,9 +241,13 @@ impl HookEchoApp {
                     let raw_acquisition = radial_coverage
                         .as_ref()
                         .map(crate::render::live_trace::RawAcquisition::from_coverage);
+                    let last_radial = raw_acquisition
+                        .as_ref()
+                        .and_then(|raw| raw.last_radial_unix_ms())
+                        .and_then(DateTime::from_timestamp_millis);
                     let acquisition = radial_coverage
                         .and_then(|coverage| v.live_scan.capture_acquisition(coverage, Utc::now()));
-                    v.live_render_started = received_at;
+                    v.live_render_started = received_at.filter(|_| !repeated);
                     log::debug!(
                         target: "hookecho::live_sweep",
                         "{}: live chunk merged into {name} ({time}), {} tilt(s) changed, \
@@ -250,20 +274,31 @@ impl HookEchoApp {
                         source_clock,
                         v,
                     );
-                    v.live_queue_timings.accept_revision(
-                        crate::render::live_trace::RevisionIdentity {
-                            receiver_pane: view,
-                            site: v.site.clone(),
-                            provider: v.live_scan.provider.clone(),
-                            volume: v.live_scan.volume.clone().unwrap_or_default(),
-                            volume_start_unix_ms,
-                            accepted_revision: v.live_scan_revision,
-                            raw_acquisition,
-                        },
-                        received_at,
-                        transfer.map(|t| *t),
-                        decode_time,
-                    );
+                    if raw_acquisition
+                        .as_ref()
+                        .is_some_and(|raw| raw.unknown_clock_radials > 0)
+                    {
+                        v.live_tally.unknown_clock_revisions += 1;
+                    }
+                    if repeated {
+                        v.live_tally.repeated += 1;
+                    } else {
+                        v.live_tally.accepted += 1;
+                        v.live_queue_timings.accept_revision(
+                            crate::render::live_trace::RevisionIdentity {
+                                receiver_pane: view,
+                                site: v.site.clone(),
+                                provider: v.live_scan.provider.clone(),
+                                volume: v.live_scan.volume.clone().unwrap_or_default(),
+                                volume_start_unix_ms,
+                                accepted_revision: v.live_scan_revision,
+                                raw_acquisition,
+                            },
+                            received_at,
+                            transfer.map(|t| *t),
+                            decode_time,
+                        );
+                    }
                     // Phase B5's "follow newest low-level cut": jump to the lowest tilt the
                     // instant a sweep there lands, including a SAILS/MRLE mid-volume rescan,
                     // rather than waiting for the tilt already selected or the volume as a whole.
@@ -279,7 +314,9 @@ impl HookEchoApp {
                     // tilt exists to show), move to it — once per sweep, so a tilt picked by hand
                     // mid-sweep holds until the radar starts the next one.
                     v.follow_sweep();
-                    v.last_live_arrival = Some((Utc::now(), time));
+                    if !repeated {
+                        v.last_live_arrival = last_radial.map(|last| (Utc::now(), last));
+                    }
                     // `LiveProgress` immediately precedes this partial merge. Keep it: the
                     // scrubber needs to describe the chunk now on screen. The map marker owns
                     // the accepted native radial geometry separately, without angular prediction.
@@ -287,11 +324,13 @@ impl HookEchoApp {
                     v.live_retries = retries;
                     v.last_decode_time = decode_time;
                     let now = Utc::now();
-                    v.live_history.push_back((
-                        now,
-                        (now - time).num_milliseconds() as f32 / 1000.0,
-                        decode_time.map(|d| d.as_secs_f32() * 1000.0),
-                    ));
+                    if !repeated {
+                        v.live_history.push_back((
+                            now,
+                            last_radial.map(|last| (now - last).num_milliseconds() as f32 / 1000.0),
+                            decode_time.map(|d| d.as_secs_f32() * 1000.0),
+                        ));
+                    }
                     while v.live_history.len() > crate::view::LIVE_HISTORY {
                         v.live_history.pop_front();
                     }

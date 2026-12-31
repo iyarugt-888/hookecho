@@ -6,7 +6,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cacheSeconds, handleProxy, notModified } from "./proxy-core.js";
+import { readFileSync } from "node:fs";
+import { ALLOWED_HOSTS, cacheSeconds, handleProxy, notModified } from "./proxy-core.js";
 
 const upstream = (headers = {}, body = "hello") =>
   new Response(body, { headers: { "content-type": "application/json", ...headers } });
@@ -86,6 +87,12 @@ test("the trust boundary is unchanged", async () => {
   assert.equal((await proxy(ask("api.weather.gov"))).status, 403);
   const post = new Request("https://example.test/proxy/api.weather.gov/x", { method: "POST" });
   assert.equal((await proxy(post)).status, 403);
+});
+
+test("both proxies trust the same hosts", () => {
+  const rust = readFileSync(new URL("../../crates/hookecho/src/serve.rs", import.meta.url), "utf8");
+  const list = /const ALLOWED_HOSTS: &\[&str\] = &\[(.*?)\n\];/s.exec(rust)[1].replace(/\/\/.*/g, "");
+  assert.deepEqual([...ALLOWED_HOSTS].sort(), [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort());
 });
 
 test("a valid byte range is forwarded and answered 206 — the GRIB .idx fetch pattern", async () => {

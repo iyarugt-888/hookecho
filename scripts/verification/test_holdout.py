@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import re
@@ -59,6 +60,29 @@ class Scoring(unittest.TestCase):
         _, _, (o,) = holdout.score_window(window(scans, marks), t, SITE, holdout.SETTINGS, EVERY)
         self.assertEqual((o["track_lead"], o["track_censored"]), (30, True))
 
+    def test_a_marker_only_a_report_supports_is_in_no_ratio(self):
+        t = holdout.join_counties([row(130, 140, HERE, HERE, "a")])
+        marks = [(130, HERE, "1", "", "x"), (130, FAR, "2", "", "x"), (130, FAR, "3", "LSR", "x"),
+                 (140, FAR, "3", "", "x"), (130, FAR, "", "", "x")]
+        c, hours, outcomes = holdout.score_window(window([120, 130, 140], marks), t, SITE, holdout.SETTINGS, EVERY)
+        self.assertEqual((c["episodes"], c["false_episodes"], c["only_reported_episodes"], c["trackless"]),
+                         (3, 1, 1, 1))
+        s = holdout.summarise([("d", c, hours, outcomes)], "t", holdout.SETTINGS)
+        self.assertEqual((s["far_per_scan"]["value"], s["far_per_episode"]["value"]), (3 / 4, 1 / 2))
+
+    def test_a_tornado_two_radars_watch_is_one_distinct_tornado(self):
+        def o(found, ident):
+            return {"ids": [ident], "found": found, "track_lead": 1, "lead": 1, "room": 9, "censored": False,
+                    "track_censored": False}
+        s = holdout.summarise([("d", {"windows": 1}, 1.0, [o(True, "a"), o(False, "b")]),
+                               ("d", {"windows": 1}, 1.0, [o(False, "a")])], "t", holdout.SETTINGS)
+        self.assertEqual((s["found"], s["tornadoes"], s["distinct_found"], s["distinct_tornadoes"]), (1, 3, 1, 2))
+
+    def test_tornadoes_with_no_data_widen_the_pod(self):
+        self.assertEqual(holdout.pod_bounds(2, 6, 2), [0.25, 0.5])
+        self.assertEqual(holdout.pod_bounds(2, 4, 0), [0.5, 0.5])
+        self.assertIsNone(holdout.pod_bounds(0, 0, 0))
+
     def test_a_tornado_between_scans_is_not_a_miss(self):
         t = holdout.join_counties([row(120, 122, HERE, HERE, "a")])
         c, _, outcomes = holdout.score_window(window([100, 140], []), t, SITE, holdout.SETTINGS, EVERY)
@@ -83,7 +107,7 @@ class Scoring(unittest.TestCase):
 
     def test_a_missed_tornado_counts_against_every_lead(self):
         def o(found, lead, room):
-            return {"found": found, "track_lead": lead, "lead": lead, "room": room, "censored": False,
+            return {"ids": [str(lead)], "found": found, "track_lead": lead, "lead": lead, "room": room, "censored": False,
                     "track_censored": False}
         s = holdout.summarise([("d", {"windows": 1}, 1.0, [o(True, 12, 30), o(False, None, 30), o(True, 3, 3)])],
                               "t", holdout.SETTINGS)
@@ -104,6 +128,40 @@ class Draw(unittest.TestCase):
         got = holdout.with_interval(days, lambda ds: holdout.stratify.ratio(*total(ds)),
                                     lambda ds: (*total(ds), False), "t", {"bootstrap_replicates": 200})
         self.assertEqual((got["value"], got["ci95"]), (0.05, None))
+
+    def test_an_interval_rests_on_the_days_that_hold_something(self):
+        """Thirty days of windows, but tornadoes on four of them: no interval."""
+        def total(ds):
+            return sum(d["k"] for d in ds), sum(d["n"] for d in ds)
+
+        def method(days):
+            return holdout.with_interval(days, lambda ds: stratify.ratio(*total(ds)), lambda ds: (*total(ds), False),
+                                         "t", {"bootstrap_replicates": 200})["method"]
+        four = [{"k": i % 2, "n": 2} for i in range(4)]
+        empty = [{"k": 0, "n": 0}] * 26
+        self.assertEqual(method(four + empty), "too_few_days")
+        self.assertEqual(method(four + [{"k": 1, "n": 2}] + empty[:5]), "bootstrap")
+
+    def test_the_next_design_is_the_one_frozen(self):
+        path = os.path.join(holdout.REPO, "docs", "verification", "marker-holdout-2027", "design.json")
+        with open(path, "rb") as f:
+            text = f.read().replace(b"\r\n", b"\n")
+        self.assertEqual(hashlib.sha256(text).hexdigest(),
+                         "8384149b92ab475ad4ad446ec4462ddfe2513c988c264287a85b9d20bf6ebf32")
+        design = json.loads(text)
+        self.assertEqual(set(design), set(holdout.SETTINGS) | {"windows_a_day"})
+        self.assertGreater(design["year"], holdout.SETTINGS["year"])
+
+    def test_a_design_can_cap_the_windows_of_a_day(self):
+        sites = {f"K{i}AA": (-97.0 + 8 * i, 35.0) for i in range(4)}
+        events = [row(1440 * d + 1080, 1440 * d + 1080, p, p, f"{d}{s}", kind="Hail")
+                  for d in range(5) for s, p in sites.items()]
+        for cap in (1, 2):
+            settings = {**holdout.SETTINGS, "designs": [["severe", 20, 20, 8]], "windows_a_day": cap}
+            drawn, _ = holdout.draw_windows(events, [], sites, set(), settings)
+            days = [stratify.convective_day(stratify.parse_window(p["window"])) for p in drawn["severe"]]
+            self.assertEqual({days.count(d) for d in days}, {cap})
+            self.assertEqual(len(days), 5 * cap)
 
     def test_no_radar_day_twice_and_no_consulted_day(self):
         sites = {"KAAA": (-97.0, 35.0), "KBBB": (-90.0, 35.0)}

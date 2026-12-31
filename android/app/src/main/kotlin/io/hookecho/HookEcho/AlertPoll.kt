@@ -24,6 +24,7 @@ object AlertPoll {
     private const val PREFS = "alerts"
     private const val KEY_HEALTH = "health"
     private const val KEY_DELIVERED = "delivered"
+    private const val KEY_REBOOTED = "rebooted"
 
     /** The ID list older versions kept, read once and then dropped. */
     private const val KEY_SEEN = "seen"
@@ -48,6 +49,11 @@ object AlertPoll {
      */
     fun update(context: Context, change: (DeliveryHealth) -> DeliveryHealth) = synchronized(record) {
         prefs(context).edit().putString(KEY_HEALTH, change(health(context)).json()).commit()
+    }
+
+    /** The phone restarted, which took every notification off the screen. */
+    fun rebooted(context: Context) {
+        prefs(context).edit().putBoolean(KEY_REBOOTED, true).commit()
     }
 
     /**
@@ -93,6 +99,7 @@ object AlertPoll {
                 quiet = Nws.inQuietHours(context.filesDir, Calendar.getInstance().get(Calendar.HOUR_OF_DAY)),
                 wanted = { by == Scheduler.MANUAL || AlertService.isEnabled(context) },
                 clock = System::currentTimeMillis,
+                restore = p.getBoolean(KEY_REBOOTED, false),
             ).run(log) { before.places[it]?.verifiedAt ?: 0L }
         } finally {
             // Even if the pass threw: what it already showed must not be shown again.
@@ -102,7 +109,11 @@ object AlertPoll {
         // Switched off part-way: the unanswered places are not a failure.
         if (by != Scheduler.MANUAL && !AlertService.isEnabled(context)) return false
         update(context) { it.after(out, by, System.currentTimeMillis()) }
-        if (out.failure == null) AlertAlarm.markPolled(context)
+        if (out.failure == null) {
+            AlertAlarm.markPolled(context)
+            p.edit().remove(KEY_REBOOTED).apply()
+        }
+        AlertService.showCoverage(context)
         // The widget's own 30-minute clock is a floor; it stays as fresh as the check just done.
         AlertWidget.refresh(context)
         return out.hot

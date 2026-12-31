@@ -249,10 +249,74 @@ class AlertStackTest {
         assertTrue(work.single().state in setOf(WorkInfo.State.ENQUEUED, WorkInfo.State.RUNNING))
 
         offMain { AlertPoll.run(app, Scheduler.ALARM) }
-        assertEquals("announced before the reboot", 0, alerts().size)
+        // Still in effect, so it is back, without a second sound.
+        assertTrue(silent(alerts().single()))
+        notes.cancelAll()
         ids = listOf("a", "b")
         offMain { AlertPoll.run(app, Scheduler.ALARM) }
-        assertEquals("issued since", 1, alerts().size)
+        assertEquals("issued since; the dismissed one stays gone", 1, alerts().size)
+        assertFalse(silent(alerts().single()))
+    }
+
+    /** FLAG_ONLY_ALERT_ONCE does nothing for a notification that is not on screen. */
+    private fun silent(n: Notification) =
+        n.group != null && n.groupAlertBehavior == Notification.GROUP_ALERT_SUMMARY && n.flags and Notification.FLAG_GROUP_SUMMARY == 0
+
+    @Test
+    fun anAppUpdateRestartsTheWatch() {
+        shadowOf(app as Application).clearStartedServices()
+        BootReceiver().onReceive(app, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+        assertNotNull(shadowOf(app as Application).nextStartedService)
+        assertTrue(AlertAlarm.nextAt(app) > 0)
+        val info = app.packageManager.queryBroadcastReceivers(Intent(Intent.ACTION_MY_PACKAGE_REPLACED).setPackage(app.packageName), 0)
+        assertTrue(info.any { it.activityInfo.name.endsWith("BootReceiver") })
+    }
+
+    private fun coverage() = titles().filter { "cannot check" in it }
+
+    @Test
+    fun aLapseWithNoServiceIsNotifiedOnceAndClears() {
+        offline = true
+        offMain { AlertPoll.run(app, Scheduler.ALARM) }
+        assertEquals(0, coverage().size)
+        offMain { AlertPoll.run(app, Scheduler.ALARM) }
+        assertEquals(1, coverage().size)
+        notes.cancelAll()
+        offMain { AlertPoll.run(app, Scheduler.ALARM) }
+        assertEquals("dismissed", 0, coverage().size)
+        offline = false
+        offMain { AlertPoll.run(app, Scheduler.ALARM) }
+        offline = true
+        // Fresh places are not a lapse, however often the next checks fail.
+        repeat(3) { offMain { AlertPoll.run(app, Scheduler.ALARM) } }
+        assertEquals(0, coverage().size)
+    }
+
+    @Test
+    fun blockedAlertsAreSaidInTheAppOncePerChange() {
+        AlertService.blockedNotice(app)
+        assertNull(AlertService.blockedNotice(app))
+        shadowOf(notes).setNotificationsEnabled(false)
+        assertTrue("Notifications are off" in AlertService.blockedNotice(app)!!)
+        assertNull(AlertService.blockedNotice(app))
+        shadowOf(notes).setNotificationsEnabled(true)
+        assertNull(AlertService.blockedNotice(app))
+        notes.createNotificationChannel(android.app.NotificationChannel("warning_v2", "Warnings", NotificationManager.IMPORTANCE_NONE))
+        val n = notes.getNotificationChannel("warning_v2").apply { importance = NotificationManager.IMPORTANCE_NONE }
+        notes.deleteNotificationChannel("warning_v2"); notes.createNotificationChannel(n)
+        assertEquals("Switched off: Warnings.", AlertService.blockedNotice(app))
+        offMain { AlertPoll.run(app, Scheduler.ALARM) }
+        assertEquals(0, alerts().size)
+    }
+
+    @Test
+    fun switchingOnNeverAsksForTheBatteryExemption() {
+        val c = Robolectric.buildActivity(android.app.Activity::class.java).setup()
+        AlertService.setEnabled(c.get(), true)
+        BootReceiver().onReceive(c.get(), Intent(Intent.ACTION_BOOT_COMPLETED))
+        val started = generateSequence { shadowOf(app as Application).nextStartedActivity }.map { it.action }.toList()
+        assertFalse(started.toString(), android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS in started)
+        c.pause().destroy()
     }
 
     @Test

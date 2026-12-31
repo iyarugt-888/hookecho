@@ -18,7 +18,7 @@ enum class CrownHaptics(val label: String) {
     }
 }
 
-/** How the crown behaves. The defaults are how it behaved before there was a choice. */
+/** How the crown behaves. */
 data class CrownTuning(
     /** 0 low, 1 normal, 2 high. */
     val sensitivity: Int = 1,
@@ -27,11 +27,22 @@ data class CrownTuning(
     val haptics: CrownHaptics = CrownHaptics.Normal,
     /** A finger along the screen's rim turns the crown. */
     val rim: Boolean = false,
+    /**
+     * Rocking the crown clockwise, back, clockwise selects ([CrownGesture]). Off, every turn moves
+     * something at once; on, the first turn after a rest waits to see whether it is the gesture.
+     */
+    val gesture: Boolean = false,
 ) {
     val gain: Float get() = GAINS[sensitivity.coerceIn(GAINS.indices)]
     val window: Long get() = WINDOWS[reversal.coerceIn(WINDOWS.indices)]
 
     companion object {
+        /**
+         * A tuning saved before the gesture was a choice, when it was always on. Whoever had fitted
+         * the crown to their hand keeps the gesture they fitted; nobody else had asked for it.
+         */
+        fun before(sensitivity: Int, reversal: Int) = sensitivity != 1 || reversal != 1
+
         val GAINS = listOf(0.65f, 1f, 1.5f)
         val GAIN_NAMES = listOf("Low", "Normal", "High")
         /** Every one is under the rest the gesture needs before it ([CrownGesture.REST]). */

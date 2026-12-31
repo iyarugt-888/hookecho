@@ -89,6 +89,8 @@ pub(super) struct StreamStart {
     pub provider: &'static str,
     pub generation: u64,
     pub context_changed: bool,
+    /// Same pane, radar and provider, but a different relay address.
+    pub endpoint_changed: bool,
 }
 
 #[derive(Default)]
@@ -291,6 +293,12 @@ impl LiveSession {
         if context_changed {
             self.lost_streak = 0;
         }
+        let endpoint_changed = context_changed
+            && self.last_attempt.as_ref().is_some_and(|attempt| {
+                attempt.scope.view == request.view
+                    && attempt.scope.site == request.site
+                    && attempt.scope.provider == request.provider
+            });
         if let Some(attempt) = &self.last_attempt {
             if !cancel && attempt.scope.matches(request) {
                 let elapsed = now.saturating_duration_since(attempt.at);
@@ -313,6 +321,7 @@ impl LiveSession {
             provider: scope.provider,
             generation,
             context_changed,
+            endpoint_changed,
         });
         self.last_attempt = Some(Attempt {
             scope: scope.clone(),
@@ -541,7 +550,7 @@ mod tests {
             )
             .start
             .unwrap();
-        assert!(replacement.context_changed);
+        assert!(replacement.context_changed && !replacement.endpoint_changed);
         assert_ne!(first.generation, replacement.generation);
         assert!(
             !session.finish(0, first.generation, true),
@@ -578,7 +587,7 @@ mod tests {
         let changed = session.reconcile(Some(relay("http://127.0.0.1:8081")), now);
         assert_eq!(changed.stopped_view, Some(0));
         let next = changed.start.unwrap();
-        assert!(next.context_changed);
+        assert!(next.context_changed && next.endpoint_changed);
         assert!(!session.accepts(0, old.generation));
         assert!(session.accepts(0, next.generation));
         assert_eq!(token.load(Ordering::Relaxed), next.generation);
