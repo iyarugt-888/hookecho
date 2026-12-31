@@ -252,6 +252,7 @@ impl HookEchoApp {
                     .resizable(false)
                     .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
                     .show(ctx, |ui| {
+                        crate::ui::reader::only(ctx, ui.layer_id().id);
                         ui.weak(format!("{} corners", ring.len()));
                         let edit = ui.add(
                             egui::TextEdit::singleline(name)

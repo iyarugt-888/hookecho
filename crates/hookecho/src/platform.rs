@@ -316,6 +316,40 @@ pub fn system_motion_off() -> bool {
     ask() == Some(false)
 }
 
+/// The text size chosen in Android's settings, 1.0 being the ordinary one.
+#[cfg(target_os = "android")]
+pub fn system_font_scale() -> Option<f32> {
+    let app = android::app()?;
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) }.ok()?;
+    let mut env = vm.attach_current_thread().ok()?;
+    let activity =
+        unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
+    // In a frame of its own: asked every two seconds, on a thread that never returns to Java.
+    let size = env.with_local_frame(4, |env| -> Result<f32, jni::errors::Error> {
+        let resources = env
+            .call_method(
+                &activity,
+                "getResources",
+                "()Landroid/content/res/Resources;",
+                &[],
+            )?
+            .l()?;
+        let configuration = env
+            .call_method(
+                &resources,
+                "getConfiguration",
+                "()Landroid/content/res/Configuration;",
+                &[],
+            )?
+            .l()?;
+        env.get_field(&configuration, "fontScale", "F")?.f()
+    });
+    if size.is_err() {
+        let _ = env.exception_clear();
+    }
+    size.ok()
+}
+
 /// Hand `link` to the platform's own share sheet, if it has one. Returns whether it took it —
 /// `false` means the caller should fall back to the clipboard.
 ///

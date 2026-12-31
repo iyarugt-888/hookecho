@@ -161,8 +161,15 @@ impl Drawer {
             Slot::Free => {}
             Slot::Hidden => {
                 // Not shown this frame (another tab is in front, or the Page window is about to
-                // open for it): stays open, and comes back when it is.
-                ctx.request_repaint();
+                // open for it): stays open, and comes back when it is. The window takes one more
+                // frame to open; a page left behind a tab is not worth one after another.
+                let id = egui::Id::new(("drawer_hidden", title));
+                let pass = ctx.cumulative_pass_nr();
+                let last: Option<u64> = ctx.data(|d| d.get_temp(id));
+                if last.is_none_or(|p| p + 1 < pass) {
+                    ctx.request_repaint();
+                }
+                ctx.data_mut(|d| d.insert_temp(id, pass));
                 return None;
             }
             Slot::At(body) => {

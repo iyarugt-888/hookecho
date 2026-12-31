@@ -306,6 +306,19 @@ impl HookEchoApp {
                     let text = line
                         .is_some()
                         .then(|| (ui.cursor().min, ui.painter().add(egui::Shape::Noop)));
+                    // egui's slider is as high as a line of text: the rest of the row, under it,
+                    // takes the finger that lands beside it.
+                    let row = egui::Rect::from_min_size(
+                        egui::pos2(ui.cursor().left(), ui.max_rect().top()),
+                        egui::vec2(w, ROW),
+                    );
+                    let sense = if count > 1 {
+                        egui::Sense::click_and_drag()
+                    } else {
+                        egui::Sense::hover()
+                    };
+                    let beside = ui.interact(row, ui.id().with("beside the slider"), sense);
+                    crate::ui::reader::unread(ctx, beside.id);
                     let slider = ui
                         .add_enabled_ui(count > 1, |ui| {
                             ui.add_sized(
@@ -346,7 +359,27 @@ impl HookEchoApp {
                     }
                     let role = egui::accesskit::Role::Slider;
                     crate::ui::reader::describe(ctx, slider.id, role, "Timeline", &value);
-                    if slider.changed() {
+                    ctx.accesskit_node_builder(slider.id, |node| {
+                        node.set_bounds(egui::accesskit::Rect {
+                            x0: row.left().into(),
+                            y0: row.top().into(),
+                            x1: row.right().into(),
+                            y1: row.bottom().into(),
+                        });
+                    });
+                    let mut moved = slider.changed();
+                    if let Some(p) = beside
+                        .interact_pointer_pos()
+                        .filter(|_| beside.clicked() || beside.dragged())
+                    {
+                        let r = slider.rect;
+                        let r = r.shrink2(egui::vec2(r.height() / 5.0, 0.0));
+                        let x = ((p.x - r.left()) / r.width()).clamp(0.0, 1.0);
+                        let to = (x * last as f32).round() as usize;
+                        moved |= to != at;
+                        at = to;
+                    }
+                    if moved {
                         self.phone_seek(at as f32 / last.max(1) as f32);
                     }
                     if control(

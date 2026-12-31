@@ -98,10 +98,37 @@ pub fn frame(ctx: &egui::Context, user_reduce: bool) {
         (guard.degraded, changed)
     });
     SLOW.store(slow, Ordering::Relaxed);
+    still(ctx, reduced());
     match changed {
         Some(true) => log::info!("performance: sustained slow frames, reducing visual quality"),
         Some(false) => log::info!("performance: frame rate recovered, restoring visual quality"),
         None => {}
+    }
+}
+
+/// egui's own motion (menus fading in, headers folding, a list scrolling to a row) knows nothing
+/// of the switch: take its time away while motion is off, and give it back after.
+fn still(ctx: &egui::Context, off: bool) {
+    let id = egui::Id::new("motion_style");
+    type Held = (f32, egui::style::ScrollAnimation);
+    let (time, scroll) = {
+        let s = ctx.style_of(ctx.theme());
+        (s.animation_time, s.scroll_animation)
+    };
+    // The theme installs a whole style and with it egui's own times, so this is looked at again.
+    if off && time > 0.0 {
+        ctx.data_mut(|d| d.insert_temp::<Held>(id, (time, scroll)));
+        ctx.all_styles_mut(|s| {
+            s.animation_time = 0.0;
+            s.scroll_animation = egui::style::ScrollAnimation::none();
+        });
+    } else if !off {
+        if let Some((time, scroll)) = ctx.data_mut(|d| d.remove_temp::<Held>(id)) {
+            ctx.all_styles_mut(|s| {
+                s.animation_time = time;
+                s.scroll_animation = scroll;
+            });
+        }
     }
 }
 

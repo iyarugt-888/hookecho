@@ -117,6 +117,7 @@ pub(crate) fn modal_sheet<R>(
         .order(egui::Order::Foreground)
         .fixed_pos(rect.min)
         .show(ctx, |ui| {
+            crate::ui::reader::only(ctx, ui.layer_id().id);
             ui.allocate_rect(rect, Sense::click_and_drag());
             ui.set_clip_rect(rect);
             let painter = ui.painter().clone();

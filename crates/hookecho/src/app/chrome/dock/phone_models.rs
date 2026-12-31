@@ -447,7 +447,7 @@ impl HookEchoApp {
             let which = |f: LayerFilter| filters.iter().find(|x| x.0 == f).map_or("", |x| x.1);
             let field_w = (ui.available_width() - 92.0 - ui.spacing().item_spacing.x).max(100.0);
             let field = ui.add_sized(
-                [field_w, 40.0],
+                [field_w, TALL],
                 egui::TextEdit::singleline(&mut self.dock.query)
                     // Its own: with one from its place it changes when a keyboard takes the room,
                     // and a field that is no longer the same one drops the keyboard.
@@ -461,6 +461,7 @@ impl HookEchoApp {
                 .width(84.0)
                 .selected_text(which(self.dock.filter))
                 .show_ui(ui, |ui| {
+                    ui.spacing_mut().interact_size.y = TALL;
                     for (f, label) in filters {
                         ui.selectable_value(&mut self.dock.filter, f, label);
                     }
@@ -528,7 +529,7 @@ impl HookEchoApp {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let wide = ui.available_width();
-                let row = egui::vec2(wide, 40.0);
+                let row = egui::vec2(wide, TALL);
                 for s in &found {
                     let shown = on && *s == sel;
                     let b = egui::Button::selectable(shown, name(*s)).min_size(row);

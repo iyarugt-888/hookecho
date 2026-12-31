@@ -29,7 +29,11 @@ use wxdata::level2::Moment;
 /// The sheet's drag handle strip.
 const HANDLE_H: f32 = 24.0;
 /// A round map button's diameter.
-const RAIL_BTN: f32 = 46.0;
+const RAIL_BTN: f32 = 48.0;
+/// Between two of them: three still stand on the shortest phone turned on its side.
+const RAIL_GAP: f32 = 5.0;
+/// What a finger needs, in the points Android counts in.
+const TOUCH: f32 = 48.0;
 /// The floating pill's height.
 const PILL_H: f32 = 48.0;
 /// How far down the map the pill reaches, with its margins: what is drawn on the map stays below.
@@ -75,8 +79,8 @@ const RAIL_ROWS: usize = 8;
 /// shortened by the sheet still reaches every tool; past three columns the last ones are left
 /// off (each is also in the panel of all of them).
 fn rail_slots(map_h: f32, n: usize) -> Vec<(usize, usize)> {
-    let room = map_h - 10.0 - PILL_H - 10.0 - ATTRIBUTION_H - 4.0 + 8.0;
-    let rows = ((room / (RAIL_BTN + 8.0)).floor().max(0.0) as usize).clamp(2, RAIL_ROWS);
+    let room = map_h - 10.0 - PILL_H - 10.0 - ATTRIBUTION_H - 4.0 + RAIL_GAP;
+    let rows = ((room / (RAIL_BTN + RAIL_GAP)).floor().max(0.0) as usize).clamp(2, RAIL_ROWS);
     (0..3)
         .flat_map(|col| (if col == 0 { 2 } else { 0 }..rows).map(move |row| (col, row)))
         .take(n)
@@ -125,12 +129,25 @@ fn menu_width(ui: &mut egui::Ui, map: Rect, w: f32) {
     let w = w.min(map.width() - 20.0);
     ui.set_min_width(w);
     ui.set_max_width(w.max(map.width().min(320.0) - 20.0));
+    ui.spacing_mut().interact_size.y = TOUCH;
+    ui.spacing_mut().button_padding = egui::vec2(10.0, 8.0);
+}
+
+/// A pill icon's width. A map under 280 points is one with larger text, where 40 of them are as
+/// wide as 48 of the ordinary ones.
+fn icon_width(map_w: f32) -> f32 {
+    if map_w < 280.0 {
+        40.0
+    } else {
+        TOUCH
+    }
 }
 
 /// The view chip's width on a map this wide: what the pill leaves beside the colour scale.
 fn chip_width(map_w: f32) -> f32 {
-    let least = (map_w - 176.0).clamp(56.0, 112.0);
-    (map_w - 20.0 - 52.0 - 2.0 * 40.0 - 24.0 - LEGEND_W).clamp(least, 210.0)
+    let icons = 2.0 * icon_width(map_w);
+    let least = (map_w - 96.0 - icons).clamp(56.0, 112.0);
+    (map_w - 20.0 - 52.0 - icons - 24.0 - LEGEND_W).clamp(least, 210.0)
 }
 
 /// The sheet's heights for the room between the control row and the timeline: folded to its
@@ -203,13 +220,15 @@ fn view_chip(
     product: &str,
     w: f32,
 ) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 40.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, PILL_H), Sense::click());
     if resp.hovered() || resp.is_pointer_button_down_on() {
         ui.painter().rect_filled(r, 10.0, t.field_hi);
     }
     let p = ui.painter_at(r);
+    // The words stand together in the middle of it.
+    let words = r.shrink2(egui::vec2(0.0, 4.0));
     p.text(
-        r.left_top() + egui::vec2(8.0, 3.0),
+        words.left_top() + egui::vec2(8.0, 3.0),
         egui::Align2::LEFT_TOP,
         fit_text(&p, top, &FontId::proportional(12.0), r.width() - 26.0),
         FontId::proportional(12.0),
@@ -217,7 +236,7 @@ fn view_chip(
     );
     let font = FontId::proportional(15.5);
     p.text(
-        r.left_bottom() + egui::vec2(8.0, -3.0),
+        words.left_bottom() + egui::vec2(8.0, -3.0),
         egui::Align2::LEFT_BOTTOM,
         fit_text(&p, product, &font, r.width() - 30.0),
         font,
@@ -234,8 +253,8 @@ fn view_chip(
 }
 
 /// A pill icon: a glyph with a round press state.
-fn bar_icon(ui: &mut egui::Ui, t: &ws::Tokens, glyph: &str, on: bool) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), Sense::click());
+fn bar_icon(ui: &mut egui::Ui, t: &ws::Tokens, glyph: &str, on: bool, w: f32) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, PILL_H), Sense::click());
     if on || resp.hovered() || resp.is_pointer_button_down_on() {
         ui.painter().circle_filled(
             r.center(),
@@ -264,7 +283,7 @@ fn alerts_said(count: usize, worst: u8) -> String {
 
 /// The pill's menu button: the logo and a caret.
 fn logo_button(ui: &mut egui::Ui, t: &ws::Tokens) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(egui::vec2(52.0, 40.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(52.0, PILL_H), Sense::click());
     if resp.hovered() || resp.is_pointer_button_down_on() {
         ui.painter().rect_filled(r, 10.0, t.field_hi);
     }
@@ -337,8 +356,6 @@ fn rail_menu(
         .show(|ui| {
             ws::menu_scope(ui, t);
             menu_width(ui, map, width);
-            ui.spacing_mut().interact_size.y = 40.0;
-            ui.spacing_mut().button_padding = egui::vec2(10.0, 8.0);
             egui::ScrollArea::vertical()
                 .max_height(map.height().max(260.0))
                 .show(ui, rows);
@@ -375,7 +392,7 @@ fn move_rows(ui: &mut egui::Ui) -> Option<Nudge> {
             ui.horizontal(|ui| {
                 let w = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
                 for (name, n) in row {
-                    if ui.add_sized([w, 44.0], egui::Button::new(name)).clicked() {
+                    if ui.add_sized([w, TOUCH], egui::Button::new(name)).clicked() {
                         hit = Some(n);
                     }
                 }
@@ -564,7 +581,7 @@ impl HookEchoApp {
         let map_h = (map.bottom() - banner + PHONE_PILL_CLEAR).min(map.height());
         // A sheet pulled up, a split screen or a keyboard can leave less map than the two
         // permanent buttons need. Then none float: the menu behind the logo opens them all.
-        let clearance = PHONE_PILL_CLEAR + 2.0 * RAIL_BTN + 8.0 + ATTRIBUTION_H + 4.0;
+        let clearance = PHONE_PILL_CLEAR + 2.0 * RAIL_BTN + RAIL_GAP + ATTRIBUTION_H + 4.0;
         if map_h < clearance || ctx.text_edit_focused() {
             close_tools(ctx);
             return;
@@ -579,7 +596,7 @@ impl HookEchoApp {
         let shown = rail_shown(&tray, open, map_h);
         let cols = shown.iter().map(|(s, _)| s.0 + 1).max().unwrap_or(1);
         // Notices keep to what the tools leave (`show_toasts`).
-        let right = 10.0 + cols as f32 * (RAIL_BTN + 8.0);
+        let right = 10.0 + cols as f32 * (RAIL_BTN + RAIL_GAP);
         ctx.data_mut(|d| d.insert_temp(tools_width_id(), right));
         let col_rows = |col: usize| {
             shown.iter().filter(|(s, _)| s.0 == col).count() + if col == 0 { 2 } else { 0 }
@@ -597,11 +614,11 @@ impl HookEchoApp {
             .fixed_pos(map.left_bottom() + egui::vec2(10.0, -(ATTRIBUTION_H + 4.0)))
             .show(ctx, |ui| {
                 ws::style_scope(ui, &t);
-                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                ui.spacing_mut().item_spacing = egui::vec2(RAIL_GAP, RAIL_GAP);
                 ui.horizontal(|ui| {
                     for col in 0..cols {
                         ui.vertical(|ui| {
-                            ui.add_space((tallest - col_rows(col)) as f32 * (RAIL_BTN + 8.0));
+                            ui.add_space((tallest - col_rows(col)) as f32 * (RAIL_BTN + RAIL_GAP));
                             // This column's tools, top down.
                             for (_, tool) in shown.iter().rev().filter(|(s, _)| s.0 == col) {
                                 let Some(tool) = *tool else {
@@ -716,6 +733,8 @@ impl HookEchoApp {
         let follow = Follow::of(v.follow_lowest_cut, v.follow_live_sweep);
         ui.label(ws::text("FOLLOW WHILE LIVE", 10.5, t.text_faint));
         ui.horizontal(|ui| {
+            // "Off" is narrower than a finger.
+            ui.spacing_mut().button_padding.x = 16.0;
             for f in Follow::ALL {
                 if ui
                     .selectable_label(f == follow, f.label())
@@ -739,6 +758,7 @@ impl HookEchoApp {
         let mut table_pick = None;
         ui.menu_button(format!("Colour table: {table_now}"), |ui| {
             ws::menu_scope(ui, t);
+            ui.spacing_mut().interact_size.y = TOUCH;
             table_items(ui, moment, &table_now, &mut table_pick);
         });
         match table_pick {
@@ -782,6 +802,7 @@ impl HookEchoApp {
             format!("Panes: {panes} \u{b7} {}", pane_layout.label()),
             |ui| {
                 ws::menu_scope(ui, t);
+                ui.spacing_mut().interact_size.y = TOUCH;
                 pane_items(
                     ui,
                     panes,
@@ -877,6 +898,7 @@ impl HookEchoApp {
         );
         let product = compact_product(crate::products::name(moment, srv));
         let chip_w = chip_width(map.width());
+        let icon_w = icon_width(map.width());
         let mut pick = None;
         let mut search = false;
         let mut bell = false;
@@ -893,9 +915,9 @@ impl HookEchoApp {
                     .fill(t.panel.gamma_multiply(0.96))
                     .stroke(Stroke::new(1.0, t.line))
                     .corner_radius(14)
-                    .inner_margin(egui::Margin::symmetric(4, 4))
+                    .inner_margin(egui::Margin::symmetric(4, 0))
                     .show(ui, |ui| {
-                        ui.set_height(PILL_H - 8.0);
+                        ui.set_height(PILL_H);
                         ui.horizontal_centered(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
                             let menu = logo_button(ui, t).named("Settings, tools, share and help");
@@ -909,7 +931,6 @@ impl HookEchoApp {
                             egui::Popup::menu(&menu).show(|ui| {
                                 ws::menu_scope(ui, t);
                                 menu_width(ui, map, 260.0);
-                                ui.style_mut().spacing.button_padding = egui::vec2(10.0, 8.0);
                                 egui::ScrollArea::vertical()
                                     .max_height(menu_h)
                                     .show(ui, |ui| {
@@ -925,10 +946,10 @@ impl HookEchoApp {
                                     });
                             });
                             pill_divider(ui, t);
-                            search = bar_icon(ui, t, ph::MAGNIFYING_GLASS, false)
+                            search = bar_icon(ui, t, ph::MAGNIFYING_GLASS, false, icon_w)
                                 .named("Search layers, sites, places and tools")
                                 .clicked();
-                            let b = bar_icon(ui, t, ph::BELL, alerts_on)
+                            let b = bar_icon(ui, t, ph::BELL, alerts_on, icon_w)
                                 .named_toggle(&alerts_said(alerts, worst), alerts_on);
                             if alerts > 0 {
                                 let at = b.rect.center() + egui::vec2(9.0, -10.0);
@@ -956,7 +977,6 @@ impl HookEchoApp {
                             egui::Popup::menu(&chip).show(|ui| {
                                 ws::menu_scope(ui, t);
                                 menu_width(ui, map, 240.0);
-                                ui.style_mut().spacing.button_padding = egui::vec2(10.0, 8.0);
                                 egui::ScrollArea::vertical()
                                     .max_height(menu_h)
                                     .show(ui, |ui| {
@@ -1423,7 +1443,7 @@ mod tests {
         assert_eq!(half.len(), 7);
         assert_eq!(half.iter().filter(|s| s.0 == 0).count(), 3);
         // Every slot stays under the pill.
-        let rows = |h: f32| ((h - 90.0) / (RAIL_BTN + 8.0)).floor() as usize;
+        let rows = |h: f32| ((h - 90.0) / (RAIL_BTN + RAIL_GAP)).floor() as usize;
         assert!(half.iter().all(|s| s.1 < rows(410.0)));
         // The shortest map the sheet leaves holds four beside the two fixed buttons, and a
         // quarter of a phone seven.
@@ -1470,10 +1490,13 @@ mod tests {
         // and the colour scale; a narrow one keeps a usable minimum.
         let w = chip_width(390.0);
         assert!(
-            w >= 140.0 && 10.0 + 52.0 + 80.0 + 24.0 + w + LEGEND_W <= 390.0,
+            w >= 130.0 && 10.0 + 52.0 + 96.0 + 24.0 + w + LEGEND_W <= 390.0,
             "{w}"
         );
-        assert_eq!(chip_width(300.0), 112.0);
+        for w in [280.0, 300.0, 320.0, 360.0] {
+            assert!(18.0 + 75.0 + 96.0 + chip_width(w) <= w, "{w}");
+            assert!(chip_width(w) >= 88.0, "{w}");
+        }
         // The largest text on that phone leaves 244: the chip gives way, not the screen's edge.
         assert!(10.0 + 155.0 + chip_width(244.0) + 8.0 <= 244.0);
     }

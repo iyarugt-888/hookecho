@@ -19,7 +19,7 @@ const TRAY_HOLD: f64 = 6.0;
 /// Tools that can stay on the map while the tray is folded.
 const MAX_PINNED: usize = 2;
 /// A row or button a finger can hit.
-const TOUCH: f32 = 44.0;
+const TOUCH: f32 = 48.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -769,7 +769,7 @@ impl HookEchoApp {
             let picked = p.picked == Some(tool);
             let row = ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                let (r, _) = ui.allocate_exact_size(egui::vec2(36.0, TOUCH), Sense::hover());
+                let (r, _) = ui.allocate_exact_size(egui::vec2(TOUCH, TOUCH), Sense::hover());
                 // Its own id, not its place's: the finger keeps it while it changes places.
                 let grip = ui.interact(r, panel_id().with(("grip", tool)), Sense::drag());
                 reader::unread(&ctx, grip.id);
@@ -826,7 +826,7 @@ impl HookEchoApp {
             if picked && p.dragged.is_none() {
                 let word = tool.word();
                 ui.horizontal_wrapped(|ui| {
-                    ui.add_space(36.0);
+                    ui.add_space(TOUCH);
                     for (glyph, name, what) in [
                         (
                             ph::ARROW_UP,

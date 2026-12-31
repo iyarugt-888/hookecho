@@ -64,47 +64,102 @@ pub fn tidy(update: &mut TreeUpdate) {
 }
 
 /// While this is called, only what is in `id` is read: a panel the rest of the screen waits for.
+/// More than one may be, and then what is in any of them is.
 pub fn only(ctx: &egui::Context, id: egui::Id) {
     let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new("reader_only"), (pass, id)));
+    ctx.data_mut(|d| {
+        let kept: &mut (u64, Vec<egui::Id>) = d.get_temp_mut_or_default(only_id());
+        if kept.0 != pass {
+            *kept = (pass, Vec::new());
+        }
+        kept.1.push(id);
+    });
 }
 
-/// Hide everything beside the way down to `keep`, if it is in the tree. Not what cuts in by
-/// itself: a new warning is read whatever is open.
-fn contain(update: &mut TreeUpdate, keep: NodeId) {
+fn only_id() -> egui::Id {
+    egui::Id::new("reader_only")
+}
+
+/// The menu that is open and those opened from it. A finger's press beside one shuts it, so what
+/// is beside it does not do what it says.
+fn menus(ctx: &egui::Context) -> Vec<egui::Id> {
+    let layers = ctx.memory(|m| m.areas().visible_layer_ids());
+    let open = layers.iter().map(|l| l.id);
+    let mut all: Vec<_> = open
+        .filter(|id| egui::Popup::is_id_open(ctx, *id))
+        .take(1)
+        .collect();
+    while let Some(last) = all.last() {
+        match egui::containers::menu::MenuState::from_id(ctx, *last, |s| s.open_item) {
+            Some(id) if !all.contains(&id) => all.push(id),
+            _ => break,
+        }
+    }
+    all
+}
+
+/// Hide everything beside the way down to what is in `keep`, if any of it is in the tree. Not
+/// what cuts in by itself: a new warning is read whatever is open. Returns where the focus has to
+/// go if it was left on something hidden, or nothing if it may stay.
+fn contain(update: &mut TreeUpdate, keep: &[NodeId]) -> Option<NodeId> {
+    let nodes: std::collections::HashMap<NodeId, usize> = update
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, (id, _))| (*id, i))
+        .collect();
     let mut above = std::collections::HashMap::new();
     for (id, node) in &update.nodes {
         for child in node.children() {
             above.insert(*child, *id);
         }
     }
-    if !update.nodes.iter().any(|(id, _)| *id == keep) {
-        return;
-    }
-    let mut way = vec![keep];
-    while let Some(up) = above.get(way.last().unwrap()) {
-        way.push(*up);
-    }
-    let mut urgent = Vec::new();
-    for (id, node) in &update.nodes {
-        if node.live() == Some(egui::accesskit::Live::Assertive) {
-            urgent.push(*id);
-            while let Some(up) = above.get(urgent.last().unwrap()) {
-                urgent.push(*up);
-            }
-        }
-    }
-    let beside: Vec<NodeId> = way[1..]
+    let keep: Vec<NodeId> = keep
         .iter()
-        .filter_map(|id| update.nodes.iter().find(|(n, _)| n == id))
-        .flat_map(|(_, node)| node.children().to_vec())
-        .filter(|child| !way.contains(child) && !urgent.contains(child))
+        .filter(|id| nodes.contains_key(id))
+        .copied()
         .collect();
-    for (id, node) in &mut update.nodes {
-        if beside.contains(id) {
-            node.set_hidden();
+    if keep.is_empty() {
+        return None;
+    }
+    let up = |from: NodeId| std::iter::successors(Some(from), |id| above.get(id).copied());
+    let urgent = update
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.live() == Some(egui::accesskit::Live::Assertive))
+        .map(|(id, _)| *id);
+    // What stays, and what is above it and may lose its other children.
+    let way: std::collections::HashSet<NodeId> =
+        keep.iter().copied().chain(urgent).flat_map(up).collect();
+    let inside = |id: NodeId| up(id).any(|id| keep.contains(&id));
+    let beside: Vec<usize> = way
+        .iter()
+        .filter(|id| !inside(**id))
+        .filter_map(|id| nodes.get(id))
+        .flat_map(|i| update.nodes[*i].1.children())
+        .filter(|child| !way.contains(child))
+        .filter_map(|child| nodes.get(child).copied())
+        .collect();
+    let mut go = None;
+    if !inside(update.focus) {
+        let mut next: Vec<NodeId> = keep.iter().rev().copied().collect();
+        while let Some(id) = next.pop() {
+            let Some(i) = nodes.get(&id) else { continue };
+            let node = &update.nodes[*i].1;
+            if node.is_hidden() {
+                continue;
+            }
+            if node.supports_action(Action::Focus) && !node.is_disabled() {
+                go = Some(id);
+                break;
+            }
+            next.extend(node.children().iter().rev());
         }
     }
+    for i in beside {
+        update.nodes[i].1.set_hidden();
+    }
+    go
 }
 
 /// Say `label` with a value of its own ("3 of 12, 2:40 PM"), which `WidgetInfo` cannot.
@@ -146,8 +201,44 @@ pub fn steps(ctx: &egui::Context, id: egui::Id) -> i32 {
 pub struct Reader {
     /// The last tree sent, so that a screen nobody touches sends nothing.
     sent: Vec<(NodeId, egui::accesskit::Node)>,
+    /// Where the focus goes with the next frame, for somebody moving by it.
+    go: Option<NodeId>,
+    /// What had the focus when a menu or a panel took it, to be given it back.
+    left: Option<NodeId>,
+    /// What a reader last pressed: a press by one does not give the focus.
+    pressed: Option<NodeId>,
     #[cfg(target_os = "android")]
     bridge: android::Bridge,
+}
+
+impl Reader {
+    /// Take the focus into what covers the rest, and back to where it was once that is gone.
+    fn keep_focus(
+        &mut self,
+        update: &TreeUpdate,
+        covered: bool,
+        go: Option<NodeId>,
+        typing: bool,
+    ) {
+        if !in_use() {
+            self.left = None;
+            return;
+        }
+        let there = |id: NodeId| update.nodes.iter().any(|(n, node)| *n == id && !node.is_hidden());
+        let root = update.tree.as_ref().map(|t| t.root);
+        if covered {
+            if go.is_some() && self.left.is_none() {
+                self.left = Some(update.focus).filter(|id| Some(*id) != root);
+                self.left = self.left.or(self.pressed);
+            }
+            self.go = go;
+        } else if let Some(left) = self.left.take() {
+            // Not from a field that what was pressed has just opened.
+            if !typing && there(left) {
+                self.go = Some(left);
+            }
+        }
+    }
 }
 
 impl egui::Plugin for Reader {
@@ -158,7 +249,23 @@ impl egui::Plugin for Reader {
     fn input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
         #[cfg(target_os = "android")]
         self.bridge.requests(_ctx, input);
+        if let Some(target_node) = self.go.take() {
+            let request = egui::accesskit::ActionRequest {
+                action: Action::Focus,
+                target_tree: egui::accesskit::TreeId::ROOT,
+                target_node,
+                data: None,
+            };
+            input
+                .events
+                .push(egui::Event::AccessKitActionRequest(request));
+        }
         for e in &input.events {
+            if let egui::Event::AccessKitActionRequest(r) = e {
+                if r.action == Action::Click {
+                    self.pressed = Some(r.target_node);
+                }
+            }
             match e {
                 egui::Event::AccessKitActionRequest(_)
                 | egui::Event::Key {
@@ -202,10 +309,23 @@ impl egui::Plugin for Reader {
             return;
         };
         tidy(update);
-        let only: Option<(u64, egui::Id)> = _ctx.data(|d| d.get_temp(egui::Id::new("reader_only")));
-        // The pass just ended is one behind the count.
-        if let Some((_, id)) = only.filter(|(pass, _)| pass + 1 >= _ctx.cumulative_pass_nr()) {
-            contain(update, id.accesskit_id());
+        let mut keep = if crate::platform::phone_layout() {
+            menus(_ctx)
+        } else {
+            Vec::new()
+        };
+        let only: Option<(u64, Vec<egui::Id>)> = _ctx.data(|d| d.get_temp(only_id()));
+        // The pass just ended is one behind the count. A menu opened from a panel is over it.
+        if let Some((_, ids)) =
+            only.filter(|(pass, _)| keep.is_empty() && pass + 1 >= _ctx.cumulative_pass_nr())
+        {
+            keep = ids;
+        }
+        let keep: Vec<NodeId> = keep.iter().map(|id| id.accesskit_id()).collect();
+        let go = contain(update, &keep);
+        self.keep_focus(update, !keep.is_empty(), go, _ctx.text_edit_focused());
+        if self.go.is_some() {
+            _ctx.request_repaint();
         }
         let changed = update.nodes != self.sent;
         if changed {

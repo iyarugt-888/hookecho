@@ -112,6 +112,21 @@ pub(super) fn at(points: &Series, t: DateTime<Utc>) -> At {
         .map_or(At::None, |(x, v)| At::Near(x, v))
 }
 
+/// How many models have a value at `t` itself, with the lowest and the highest. One that is read
+/// out at another hour is not among them: the hours would be the difference, not the models.
+fn spread(lines: &[(PointModel, Series)], t: DateTime<Utc>) -> Option<(usize, f32, f32)> {
+    let here: Vec<f32> = lines
+        .iter()
+        .filter_map(|(_, points)| match at(points, t) {
+            At::Value(v) => Some(v),
+            _ => None,
+        })
+        .collect();
+    let low = here.iter().copied().reduce(f32::min)?;
+    let high = here.iter().copied().reduce(f32::max)?;
+    (here.len() > 1).then_some((here.len(), low, high))
+}
+
 pub(super) fn ago(d: chrono::Duration) -> String {
     match d.num_minutes() {
         ..1 => "just now".into(),
@@ -244,9 +259,23 @@ impl PointModels {
             };
             self.row(ui, *m, text, now, tz);
         }
+        // Totals since each run's own start are not of the same hours, so they are not set
+        // against each other.
+        if self.product.instant() {
+            if let Some((n, low, high)) = spread(&lines, at) {
+                // Of the numbers as they are read, so that the sum on the screen is right.
+                let tens = 10f32.powi(decimals as i32);
+                let apart = ((high * tens).round() - (low * tens).round()) / tens;
+                ui.label(format!(
+                    "{n} models at this hour: {low:.decimals$} to {high:.decimals$} {shown_unit}, \
+                     {apart:.decimals$} apart",
+                ));
+            }
+        }
         ui.weak(
-            "Each line is one model run read at this point, on its own hours: a break is an hour \
-             the run does not have. Model guidance is not the official forecast.",
+            "Each line is one model run read at this point, on its own hours, and drawn straight \
+             from one to the next: a break is an hour the run does not have. Model guidance is not \
+             the official forecast.",
         );
         self.history(ui, point, tz, now, (shown_unit, decimals, &convert));
         self.verification(ui, point, tz, now, (shown_unit, decimals, &convert));
@@ -354,7 +383,8 @@ impl PointModels {
         ui.weak(if low {
             "Reads only the grid point nearest this place, from the HRRR, RAP and GFS."
         } else {
-            "Reads each model's whole national or global field."
+            "Reads each model's whole national or global field. A value here is weighed between the \
+             grid points around this place."
         });
     }
 
@@ -706,10 +736,11 @@ impl PointModels {
     }
 }
 
+/// With its date: ten days hold two of most weekdays.
 pub(super) fn hour(t: DateTime<Utc>, tz: Option<wxdata::tz::Tz>) -> String {
     let day = t
         .with_timezone(&tz.unwrap_or(wxdata::tz::Tz::UTC))
-        .format("%a");
+        .format("%a %b %-d,");
     format!("{day} {}", card_time(t, tz))
 }
 

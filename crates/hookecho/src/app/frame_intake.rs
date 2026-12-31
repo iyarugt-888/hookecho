@@ -192,14 +192,10 @@ impl HookEchoApp {
         }
 
         // UI scale: apply the setting when the slider moved, else absorb built-in keyboard zoom
-        // (Ctrl+= / Ctrl+- / Ctrl+0) back into the setting so it persists.
-        if (self.settings.ui_scale - self.ui_scale_applied).abs() > 1e-3 {
-            ctx.set_zoom_factor(self.settings.ui_scale);
-            self.ui_scale_applied = self.settings.ui_scale;
-        } else {
-            let z = ctx.zoom_factor();
-            self.settings.ui_scale = z;
-            self.ui_scale_applied = z;
-        }
+        // (Ctrl+= / Ctrl+- / Ctrl+0) back into the setting so it persists. A larger text size in
+        // Android's settings is followed without being saved as the app's own.
+        self.settings.ui_scale =
+            crate::ui::text_size::follow(ctx, self.settings.ui_scale, self.ui_scale_applied);
+        self.ui_scale_applied = self.settings.ui_scale;
     }
 }

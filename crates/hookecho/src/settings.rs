@@ -663,7 +663,8 @@ pub struct Settings {
     /// Saved startup view (radar site + camera). `None` = open on `default_site`.
     #[serde(default)]
     pub start_view: Option<StartView>,
-    /// Where the app was looking when it last closed, written on exit only while no explicit
+    /// Where a computer's app was looking when it last closed (a phone is never told: see
+    /// `app::last_place`), written on exit only while no explicit
     /// `start_view` is set. Kept apart from `start_view` so "save this view" stays a deliberate
     /// choice you can clear, rather than something the first quit freezes forever.
     #[serde(default)]

@@ -5,8 +5,43 @@ use super::*;
 fn an_hour_said_twice_is_told_apart() {
     let tz: wxdata::tz::Tz = "America/Chicago".parse().unwrap();
     let at = |t: &str| hour(t.parse().unwrap(), Some(tz));
-    assert_eq!(at("2026-11-01T06:00:00Z"), "Sun 1:00 AM CDT");
-    assert_eq!(at("2026-11-01T07:00:00Z"), "Sun 1:00 AM CST");
+    assert_eq!(at("2026-11-01T06:00:00Z"), "Sun Nov 1, 1:00 AM CDT");
+    assert_eq!(at("2026-11-01T07:00:00Z"), "Sun Nov 1, 1:00 AM CST");
+}
+
+/// The night they go forward has no two o'clock, a day that is over in Greenwich is not over here,
+/// and the same weekday a week on is another day.
+#[test]
+fn an_hour_is_named_by_its_own_day() {
+    let tz: wxdata::tz::Tz = "America/Chicago".parse().unwrap();
+    let at = |t: &str| hour(t.parse().unwrap(), Some(tz));
+    assert_eq!(at("2026-03-08T07:00:00Z"), "Sun Mar 8, 1:00 AM CST");
+    assert_eq!(at("2026-03-08T08:00:00Z"), "Sun Mar 8, 3:00 AM CDT");
+    assert_eq!(at("2027-01-01T00:00:00Z"), "Thu Dec 31, 6:00 PM CST");
+    assert_eq!(at("2026-06-01T17:00:00Z"), "Mon Jun 1, 12:00 PM CDT");
+    assert_eq!(at("2026-06-08T17:00:00Z"), "Mon Jun 8, 12:00 PM CDT");
+    let none = hour("2027-01-01T00:00:00Z".parse().unwrap(), None);
+    assert!(none.starts_with("Fri Jan 1, "), "{none}");
+}
+
+/// Models are set against each other only at an hour they both have.
+#[test]
+fn models_are_compared_at_one_hour_or_not_at_all() {
+    let lines = vec![
+        (
+            HRRR,
+            vec![(t(0), Some(20.0)), (t(1), None), (t(2), Some(22.0))],
+        ),
+        (
+            GFS,
+            vec![(t(0), Some(17.5)), (t(1), Some(18.0)), (t(3), Some(19.0))],
+        ),
+    ];
+    assert_eq!(spread(&lines, t(0)), Some((2, 17.5, 20.0)));
+    assert_eq!(spread(&lines, t(1)), None, "one of them is missing");
+    assert_eq!(spread(&lines, t(2)), None, "the other is an hour later");
+    assert!(Product::Quick(Quick::Temp2m).instant());
+    assert!(!Product::Quick(Quick::Precip).instant());
 }
 
 fn t(h: i64) -> DateTime<Utc> {

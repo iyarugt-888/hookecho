@@ -1386,6 +1386,13 @@ fn general_tab(
              timeline live under the Appearance tab now.",
     );
 
+    if cfg!(target_os = "android") {
+        ui.weak(
+            "A larger text size in the phone's own settings is followed: the larger of the two \
+             is used, never both together.",
+        );
+    }
+
     let valid = wxdata::sites::site_by_id(&settings.default_site).is_some();
     if !valid && !settings.default_site.is_empty() {
         ui.colored_label(egui::Color32::YELLOW, "⚠ unknown site id");

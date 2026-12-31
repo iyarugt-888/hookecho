@@ -934,6 +934,8 @@ impl HookEchoApp {
         let section = app.settings.section.clone();
         app.restore_section(&section, !crate::platform::phone_layout());
         app.reload_gis_layers();
+        // Before what a notification or a link asks for, which comes first.
+        app.open_last_place();
         app.apply_goto_env();
         app.drain_goto_file();
         #[cfg(target_arch = "wasm32")]
