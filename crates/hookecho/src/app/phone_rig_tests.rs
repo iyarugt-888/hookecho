@@ -50,6 +50,8 @@ mod tray;
 mod views;
 #[path = "volume_inspect_tests.rs"]
 mod volume_cut;
+#[path = "replay_automation_tests.rs"]
+mod replay_automation;
 #[path = "workspace_desk_tests.rs"]
 mod workspace_desk;
 

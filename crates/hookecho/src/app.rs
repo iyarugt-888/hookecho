@@ -2645,6 +2645,7 @@ impl HookEchoApp {
                 .and_then(|id| id.date_time())
                 .unwrap_or_else(chrono::Utc::now),
             product: v.moment.short_name().to_string(),
+            live: self.shows_now(self.active),
         }
     }
 
@@ -6897,6 +6898,8 @@ impl HookEchoApp {
             || self.screenshot_pending.is_some()
             || self.share_card.is_some()
             || self.views[self.active].volume.is_none()
+            // The home screen says what is happening now.
+            || !self.scan_speaks_for_now(self.active)
         {
             return;
         }
@@ -6925,6 +6928,11 @@ impl HookEchoApp {
             return;
         }
         let title = self.snapshot_push.take().expect("checked above");
+        // The words have gone out. A picture of another day under them would not be of this alert.
+        let old = |i: usize| self.views[i].volume.is_some() && !self.scan_speaks_for_now(i);
+        if self.replaying() || (0..self.views.len()).any(old) {
+            return;
+        }
         self.request_capture(ctx, ShotDest::Push(title));
     }
 }
